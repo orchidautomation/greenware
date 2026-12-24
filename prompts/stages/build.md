@@ -49,7 +49,7 @@ def handler(context):
         return {"outcome": "held", "reason": why, "owner_id": ""}
     return {"outcome": "routed", "reason": "", "owner_id": owner}
 ```
-Every branch that sends or writes runs only on `routed`; a held row ends in the play's result with its `reason`. Never type a value, a default or a stand-in id for a setting anywhere: the engine reads the graph and fails the build for one. A signal in `prereqs.json` `signals` already exists, paused, and its to-do holds its `sig_…` id: bind the trigger to it, and never create, resume, update or delete a signal yourself.
+Every branch that sends or writes runs only on `routed`; a held row ends in the play's result with its `reason`. Never type a value, a default or a stand-in id for a setting anywhere: the engine reads the graph and fails the build for one. A signal in `prereqs.json` `signals` already exists, paused, and its to-do holds its `sig_…` id: bind the trigger to it, and never create, resume, update or delete a signal yourself. On a signal trigger, reach every step that writes only through a rules route on `run_mode` `Equal` `live`, with `run_mode` pinned to a merge node that fixes it at `test`: Greenware reads the graph before each test and refuses one that could save an invented event.
 
 **The only two stops.** Clay has no connection for an app the workflow needs, or Clay isn't logged in. Look first (`gw clay app-accounts list --filter type=hubspot`); the engine looks again and refuses a stop that isn't true. Then create nothing, write `build.md` with `## Blocked`, and `build.json` as only this:
 ```json

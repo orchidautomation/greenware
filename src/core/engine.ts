@@ -65,7 +65,8 @@ import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type Tes
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { addMadeEvents, loadMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText } from "./made-events.ts";
+import { addMadeEvents, MADE_EVENTS_STOP, madeEventsNote, madeEventsPrompt, madeEventsText } from "./made-events.ts";
+import { loadMadeEvents } from "./made-guard.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -1041,7 +1042,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
   }
   if (play.stage === "document") {
     const tested = testedOnMade(f, play);
-    return tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}. Those events were made, not observed. Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "";
+    return tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}.${tested.startsWith("not") ? "" : " Those events were made, not observed."} Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "";
   }
   if (play.stage !== "build" || play.deliverable !== "workflow") return "";
   const settings = playSettings(f, play);
@@ -1063,8 +1064,20 @@ function stageAddendum(f: Factory, play: PlayState): string {
 /** The engine's words for the made events Verify cited, or null when it cited none. */
 function testedOnMade(f: Factory, play: PlayState): string | null {
   const file = join(playDir(f, play), "verification.json");
-  if (play.deliverable !== "workflow" || !loadMadeEvents(f, play) || !existsSync(file)) return null;
-  return madeEventsText(f, play, readJson(file, Verification).runs.map((r) => r.rowId));
+  const rec = loadMadeEvents(f, play);
+  if (play.deliverable !== "workflow" || !rec || !existsSync(file)) return null;
+  const { runs } = readJson(file, Verification);
+  if (rec.source === "none" && !runs.length) return "not tested on any signal event";
+  return madeEventsText(f, play, runs.map((r) => r.rowId));
+}
+
+/** Verify's report says when its signal events hold no real record, or when there were none, whatever the agent wrote. */
+function noteMadeEvents(f: Factory, play: PlayState): void {
+  const note = play.deliverable === "workflow" ? madeEventsNote(f, play) : null;
+  const file = join(playDir(f, play), "verification.md");
+  if (!note || !existsSync(file)) return;
+  const report = readFileSync(file, "utf8");
+  if (!report.includes(note)) writeFileSync(file, `${report.trimEnd()}\n\n## Signal events\n\n${note}\n`);
 }
 
 /** The operator docs say what the workflow was tested on in the engine's words, so made events never read as observed ones. */
@@ -1072,7 +1085,7 @@ function madeEventDocErrors(f: Factory, play: PlayState): string[] {
   const tested = testedOnMade(f, play);
   if (!tested) return [];
   const readme = readFileSync(join(playDir(f, play), "deliverables", "README.md"), "utf8").replace(/\s+/g, " ");
-  return readme.toLowerCase().includes(tested.toLowerCase()) ? [] : [`deliverables/README.md must say the workflow was "${tested}": those events were made, not observed`];
+  return readme.toLowerCase().includes(tested.toLowerCase()) ? [] : [`deliverables/README.md must say the workflow was "${tested}"${tested.startsWith("not") ? "" : ": those events were made, not observed"}`];
 }
 
 const suppliedNames = (f: Factory, play: PlayState): Set<string> => new Set(playSettings(f, play).filter((s) => s.value !== null).map((s) => s.name));
@@ -1405,6 +1418,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       errors = postFunctionVerifyChecks(f, play, started);
     } else if (!errors.length && play.stage === "verify") {
       try {
+        noteMadeEvents(f, play);
         errors = await verifyRunEvidence(f, play);
         if (!errors.length) errors = inventedRowErrors(f, play);
       } catch (e) {

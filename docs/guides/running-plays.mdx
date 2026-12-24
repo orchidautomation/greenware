@@ -308,6 +308,24 @@ These events are made, not observed. They can pass an assertion, but they never 
   event; nobody observed one. They aren't counted as real records.
 ```
 
+**An invented event is never saved to a real person.** Before Greenware makes the events, and again before Clay runs one, it reads the draft and looks for a step that writes. Anything it can't read counts as one: an unknown step, an agent, a table function.
+
+| The draft Greenware reads | The events |
+|---|---|
+| Every step only reads, or each write is held off: a rules route on `run_mode` = `live` with `run_mode` fixed at another value in a merge step, or a declared write switch at its dry-run value | Made from real records |
+| A step may write | Made up from the plan's sample shape, on no real record. `verification.md` and Gate B name the step |
+| A step would save even the sample to Audiences as a new person or company | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and the command that has Build hold it off |
+
+```txt
+  Greenware sent no made-up signal event: The step "Save the new employer" writes to Audiences, and the tested
+  draft doesn't hold it off, so a test would save a made-up person or company. What only such an event can show is
+  not proven.
+  To have it tested before you publish: gw reject acme/signal-01 --gate B --to build --comment "In the tested
+  draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"
+```
+
+A run value that comes from the row holds nothing off, because the row decides it.
+
 An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
 
 **To test on events that really happened,** add your own after Build. Yours come first: with 3 or more, Greenware makes none and stops counting any it made earlier; with fewer, it makes only the rest. Include an event for each golden record you want checked.

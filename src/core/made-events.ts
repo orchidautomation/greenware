@@ -1,22 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { z } from "zod";
 import { type ClayCallResult, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalCreateArgs } from "./engine-signals.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, sha256, writeJson } from "./fsutil.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { nowIso } from "./fsutil.ts";
 import { signalEventRowIds } from "./ledger.ts";
+import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, type ReadJson, saveMadeEvents as save, signalTriggers, stricter } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { standardsIn } from "./standards.ts";
 import { type TestCase, testCases } from "./test-rows.ts";
-import { needsSignalEvents, readTriggerType } from "./verify-evidence.ts";
+import { needsSignalEvents } from "./verify-evidence.ts";
 
 /**
  * The signal events Greenware makes for a play that only listens to a signal (ORCHID-739). Clay gives a signal trigger
@@ -31,47 +29,19 @@ import { needsSignalEvents, readTriggerType } from "./verify-evidence.ts";
  * ids and digests.
  */
 
-export const MADE_EVENTS_FILE = "made-events.json";
 /** How a play that couldn't get its events starts its status message. */
 export const MADE_EVENTS_STOP = "Verify couldn't add its test events: ";
 /** Clay's cap on one trigger's test dataset. */
 const MAX_ROWS = 50;
 const MAX_BYTES = 100_000;
+const FULL = `The draft's test data is full (${MAX_ROWS} rows)`;
 
 type Raw = Record<string, unknown>;
 const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
 
-const MadeEvents = z.object({
-  at: z.string(),
-  workflowId: z.string(),
-  /** `records`: made from records of the watched audience. `sample`: that audience gave none, for the reason in `why`. */
-  source: z.enum(["records", "sample"]),
-  why: z.string().optional(),
-  /** What the events were made for: the plan's cases and the parts of an event the build reads. Another key means make them again. */
-  key: z.string(),
-  events: z.array(z.object({ triggerId: z.string(), branch: z.string(), recordId: z.number().nullable(), label: z.string(), digest: z.string(), rowId: z.string().nullable() })),
-});
-export type MadeEvents = z.infer<typeof MadeEvents>;
-
-/** The engine's record of the events it made, or null: one that is missing, edited or unsigned counts for nothing. */
-export function loadMadeEvents(f: Factory, play: PlayState): MadeEvents | null {
-  const p = join(playDir(f, play), MADE_EVENTS_FILE);
-  if (!existsSync(p)) return null;
-  try {
-    const raw: unknown = JSON.parse(readFileSync(p, "utf8"));
-    if (!isRecord(raw) || !verifyRecord(f.root, raw)) return null;
-    const parsed = MadeEvents.safeParse(raw);
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-const save = (f: Factory, play: PlayState, rec: MadeEvents) => writeJson(join(playDir(f, play), MADE_EVENTS_FILE), signRecord(f.root, rec));
-
 /** The test rows that are events Greenware made, by row id. */
-export function madeEventRows(f: Factory, play: PlayState): Map<string, MadeEvents["events"][number]> {
+export function madeEventRows(f: Factory, play: PlayState): Map<string, MadeEvent> {
   const rec = loadMadeEvents(f, play);
   return new Map((rec?.workflowId === snapshotOf(f, play)?.workflowId ? rec?.events ?? [] : []).flatMap((e) => (e.rowId ? [[e.rowId, e] as const] : [])));
 }
@@ -174,7 +144,8 @@ function eventFromCase(c: TestCase, r: WatchedRecord): Made {
   const given = isRecord(c.inputs.fields) ? c.inputs.fields : {};
   const signal = isRecord(c.inputs.signal) ? c.inputs.signal : Object.fromEntries(Object.entries(c.inputs).filter(([k]) => k !== "fields"));
   const branch = cutText(`${c.id}: ${c.expect || `held on ${c.holds ?? "an empty setting"}`}`);
-  if (r.id === null) return { branch, recordId: null, inputs: { fields: Object.keys(given).length ? given : fieldsOf(r), signal } };
+  // A made-up record names no real one, even when the plan's case does.
+  if (r.id === null) return { branch, recordId: null, inputs: { fields: Object.keys(given).length ? (withoutIds(given) as Raw) : fieldsOf(r), signal: withoutIds(signal) as Raw } };
   const real = fieldsOf(r);
   const own = Object.fromEntries(Object.entries(given).filter(([k]) => !IDENTITY.test(k)));
   // Where the event repeats one of the case's own identity values (a "move" to the same company), it repeats the record's.
@@ -182,6 +153,10 @@ function eventFromCase(c: TestCase, r: WatchedRecord): Made {
   const swap = (v: unknown): unknown => (isRecord(v) ? Object.fromEntries(Object.entries(v).map(([k, y]) => [k, swap(y)])) : Array.isArray(v) ? v.map(swap) : same.get(text(v)) ?? v);
   return { branch, recordId: r.id, inputs: { fields: { ...real, ...own }, signal: swap(signal) as Raw } };
 }
+
+/** A value with every field that names a record by id, or a profile page, taken out. */
+const withoutIds = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(withoutIds) : isRecord(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !/^_?id$|(record|entity|contact|account|company|person|people)_?ids?$|linked_?in/i.test(k)).map(([k, x]) => [k, withoutIds(x)])) : v;
 
 const cutText = (s: string) => (oneLineOf(s).length > 120 ? `${oneLineOf(s).slice(0, 119)}…` : oneLineOf(s));
 
@@ -224,6 +199,18 @@ export function addMadeEvents(f: Factory, play: PlayState): string | null {
   if (!needsSignalEvents(f, play)) return null;
   const workflowId = snapshotOf(f, play)?.workflowId;
   if (!workflowId) return null; // Verify's own checks say what is missing
+  // The draft can change between the check and the add. Each pass starts over under the stricter rule it met.
+  let floor: EventRule = { use: "records" };
+  for (let pass = 0; pass < 3; pass++) {
+    const r = addOnce(f, play, workflowId, floor);
+    if (typeof r !== "object" || r === null) return r;
+    floor = r;
+  }
+  return `${MADE_EVENTS_STOP}the draft kept changing while they were made. gw retry ${refString(play)} tries again`;
+}
+
+/** One pass: null or a status message when it is over, or the stricter rule the draft now asks for. */
+function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRule): string | null | EventRule {
   const send = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
   const call = (args: string[]) => {
     const r = send(args);
@@ -235,13 +222,23 @@ export function addMadeEvents(f: Factory, play: PlayState): string | null {
     if (r.exitCode !== 0) throw new FactoryError(`${MADE_EVENTS_STOP}gw clay ${args.join(" ")} failed (exit ${r.exitCode}). gw retry ${refString(play)} tries again`);
     return isRecord(r.json) ? r.json : {};
   };
+  const tryRead: ReadJson = (args) => {
+    const r = send(args);
+    return r.exitCode === 0 ? r.json : undefined;
+  };
+  const dir = playDir(f, play);
+  const switches = declaredWriteSwitches(dir);
+  /** What an event may be made from, for the draft as Clay returns it now. One that can't be read allows no real record. */
+  const ruleNow = (ids: readonly string[][]): EventRule => {
+    const now = tryRead(["workflows", "graph", "get", workflowId, "--mode", "full"]);
+    return ids.map((x) => eventRule(now, x, switches, tryRead)).reduce(stricter, floor);
+  };
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
-  const summary = isRecord(graph.summary) ? graph.summary : {};
-  const triggers = (Array.isArray(summary.triggers) ? summary.triggers.filter(isRecord) : []).flatMap((t) => {
-    const id = text(t.id);
-    return id && (text(t.triggerType) || readTriggerType(f, play, id)) === SIGNAL_EVENT_TRIGGER ? [id] : [];
-  });
-  if (!triggers.length) return null;
+  const found = signalTriggers(graph, tryRead);
+  if (!found) return `${MADE_EVENTS_STOP}the draft's triggers can't be read. gw retry ${refString(play)} tries again`;
+  if (!found.length) return null;
+  const triggers = found.map((t) => t.id);
+  const ids = found.map((t) => t.ids);
   const rowsOf = (trigger: string) => {
     const data = read(["workflows", "test-data", "list", workflowId, "--trigger", trigger]).data;
     return Array.isArray(data) ? data.filter(isRecord) : [];
@@ -251,55 +248,67 @@ export function addMadeEvents(f: Factory, play: PlayState): string | null {
   const supplied = signalEventRowIds(f, play.client, refString(play), f.config.clay);
   const theirs = [...datasets.values()].flat().filter((r) => supplied.has(text(r.id))).length;
   const before = loadMadeEvents(f, play);
+  // Rows an earlier pass made stay in Clay, so clayx goes on knowing which of them stand on a real record.
+  const earlier = before ? [...before.earlier, ...before.events] : [];
   if (theirs >= need) {
     // The person's own events win: nothing Greenware made before may support a verdict of this run.
-    if (before?.events.length) save(f, play, { ...before, events: [] });
+    if (before && (before.events.length || before.source === "none")) save(f, play, { ...before, source: before.source === "none" ? "sample" : before.source, events: [], earlier });
     return null;
   }
-  const cases = testCases(rawPrereqs(playDir(f, play)));
-  const signals = loadPrereqs(playDir(f, play))?.signals ?? [];
-  const details = new Map(triggers.map((id) => [id, read(["workflows", "triggers", "get", id])]));
-  const paths = new Map(triggers.map((id) => [id, signalPaths(graph, details.get(id)!)]));
-  const key = digestOf({ cases, signals, need: need - theirs, paths: triggers.map((id) => [id, [...paths.get(id)!].sort()]) });
+  const rule = found.map((t) => eventRule(graph, t.ids, switches, tryRead)).reduce(stricter, floor);
+  const prereqs = loadPrereqs(dir);
+  const cases = testCases(rawPrereqs(dir));
+  const signals = prereqs?.signals ?? [];
+  const paths = new Map(found.map((t) => [t.id, signalPaths(graph, t.settings)]));
+  const key = digestOf({ use: rule.use, cases, signals, need: need - theirs, paths: triggers.map((id) => [id, [...paths.get(id)!].sort()]) });
+  if (rule.use === "none") {
+    save(f, play, { at: nowIso(), workflowId, key, source: "none", why: rule.why!, events: [], earlier });
+    appendEvent(f, play, "note", { madeEvents: { count: 0, source: "none", why: rule.why } }, "verify");
+    return null;
+  }
   // Events a run already made, or may have made before Clay's answer was lost, are found again, never made twice. They
   // also stay when the dataset has no room for new ones: older events are better than a stop.
-  if (before?.workflowId === workflowId && before.events.length) {
-    const found = matchRows(before, datasets);
-    const kept = found.events.filter((e) => e.rowId);
+  if (before?.workflowId === workflowId && before.events.length && (rule.use === "records" || before.events.every((e) => e.recordId === null))) {
+    const again = matchRows(before, datasets);
+    const kept = again.events.filter((e) => e.rowId);
     const full = triggers.some((id) => MAX_ROWS - datasets.get(id)!.length < Math.max(3, cases.length + 1));
-    if (kept.length && ((before.key === key && kept.length === found.events.length) || full)) return save(f, play, { ...found, events: kept }), null;
+    if (kept.length && ((before.key === key && kept.length === again.events.length) || full)) return save(f, play, { ...again, events: kept }), null;
   }
 
-  const watched = watchedRecords(f, play, call, need);
+  const watched = rule.use === "sample" ? { records: [], why: rule.why } : watchedRecords(f, play, call, need);
   const setup = loadSetup(f, play);
-  const names = (loadPrereqs(playDir(f, play))?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name);
+  const names = (prereqs?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name);
   const tag = randomUUID().slice(0, 6);
   const fresh: { triggerId: string; made: Made; label: string }[] = [];
-  for (const [i, triggerId] of triggers.entries()) {
-    const trigger = details.get(triggerId)!;
-    const signal = signals.find((s) => setup?.external.some((x) => x.key === s.key && x.value && x.value === trigger.signalId)) ?? signals[i] ?? signals[0];
+  for (const [i, t] of found.entries()) {
+    const signal = signals.find((s) => setup?.external.some((x) => x.key === s.key && x.value && x.value === t.settings.signalId)) ?? signals[i] ?? signals[0];
     const topics = signal?.input.topics;
     const made = buildEvents({
-      type: signal?.type ?? guessType(rawPrereqs(playDir(f, play)), cases),
+      type: signal?.type ?? guessType(rawPrereqs(dir), cases),
       records: watched.records,
       cases: cases.filter((c) => !c.trigger || c.trigger === names[i]),
       need: need - theirs,
-      room: MAX_ROWS - datasets.get(triggerId)!.length,
-      paths: paths.get(triggerId)!,
+      room: MAX_ROWS - datasets.get(t.id)!.length,
+      paths: paths.get(t.id)!,
       topic: Array.isArray(topics) && text(topics[0]) ? text(topics[0]) : "Fundraising",
       today: new Date(),
     });
-    for (const [n, m] of made.entries()) fresh.push({ triggerId, made: m, label: `Greenware made ${tag}-${n + 1}: ${m.branch}` });
+    for (const [n, m] of made.entries()) fresh.push({ triggerId: t.id, made: m, label: `${MADE_LABEL}${tag}-${n + 1}: ${m.branch}` });
+  }
+  if (triggers.some((id) => !fresh.some((x) => x.triggerId === id))) {
+    save(f, play, { at: nowIso(), workflowId, key, source: "none", why: FULL, events: [], earlier });
+    return null;
   }
   const rec: MadeEvents = {
     at: nowIso(), workflowId, key, source: watched.records.length ? "records" : "sample", ...(watched.why ? { why: watched.why } : {}),
-    events: fresh.map((x) => ({ triggerId: x.triggerId, branch: x.made.branch, recordId: x.made.recordId, label: x.label, digest: digestOf(x.made.inputs), rowId: null })),
+    events: fresh.map((x) => ({ triggerId: x.triggerId, branch: x.made.branch, recordId: x.made.recordId, label: x.label, digest: digestOf(x.made.inputs), rowId: null })), earlier,
   };
   save(f, play, rec); // before the add, so one whose answer is lost is recognised on the retry
   for (const triggerId of triggers) {
     const rows = fresh.filter((x) => x.triggerId === triggerId).map((x) => ({ inputs: x.made.inputs, label: x.label }));
-    if (!rows.length) return `${MADE_EVENTS_STOP}the draft's test data is full (${MAX_ROWS} rows). Remove some with gw test-data ${refString(play)} delete --rows <ids> --confirm, then gw retry ${refString(play)}`;
     for (const batch of batches(rows)) {
+      const now = ruleNow(ids);
+      if (stricter(rule, now) !== rule) return now;
       const r = send(["workflows", "test-data", "add", workflowId, "--trigger", triggerId, "--rows", JSON.stringify(batch)]);
       if (r.exitCode !== 0) return refusal(play, r, batch.length, batch);
     }
@@ -313,15 +322,14 @@ export function addMadeEvents(f: Factory, play: PlayState): string | null {
   return null;
 }
 
-const digestOf = (inputs: unknown) => sha256([canonical(inputs ?? null)]);
-
 function matchRows(rec: MadeEvents, datasets: ReadonlyMap<string, Raw[]>): MadeEvents {
   const taken = new Set<string>();
   return {
     ...rec,
     events: rec.events.map((e) => {
       const free = (datasets.get(e.triggerId) ?? []).filter((r) => !taken.has(text(r.id)));
-      const row = free.find((r) => r.label === e.label) ?? free.find((r) => digestOf(r.inputs) === e.digest);
+      // The row id Greenware recorded comes first: a label is text anyone can type again.
+      const row = (e.rowId ? free.find((r) => text(r.id) === e.rowId) : undefined) ?? free.find((r) => r.label === e.label) ?? free.find((r) => digestOf(r.inputs) === e.digest);
       if (row) taken.add(text(row.id));
       return { ...e, rowId: row ? text(row.id) : null };
     }),
@@ -423,10 +431,28 @@ function guessType(raw: Raw | null, cases: readonly TestCase[]): string {
 // ---------------------------------------------------------------------------------------------------------------------
 // What stages are told
 
+/** Where Greenware's events come from when not from a real record, and why, in the words Verify's report and Gate B use; null when there is nothing to say. */
+export function madeEventsNote(f: Factory, play: PlayState): string | null {
+  const rec = loadMadeEvents(f, play);
+  if (!rec || rec.workflowId !== snapshotOf(f, play)?.workflowId) return null;
+  if (rec.source === "none") return `Greenware sent no made-up signal event: ${rec.why}. What only such an event can show is not proven.`;
+  return rec.source === "sample" && rec.events.length ? `The signal events Greenware made hold no real record: ${rec.why}.` : null;
+}
+
+/** How to have Greenware test what it couldn't, for the person at Gate B. */
+export const testableCommand = (ref: string, why = "") => why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm, then gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {
   const rec = loadMadeEvents(f, play);
   const made = [...madeEventRows(f, play)];
+  if (rec?.source === "none" && rec.workflowId === snapshotOf(f, play)?.workflowId) {
+    return `\n\n## No signal events to test on\n\nThe draft listens to a signal, and Greenware made no event for it. ${rec.why}.\n
+- Mark each assertion that needs a signal event \`unverified\`, with this as its evidence: "${rec.why}, so no made-up event was run". That is a finished Verify: the play goes on to Gate B, which tells the person.
+- Assertions that a node test, a code test or a graph check proves go on as usual. Don't test a step that writes.
+- Add no rows to this trigger, run none that Greenware or an agent added, and ask nobody for events. clayx refuses a run that would save one.
+- Tell Build in your fix list only if the plan asked for a write that is held off in tests.\n`;
+  }
   if (!rec || !made.length) return "";
   const by = new Map<string, string[]>();
   for (const [id, e] of made) by.set(e.branch, [...(by.get(e.branch) ?? []), id]);
@@ -434,7 +460,7 @@ export function madeEventsPrompt(f: Factory, play: PlayState): string {
   return `\n\n## Signal events Greenware made\n\nThe draft listens to a signal, so Greenware added its test rows. They are ${what}: nobody observed them.${rec.why ? ` (${rec.why}.)` : ""}\n\n${[...by].map(([b, ids]) => `- ${b}: ${ids.join(", ")}`).join("\n")}\n
 - Run them, at least one from each line. \`test-data list\` shows them as \`manual\`.
 - Unlike other made-up rows, they can support a \`passed\` verdict, with the usual number of distinct rows. They are not real records: leave them out of \`realRecordsTested\`.
-- The events are not true, and the records are. Before you run a row, read what the draft writes: a step that would save the event's facts (a new employer, a stage) to a record, in Audiences or outside Clay, must be in its test mode. If it isn't, don't run that path: test the step with \`gw clay workflows nodes test <wf> <node> --inputs <file>\` and send the missing test mode back to Build in your fix list.
+- The events are not true. clayx refuses a run or a step test that could save one to a real record: when it does, mark what it would show \`unverified\` with the reason it gives, and go on.
 - Write "${what}", never "real events". Don't copy a name or an email from a row into any file.
 - Add no rows to this trigger, and ask nobody for events.\n`;
 }

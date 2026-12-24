@@ -11,7 +11,8 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { signalEventRowIds } from "../src/core/ledger.ts";
-import { addMadeEvents, buildEvents, loadMadeEvents, MADE_EVENTS_FILE } from "../src/core/made-events.ts";
+import { addMadeEvents, buildEvents } from "../src/core/made-events.ts";
+import { loadMadeEvents, MADE_EVENTS_FILE } from "../src/core/made-guard.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -89,8 +90,6 @@ describe("a play whose only trigger is a signal", () => {
     expect(new Set(rows.map((r) => r.inputs.fields.recordId))).toEqual(new Set([101, 102, 103]));
     expect(seen.prompts.verify).toContain("## Signal events Greenware made");
     for (const r of rows) expect(seen.prompts.verify).toContain(r.id);
-    // A made event on a real record must not be saved to it.
-    expect(seen.prompts.verify).toContain("must be in its test mode. If it isn't, don't run that path");
 
     const report = gateBReport(t.f, b);
     expect(report.realRecordsTested).toBe(0);
