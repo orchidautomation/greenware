@@ -31,15 +31,6 @@ const PROSE = [
   "gw test-data add --signal-event", // names the flag, in a stage prompt
 ];
 
-/** What makes a suggestion break in a file that belongs to another change of ORCHID-759. Take a line out with its fix; add none. */
-const KNOWN_BROKEN = [
-  "gw client resolve-call 1 1 happened|did-not-happen",
-  "gw client gold 1 <name> --audience <audience id>",
-  "--ack-live <workflow id, only if the user keeps it live>",
-  "gw update (reinstalls Greenware)",
-  "gw client login 1 (checklist: gw client status 1)", // test/cli.test.ts and test/client-output.test.ts pin it
-];
-
 // ---- What the source prints ----
 
 interface Suggestion {
@@ -236,7 +227,7 @@ test("every command gw prints as a next step is one gw accepts as pasted", () =>
 
   const failures = all.flatMap(({ at, text }) => {
     const why = broken(text);
-    return why && !KNOWN_BROKEN.some((k) => text.endsWith(k)) ? [`${at}  ${text}\n    ${why}`] : [];
+    return why ? [`${at}  ${text}\n    ${why}`] : [];
   });
   expect(failures).toEqual([]);
 });

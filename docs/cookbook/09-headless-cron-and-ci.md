@@ -121,7 +121,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
-- `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in, so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
+- `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in (`gw status` exits `1` when a play is damaged), so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
 - `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual`, and `4` when another process holds it.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
@@ -180,7 +180,7 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | A play `blocked` at its first stage: `Not logged in · Please run /login` | Claude Code isn't signed in for the user cron runs as (or `HOME` points elsewhere) | Run `claude` as that user and `/login`, then `gw retry <client>/<play>` |
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
-| A play says `running` but nothing is running | The run was killed (reboot, killed job) | `gw show <client>/<play>` says it was interrupted; `gw retry <client>/<play>` |
+| A play says `interrupted · … stopped partway` (`status: running`, `run.state: stale` in `--json`) | The run was killed (reboot, killed job) | `gw show <client>/<play>` says it was interrupted; `gw retry <client>/<play>` |
 | `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
 | `the factory's signing secret (.greenware/secret) is missing` | A fresh clone of the factory repo | Copy the original secret in, or run from the factory's own machine |
 | `state.json was modified outside the engine (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |

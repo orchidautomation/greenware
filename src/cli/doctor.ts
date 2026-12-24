@@ -615,7 +615,7 @@ export function runDoctor(bun = bunCheck()): Check[] {
       return;
     }
     if (!c.clayWorkspaceId) {
-      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id} (checklist: gw client status ${id})` });
+      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id}   # checklist: gw client status ${id}` });
       return;
     }
     if (clayCheck.ok !== true) {
@@ -655,7 +655,7 @@ export function runDoctor(bun = bunCheck()): Check[] {
 
 /** The command a fix is, without what is said about it; null when the fix is in words. */
 export function fixCommand(fix: string | undefined): string | null {
-  return fix?.startsWith("gw ") ? fix.split(/\s+(?:# |\(checklist: )/)[0]!.trim() : null;
+  return fix?.startsWith("gw ") ? fix.split(/\s+# /)[0]!.trim() : null;
 }
 
 /** The section of `gw doctor` a check belongs in, from its name. */
