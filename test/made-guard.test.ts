@@ -13,7 +13,7 @@ import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { loadGoLive } from "../src/core/golive.ts";
 import { addMadeEvents } from "../src/core/made-events.ts";
-import { type DraftFacts, draftWrites, eventRule, loadMadeEvents, ungatedWrites } from "../src/core/made-guard.ts";
+import { type DraftFacts, draftWrites, eventRule, loadMadeEvents, madeEventRefusal, ungatedWrites } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -403,14 +403,32 @@ describe("on simulated Clay", () => {
     expect(refused(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", id])).code).toBe("made_event_write");
   });
 
+  test("the draft is read again last: a write added while its rows were being read still stops the run", async () => {
+    const { play, wf, first } = await built("late");
+    const add = verifyCall(play, ["workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ inputs: { fields: { recordId: 101 }, signal: { type: "News" } } }])]);
+    const id = (add.json as { data: { id: string }[] }).data[0]!.id;
+    const start = first();
+    const asked: string[] = [];
+    const refusal = madeEventRefusal(t.f, play, { command: "workflows test-data run", workflowId: wf, rows: [id], human: false }, (args) => {
+      const answer = twin(args);
+      if (args[1] === "test-data") twin(["workflows", "nodes", "create", wf, "--input", CRM(start)]);
+      asked.push(`${args[1]} ${args[2]}`);
+      return answer;
+    });
+    expect(refusal).toMatchObject({ code: "made_event_write", message: expect.stringContaining('The step "Create AE task" creates a rep task') });
+    expect(asked.lastIndexOf("graph get")).toBeGreaterThan(asked.lastIndexOf("test-data list"));
+  });
+
   // Review scene 2: allowed in Build and Verify until made-events.json existed.
   test("a writing step's own test is refused in Build and in Verify, before Greenware has made any event", async () => {
     const { play, wf, first } = await built("own");
     expect(loadMadeEvents(t.f, play)).toBeNull();
     const save = twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]).nodeId;
     const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(first())]).nodeId;
+    // Only a play on a signal is held to a function nobody can read, so this is the signal's own rule at work.
+    const table = twin(["workflows", "nodes", "create", wf, "--input", TABLE(first())]).nodeId;
     for (const stage of ["build", "verify"] as const) {
-      for (const node of [save, task]) {
+      for (const node of [save, task, table]) {
         const r = clayx(["workflows", "nodes", "test", wf, node, "--inputs", '{"domain":"northwind.example","employer":"Invented Co"}'], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" });
         expect(refused(r)).toMatchObject({ code: "made_event_write", message: expect.stringContaining("The inputs were typed for this test") });
       }
