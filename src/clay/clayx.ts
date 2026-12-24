@@ -9,9 +9,9 @@ import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { ledgerPath, readLedger } from "../core/ledger.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
-import { costOf, costShape, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, settledSpend, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
+import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
-import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
+import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
@@ -521,7 +521,7 @@ const START_GRACE_MS = 60_000;
  * `started` line, so a `gw` killed, crashed or timed out mid-call still leaves a record. The call's own line
  * carries the same callId; readers (src/core/ledger.ts) report a started line without one as interrupted.
  */
-function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart): string {
+function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false): string {
   const callId = randomUUID();
   const ts = Date.now();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
@@ -536,6 +536,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(human ? { actor: human.actor, operation: human.operation } : {}),
     class: classified.cls,
     ...(starts ? { starts } : {}),
+    ...(buildTest ? { buildTest } : {}),
     pid: process.pid,
     host: hostName(),
     bootId: bootId(),
@@ -800,11 +801,12 @@ function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number, spare: 
   const ref = o.play;
   const read = () => readMeter(o.factory, ref, o.mode);
   const before = read();
-  const counted = new Set(settledSpend(before, loadPlay(o.factory, ref).spend).countedRuns);
+  const counted = new Set(loadPlay(o.factory, ref).spend.countedRuns);
   const listed = new Set<string>();
   let at: Omit<RunsListed, "workflowId"> = before.listed.get(wf) ?? {};
   let resumed = at.cursor !== undefined;
   for (;;) {
+    const asked = Date.now();
     const page = meterRead(["workflows", "runs", "list", wf, "--limit", "100",
       ...(at.through ? ["--created-after", new Date(at.through - RELIST_MS).toISOString()] : []), ...(at.cursor ? ["--cursor", at.cursor] : [])], o, deadline) as
       | { data?: Array<{ runId?: string; status?: string; createdAt?: string }>; cursor?: string } | null | undefined;
@@ -820,16 +822,16 @@ function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number, spare: 
       const known = runs.get(runId ?? "");
       // A run counted before the ledger kept costs is settled.
       if (!runId || (counted.has(runId) && !known)) return [];
-      return [{ runId, workflowId: wf, status, cost: known?.cost ?? null, createdAt: Date.parse(createdAt ?? "") || undefined, final: known?.status === status ? known.final : undefined }];
+      return [{ runId, workflowId: wf, status, createdAt: Date.parse(createdAt ?? "") || undefined }];
     });
     for (const { runId } of seen) listed.add(runId);
     const newest = Math.max(at.newest ?? at.through ?? 0, ...seen.map((r) => r.createdAt ?? 0)) || undefined;
-    // What was there before the play's first call can't be the play's, so then only its newest run matters, with every
-    // other one created at that same moment.
-    const oldest = Date.parse(page.data.at(-1)?.createdAt ?? "") || undefined;
-    const more = (before.called.has(wf) || oldest === newest) && page.cursor && page.cursor !== at.cursor;
+    // What was there before the play's first call can't be the play's, so then only its newest runs matter: the ones a
+    // later list could take for that call's.
+    const oldest = Date.parse(page.data.at(-1)?.createdAt ?? "") || Infinity;
+    const more = (before.called.has(wf) || oldest >= (newest ?? 0) - CREATED_SLACK_MS) && page.cursor && page.cursor !== at.cursor;
     at = more ? { ...at, cursor: page.cursor, newest } : { through: newest };
-    recordRuns(o.factory, ref, o.mode, seen, { workflowId: wf, ...at });
+    recordRuns(o.factory, ref, o.mode, asked, seen, { workflowId: wf, ...at });
     if (more) continue;
     if (!resumed) break;
     // That was the rest of an earlier list. Newer runs come next.
@@ -842,7 +844,7 @@ function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number, spare: 
     const settled = SETTLED_RUN.includes(run.status);
     if (!run.kind) {
       if (settled || !known) spare.push(known ? run : { ...run, status: GONE });
-    } else if (settled && counted.has(run.runId)) {
+    } else if (settled && costOf(run.cost) > 0 && !run.stale) {
       if (since(run.settledAt!) >= SETTLE_MS) spare.unshift(run);
     } else if (!known || !unfinished(run) || ["waiting", "unknown"].includes(run.status)) {
       // The list doesn't say what a run has cost: one that waits is read too, so that spending more shows as a change.
@@ -857,57 +859,38 @@ function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number, spare: 
  * Reads one run and records it. When Clay no longer has it, or shows something that isn't a run, `run` stands as given,
  * with the cost it was last seen at. False when Clay couldn't be read.
  */
-function meterRunById(o: ClayCallOptions, run: Pick<RunReading, "runId" | "workflowId" | "status">, deadline: number): boolean {
+function meterRunById(o: ClayCallOptions, run: Pick<MeteredRun, "runId" | "workflowId" | "status">, deadline: number): boolean {
+  const asked = Date.now();
   const detail = meterRead(["workflows", "runs", "get", run.runId], o, deadline);
   if (detail === undefined || !o.play) return false;
-  if (meterRun(o, detail, new Set([run.workflowId]))) return true;
+  if (meterRun(o, detail, new Set([run.workflowId]), asked)) return true;
   const { runId, workflowId, status } = run;
   const known = readMeter(o.factory, o.play, o.mode).runs.get(runId);
-  const cost = known?.cost ?? null;
   // With nothing left to read, a figure Clay gave for a finished run stands.
-  const final = SETTLED_RUN.includes(status) && costOf(cost) > 0 && known?.settledAt !== undefined && since(known.settledAt) >= SETTLE_MS;
-  recordRuns(o.factory, o.play, o.mode, [{ runId, workflowId, status, cost, ...(final ? { final } : {}) }]);
-  if (STOPPED_RUN.includes(status)) settleBuildTest(o, runId, 0);
+  const final = SETTLED_RUN.includes(status) && costOf(known?.cost ?? null) > 0 && known?.settledAt !== undefined && since(known.settledAt) >= SETTLE_MS;
+  recordRuns(o.factory, o.play, o.mode, asked, [{ runId, workflowId, status, ...(final ? { final } : {}) }]);
   return true;
 }
 
-/** A Build test that stopped no longer holds the next one up; what it cost uses up Build's allowance. */
-function settleBuildTest(o: ClayCallOptions, runId: string, total: number): void {
-  const p = loadPlay(o.factory, o.play!);
-  if (p.spend.buildTestPending?.runId !== runId) return;
-  savePlay(o.factory, { ...p, spend: { ...p.spend, buildTestPending: undefined, buildTestCredits: p.spend.buildTestCredits + Math.max(0, total - 1) } });
-}
-
 /**
- * Records what Clay says a run of this play cost: in the ledger whenever its status or cost changes, and in the play's
- * settled spend once it has finished at a known cost. A figure read SETTLE_MS or more after the run finished is final;
- * a difference from the first one is added. Returns what was read, or null when the answer isn't one of the play's runs.
+ * Records in the ledger what Clay, asked at `asked`, says a run of this play cost, whenever its status or cost changes.
+ * A figure asked for SETTLE_MS or more after the run finished is final. Returns what was read, or null when the answer
+ * isn't one of the play's runs.
  */
-function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>): RunReading | null {
+function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>, asked: number): RunReading & { status: string } | null {
   if (!o.play || !json || typeof json !== "object") return null;
   const ws = workspaceIdOf(json);
   if (ws && ws !== o.client.clayWorkspaceId) return null;
   const r = json as { runId?: string; workflow?: { id?: string }; status?: string; dataCreditsUsed?: unknown; actionCreditsUsed?: unknown };
   if (!r.runId || !r.workflow?.id || !owned.has(r.workflow.id)) return null;
-  const meter = readMeter(o.factory, o.play, o.mode);
-  const known = meter.runs.get(r.runId);
-  const shown = runCost(r);
+  const known = readMeter(o.factory, o.play, o.mode).runs.get(r.runId);
+  const cost = runCost(r);
   const status = r.status ?? "unknown";
-  const settled = SETTLED_RUN.includes(status);
   // Nothing depends on a person's run, so it is read once.
-  const final = settled && (known?.kind ? shown !== null && known.settledAt !== undefined && since(known.settledAt) >= SETTLE_MS : known !== undefined);
-  const run: RunReading = { runId: r.runId, workflowId: r.workflow.id, status, cost: shown ?? known?.cost ?? null, ...(final ? { final } : {}) };
-  const p = loadPlay(o.factory, o.play);
-  const { actualCredits, countedRuns } = settledSpend(meter, p.spend);
-  const counted = countedRuns.includes(run.runId);
-  if ((known?.final && settled) || (counted && !known)) return run;
-  const total = costOf(run.cost);
-  const more = counted ? total - costOf(known!.cost) : total;
-  const changes = counted ? more !== 0 : settled && (total > 0 || (final && run.cost));
-  recordRuns(o.factory, o.play, o.mode, [run], undefined, changes ? actualCredits + more : undefined);
-  if (changes) savePlay(o.factory, { ...p, spend: { ...p.spend, actualCredits: actualCredits + more, countedRuns: counted ? countedRuns : [...countedRuns, run.runId] } });
-  // Paused and waiting count as stopped for Build: it can't resume a run (that is spend), so waiting on would block every later node test.
-  if (status === "waiting" || STOPPED_RUN.includes(status)) settleBuildTest(o, run.runId, total);
+  const final = SETTLED_RUN.includes(status) && (known?.kind ? cost !== null && known.settledAt !== undefined && since(known.settledAt) - (Date.now() - asked) >= SETTLE_MS : known !== undefined);
+  const run = { runId: r.runId, workflowId: r.workflow.id, status, ...(cost ? { cost } : {}), ...(final ? { final } : {}) };
+  // v0.20.1 counted it, and kept what it cost only in the play's state.
+  if (known || !loadPlay(o.factory, o.play).spend.countedRuns.includes(run.runId)) recordRuns(o.factory, o.play, o.mode, asked, [run]);
   return run;
 }
 
@@ -931,16 +914,17 @@ function pauseOverLimit(o: ClayCallOptions, human?: HumanTestData): string[] {
   if (!o.client.clayWorkspaceId || who !== o.client.clayWorkspaceId) return [];
   const paused: string[] = [];
   const deadline = Date.now() + METER_DEADLINE_MS;
-  for (const { runId, workflowId, status, cost } of going) {
+  for (const { runId, workflowId } of going) {
     if (Date.now() >= deadline) break;
     const args = ["workflows", "runs", "pause", workflowId, runId];
     const classified = classify(args);
     const callId = writeAhead(o, args, classified);
+    const asked = Date.now();
     const raw = exec(args, o, METER_CALL_TIMEOUT_MS);
     record(o, args, { ...raw, json: parseJson(raw.stdout), classified }, undefined, undefined, callId);
     const done = raw.exitCode === 0;
     if (done) paused.push(runId);
-    recordRuns(o.factory, o.play, o.mode, [{ runId, workflowId, cost, ...(done ? { status: "paused" } : { status, pauseRefused: true as const }) }]);
+    recordRuns(o.factory, o.play, o.mode, asked, [{ runId, workflowId, ...(done ? { status: "paused" } : { pauseRefused: true as const }) }]);
   }
   appendEvent(o.factory, o.play, "note", {
     message: `metered spend reached ${round(spent)} of ${cap} credits with ${going.length} run${going.length === 1 ? "" : "s"} unfinished; paused ${paused.length ? paused.join(", ") : "none (Clay refused)"}`,
@@ -971,7 +955,7 @@ function watchRun(args: string[], o: ClayCallOptions, human?: HumanTestData): { 
     const started = Date.now();
     const raw = exec([...rest, "--wait", String(slice)], o);
     if (raw.exitCode !== 0) return raw;
-    const run = meterRun(o, parseJson(raw.stdout), owned);
+    const run = meterRun(o, parseJson(raw.stdout), owned, started);
     if (!run || STOPPED_RUN.includes(run.status)) return raw;
     if (pauseOverLimit(o, human).includes(run.runId)) return exec(rest, o);
     // Clay answers early when a node waits for a person, so waiting on would only spin.
@@ -982,7 +966,6 @@ function watchRun(args: string[], o: ClayCallOptions, human?: HumanTestData): { 
 /** The flags a function Verify's bounded `test-data run` may carry: the rows and trigger, and what only shapes the answer. */
 const BOUNDED_TEST_FLAGS = new Set(["--rows", "--trigger", "--wait", "--nodes", "--verbose", "--node-id"]);
 
-const BUILD_TEST_ALLOWANCE = 10;
 const BUILD_TESTS = new Set(["workflows nodes test", "workflows code test"]);
 const PERSON_CONFIRMATION = new Set([
   "workflows nodes delete", "workflows triggers delete", "workflows triggers csv remove",
@@ -1352,10 +1335,10 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
   }
   const confirmBy = Math.min(deadline, Date.now() + CONFIRM_DEADLINE_MS);
   for (const run of spare) if (!meterRunById(o, run, confirmBy)) break;
-  const { actualCredits, countedRuns, buildTestPending, buildTestCredits } = loadPlay(o.factory, ref).spend;
+  const play = loadPlay(o.factory, ref);
   const meter = readMeter(o.factory, ref, o.mode);
   const cap = o.factory.config.maxCreditsPerPlay;
-  const spend = creditsSpent(meter, { actualCredits, countedRuns }, cap);
+  const spend = creditsSpent(meter, play.spend, cap);
   const settles = settlesIn(spend.runs);
   if (spend.total >= cap) {
     const soon = settles > 0 && spend.total - spend.assumed < cap;
@@ -1367,11 +1350,12 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
         : `stop spending; record what is untested in your artifact. ${spend.found.credits ? `A person checks whose the unnamed runs are (gw clay workflows runs get ${spend.found.runs[0]!.runId}) and may raise maxCreditsPerPlay in the factory config by what theirs cost` : "A person may raise maxCreditsPerPlay in the factory config"}`,
     });
   }
-  if (buildTest && (buildTestPending || buildTestCredits >= BUILD_TEST_ALLOWANCE)) {
-    return refuse(EXIT_BUDGET, "build_test_allowance", buildTestPending
-      ? `Build test ${buildTestPending.runId} has not settled`
+  const tests = buildTestSpend(meter, play);
+  if (buildTest && (tests.pending || tests.credits >= BUILD_TEST_ALLOWANCE)) {
+    return refuse(EXIT_BUDGET, "build_test_allowance", tests.pending
+      ? `Build test ${tests.pending} has not settled`
       : `Build used its ${BUILD_TEST_ALLOWANCE}-credit test allowance for this play`, {
-      retryable: !!buildTestPending,
+      retryable: !!tests.pending,
       hint: "inspect the pending run with gw clay workflows runs get <runId>, or leave further testing to Verify",
     });
   }
@@ -2207,12 +2191,15 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 const UNPAID = new Set(["quota_exceeded", "plan_upgrade_required"]);
 
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
-interface StartedRuns { started: string[] | null; notStarted?: number }
+interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number }
 
 function runsStarted(raw: { exitCode: number; stderr: string }, r: ClayCallResult, { runs, seed }: SpendStart, receiptJson: unknown, resumed?: string): StartedRuns {
   if (raw.exitCode !== 0) return heldApproval(raw.stderr) || definitelyNotAccepted(r) || UNPAID.has(clayErrorCode(raw.stderr) ?? "") ? { started: [], notStarted: runs } : { started: null };
   // A seed whose charge isn't known counts as one assumed cost, like a run nobody named.
-  if (seed) return seedCredits(r.json) === null ? { started: null } : { started: [], notStarted: 1 };
+  if (seed) {
+    const charged = seedCredits(r.json);
+    return charged === null ? { started: null } : { started: [], notStarted: 1, ...(charged ? { charged } : {}) };
+  }
   const parts = (json: unknown) => {
     const j = json as Record<string, unknown> | undefined;
     const receipt = (j?.result ?? j) as { runId?: unknown; workflowRun?: { id?: unknown }; body?: unknown; failedRows?: unknown; failedRowIds?: unknown } | undefined;
@@ -2235,16 +2222,8 @@ function seedCredits(json: unknown): number | null {
   return cost && costOf(cost);
 }
 
-function countSeedCredits(o: ClayCallOptions, json: unknown): void {
-  const charged = seedCredits(json);
-  if (!o.play || !charged) return;
-  const p = loadPlay(o.factory, o.play);
-  const { actualCredits } = settledSpend(readMeter(o.factory, o.play, o.mode), p.spend);
-  savePlay(o.factory, { ...p, spend: { ...p.spend, actualCredits: actualCredits + charged } });
-}
-
 /** Every check that runs on the CLI's answer, then the ledger. */
-function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, human?: HumanTestData, receiptJson?: unknown, callId?: string, starts?: SpendStart): ClayCallResult {
+function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, asked: number, human?: HumanTestData, receiptJson?: unknown, callId?: string, starts?: SpendStart): ClayCallResult {
   const json = parseJson(raw.stdout);
   let result: ClayCallResult = classified.cls === "sizing" ? sizingResult(args, classified, raw, json) : { ...raw, json, classified };
   // Belt and braces: every response that names its workspace must name ours.
@@ -2259,8 +2238,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   // Help is inert in every mode: it never meters a run or records a resource, whatever came back.
   if (!classified.help) {
     if (result.exitCode === 0) {
-      if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids);
-      if (classified.path.join(" ") === "workflows test-data seed") countSeedCredits(o, json);
+      if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids, asked);
       recordResource(o, args, classified, json);
     } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, classified);
   }
@@ -2413,13 +2391,10 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
     record(o, args, adopted, human);
     return adopted;
   }
-  if (p.buildTest && o.play) {
-    const play = loadPlay(o.factory, o.play);
-    savePlay(o.factory, { ...play, spend: { ...play.spend, buildTestCredits: play.spend.buildTestCredits + 1 } });
-  }
-  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts);
+  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest);
   const command = p.classified.path.join(" ");
   const watched = !!o.play && !p.classified.help && command === "workflows runs get";
+  const asked = Date.now();
   const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified)
     : watched && args.some((a) => a === "--wait" || a.startsWith("--wait=")) ? watchRun(p.runArgs, o, human) : exec(p.runArgs, o);
   let approvalReceipt: unknown;
@@ -2430,28 +2405,20 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
       if (readback.exitCode === 0) approvalReceipt = parseJson(readback.stdout);
     }
   }
-  const result = complete(args, o, p.classified, p.expected, raw, human, approvalReceipt, callId, p.starts);
+  const result = complete(args, o, p.classified, p.expected, raw, asked, human, approvalReceipt, callId, p.starts);
   if (watched && result.exitCode === 0) pauseOverLimit(o, human);
   type Receipt = { runId?: string; workflowRun?: { id?: string }; data?: Array<{ run?: { id?: string } }>; runs?: Array<{ workflowRunId?: string }> };
   const json = result.json as (Receipt & { result?: Receipt }) | undefined;
   const receipt = json?.result ?? json;
   const runId = receipt?.runId ?? receipt?.workflowRun?.id;
-  if (o.play && p.buildTest && p.workflowId && (raw.exitCode === 0 || raw.exitCode === EXIT_TIMEOUT)) {
-    const play = loadPlay(o.factory, o.play);
-    savePlay(o.factory, { ...play, spend: {
-      ...play.spend,
-      ...(runId && result.exitCode === 0
-        ? { buildTestPending: { workflowId: p.workflowId, runId } }
-        : { buildTestCredits: Math.max(play.spend.buildTestCredits, BUILD_TEST_ALLOWANCE) }),
-    } });
-  }
   if (p.workflowId && p.classified.cls === "spend" && result.exitCode === 0) {
     const ids = runId ? [runId] : extractTestRuns(receipt).map((r) => r.runId);
     const deadline = Date.now() + METER_DEADLINE_MS;
     for (const id of ids) {
+      const from = Date.now();
       const run = meterRead(["workflows", "runs", "get", id], o, deadline);
       if (run === undefined) break;
-      meterRun(o, run, new Set([p.workflowId]));
+      meterRun(o, run, new Set([p.workflowId]), from);
     }
     pauseOverLimit(o, human);
   }
@@ -2509,7 +2476,9 @@ export async function clayxReads(argsList: string[][], o: ClayCallOptions, concu
         results[i] = denial(o, p.classified, EXIT_DENIED, "not_a_read", msg, { retryable: false, hint: "run it on its own with clayx" });
         record(o, args, results[i]!);
       } else {
-        results[i] = complete(args, o, p.classified, p.expected, o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : await execAsync(p.runArgs, o));
+        const asked = Date.now();
+        const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : await execAsync(p.runArgs, o);
+        results[i] = complete(args, o, p.classified, p.expected, raw, asked);
       }
     }
   };

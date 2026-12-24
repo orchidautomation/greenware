@@ -7,7 +7,7 @@ import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef, setStatus } from "../src/core/play.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { type TempFactory, tempFactory, wsFacts, metered } from "./helpers.ts";
 
 // The function-play test runs gw in subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -270,7 +270,7 @@ test("test-data run --wait only observes: a one-row run is metered as one run, n
   const r = clayx(["workflows", "test-data", "run", wf, "--rows", rows[0]!.id, "--wait", "20", "--nodes"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify", mode: "twin", play });
   expect(r.exitCode).toBe(0);
   expect((r.json as { data: { waitStatus: string }[] }).data[0]!.waitStatus).toBe("stopped");
-  expect(loadPlay(t.f, play).spend.countedRuns).toHaveLength(1);
+  expect(metered(t.f, play).runs).toHaveLength(1);
 });
 
 test("Build approves only a held single-node test: a held downstream test (--from-here) is refused", () => {

@@ -186,7 +186,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 - **Method.**
   1. Confirm that the current draft matches the target snapshot hash.
   2. Run structural assertions from `graph get --mode full`.
-  3. Load holdout rows with `test-data add --rows` (at most 50 per trigger) and run them in chunks with `test-data run --rows`. Use 2 or 3 rows first, as the CLI advises.
+  3. Load holdout rows with `test-data add --rows` (at most 50 per trigger) and run them in chunks with `test-data run --rows`. Run one row first; Greenware refuses more until it has finished.
   4. Read outputs with `runs get --verbose`.
   5. Score them (section 5.2).
   6. Meter cost from run-level `dataCreditsUsed` and `actionCreditsUsed` after each chunk reaches a terminal status.

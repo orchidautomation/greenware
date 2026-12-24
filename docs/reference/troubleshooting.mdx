@@ -339,6 +339,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | Message | Meaning |
 | --- | --- |
 | `No call <id> in <client>'s ledger` | The id is wrong or belongs to another client. Copy it from the warning |
+| `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all; there is nothing to resolve |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
 | `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |

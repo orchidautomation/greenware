@@ -8,7 +8,7 @@ import { advance } from "../src/core/engine.ts";
 import { loadFactory } from "../src/core/factory.ts";
 import { loadPlay, parseRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, tempFactory, callRecord } from "./helpers.ts";
+import { fakeClayBin, tempFactory, callRecord, metered } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -206,6 +206,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   expect(gwEnv({ GW_STAGE: "verify" }, "test-data", playRef, "run", "--rows", "test").code).toBe(2);
   const rows = '[{"inputs":{"domain":"test-row.example"}}]';
   expect(gw("test-data", playRef, "add", "--workflow", "wf_other", "--rows", rows).code).toBe(2);
+  const before = metered(f, ref).credits;
   const added = gw("test-data", playRef, "add", "--rows", rows);
   expect(added.code).toBe(0);
   const row = JSON.parse(added.out).data[0].id;
@@ -214,8 +215,8 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   const runId = JSON.parse(run.out).runs[0].workflowRunId as string;
   const receipt = JSON.parse(gw("clay", "workflows", "runs", "get", runId).out);
   const after = loadPlay(f, ref);
-  expect(after.spend.actualCredits - tested.spend.actualCredits).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
-  expect(after.spend.countedRuns).toContain(runId);
+  expect(metered(f, ref).credits - before).toBeCloseTo(receipt.dataCreditsUsed + receipt.actionCreditsUsed);
+  expect(metered(f, ref).runs).toContain(runId);
   expect(after.status).toBe("manual");
   expect(gw("test-data", playRef, "delete", "--rows", row).err).toContain("person_confirmation_required");
   expect(JSON.parse(gw("test-data", playRef, "delete", "--rows", row, "--confirm").out).deletedCount).toBe(1);
