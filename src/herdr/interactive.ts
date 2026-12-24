@@ -5,15 +5,16 @@ import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listC
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { approvalConditionError, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview } from "../core/gates.ts";
+import { classifyReply, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
-import { createPlay, listPlays, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
-import type { PlayState, StageId } from "../core/schemas.ts";
+import { createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
@@ -57,6 +58,21 @@ export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.
     },
     close: () => iface.close(),
   };
+}
+
+/** A reply as a command word: "Reject.", " YES " and "s" as reject, yes and s. */
+const word = (reply: string | null) => (reply ?? "").trim().toLowerCase().replace(/[.!]+$/, "");
+const isYes = (reply: string | null) => ["y", "yes"].includes(word(reply));
+const isSkip = (reply: string) => ["s", "skip"].includes(word(reply));
+
+/**
+ * A person's words for what is wrong. When they only say that something is ("not quite right"), ask what, once: a
+ * second reply that still doesn't say comes back empty, and the caller says nothing changed.
+ */
+async function whatIsWrong(r: Asker, reply: string): Promise<string> {
+  if (!reply || classifyReply(reply) !== "vague") return reply;
+  const more = ((await r.question(`${WHAT_IS_WRONG} › `)) ?? "").trim();
+  return classifyReply(more) === "vague" ? "" : more;
 }
 
 /** What a scope covers, for a person: "" (everything), "acme", "acme/la-01". */
@@ -110,6 +126,8 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   say(`Questions: ${plays.length} play${plays.length === 1 ? " is" : "s are"} waiting on your answers.`, bold, 0);
   const r = opts.asker ?? rl();
   let answered = 0;
+  // A refusal must be readable: the pane closes when this returns.
+  let refused = false;
   try {
     for (const play of plays) {
       // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
@@ -121,15 +139,23 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         for (const l of readingLines(reading)) say(`  ${l}`);
         const fix = await r.question("right? (enter = yes, or type what's wrong) › ");
         if (fix === null) return 0;
-        if (fix.trim()) {
+        const said = isSkip(fix) ? "" : await whatIsWrong(r, fix.trim());
+        if (isSkip(fix)) say("Skipped: the reading stays as it is.", dim);
+        else if (fix.trim() && !said) say("You didn't say what is wrong, so the reading stays as it is.", dim);
+        if (said) {
           try {
-            correctReading(f, play, fix.trim());
+            correctReading(f, play, said);
             say(`${green("✓")} Recorded your correction for ${refString(play)}. Decompose reads the idea again with it, then Clarify asks what is still open.`);
+            continue;
           } catch (e) {
             if (!(e instanceof FactoryError)) throw e;
-            say(`Not recorded: ${e.message}`, red);
+            if (e instanceof ReadingConfirmed) say(`${green("✓")} Reading confirmed.`);
+            else {
+              say(`Not recorded: ${e.message}`, red);
+              refused = true;
+              continue;
+            }
           }
-          continue;
         }
       }
       for (const q of openQuestions(loadQuestions(f, play))) {
@@ -141,7 +167,10 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
-        if (a.toLowerCase() === "s") continue;
+        if (isSkip(a)) {
+          say(`Skipped ${q.id}: it stays open.`, dim);
+          continue;
+        }
         // The popup can sit open while the maestro, gw answer or another popup records answers and the play
         // moves on: answer only what is still open, so Enter never replaces someone's answer with the default.
         const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
@@ -150,16 +179,22 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           continue;
         }
         try {
-          answerQuestion(f, play, q.id, a ? a : null);
+          answerQuestion(f, play, q.id, a ? a : null, { report: (line) => say(line) });
           answered++;
-          console.log(`${green("✓")} Answered ${q.id}${a ? "" : " (its default)"}`);
+          console.log(`${green("✓")} Answered ${q.id}${!a || takesDefault(a) ? " (its default)" : ""}`);
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
+          refused = true;
+          if (e instanceof AnswerLeftOpen) {
+            say(e.message);
+            continue;
+          }
           say(`Not recorded: ${e.message}`, red);
           break; // this play has moved on; its other questions are no longer asked here
         }
       }
     }
+    if (refused) await r.question(dim("Enter to close › "));
   } finally {
     r.close();
   }
@@ -205,9 +240,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
     return 0;
   }
   const r = opts.asker ?? rl();
+  // A refusal must be readable: the pane closes when this returns.
+  let refused = false;
   try {
     for (const play of plays) {
       const gate = stageDef(play.stage).gate!;
+      const leave = (why = "") => say(`${why}Nothing was decided: ${refString(play)} stays at Gate ${gate}.`, dim);
       const dir = playDir(f, play);
       // What the person is shown below. A popup can sit open for hours: if the play's gate artifacts change
       // meanwhile (rejected and replanned from the maestro or the CLI), a keypress would decide a review they
@@ -219,19 +257,21 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const decide = (d: Parameters<typeof decideGate>[2]) => {
         if (shown === null || reviewedHash(f, play, gate) !== shown) {
           say(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`, red);
+          refused = true;
           return;
         }
         try {
-          decideGate(f, play, { ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
+          decideGate(f, play, { report: (line) => say(line), ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           say(`Nothing decided: ${e.message}`, red);
+          refused = true;
           return;
         }
         if (d.decision === "approved") {
           say(`${green("✓")} Approved Gate ${gate} for ${refString(play)}`);
         } else {
-          say(`${green("✓")} Rejected Gate ${gate} for ${refString(play)}: back to ${stageDef((d.to ?? (gate === "A" ? "plan" : "build")) as StageId, play.deliverable).title} with your comment`);
+          say(`${green("✓")} Rejected Gate ${gate} for ${refString(play)}: back to ${stageDef(loadPlay(f, play).stage, play.deliverable).title} with your comment`);
         }
       };
       const read = (n: string) => (existsSync(join(dir, n)) ? readFileSync(join(dir, n), "utf8") : "");
@@ -280,18 +320,46 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) say(creditWarning, bold);
       // One key never approves: approving takes the whole word, as on the board.
-      const d = ((await r.question("type approve · [r]eject · [s]kip › ")) ?? "s").trim().toLowerCase();
-      if (d === "a") say("Type approve in full to approve. Nothing was approved.");
+      const ask = async () => {
+        const raw = ((await r.question("type approve · [r]eject · [s]kip › ")) ?? "s").trim();
+        const w = word(raw);
+        // "reject: only US" already says why.
+        const why = /^reject\s*[:,]?\s+(\S[\s\S]*)$/i.exec(raw)?.[1] ?? "";
+        const d = w === "approve" ? "approve" : why || ["r", "reject", "no", "n"].includes(w) ? "r" : !w || isSkip(raw) ? "s" : "?";
+        return { d, raw, why };
+      };
+      let reply = await ask();
+      if (reply.d === "?") {
+        // Say why it did nothing, then take the reply once more; anything else unreadable leaves the gate as it is.
+        const words = reply.raw.replace(/^approved?\b[\s:,]*/i, "").trim();
+        say((words && approvalConditionError(play, gate, words)) || "Type approve in full to approve. Nothing was approved.");
+        reply = await ask();
+      }
+      const { d } = reply;
+      if (d === "s") leave();
+      if (d === "?") {
+        leave(`"${reply.raw}" isn't approve, reject or skip. `);
+        refused = true;
+      }
       if (d === "approve") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
         const gaps = gate === "A" && checksEvidence ? missingGold(f, play) : [];
         const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;
-        if (gaps.length && !waiveGold) continue;
+        if (gaps.length && !waiveGold) {
+          leave("No gold data and no reason to waive it. ");
+          continue;
+        }
         const coverage = gate === "B" && checksEvidence ? gateBCoverage(f, play) : null;
         const acceptFailed = coverage?.requiresFailedAcceptance ? (await r.question(`Reason to publish with ${coverage.failedIds.join(", ")} failed and accepted (blank = wait) › `))?.trim() : undefined;
-        if (coverage?.requiresFailedAcceptance && !acceptFailed) continue;
+        if (coverage?.requiresFailedAcceptance && !acceptFailed) {
+          leave("No reason to publish with failed assertions. ");
+          continue;
+        }
         const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
-        if (coverage?.requiresAcceptance && !acceptUnverified) continue;
+        if (coverage?.requiresAcceptance && !acceptUnverified) {
+          leave("No reason to publish with unverified assertions. ");
+          continue;
+        }
         let ackLive: string[] | undefined;
         if (gate === "B" && play.deliverable === "workflow") {
           let live: ReturnType<typeof liveSiblingsAtGateB>;
@@ -303,20 +371,23 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           }
           if (live.length) {
             for (const s of live) say(`Still published next to this play's workflow: ${describeSibling(s)}`);
-            const keep = ((await r.question("Greenware can't unpublish. Unpublish in Clay and approve again, or type keep to approve with these still live (blank = wait) › ")) ?? "").trim().toLowerCase();
-            if (keep !== "keep") continue;
+            const keep = word(await r.question("Greenware can't unpublish. Unpublish in Clay and approve again, or type keep to approve with these still live (blank = wait) › "));
+            if (keep !== "keep") {
+              leave();
+              continue;
+            }
             ackLive = live.map((s) => s.id);
           }
         }
         let ackNoStandards: boolean | undefined;
         if (gate === "B" && play.deliverable === "workflow" && gateBStandards(f, play).requiresAck) {
-          if (((await r.question("No client standards apply to this workflow. Publish without standards? [y/N] › ")) ?? "").trim().toLowerCase() !== "y") {
+          if (!isYes(await r.question("No client standards apply to this workflow. Publish without standards? [y/N] › "))) {
             say("Leaving Gate B open.");
             continue;
           }
           ackNoStandards = true;
         }
-        if (allowTables.length && (await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))?.trim().toLowerCase() !== "y") {
+        if (allowTables.length && !isYes(await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))) {
           say("Table use was not approved; leaving Gate A open.");
           continue;
         }
@@ -329,15 +400,16 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
       }
       if (d === "r") {
-        const comment = ((await r.question("what should change? › ")) ?? "").trim();
-        if (!comment) say("No comment, so nothing was rejected.");
+        const comment = await whatIsWrong(r, reply.why || ((await r.question("what should change? › ")) ?? "").trim());
+        if (!comment) say("You didn't say what to change, so nothing was rejected.");
         else {
-          const auto = gate === "A" && ((await r.question("approve a first-pass replan within this exact ruling? [y/N] › ")) ?? "").trim().toLowerCase() === "y";
+          const auto = gate === "A" && isYes(await r.question("approve a first-pass replan within this exact ruling? [y/N] › "));
           const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
           decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
         }
       }
     }
+    if (refused) await r.question(dim("Enter to close › "));
   } finally {
     r.close();
   }

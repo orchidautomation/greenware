@@ -4,12 +4,14 @@
  * test renderer at 80×24 and 200×50.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { copyFileSync, readFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
-import { createPlay, type PlayRef, playDir, loadPlay } from "../src/core/play.ts";
+import { addClient } from "../src/core/factory.ts";
+import { createPlay, type PlayRef, playDir, loadPlay, setStatus } from "../src/core/play.ts";
+import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { graphFit, parseFlowchart } from "../src/tui/graph.ts";
@@ -251,4 +253,97 @@ describe("the inbox groups questions by play", () => {
       setup!.renderer.destroy();
     }
   });
+});
+
+/** The board, reading its list again every 40 ms, with what its keys started. */
+async function liveBoard() {
+  const retried: string[] = [];
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={40} links={false} actions={{ kick: () => {}, retry: (r) => retried.push(`${r.client}/${r.id}`), quit: () => {} }} />, { width: 180, height: 44 }));
+  const until = async (text: string | RegExp) => {
+    for (let i = 0; i < 500; i++) {
+      await s.renderOnce();
+      const frame = s.captureCharFrame();
+      if (typeof text === "string" ? frame.includes(text) : text.test(frame)) return frame;
+      await Bun.sleep(10);
+    }
+    throw new Error(`never showed ${text}:\n${s.captureCharFrame()}`);
+  };
+  const press = async (...keys: string[]) => {
+    for (const k of keys) {
+      s.mockInput.pressKey(k);
+      await Bun.sleep(5);
+      await s.renderOnce();
+    }
+  };
+  await s.renderOnce();
+  return { s, until, press, retried };
+}
+
+test("the cursor stays on the question and play chosen when another process takes rows away; a key on a row that is gone does nothing (ORCHID-756)", async () => {
+  t = tempFactory();
+  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_demo2" });
+  const runner = new ScriptedRunner("lookalikes");
+  const a = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  const b = createPlay(t.f, "globex", "lookalikes off closed-won", { id: "b-01" });
+  for (const ref of [a, b]) await advance(t.f, ref, { runner });
+  const status = (ref: PlayRef, id: string) => loadQuestions(t.f, ref)!.questions.find((q) => q.id === id)!.status;
+  const { press, until, retried } = await liveBoard();
+  await press("2", "j");
+  await until("▸ Q2");
+  // acme's Q1 is answered elsewhere: every row moves up one, and the cursor stays on acme's Q2.
+  answerQuestion(t.f, a, "Q1", "US only");
+  await until("Inbox (3)");
+  await press("d");
+  await until("Inbox (2)");
+  expect([status(a, "Q2"), status(b, "Q1"), status(b, "Q2")]).toEqual(["assumed", "open", "open"]);
+  // The chosen question itself is answered elsewhere: keys do nothing until the person moves.
+  await until(/▸ Q1/);
+  answerQuestion(t.f, b, "Q1", "EMEA only");
+  await until("Inbox (1)");
+  await press("d");
+  await until("That row is gone");
+  expect(status(b, "Q2")).toBe("open");
+  await press("j", "d");
+  await until("Inbox (0)");
+  expect(status(b, "Q2")).toBe("assumed");
+  // r retries the play the cursor is on, after a play above it appears and moves it down.
+  setStatus(t.f, loadPlay(t.f, b), "blocked", "Clay unavailable");
+  setStatus(t.f, loadPlay(t.f, a), "blocked", "Clay unavailable");
+  await press("1");
+  for (const _ of [0, 1]) await press("j");
+  await until("▸ globex/b-01");
+  createPlay(t.f, "acme", "another play", { id: "a-00" });
+  await until("acme/a-00");
+  await press("r");
+  expect(retried).toEqual(["globex/b-01"]);
+});
+
+test("a plan changed while the board's approve prompt is open is not approved (ORCHID-756)", async () => {
+  t = tempFactory({ gold: true });
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  const { s, press, until } = await liveBoard();
+  await press("a");
+  await until("Type approve to confirm");
+  appendFileSync(join(playDir(t.f, ref), "plan.md"), "\n- Route every lead to one AE.\n");
+  await s.mockInput.typeText("approve");
+  s.mockInput.pressEnter();
+  const frame = await until("changed since you reviewed it");
+  expect(frame).toContain("Changed: plan.md");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+});
+
+test("d on a question someone answered since the list was read leaves their answer (ORCHID-756)", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
+  await board(180, 44, ["2"]); // reads its list once a minute
+  answerQuestion(t.f, ref, "Q1", "US only");
+  setup!.mockInput.pressKey("d");
+  for (let i = 0; i < 5; i++) await setup!.renderOnce();
+  expect(setup!.captureCharFrame()).toContain("Q1 was answered meanwhile (US only)");
+  expect(loadQuestions(t.f, ref)!.questions.find((q) => q.id === "Q1")!.answer).toBe("US only");
 });

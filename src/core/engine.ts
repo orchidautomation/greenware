@@ -17,7 +17,7 @@ import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -1329,7 +1329,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   if (recovered && !from && !opts.freshBudget) return play;
   if (play.status === "stopped" && !from) return resumeStopped(f, play);
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
-    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.`);
+    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
   const waiting = from ? [] : awaitingRuling(f, play);
@@ -1359,7 +1359,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
     if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
     if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
-    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate; reject at the gate instead`);
+    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(play)}`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }

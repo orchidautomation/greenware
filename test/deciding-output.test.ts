@@ -83,7 +83,7 @@ test("a play from Clarify to done through the deciding commands, each one styled
   expect(a.out).toContain("or gw reject acme/la-01 --gate B");
 
   refusal(gw("retry", "acme/la-01"), "gw: acme/la-01 is gate; only blocked, manual or stopped plays can be retried.", "gw approve acme/la-01 --gate B --ack-no-standards");
-  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), "gw: acme/la-01 is at Gate B; reopen is for blocked or manual plays (at a gate, reject).", "gw approve acme/la-01 --gate B --ack-no-standards");
+  refusal(gw("reopen", "acme/la-01", "--gate", "A", "--comment", "use the APAC list"), 'gw: acme/la-01 is at Gate B; reopen is for blocked, manual or stopped plays. To change it: gw reject acme/la-01 --gate B --to plan --comment "use the APAC list"', "gw approve acme/la-01 --gate B --ack-no-standards");
 
   const b = gw("approve", "acme/la-01", "--gate", "B", "--ack-no-standards");
   expect(b.code).toBe(0);

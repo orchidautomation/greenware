@@ -54,7 +54,7 @@ test("reopening Gate A from a stopped play voids the approval and replans with t
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   // Not stopped yet: refuse.
-  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked or manual/);
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked, manual or stopped plays\. To change it, stop it first: gw stop .*gw reopen acme\/lookalikes-01 --gate A/);
   setStatus(t.f, loadPlay(t.f, ref), "manual", "Needs a human: A2");
   expect(() => reopenGate(t.f, ref, { gate: "A", comment: " " })).toThrow(/needs a comment/);
   reopenGate(t.f, ref, { gate: "A", comment: "Batch 25. No read-back nodes." });

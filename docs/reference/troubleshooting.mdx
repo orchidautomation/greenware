@@ -1081,6 +1081,38 @@ The planner wrote `needs-ruling.md`, a requirement is blocked (including one whe
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 ```
 
+### "Nothing was approved: … reads as a change"
+
+Your approval comment asks for something the plan doesn't do ("yes but only US"), and approving would drop it. Nothing was approved or created. Run the `gw reject` command it prints to make the change. If the comment is only a remark, approve again with `note:` in front of it (`--comment "note: …"`): the plan is approved as it is, and Gate B quotes the note. A comment `gw` can't read (not in Latin script) is refused the same way. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+
+### "… doesn't say what to change" or "… doesn't say what was read wrong"
+
+"not quite right" gives the next stage nothing to act on, so nothing was recorded and no run was spent. Run the command again and say what is wrong: who it targets, what starts it, where results go, or what it costs.
+
+### "… needs more than an acknowledgement"
+
+A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an emoji. Say what you decide, in any language and as briefly as you like ("US" is enough).
+
+### "… must be real text, so nothing was recorded"
+
+A command `gw` printed was run with its `<…>` placeholder still in it. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment.
+
+### "Q1 stays open" or "Q1 keeps its answer"
+
+The reply wasn't an answer ("idk", "ask the client", "?"), or it was "same as last time" and the client's other plays have no answer to that question, or several different ones. Nothing was recorded. Forward the line `gw` prints to your client, then `gw answer` with what they say, or take the default with `-`.
+
+### "The reading of … is confirmed"
+
+You typed "yes" or "looks right" as a correction with `gw answer <client>/<play> reading`. That confirms the reading, so nothing changed and nothing needs doing. Answer the open questions next.
+
+### "Q1 not applied" or "Q1 not changed"
+
+Your rejection or reopening went through, but this question's answer didn't change. The line says why: the play has no such question, the reply wasn't an answer, you named the question without `Q1: <answer>`, or you sent the play to a stage that doesn't read answers again (`--to plan`, or any Gate B rejection). When a command can still change it, the line prints it.
+
+### "approvals/A.json is empty, cut short or not JSON"
+
+The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the `gw reopen` command it prints and approve again. Other plays aren't affected.
+
 ### "Gate A changed since you reviewed it"
 
 ```txt
@@ -1228,11 +1260,23 @@ Running `gw client research` again never overwrites a `CLAUDE.md` that is alread
 
 ### "is not waiting at Gate A"
 
-`gw approve` and `gw reject` apply only to a play at that gate. To change a gate already passed, use `gw reopen` on a blocked or manual play.
+`gw approve` and `gw reject` apply only to a play at that gate. A refused rejection prints the command that makes your change where the play is now: `gw reopen` once Gate A is passed (stop a running play first), `gw answer` before it, or `gw idea` for a finished play.
+
+### "reopen is for blocked, manual or stopped plays" or "hasn't passed Gate A yet"
+
+The play is running, ready or at a gate, or it hasn't reached the gate you named. Nothing changed. The message ends with the command to run instead: usually `gw stop`, then the same `gw reopen`. See [Reopen a passed gate](/guides/running-plays#reopen-a-passed-gate).
+
+### "This play is finished" or "is already published"
+
+Its workflow is live, so it can't be answered, rejected, retried or reopened. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+
+### "That row is gone" or "was answered meanwhile" (the board)
+
+Another terminal, popup or agent answered that question or decided that play while your cursor was on it. Your key did nothing. Press `j` or `k` to pick another row.
 
 ### "--from … would undo an approved gate"
 
-`gw retry --from` can't go back past an approved gate. Reject at the gate, or `gw reopen` it.
+`gw retry --from` can't go back past an approved gate. Run the command the message ends with: `gw reopen` for a stopped, blocked or manual play.
 
 ### Publish failed: "the draft changed after Gate B"
 
