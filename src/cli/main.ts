@@ -21,7 +21,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
-import type { FactoryConfig, PlayState, QuestionsFile, StageId } from "../core/schemas.ts";
+import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../core/schemas.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
@@ -120,8 +120,10 @@ Decide
   gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
         [--no-run | --detach] [--json]
       answer a play's questions
-      "-", "default" or "skip" take the question's default; an answer can be
-      changed while Clarify waits (the old one stays in questions.json);
+      "-", "default", "skip" or "you decide" take the question's default;
+      "idk" or "ask the client" leave it open and print a line to forward;
+      "same as last time" reuses this client's one earlier answer. An answer can
+      be changed while Clarify waits (the old one stays in questions.json);
       --standing: holds for every later play of the client. A dash-leading
       answer goes after --:
       gw answer <ref> Q2 -- "-5 only"
@@ -140,6 +142,8 @@ Decide
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
+      A --comment that asks for a change ("yes but only US") is refused with the
+      gw reject command that makes it; start it with note: when it's only a note
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
       --update-audience <id> (workflow A): change that saved audience, named by
@@ -180,7 +184,7 @@ Decide
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
         [--no-run | --detach] [--json]
-      void a passed gate from a stopped play
+      void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
       validation retry
@@ -498,25 +502,6 @@ function stageArg(v: string | undefined): StageId | undefined {
   const s = v.toLowerCase();
   if (!(AGENT_STAGES as readonly string[]).includes(s)) throw new UsageError(`--from must be a stage: ${AGENT_STAGES.join(", ")}; got "${v}"`);
   return s as StageId;
-}
-
-/**
- * After a rejection: which answers its "Qn: ..." lines changed, and which they didn't (a rejection back to Plan or
- * later never changes answers; an open or unknown question has nothing to replace), so the person knows what binds.
- */
-function answerChanges(before: QuestionsFile | null, after: QuestionsFile | null, comment: string, stage: string): string[] {
-  const named = [...comment.matchAll(/^\s*(Q\d+)\s*[:=]\s*\S/gim)].map((m) => m[1]!.toUpperCase());
-  if (!named.length) return [];
-  const out: string[] = [];
-  for (const id of new Set(named)) {
-    const was = before?.questions.find((x) => x.id === id);
-    const now = after?.questions.find((x) => x.id === id);
-    if (!was || !now) out.push(`${id}: no such question in this play; the line stays feedback only`);
-    else if (now.answer !== was.answer) out.push(`${id} now: ${now.answer} (was: ${was.answer})`);
-    else if (!["decompose", "research", "spec"].includes(stage)) out.push(`${id}: unchanged; answers change only on a rejection back to Research, Spec or Decompose (--to research). It stays feedback for ${stage}`);
-    else if (was.status === "open") out.push(`${id}: still open; answer it with gw answer`);
-  }
-  return out;
 }
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
@@ -1381,10 +1366,15 @@ async function main(argv: string[], io: Io): Promise<number> {
           acceptAllDefaults(f, ref);
           said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
         } else if (p.positional[1]?.toLowerCase() === "reading") {
-          const { correctReading } = await import("../core/gates.ts");
-          correctReading(f, ref, need(p.text() || undefined, "the correction"));
-          said = done(`Recorded your correction of how the agent read ${name}`);
-          then = "Decompose reads the idea again with it.";
+          const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
+          try {
+            correctReading(f, ref, need(p.text() || undefined, "the correction"));
+            said = done(`Recorded your correction of how the agent read ${name}`);
+            then = "Decompose reads the idea again with it.";
+          } catch (e) {
+            if (!(e instanceof ReadingConfirmed)) throw e;
+            said = done(`Reading of ${name} confirmed; nothing changed`);
+          }
         } else {
           const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
           const text = p.text();
@@ -1423,7 +1413,6 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
       const gate = gateArg(p.str("gate"));
       if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
         throw new UsageError("Pass --waive-gold or --reuse-waive-gold, not both");
@@ -1462,11 +1451,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (cmd === "approve") {
         said = done(`Approved Gate ${gate} for ${name}`);
       } else {
-        const to = p.str("to") ?? (gate === "A" ? "plan" : "build");
-        said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(to as StageId).title} with your comment`);
+        // Answers in the comment can send it to Research, so the play says where it went, not the flag.
+        said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      const changes = asked ? answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage) : [];
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...changes] });
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
