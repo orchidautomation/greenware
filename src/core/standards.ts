@@ -1,8 +1,8 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { appendJsonl, nowIso, writeAtomic, writeJson } from "./fsutil.ts";
+import { appendJsonl, nowIso, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
 
 /**
  * Client standards (`gw client standard`): always-on, keyed rules every play for this client must follow,
@@ -78,6 +78,158 @@ export type Standard = z.infer<typeof Standard>;
 
 const File = z.object({ standards: z.array(Standard) });
 
+/**
+ * One of a client's files can't be read. Names the client, the file and the line, says what is wrong and what to do.
+ * Everything that depends on the file stops on it: a file nobody can read is never taken as "no rules".
+ */
+export class ClientFileError extends FactoryError {
+  constructor(
+    readonly client: string,
+    /** The file's name inside `clients/<client>/`. */
+    readonly file: string,
+    /** 1-based. */
+    readonly line: number,
+    readonly problem: string,
+  ) {
+    const path = `clients/${client}/${file}`;
+    super(
+      `${client}'s ${file} can't be read: line ${line} ${problem}. ${
+        problem === CONFLICT ? `Open ${path}, keep the lines you want from both sides, delete the <<<<<<<, ======= and >>>>>>> lines` : `Fix ${path}, or restore it from git`
+      }, then run the command again. Until then nothing that depends on it goes ahead.`,
+    );
+  }
+}
+
+const CONFLICT = "has an unresolved git merge conflict";
+const CONFLICT_MARKER = /^(?:<{7}|\|{7}|={7}|>{7})(?:\s|$)/;
+
+/** The line of the first git conflict marker, or null. Ask only about text that failed to parse. */
+export function conflictLine(text: string): number | null {
+  const at = text.split("\n").findIndex((l) => CONFLICT_MARKER.test(l));
+  return at < 0 ? null : at + 1;
+}
+
+/**
+ * Where each value of a JSON text starts (by its path, joined with "."), and where the text stops being JSON. Bun's own
+ * parse error has no position, so this is only run on a file that already failed, to name the line.
+ */
+function jsonPositions(text: string): { starts: Map<string, number>; bad: number | null } {
+  const starts = new Map<string, number>();
+  let i = 0;
+  const token = (re: RegExp): boolean => {
+    re.lastIndex = i;
+    const m = re.exec(text);
+    if (m) i += m[0].length;
+    return !!m;
+  };
+  const space = () => token(/\s*/y);
+  const string = () => token(/"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y);
+  const list = (close: RegExp, item: (n: number) => boolean): boolean => {
+    space();
+    if (token(close)) return true;
+    for (let n = 0; ; n++) {
+      if (!item(n)) return false;
+      space();
+      if (token(close)) return true;
+      if (!token(/,/y)) return false;
+      space();
+    }
+  };
+  const value = (path: string): boolean => {
+    space();
+    starts.set(path, i);
+    const under = (key: string | number) => (path ? `${path}.${key}` : String(key));
+    if (token(/\{/y)) {
+      return list(/\}/y, () => {
+        const from = i;
+        if (!string()) return false;
+        const key = JSON.parse(text.slice(from, i)) as string;
+        space();
+        return token(/:/y) && value(under(key));
+      });
+    }
+    if (token(/\[/y)) return list(/\]/y, (n) => value(under(n)));
+    return string() || token(/-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null/y);
+  };
+  const ok = value("");
+  space();
+  return { starts, bad: ok && i === text.length ? null : i };
+}
+
+/** Parse one of a client's JSON files. What can't be parsed, or doesn't fit the schema, is a ClientFileError with its line. */
+export function parseClientJson<S extends z.ZodType>(text: string, schema: S, client: string, file: string): z.infer<S> {
+  const lineAt = (offset: number) => text.slice(0, offset).split("\n").length;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    const conflict = conflictLine(text);
+    if (conflict !== null) throw new ClientFileError(client, file, conflict, CONFLICT);
+    const bad = jsonPositions(text).bad ?? text.length;
+    // An empty or cut-off file ends too early: name its last line with text on it, not the blank one after it.
+    const end = text.trimEnd().length;
+    throw new ClientFileError(client, file, lineAt(Math.min(bad, end)), bad >= end ? "ends before the JSON is complete (the file is empty or was cut short)" : "isn't valid JSON");
+  }
+  const parsed = schema.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  const { starts } = jsonPositions(text);
+  // A missing key has no place of its own: its nearest parent does.
+  const at = parsed.error.issues[0]!.path.map(String);
+  while (at.length && !starts.has(at.join("."))) at.pop();
+  throw new ClientFileError(client, file, lineAt(starts.get(at.join(".")) ?? 0), `doesn't fit what gw writes there (${zodIssues(parsed.error)})`);
+}
+
+/** Parse one line of a client's JSONL file. `index` is the line's place in the file, from 0. */
+export function parseClientLine<S extends z.ZodType>(line: string, index: number, schema: S, client: string, file: string): z.infer<S> {
+  if (CONFLICT_MARKER.test(line)) throw new ClientFileError(client, file, index + 1, CONFLICT);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(line);
+  } catch {
+    throw new ClientFileError(client, file, index + 1, "isn't JSON (it may have been cut short)");
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) throw new ClientFileError(client, file, index + 1, `doesn't fit what gw writes there (${zodIssues(parsed.error)})`);
+  return parsed.data;
+}
+
+const LOCK_WAIT_MS = 15_000;
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const lockedClients = new Set<string>();
+
+/**
+ * Run `fn` as the only process changing this client's files: the lock is the one the resource registry takes
+ * (src/clay/resources.ts), so `fn` must not write the registry. `fn` reads the file itself, inside the lock, and
+ * checks its own write (`confirmSaved`) before anyone is told it was saved.
+ */
+export function withClientLock<T>(f: Factory, clientId: string, fn: () => T): T {
+  const key = `${f.root}:${clientId}`;
+  if (lockedClients.has(key)) return fn();
+  // Loaded here, not at the top: lease.ts reaches decisions.ts through play.ts, and decisions.ts needs this module's schemas.
+  const { acquireLease, newRunId } = require("./lease.ts") as typeof import("./lease.ts");
+  const ref = { client: clientId, id: "resources.registry" };
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  let lease = acquireLease(f, ref, newRunId());
+  while ("busy" in lease) {
+    if (Date.now() > deadline) throw new FactoryError(`Not saved: another gw process (pid ${lease.busy.pid} on ${lease.busy.host}) is changing ${clientId}'s files. Nothing was written; run the command again in a moment.`);
+    Atomics.wait(sleeper, 0, 0, 20);
+    lease = acquireLease(f, ref, newRunId());
+  }
+  lockedClients.add(key);
+  try {
+    return fn();
+  } finally {
+    lockedClients.delete(key);
+    lease.release();
+  }
+}
+
+/** Inside the lock, after a write: what the file holds now must be what was written, or the command fails. */
+export function confirmSaved(clientId: string, file: string, what: string, wrote: unknown, holds: unknown): void {
+  if (Bun.deepEquals(JSON.parse(JSON.stringify(wrote)), holds === undefined ? undefined : JSON.parse(JSON.stringify(holds)))) return;
+  throw new FactoryError(`Not saved: clients/${clientId}/${file} doesn't hold ${what} after writing it, so something else changed the file at the same time. Check the file, then run the command again.`);
+}
+
 /** What onboarding proposes (no version or author yet; golden records are added by a person). */
 export const ProposedStandards = z.object({
   standards: z.array(z.object({ key: Standard.shape.key, rule: z.string().min(1), implementation: z.string().default("") })),
@@ -86,31 +238,33 @@ export const ProposedStandards = z.object({
 /** Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. */
 export function acceptProposedStandards(f: Factory, clientId: string, by?: string): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
-  if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
-  const proposed = ProposedStandards.parse(JSON.parse(readFileSync(p, "utf8")));
-  const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by }));
-  rmSync(p);
-  return out;
+  return withClientLock(f, clientId, () => {
+    if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
+    const proposed = parseClientJson(readFileSync(p, "utf8"), ProposedStandards, clientId, "standards.proposed.json");
+    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by }));
+    rmSync(p);
+    return out;
+  });
 }
 
 function path(f: Factory, clientId: string): string {
   return join(clientDir(f, clientId), "standards.json");
 }
 
+/** The client's standards, `[]` when it has none. A file that can't be read throws a ClientFileError, never `[]`. */
 export function loadStandards(f: Factory, clientId: string): Standard[] {
   const p = path(f, clientId);
-  return existsSync(p) ? File.parse(JSON.parse(readFileSync(p, "utf8"))).standards : [];
+  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), File, clientId, "standards.json").standards : [];
 }
 
-/** Read a play context's standards snapshot (what the validator checks a plan against). */
+/** The client a play folder (`plays/<client>/<play>`) belongs to, for a message about its snapshot. */
+export const clientOfPlay = (dir: string): string => basename(dirname(resolve(dir)));
+
+/** Read a play context's standards snapshot (what the validator checks a plan against). Throws like `loadStandards`. */
 export function standardsIn(dir: string): Standard[] {
   const p = join(dir, ".greenware", "context", "client", "standards.json");
-  if (!existsSync(p)) return [];
-  try {
-    return File.parse(JSON.parse(readFileSync(p, "utf8"))).standards;
-  } catch {
-    return [];
-  }
+  // The snapshot is a copy: the file to fix is the client's own, which the next run copies again.
+  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), File, clientOfPlay(dir), "standards.json").standards : [];
 }
 
 /** Parse "companies:123=excluded as customer" (repeatable on the CLI). */
@@ -168,30 +322,33 @@ export function setStandard(
   },
 ): Standard {
   loadClient(f, clientId);
-  const all = loadStandards(f, clientId);
-  const prev = all.find((x) => x.key === s.key);
-  const rule = s.rule ?? prev?.rule;
-  if (!rule?.trim()) throw new FactoryError(`${s.key} is a new standard: give its rule with --rule "<the rule>"`);
-  const keep = <T>(given: T[] | undefined, before: T[] | undefined) => (s.clearConstraints ? given : (given ?? before));
-  const requiresInput = keep(s.requiresInput, prev?.requiresInput);
-  const precedes = keep(s.precedes, prev?.precedes);
-  const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
-  const next = Standard.parse({
-    key: s.key,
-    rule: rule.trim(),
-    implementation: (s.implementation ?? prev?.implementation ?? "").trim(),
-    golden: s.golden ?? prev?.golden ?? [],
-    ...(requiresInput?.length ? { requiresInput } : {}),
-    ...(precedes?.length ? { precedes } : {}),
-    ...(writeSwitch?.length ? { writeSwitch } : {}),
-    version: (prev?.version ?? 0) + 1,
-    by: s.by ?? process.env.USER ?? "human",
-    at: nowIso(),
+  return withClientLock(f, clientId, () => {
+    const all = loadStandards(f, clientId);
+    const prev = all.find((x) => x.key === s.key);
+    const rule = s.rule ?? prev?.rule;
+    if (!rule?.trim()) throw new FactoryError(`${s.key} is a new standard: give its rule with --rule "<the rule>"`);
+    const keep = <T>(given: T[] | undefined, before: T[] | undefined) => (s.clearConstraints ? given : (given ?? before));
+    const requiresInput = keep(s.requiresInput, prev?.requiresInput);
+    const precedes = keep(s.precedes, prev?.precedes);
+    const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
+    const next = Standard.parse({
+      key: s.key,
+      rule: rule.trim(),
+      implementation: (s.implementation ?? prev?.implementation ?? "").trim(),
+      golden: s.golden ?? prev?.golden ?? [],
+      ...(requiresInput?.length ? { requiresInput } : {}),
+      ...(precedes?.length ? { precedes } : {}),
+      ...(writeSwitch?.length ? { writeSwitch } : {}),
+      version: (prev?.version ?? 0) + 1,
+      by: s.by ?? process.env.USER ?? "human",
+      at: nowIso(),
+    });
+    writeJson(path(f, clientId), { standards: [...all.filter((x) => x.key !== s.key), next].sort((a, b) => a.key.localeCompare(b.key)) });
+    confirmSaved(clientId, "standards.json", s.key, next, loadStandards(f, clientId).find((x) => x.key === s.key));
+    appendJsonl(join(clientDir(f, clientId), "standards-history.jsonl"), next);
+    renderStandards(f, clientId);
+    return next;
   });
-  writeJson(path(f, clientId), { standards: [...all.filter((x) => x.key !== s.key), next].sort((a, b) => a.key.localeCompare(b.key)) });
-  appendJsonl(join(clientDir(f, clientId), "standards-history.jsonl"), next);
-  renderStandards(f, clientId);
-  return next;
 }
 
 /** A switch's inputs as backticked `Input: value` pairs, at the values that turn writes on (`writes`) or keep the dry run. */
