@@ -248,7 +248,7 @@ export class HerdrRunner implements Runner {
         previous: play.herdr.stagePaneId,
         withMaestro: Boolean(ctx.factory.config.herdr.maestro && maestroPane(h, ctx.play)),
         cwd: ctx.dir,
-        env: { ...ctx.env, PATH: shimPath(ctx.factory, ctx.env?.PATH ?? process.env.PATH ?? "") },
+        env: { ...ctx.env, PATH: shimPath(ctx.factory, ctx.env?.PATH ?? process.env.PATH ?? ""), PWD: ctx.dir },
         stage: ctx.stage,
         attempt: ctx.attempt,
       });
