@@ -30,9 +30,9 @@ export interface BoardModel {
   counts: { running: number; questions: number; gates: number; stopped: number; done: number };
   oldestWaitMin: number | null;
   creditsSpent: number;
-  /** Sum of the plays' per-run estimates (data plus action); plays with no estimate yet add nothing. */
+  /** Sum of the plays' per-run credits: measured where a test run completed, else estimated. Plays with neither add nothing. */
   creditsEstimatedPerRun: number;
-  /** A fan-out play is in the sum: its figure is a per-item floor, so the total is "at least". */
+  /** A fan-out play with nothing measured is in the sum: its estimate is a per-item floor, so the total is "at least". */
   creditsAtLeast: boolean;
 }
 
@@ -258,23 +258,22 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Estimated per run: ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "unknown (priced at Build)"}` },
-        { text: `Spent in tests:    ${play.spend.actualCredits}  (${play.spend.countedRuns.length} metered runs)` },
+        { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
+        { text: `Spent in tests:    ${play.spend.actualCredits} of ${f.config.maxCreditsPerPlay}  (${play.spend.countedRuns.length} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
       const snap = read(dir, "snapshot.json");
       if (snap) {
         try {
-          const s = JSON.parse(snap) as { workflowId: string; snapshotId: string; estimatedCredits?: { data: number | null; action: number | null; hasFanOut: boolean } | null };
+          const s = JSON.parse(snap) as { workflowId: string; snapshotId: string };
           lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: `${s.workflowId} @ ${s.snapshotId}` });
-          if (s.estimatedCredits?.hasFanOut) lines.push({ text: "Fan-out: the estimate is a per-item floor (at least)", tone: "warn" });
         } catch {
           /* mid-write */
         }
       }
       const plan = read(dir, "plan.md");
       const m = plan ? /^## Cost estimate\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(plan) : null;
-      if (m) lines.push({ text: "" }, { text: "Plan's cost model", tone: "heading" }, markdownBlock(m[1]!, width));
+      if (m) lines.push({ text: "" }, { text: "What the plan says drives cost", tone: "heading" }, markdownBlock(m[1]!, width));
       return lines;
     }
   }

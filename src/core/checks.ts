@@ -12,7 +12,7 @@ import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
-import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { planSuppressionHashes } from "./suppression.ts";
@@ -33,7 +33,7 @@ import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMis
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
-import { planEstimate } from "./credits.ts";
+import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -446,7 +446,7 @@ export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
   let raised: HumanFinding[];
   let taken: string[];
   if (play.stage === "verify") {
-    const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
+    const verdicts = verdictsThatStop(f, play);
     raised = verdicts.filter((x) => x.status === "failed" && x.needsHuman).map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
     taken = raised.map((x) => x.id);
   } else if (play.stage === "audit") {
@@ -470,6 +470,9 @@ export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
   return out;
 }
 
+/** Verify's verdicts, less any on a cost cap: being over one is shown at Gate B, never fixed by a rebuild or stopped on. */
+const verdictsThatStop = (f: Factory, play: PlayState) => withoutCostCaps(f, play, readJson(join(playDir(f, play), "verification.json"), Verification).verdicts);
+
 /** The blockers in an audit: the loop and `gw accept` both take them from the findings' severities, never from the verdict. */
 export const auditBlockers = (a: AuditRecord) => a.findings.filter((x) => x.severity === "blocker");
 
@@ -478,8 +481,8 @@ export const auditFixLine = (x: AuditRecord["findings"][number]) => `[${x.area}]
 /** The failures the stage's own agent can fix in the draft: what a trip back to Build is for. Read-only. */
 export function fixableFindings(f: Factory, play: PlayState): string[] {
   if (play.stage === "verify") {
-    return readJson(join(playDir(f, play), "verification.json"), Verification)
-      .verdicts.filter((x) => x.status === "failed" && !x.needsHuman)
+    return verdictsThatStop(f, play)
+      .filter((x) => x.status === "failed" && !x.needsHuman)
       .map((x) => `${x.id}: ${x.fix ?? x.evidence}`);
   }
   return play.stage === "audit" ? auditBlockers(readAudit(f, play)).map(auditFixLine) : [];
@@ -491,8 +494,8 @@ export function fixableFindings(f: Factory, play: PlayState): string[] {
  */
 export function buildFixableFindings(f: Factory, play: PlayState): HumanFinding[] {
   if (play.stage === "verify") {
-    return readJson(join(playDir(f, play), "verification.json"), Verification)
-      .verdicts.filter((x) => x.status === "failed" && !x.needsHuman)
+    return verdictsThatStop(f, play)
+      .filter((x) => x.status === "failed" && !x.needsHuman)
       .map((x) => ({ id: x.id, text: x.fix ?? x.evidence }));
   }
   if (play.stage !== "audit") return [];
@@ -527,7 +530,14 @@ export function applyVerification(f: Factory, play: PlayState): VerificationOutc
 }
 
 export function readAudit(f: Factory, play: PlayState): AuditRecord {
-  return readJson(join(playDir(f, play), "audit.json"), AuditRecord);
+  return adviseOnCredits(readJson(join(playDir(f, play), "audit.json"), AuditRecord)).audit;
+}
+
+/** Puts in the event log each credits finding the auditor raised above a suggestion, and that it stops nothing. */
+export function noteCreditFindings(f: Factory, play: PlayState): void {
+  for (const finding of adviseOnCredits(readJson(join(playDir(f, play), "audit.json"), AuditRecord)).downgraded) {
+    appendEvent(f, play, "note", { message: `audit finding about credits kept as a suggestion (cost never blocks a play; Gate B shows what was measured): ${finding}` }, "audit");
+  }
 }
 
 /** The snapshot as written: parsed first, so its defaults are what the signature covers. */
@@ -681,24 +691,12 @@ ${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): stil
 export { planEstimate } from "./credits.ts";
 
 /**
- * Cost uncertainty is advisory: a person can approve, but the missing estimate is never treated as zero.
- * At Gate A it also checks the plan against the hard ceiling: Verify must test `minRealRowsPerAssertion` real rows, so a
- * plan that costs more than cap / rows per run can't be verified inside `maxCreditsPerPlay`.
+ * What a person must know about cost before deciding, or null. Never a refusal. Gate A has nothing measured yet, so
+ * nothing to warn about; at Gate B it is each cap a person set that the measured cost is above.
  */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
-  if (gate === "A") {
-    if (!pipelineFor(loadPlay(f, ref).deliverable).some((s) => s.id === "plan")) return null;
-    const estimate = planEstimate(f, ref);
-    if (!estimate) return "Warning: no complete plan credit estimate; the proposed credit ceiling is unverified.";
-    const { maxCreditsPerPlay: cap, minRealRowsPerAssertion: rows } = f.config;
-    const needed = Math.round(estimate.perRun * rows * 10) / 10;
-    if (needed <= cap) return null;
-    return `Warning: the plan estimates ${estimate.perRun} credits/run and Verify must test at least ${rows} real rows per assertion (about ${needed} credits), above this factory's hard ceiling of ${cap} credits per play (maxCreditsPerPlay). Verify would be refused before it finishes. Raise maxCreditsPerPlay in factory.yaml, or reject and ask Plan for a cheaper design, before approving.`;
-  }
-  const priced = snapshotOf(f, ref)?.estimatedCredits;
-  if (priced?.data == null) return "Warning: no draft credit estimate; spending limits relative to the estimate could not be checked. Check gw doctor and the workflow's pricing.";
-  // Clay prices no action credits as null (the credit ceiling counts it as 0 too); a fan-out graph's figure is only a per-item floor.
-  return priced.hasFanOut ? "Warning: the draft fans out (repeat, map or fork), so its estimate is only a per-item floor: a run costs at least that, per item." : null;
+  const over = gate === "B" ? costCapWarnings(f, ref) : [];
+  return over.length ? `Warning: over a cost cap. ${over.join("; ")}. It doesn't stop the play: approve it as it is, or reject for a cheaper design.` : null;
 }
 
 /**
@@ -752,7 +750,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Estimated credits per run: ${snap.estimatedCredits?.data ?? "unknown"} data, ${snap.estimatedCredits?.action ?? "unknown"} action${snap.estimatedCredits?.hasFanOut ? " (fan-out: per-item floor)" : ""}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
     );
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
     recordFunctionContracts(f, play, snap.workflowId, (args) => {

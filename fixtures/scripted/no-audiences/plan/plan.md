@@ -62,4 +62,3 @@ A run is one seed: ~25 candidates, similarity ~1 credit/candidate, contacts ~2 c
 3. gw clay workflows nodes create/insert for nodes 2-11
 4. gw clay workflows graph validate <wf>
 5. gw clay workflows diagram <wf>
-6. gw clay workflows estimate-credits <wf>

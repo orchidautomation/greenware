@@ -158,7 +158,7 @@ test("Audit stopped with Build-fixable and needs-a-human findings: one alternati
       verdict: "changes_requested",
       findings: [
         { area: "prompts", severity: "blocker", finding: "no output schema", fix: "add one" },
-        { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+        { area: "safety", severity: "needs_human", finding: "budget counts data credits only" },
         { area: "style", severity: "needs_human", finding: "pick the sender name" },
       ],
     }),
@@ -183,7 +183,7 @@ test("an id that names both an unruled needs-a-human finding and a Build-fixable
 });
 
 test("Gate B with a finding a --fix left unruled: next rejects to Verify for the ruling, never approves", () => {
-  const b = play("gate_b", "gate", "Gate B", { unruled: [{ finding: "F2", stage: "audit", findingText: "[credits] budget counts data credits only", snapshotId: null }] });
+  const b = play("gate_b", "gate", "Gate B", { unruled: [{ finding: "F2", stage: "audit", findingText: "[safety] budget counts data credits only", snapshotId: null }] });
   const n = nextStep(t!.f, b);
   expect(n).toMatchObject({ action: "reject_gate", command: `gw reject acme/${b.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   expect(n.reason).toContain("Audit F2 has no ruling");

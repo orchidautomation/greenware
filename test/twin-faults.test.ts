@@ -106,12 +106,13 @@ describe("injected failures", () => {
   test("failed_rows: the call exits 0 but starts no run for the failed rows", () => {
     t = tempFactory();
     const { wf, rows } = workflowWithRows();
+    c(["workflows", "test-data", "run", wf, "--rows", rows[0]!], "verify"); // one row first: it sizes the next call
     injectFault(t.f.root, { command: "workflows test-data run", kind: "failed_rows", rows: [rows[1]!] });
     const r = c(["workflows", "test-data", "run", wf, "--rows", rows.join(",")], "verify");
     expect(r.code).toBe(0);
     expect(r.json.failedRows).toEqual([{ id: rows[1] }]);
     expect(r.json.data.map((d: { row: { id: string } }) => d.row.id)).toEqual([rows[0], rows[2]]);
-    expect((c(["workflows", "runs", "list", wf]).json.data as unknown[]).length).toBe(2);
+    expect((c(["workflows", "runs", "list", wf]).json.data as unknown[]).length).toBe(3);
     injectFault(t.f.root, { command: "workflows test-data run", kind: "failed_rows", rows: 2 });
     const counted = c(["workflows", "test-data", "run", wf, "--rows", rows.join(",")], "verify");
     expect([counted.json.failedRows.length, counted.json.data.length]).toEqual([2, 1]);

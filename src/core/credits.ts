@@ -1,14 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
-import { currentApproval } from "./gates.ts";
+import { readJson } from "./fsutil.ts";
+import { type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
 import { type PlayRef, playDir } from "./play.ts";
+import { type AuditRecord, Contract } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 /**
- * What a play costs per run, in the one shape every view prints: data credits, action credits and their sum,
- * with a fan-out graph marked "at least" (its estimate is a per-item floor). The numbers come from the
- * engine-signed snapshot once Build has priced the draft, and from plan.md's `Estimate:` line before that.
+ * What a play costs per run, in the one shape every view prints: data credits, action credits and their sum. Once a
+ * test run of the draft has completed it is what Clay metered (src/core/meter.ts). Before that it is a guess for a person
+ * to read, Clay's estimate of the draft or the planner's own figure, and nothing is ever refused, sized or failed on it:
+ * the one credit limit is on metered spend (ORCHID-740).
  */
 
 const planText = (f: Factory, ref: PlayRef): string => {
@@ -19,7 +22,7 @@ const planText = (f: Factory, ref: PlayRef): string => {
 /** The body of plan.md's `## Cost estimate` section, or undefined when it has none. */
 const costSection = (plan: string): string | undefined => plan.split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0];
 
-/** The plan's `Estimate: N credits/run; M credits/month` line as numbers, or null when it is missing, unknown or malformed. */
+/** The plan's optional `Estimate: N credits/run; M credits/month` line as numbers, or null when it has none. */
 export function planEstimate(f: Factory, ref: PlayRef): { perRun: number; perMonth: number } | null {
   const cost = costSection(planText(f, ref));
   const totals = cost?.trimStart().split("\n", 1)[0]?.match(/^Estimate: (\d+(?:\.\d+)?) credits\/run; (\d+(?:\.\d+)?) credits\/month[ \t]*\r?$/);
@@ -37,38 +40,13 @@ const SIGNAL_LINE = /^\s*(?:[-*]\s*)?Signal:\s*(\S+?)(?=[\s,;:.\u2014-]|$)/i;
 
 /**
  * The signals a plan creates, in order: each `Signal: <Type> …` line under `## Cost estimate` and each
- * `signals create … --type <Type>` it names. Only known types; signalPriceErrors rejects the rest at Plan.
+ * `signals create … --type <Type>` it names. Only known types.
  */
 export function planSignals(plan: string): string[] {
   const named = (costSection(plan) ?? "").split("\n").map((l) => SIGNAL_LINE.exec(l)?.[1]);
   const created = [...plan.matchAll(/signals create\b[^\n`]*?--type[ =]+["']?([A-Za-z]+)/g)].map((m) => m[1]);
   const known = (t: string | undefined): t is string => SIGNAL_TYPES.some((k) => k === t);
   return [...new Set([...named, ...created].filter(known))];
-}
-
-const SIGNAL_EXAMPLE = "Signal: News \u2014 price per result unknown until the signal is created";
-// "signal-triggered run" names what starts a run, whose price is the workflow's, not the signal's (ORCHID-604).
-const NAMES_SIGNAL = /\bsignals?\b(?![- ](?:triggered|driven|based|initiated)\s+(?:workflow\s+)?(?:runs?|workflows?|executions?|plays?)\b)/i;
-const CREDIT_FIGURE = /\d+(?:\.\d+)?\s*(?:credits?\b|cr\b|(?:\/|per\b|each\b|a\b)\s*(?:result|event|article|record|hit|match)s?\b)/i;
-
-/**
- * Plan validation: a signal's price is unknown until Clay creates the signal, so `## Cost estimate` may not state
- * one as fact (a line naming a signal with a credit figure and no "unknown"), and a `Signal:` line must name a type
- * `clay signals create` takes. Either way Gate A would otherwise show a figure no Clay source backs.
- */
-export function signalPriceErrors(plan: string): string[] {
-  const errors: string[] = [];
-  for (const raw of (costSection(plan) ?? "").split("\n")) {
-    const line = raw.trim();
-    const type = SIGNAL_LINE.exec(line)?.[1];
-    if (type !== undefined && type.toLowerCase() !== "none" && !SIGNAL_TYPES.some((k) => k === type)) {
-      errors.push(`plan.md "## Cost estimate": "${line.slice(0, 80)}" names signal type "${type}", which clay signals create doesn't take (${SIGNAL_TYPES.join(", ")}); types are case-sensitive, e.g. "${SIGNAL_EXAMPLE}"`);
-    }
-    if ((type !== undefined || NAMES_SIGNAL.test(line)) && CREDIT_FIGURE.test(line) && !/\bunknown\b/i.test(line)) {
-      errors.push(`plan.md "## Cost estimate": "${line.slice(0, 80)}" states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "${SIGNAL_EXAMPLE}" on its own line, and keep signal charges out of the Estimate line`);
-    }
-  }
-  return errors;
 }
 
 /** One Gate A/B line per signal: its price is unknown, outside the per-run figure and outside the play's ceiling. */
@@ -78,70 +56,140 @@ function signalLine(type: string, cap: number): string {
     `create the signal paused, read its price in Clay, then decide whether to resume it`;
 }
 
-/** A plan saying it has no fan-out. "No fan-out above 5" bounds one, so it still counts as fanning out. */
-const NO_FAN_OUT = /(?:\b(?:no|without|zero|never|avoids?|does not|doesn['\u2019]t|is not|isn['\u2019]t)\s+(?:(?:a|any)\s+)?fan[- ]?out\b|\bfan[- ]?out\s*:\s*(?:none|no)\b|\b(?:no|without)\s+(?:(?:repeat|map|fork)(?:\s*(?:,\s*(?:(?:or|and)\s+)?|\/|or\s+|and\s+|nor\s+)|\s+))+nodes?\b)(?!\s+(?:above|beyond|over|past|larger|greater|wider|higher|more than))/gi;
+/** Runs a month, when the plan gives them: its `Volume: N runs/month` line, else what its estimate line implies. */
+export function planVolume(f: Factory, ref: PlayRef): number | null {
+  const stated = /^\s*(?:[-*]\s*)?Volume:\s*~?(\d[\d,]*(?:\.\d+)?)\s*runs?\s*(?:\/|per|a)\s*month\b/im.exec(costSection(planText(f, ref)) ?? "")?.[1];
+  if (stated) return Number(stated.replaceAll(",", ""));
+  const plan = planEstimate(f, ref);
+  return plan && plan.perRun > 0 ? plan.perMonth / plan.perRun : null;
+}
 
-/** True when plan.md says the graph fans out (fan-out, or a repeat, map or fork node): its estimate is then a per-item floor. */
-export function planFansOut(f: Factory, ref: PlayRef): boolean {
-  const path = join(playDir(f, ref), "plan.md");
-  return existsSync(path) && /\bfan[- ]?out\b|\b(?:repeat|map|fork)\s+nodes?\b|\bnodeType\W{1,3}(?:repeat|map|fork)\b/i.test(readFileSync(path, "utf8").replace(NO_FAN_OUT, " "));
+export interface Measured extends MeasuredCredits {
+  /** The mean run times the plan's volume; null when the plan gives no volume. */
+  perMonth: number | null;
+  volume: number | null;
+}
+
+/** What Clay metered for the draft's completed test runs, or null when none has completed: "not measured", never zero. */
+export function measuredCredits(f: Factory, ref: PlayRef): Measured | null {
+  const m = measuredRuns(readMeter(f, ref, f.config.clay));
+  if (!m) return null;
+  const volume = planVolume(f, ref);
+  return { ...m, volume: volume === null ? null : Math.round(volume), perMonth: volume === null ? null : Math.round(m.total * volume) };
 }
 
 export interface CreditEstimate {
-  /** "draft": Clay priced the built draft (snapshot.json). "plan": the planner's own figure (plan.md). */
-  source: "draft" | "plan";
+  /** "measured": completed test runs of the draft. "draft": Clay's estimate of it (snapshot.json). "plan": the planner's figure (plan.md). */
+  source: "measured" | "draft" | "plan";
   data: number | null;
   action: number | null;
-  /** data + action (Clay prices no action credits as null, which counts as 0, as the credit ceiling does), or the plan's single figure; null when the data part is unknown (an unknown is never zero). */
+  /** data + action (Clay prices no action credits as null, which counts as 0), or the plan's single figure; null when the data part is unknown (an unknown is never zero). */
   total: number | null;
-  /** A fan-out graph: the figures are a per-item floor, not what a run costs. */
+  /** Clay's estimate of a fan-out graph is a per-item floor, not what a run costs. Never set on a measured figure. */
   atLeast: boolean;
   perMonth: number | null;
-  /** The person-stated most items one input fans out to, signed into the Gate A approval. */
-  maxFanout: number | null;
-  /** floor × maxFanout: what a run is priced at against the hard ceiling. */
-  worstCase: number | null;
+  /** How many completed runs a measured figure is the mean of. */
+  runs?: number;
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
-export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
-  // The signed Gate A approval is only read when the graph fans out: the board asks for every play every second.
-  const fanOut = (total: number | null, atLeast: boolean) => {
-    const maxFanout = atLeast ? (currentApproval(f, ref, "A")?.maxFanout ?? null) : null;
-    return { maxFanout, worstCase: maxFanout !== null && total !== null ? round(total * maxFanout) : null };
-  };
+/** Clay's own estimate of the built draft, for display only. */
+export function draftEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
   const snap = snapshotOf(f, ref)?.estimatedCredits;
-  if (snap) {
-    const total = snap.data !== null ? round(snap.data + (snap.action ?? 0)) : null;
-    return { source: "draft", data: snap.data, action: snap.action, total, atLeast: snap.hasFanOut, perMonth: planEstimate(f, ref)?.perMonth ?? null, ...fanOut(total, snap.hasFanOut) };
-  }
-  const plan = planEstimate(f, ref);
-  if (!plan) return null;
-  const atLeast = planFansOut(f, ref);
-  return { source: "plan", data: null, action: null, total: plan.perRun, atLeast, perMonth: plan.perMonth, ...fanOut(plan.perRun, atLeast) };
+  if (!snap) return null;
+  return { source: "draft", data: snap.data, action: snap.action, total: snap.data !== null ? round(snap.data + (snap.action ?? 0)) : null, atLeast: snap.hasFanOut, perMonth: planEstimate(f, ref)?.perMonth ?? null };
 }
 
-/** `~18/run (7 data + 11 action)`, `at least ~18/run (… per-item floor)` or `~40/run planned`; "?" for an unknown part. */
+/** The best figure there is for a run: measured, else Clay's estimate of the draft, else the planner's. */
+export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
+  const m = measuredCredits(f, ref);
+  if (m) return { source: "measured", data: m.data, action: m.action, total: m.total, atLeast: false, perMonth: m.perMonth, runs: m.runs };
+  const draft = draftEstimate(f, ref);
+  if (draft) return draft;
+  const plan = planEstimate(f, ref);
+  return plan && { source: "plan", data: null, action: null, total: plan.perRun, atLeast: false, perMonth: plan.perMonth };
+}
+
+const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** `18.2/run measured (7.2 data + 11 action, 5 runs)`, `~18/run (7 data + 11 action)` or `~40/run planned`; "?" for an unknown part. */
 export function creditsShort(e: CreditEstimate | null): string {
   if (!e) return "~?/run";
+  const parts = `${e.data ?? "?"} data + ${e.action === null ? "no" : e.action} action`;
+  if (e.source === "measured") return `${e.total}/run measured (${parts}, ${plural(e.runs ?? 0, "run")})`;
   const lead = `${e.atLeast ? "at least " : ""}~${e.total ?? "?"}/run`;
   if (e.source === "plan") return `${lead} planned`;
-  return `${lead} (${e.data ?? "?"} data + ${e.action === null ? "no" : e.action} action${e.atLeast ? "; per-item floor, the graph fans out" : ""})`;
+  return `${lead} (${parts}${e.atLeast ? "; per-item floor, the graph fans out" : ""})`;
 }
 
-/** The full cost block for a gate: the estimate, what fan-out does to it, and the hard ceiling it is checked against. */
+/** What Gate B and ops.md say a run costs. */
+export function measuredLine(f: Factory, ref: PlayRef): string {
+  const m = measuredCredits(f, ref);
+  if (!m) return "not measured (no whole test run of this draft has completed)";
+  const month = m.perMonth === null ? "no monthly figure, because the plan gives no volume" : `about ${m.perMonth} credits a month at the plan's ${plural(m.volume!, "run")} a month`;
+  return `${m.total} credits (${m.data} data + ${m.action ?? "no"} action), the mean of ${plural(m.runs, "completed test run")}${m.highest > m.total ? `, the costliest ${m.highest}` : ""}; ${month}`;
+}
+
+/** The full cost block for a gate: what is known about a run's cost, and the one limit on what tests may spend. */
 export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
-  const e = creditEstimate(f, ref);
   const cap = f.config.maxCreditsPerPlay;
   const signals = planSignals(planText(f, ref)).map((type) => signalLine(type, cap));
-  if (!e) return gate === "B" ? [`cost: no draft estimate; the hard ceiling is ${cap} credits for the whole play`, ...signals] : signals;
-  const lines = [`cost: ${creditsShort(e)}${e.perMonth !== null ? ` · ${e.perMonth}/month planned` : ""} · hard ceiling ${cap} credits for the whole play`];
-  if (!e.atLeast) return [...lines, ...signals];
-  if (e.maxFanout !== null && e.worstCase !== null) {
-    lines.push(`fan-out: at most ${e.maxFanout} per item, as the person stated at Gate A; Verify test runs are priced at ${e.total} × ${e.maxFanout} = ${e.worstCase} credits each${e.worstCase > cap ? `, above the ${cap}-credit ceiling, so they will be refused` : ""}`);
-  } else if (e.maxFanout === null) {
-    lines.push(`fan-out: that figure is a per-item floor, not a total. Without a stated maximum, Verify test runs are refused; to price them, approve Gate A with --max-fanout <N> (the most items one input fans out to): each run is then priced at ${e.total ?? "the floor"} × N against the ${cap}-credit ceiling`);
-  }
-  return [...lines, ...signals];
+  if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, ...signals];
+  const plan = planEstimate(f, ref);
+  return [
+    ...(plan ? [`cost: ~${plan.perRun}/run · ${plan.perMonth}/month planned, a guess: nothing is refused on it`] : []),
+    `test limit: ${cap} metered credits for the whole play. The first test run is one row; later ones are sized from the costliest run measured. No run starts once the limit is reached, but one already going can pass it: ` +
+      "Clay's help doesn't say it reports a run's cost before the run finishes, so expect to go over by up to one run (more if several rows started together each cost more than any run measured before them)",
+    ...signals,
+  ];
+}
+
+/** A cost cap a person set, as Spec writes it in contract.json: the whole statement is `cost:<credits>/run` or `cost:<credits>/month`. */
+const COST_CAP = /^cost:\s*(\d+(?:\.\d+)?)\/(run|month)$/;
+
+export function costCap(statement: string): { credits: number; per: "run" | "month" } | null {
+  const m = COST_CAP.exec(statement.trim());
+  return m ? { credits: Number(m[1]), per: m[2] as "run" | "month" } : null;
+}
+
+/** The play's cost-cap assertions. Gate B shows one that is exceeded; its verdict never stops the play or sends it to Build. */
+export function costCaps(f: Factory, ref: PlayRef): { id: string; credits: number; per: "run" | "month" }[] {
+  const path = join(playDir(f, ref), "contract.json");
+  if (!existsSync(path)) return [];
+  return readJson(path, Contract).assertions.flatMap((a) => {
+    const cap = costCap(a.statement);
+    return cap ? [{ id: a.id, ...cap }] : [];
+  });
+}
+
+/** `verdicts` without those of cost-cap assertions. */
+export function withoutCostCaps<T extends { id: string }>(f: Factory, ref: PlayRef, verdicts: readonly T[]): T[] {
+  const caps = new Set(costCaps(f, ref).map((c) => c.id));
+  return verdicts.filter((v) => !caps.has(v.id));
+}
+
+/** What the measured cost says about each cap a person set, for Gate B: one line per cap it is above. */
+export function costCapWarnings(f: Factory, ref: PlayRef): string[] {
+  const caps = costCaps(f, ref);
+  const m = caps.length ? measuredCredits(f, ref) : null;
+  if (!m) return [];
+  return caps.flatMap((c) => {
+    const measured = c.per === "run" ? m.total : m.perMonth;
+    return measured !== null && measured > c.credits
+      ? [`${c.id}: measured ${c.per === "run" ? "" : "about "}${measured} credits a ${c.per} (from ${plural(m.runs, "run")}), above the ${c.credits} a person set`]
+      : [];
+  });
+}
+
+/**
+ * An audit with its findings about credits made suggestions: cost is measured and shown at Gate B, and never a reason to
+ * stop or rebuild (ORCHID-740). A verdict that asked for changes only because of them becomes a pass.
+ */
+export function adviseOnCredits(audit: AuditRecord): { audit: AuditRecord; downgraded: string[] } {
+  const over = (x: AuditRecord["findings"][number]) => x.area === "credits" && x.severity !== "suggestion";
+  const downgraded = audit.findings.filter(over).map((x) => x.finding);
+  if (!downgraded.length) return { audit, downgraded };
+  const findings = audit.findings.map((x) => (over(x) ? { ...x, severity: "suggestion" as const } : x));
+  return { audit: { verdict: findings.some((x) => x.severity !== "suggestion") ? audit.verdict : "pass", findings }, downgraded };
 }

@@ -607,7 +607,7 @@ gw clay workflows versions list <wf>                     # published versions (V
 
 ### Verify (spends credits or executes steps)
 
-Full tests run in Verify, and each is priced (estimate times runs) before it starts against the play's hard ceiling on combined data and action credits; unbounded calls are refused. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
+Full tests run in Verify, against one hard limit on the combined data and action credits Clay metered for the play. The first call on a draft runs one row; later ones are sized from the costliest run measured. No estimate is checked; unbounded calls are refused. Build may also use the code and single-node checks below; its allowance counts at least one unit per call and waits for paid node tests to settle. A full test run executes every step for real, including writes outside Clay, so follow §6.1 (consent) and `prompts/stages/verify.md`.
 
 ```bash
 # ── 9. Unit checks ────────────────────────────────────────────────────────
@@ -749,7 +749,7 @@ Sources: `S/workflows-discover-actions/cost-and-budget.md`, `CLI §workflows est
 | All zeros | Nothing in scope charges credits. |
 
 - Re-run the estimate after every edit. Multiply by the record count **only when each record starts one run**.
-- Gate A warns if the plan has no complete per-run and per-month estimate. After Build, the engine estimates the exact snapshot under review. Gate B warns if the data-credit estimate is unavailable, because an estimate-based ceiling or ratio can't be checked. A missing action-credit estimate alone does not warn on plans that do not bill action credits.
+- **Greenware refuses nothing on an estimate.** A missing, failed or fan-out estimate never stops a plan or a test run. After Build the engine records Clay's figure for a person to read; Gate B shows what test runs measured (`dataCreditsUsed`, `actionCreditsUsed`).
 - Catalog `creditCost` and `usesPrivateKeyCost` are plan base prices, not configured-run quotes. Never sum them into a total. A missing price means unknown, not free.
 
 ### 7.2 Disclosure policy

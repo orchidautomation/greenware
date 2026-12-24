@@ -103,7 +103,7 @@ describe("spend and confirmation", () => {
     expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "0").stderr).toContain("pass --limit N");
     expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "100000000").denied).toBeTruthy();
     expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--", "--limit", "2").denied).toBeTruthy(); // not a flag there
-    const bounded = call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "2");
+    const bounded = call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "1");
     expect(bounded.denied).toBeUndefined(); // past every guard; the twin doesn't model the run itself
   });
 

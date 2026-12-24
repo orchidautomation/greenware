@@ -7,6 +7,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clayx, EXIT_BUDGET, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
+import { setRunCosts, setRunTicks } from "../src/clay/twin-faults.ts";
 import { gateCreditWarning } from "../src/core/checks.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { manageTestData } from "../src/core/test-data.ts";
@@ -46,23 +47,26 @@ function twinDraft() {
   return { client, play, build, verify, wf, nodes, perRun, rows, run, spent, runCount };
 }
 
-test("a Verify test run whose estimate could cross the cap is refused before Clay starts it (GREE-16 #1, GREE-13 #9)", () => {
+test("the first test run of a draft is one row; later calls are sized from what it measured (ORCHID-740)", () => {
   const d = twinDraft();
   expect(d.rows.length).toBeGreaterThan(1);
-  t.f.config.maxCreditsPerPlay = d.perRun * d.rows.length - 1;
-  const r = d.run(d.rows);
-  expect(r.exitCode).toBe(EXIT_BUDGET);
-  expect(errorOf(r).code).toBe("budget_would_exceed");
+  const first = d.run(d.rows);
+  expect(first.exitCode).toBe(EXIT_BUDGET);
+  expect(errorOf(first).code).toBe("budget_would_exceed");
+  expect(errorOf(first).details).toMatchObject({ retryable: true, runsThatFit: 1 });
   expect(d.runCount()).toBe(0);
-  expect(d.spent()).toBe(0);
-  t.f.config.maxCreditsPerPlay = d.perRun * d.rows.length;
+  // Taking the refusal's number succeeds, and then every row fits.
+  expect(d.run([d.rows[0]!]).exitCode).toBe(0);
+  t.f.config.maxCreditsPerPlay = d.perRun * (1 + d.rows.length);
   expect(d.run(d.rows).exitCode).toBe(0);
-  expect(d.spent()).toBe(d.perRun * d.rows.length);
-  expect(d.run([d.rows[0]!]).exitCode).toBe(EXIT_BUDGET);
-  expect(d.spent()).toBeLessThanOrEqual(t.f.config.maxCreditsPerPlay);
+  expect(d.spent()).toBe(d.perRun * (1 + d.rows.length));
+  const over = d.run([d.rows[0]!]);
+  expect(errorOf(over).code).toBe("budget_exhausted");
+  expect(errorOf(over).details?.retryable).toBe(false);
+  expect(d.spent()).toBe(t.f.config.maxCreditsPerPlay);
 });
 
-test("calls whose run count is unbounded are refused, and a bounded one is priced (GREE-16 #1)", () => {
+test("calls whose run count is unbounded are refused, and a bounded one is limited (GREE-16 #1)", () => {
   const d = twinDraft();
   const verify = d.verify;
   const refused = (args: string[]) => {
@@ -94,29 +98,29 @@ test("calls whose run count is unbounded are refused, and a bounded one is price
     expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
   }
   expect(d.runCount()).toBe(0);
-  const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify);
+  const bounded = clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1"], verify);
   expect(errorOf(bounded).code).toBe("twin_unsupported");
-  t.f.config.maxCreditsPerPlay = d.perRun;
   expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify)).code).toBe("budget_would_exceed");
 });
 
-test("unfinished runs count at their estimate, so a second call can't start before the first settles (GREE-16 failure r1)", () => {
+test("nothing starts while a run is unfinished; pausing it settles what it cost (GREE-16 failure r1)", () => {
   const d = twinDraft();
-  t.f.config.maxCreditsPerPlay = d.perRun * d.rows.length * 1.5;
-  expect(d.run(d.rows).exitCode).toBe(0);
-  const state = join(t.f.root, ".greenware", "twin", "state.json");
-  const twin = JSON.parse(readFileSync(state, "utf8"));
-  for (const run of Object.values(twin.runs) as { status: string; dataCreditsUsed: number; actionCreditsUsed: number }[]) Object.assign(run, { status: "running", dataCreditsUsed: 0, actionCreditsUsed: 0 });
-  writeFileSync(state, JSON.stringify(twin));
-  loadPlay(t.f, d.play);
-  savePlay(t.f, { ...loadPlay(t.f, d.play), spend: { ...loadPlay(t.f, d.play).spend, actualCredits: 0, countedRuns: [] } });
-  const second = d.run(d.rows);
+  setRunTicks(t.f.root, 1000);
+  const started = d.run([d.rows[0]!]);
+  expect(started.exitCode).toBe(0);
+  const id: string = json(started).data[0].run.id;
+  const second = d.run([d.rows[1]!]);
   expect(second.exitCode).toBe(EXIT_BUDGET);
+  expect(errorOf(second)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true, unfinishedRuns: [id] } });
   expect(errorOf(second).message).toContain("unfinished");
-  expect(d.runCount()).toBe(d.rows.length);
-  twin.runs = Object.fromEntries(Object.entries(twin.runs).map(([id, run]) => [id, { ...(run as object), status: "paused" }]));
-  writeFileSync(state, JSON.stringify(twin));
-  expect(d.run(d.rows).exitCode).toBe(EXIT_BUDGET);
+  expect(String(errorOf(second).details?.hint)).toContain(`workflows runs pause ${d.wf} ${id}`);
+  expect(d.runCount()).toBe(1);
+  // The hint's own command works, also with the budget gone, and frees the next run.
+  t.f.config.maxCreditsPerPlay = 0.001;
+  expect(clayx(["workflows", "runs", "pause", d.wf, id], d.verify).exitCode).toBe(0);
+  t.f.config.maxCreditsPerPlay = 500;
+  expect(d.run([d.rows[1]!]).exitCode).toBe(0);
+  expect(d.runCount()).toBe(2);
 });
 
 test("metering that fails closes the ceiling instead of opening it (GREE-16 #1: runs list rate-limited)", () => {
@@ -138,13 +142,17 @@ test("metering that fails closes the ceiling instead of opening it (GREE-16 #1: 
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("workflows test-data run");
 });
 
-test("a graph whose estimate is only a per-item floor can't be priced, so its test runs are refused", () => {
+test("a fan-out draft is tested like any other: no estimate, no stated maximum (ORCHID-740)", () => {
   const d = twinDraft();
   clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "repeat", name: "Each", incomingEdges: [{ sourceNode: d.nodes.at(-1) }] })], d.build);
-  const r = d.run([d.rows[0]!]);
-  expect(r.exitCode).toBe(EXIT_BUDGET);
-  expect(errorOf(r).code).toBe("budget_unverifiable");
-  expect(d.runCount()).toBe(0);
+  // One run of 144 credits: the case an estimate × 150 items used to refuse at 21,600.
+  setRunCosts(t.f.root, [{ data: 120, action: 24 }]);
+  expect(d.run([d.rows[0]!]).exitCode).toBe(0);
+  expect(d.spent()).toBe(144);
+  const three = d.run(d.rows.slice(0, 3));
+  expect(errorOf(three)).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 2, retryable: true } });
+  expect(d.run(d.rows.slice(0, 2)).exitCode).toBe(0);
+  expect(d.spent()).toBe(432);
 });
 
 test("during the go-live pass no spend call runs, for Build, Verify or a person (GREE-16 #2)", () => {
@@ -206,25 +214,16 @@ test("every Build attempt starts without the last attempt's node-test marker (GR
   // A whole play from idea to Build: ~2s locally, over 5s on CI runners (like the other full-pipeline tests).
 }, 30_000);
 
-test("Gate A puts the plan estimate next to the cap and flags estimate × minRealRowsPerAssertion above it (GREE-13 #9)", () => {
+test("no plan estimate, or none at all, warns or stops anything at Gate A (ORCHID-740)", () => {
   t = tempFactory();
   const play = createPlay(t.f, "acme", "Budget probe");
   const plan = (estimate: string) => writeFileSync(join(playDir(t.f, play), "plan.md"), `# Plan\n## Cost estimate\n${estimate}\n\nassumptions\n## Risks\n`);
-  t.f.config.maxCreditsPerPlay = 500;
-  t.f.config.minRealRowsPerAssertion = 3;
+  for (const estimate of ["Estimate: 99999 credits/run; 1300000 credits/month", "Estimate: unknown", "Paid steps: one lookup per account"]) {
+    plan(estimate);
+    expect(gateCreditWarning(t.f, play, "A")).toBeNull();
+  }
   plan("Estimate: 320 credits/run; 1300 credits/month");
-  const warning = gateCreditWarning(t.f, play, "A");
-  expect(warning).toContain("320 credits/run");
-  expect(warning).toContain("960");
-  expect(warning).toContain("hard ceiling of 500");
-  const credits = showJson(t.f, loadPlay(t.f, play)).credits;
-  expect(credits).toMatchObject({ planned: 320, cap: 500, spent: 0 });
-  plan("Estimate: 160 credits/run; 640 credits/month");
-  expect(gateCreditWarning(t.f, play, "A")).toBeNull();
-  plan("Estimate: unknown");
-  expect(gateCreditWarning(t.f, play, "A")).toContain("no complete plan credit estimate");
-  savePlay(t.f, { ...loadPlay(t.f, play), deliverable: "segment" });
-  expect(gateCreditWarning(t.f, play, "A")).toBeNull();
+  expect(showJson(t.f, loadPlay(t.f, play)).credits).toMatchObject({ measured: null, planned: 320, cap: 500, spent: 0 });
 });
 
 test("the default scripted play (the one gw demo runs) reaches Gate A under the default ceiling: its estimate is per input record (ORCHID-242)", async () => {
@@ -235,9 +234,6 @@ test("the default scripted play (the one gw demo runs) reaches Gate A under the 
   acceptAllDefaults(t.f, play);
   await advance(t.f, play, { runner });
   expect(loadPlay(t.f, play).stage).toBe("gate_a");
-  t.f.config.maxCreditsPerPlay = 500;
-  t.f.config.minRealRowsPerAssertion = 3;
-  // 40 credits for one seed × 3 real rows = 120, inside 500. A batch figure (8 seeds, 320/run) would have warned.
   expect(showJson(t.f, loadPlay(t.f, play)).credits).toMatchObject({ planned: 40 });
   expect(gateCreditWarning(t.f, play, "A")).toBeNull();
 }, 30_000);

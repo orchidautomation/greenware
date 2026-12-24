@@ -161,10 +161,10 @@ test("Clay's run start time, row association and approved assertion path determi
   "workflows test-data") if [[ "$3" == run ]]; then echo '{"data":[{"row":{"id":"wfts_x"},"run":{"id":"wfr_late_receipt"}}]}'; else echo '{"data":[{"id":"wfts_x","origin":"record"}]}'; fi;;
   "workflows snapshots") echo '{"data":[{"id":"${snapshotId}"}]}';;
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;
-  "workflows runs") if [[ "$3" == list ]]; then echo '{"data":[{"runId":"wfr_late_receipt","workflowSnapshot":{"id":"${snapshotId}"}}]}'; else echo '{"workflow":{"id":"${wf}"},"runId":"wfr_late_receipt","startedAt":"2001-01-01T00:00:00Z","status":"completed"}'; fi;;`);
+  "workflows runs") if [[ "$3" == list ]]; then echo '{"data":[{"runId":"wfr_late_receipt","workflowSnapshot":{"id":"${snapshotId}"}}]}'; else echo '{"workflow":{"id":"${wf}"},"runId":"wfr_late_receipt","startedAt":"2001-01-01T00:00:00Z","status":"completed","dataCreditsUsed":1,"actionCreditsUsed":0}'; fi;;`);
     const pending = loadPlay(t.f, ref);
     const r = clayx(["workflows", "test-data", "run", wf, "--rows", "wfts_x"], { factory: t.f, client: loadClient(t.f, "acme"), play: pending, mode: "live", stage: "verify" });
-    expect(r.exitCode).toBe(0);
+    expect([r.exitCode, r.stderr]).toEqual([0, ""]);
     report.runs = [{ rowId: "wfts_x", runId: "wfr_late_receipt" }];
     writeFileSync(file, JSON.stringify(report));
     expect(await verifyRunEvidence(t.f, pending)).toContainEqual(expect.stringContaining("wfr_late_receipt is stale"));

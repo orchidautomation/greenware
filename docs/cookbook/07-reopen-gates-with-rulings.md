@@ -51,7 +51,7 @@ gw approve acme/rule-01 --gate A --comment "1: seed AE approves, as recommended"
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"
 ```
 
-`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (the plan's `Estimate:` line may be re-priced with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
+`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (an `Estimate:` line, when the plan has one, may change with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when gold data is missing, `prereqs.json` asks for a field budget waiver or existing tables, or a requirement is still blocked. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
 
 ```bash
 gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
@@ -102,10 +102,10 @@ gw accept acme/champions-01 --fix F2 --comment "F2 is a build defect: skip the C
 
 Sometimes the problem shows up late. Verify finds the approved contract was wrong, or the budget runs out. `gw reopen` voids the passed gate with a signed `rejected` record that gives your reason, writes your rulings as feedback, and sends the play back to Plan (Gate A) or Build (Gate B).
 
-On the twin, with `maxCreditsPerPlay: 10`, Gate A warns that Verify would be refused, and if you approve anyway Verify's test run is refused before it starts, because its estimate could cross the ceiling (`maxCreditsPerPlay` is a hard cap):
+On the twin, with `maxCreditsPerPlay: 10`, Verify's first test row runs, because nothing has been measured yet. It costs more than the limit, so nothing else starts:
 
 ```text
-{"error":{"code":"budget_would_exceed","message":"this call starts 3 runs at about 15 credits each (45 in all), but only 10 of the play's 10 credits are left"}}
+{"error":{"code":"budget_exhausted","message":"play acme/rule-03 has spent 15 of its 10 credit budget; ask a human to raise maxCreditsPerPlay"}}
 ```
 
 Reopen Gate A with your ruling:
@@ -114,14 +114,14 @@ Reopen Gate A with your ruling:
 gw reopen acme/rule-03 --gate A --comment "Fit threshold 65; keep the cap"
 ```
 
-The play replans and stops at Gate A for your review; approve the new plan there, and Build and Verify run again. Here Verify blocked again, because the next test would still cross the cap. Raising `maxCreditsPerPlay` in `factory.yaml` is the human fix for that, and `gw retry` resumes:
+The play replans and stops at Gate A for your review; approve the new plan there, and Build and Verify run again. Here Verify blocked again, because the limit was already spent. Raising `maxCreditsPerPlay` in `factory.yaml` is the human fix for that, and `gw retry` resumes:
 
 ```bash
 gw retry acme/rule-03
 # acme/rule-03  Gate B · gate · Gate B: approve publishing wf_twin110 at snapshot snap_twin126 · 1 assertion unverified
 ```
 
-The cap is checked before each spend-class Clay call, so one call can take a play past it. The next one is refused.
+The limit is on what Clay metered, checked before each spend-class call, so the run that crosses it still finishes. The next one is refused.
 
 ### When reopen refuses
 

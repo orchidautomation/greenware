@@ -7,7 +7,7 @@ import { hostName, pidAlive, sameProcess } from "./lease.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
- * (resolveInterruptedCall below) writes a resolution line. Nothing rewrites or deletes a line. Three kinds of line:
+ * (resolveInterruptedCall below) writes a resolution line. Nothing rewrites or deletes a line. Four kinds of line:
  *
  * - A call record: what Clay answered (exitCode, denied, testRuns, …). Ledgers written before ORCHID-239 have only
  *   these, with no callId.
@@ -16,6 +16,7 @@ import { hostName, pidAlive, sameProcess } from "./lease.ts";
  *   `gw` was killed, crashed or timed out mid-call, and Clay may have done the work and spent the credits.
  * - A `resolved` line (ORCHID-450): a person checked Clay and recorded whether an interrupted call happened. It has
  *   no play, stage or mode, so it is never a call record and never Verify evidence or a Build read-back.
+ * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
 
 export interface LedgerCall {
@@ -37,6 +38,8 @@ export interface LedgerCall {
   heldSignalAdd?: string;
   heldSignalInputs?: string[];
   changedRows?: boolean;
+  /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
+  started?: string[] | null;
 }
 
 export interface LedgerStart {
@@ -126,6 +129,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       if (typeof e.callId === "string") started.set(e.callId, e as LedgerStart);
       continue;
     }
+    if (e.phase === ("metered" as unknown)) continue;
     if (e.phase === ("resolved" as unknown)) {
       const r = resolutionSchema.safeParse(entry);
       if (r.success && !resolutions.has(r.data.callId)) resolutions.set(r.data.callId, r.data);

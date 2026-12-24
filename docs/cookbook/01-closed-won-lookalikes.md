@@ -93,11 +93,14 @@ flowchart LR
   WA --> AE[Rep task: seed AE]
 ```
 
-**The cost.** The plan states its assumptions. Check them against your volume:
+**The cost.** The plan lists the paid steps and what drives each one. Check the volume against yours:
 
-> One run is one seed (a closed-won deal): ~25 candidates × ~1 credit similarity, plus ~2 credits of contacts for each of the ≈30% that qualify: ~25 + ~15 = ~40 credits/run. At 8 seeds a week, ~1,300/month. Assumptions; `estimate-credits` prices the real draft at Build.
+> - Similarity scoring: once per candidate, about 25 candidates a seed.
+> - Contacts: up to 3 per candidate that qualifies, about 30% of them.
+>
+> `Volume: 32 runs/month` (8 seeds a week)
 
-A plan's `credits/run` always means one workflow run for one input record, the unit `estimate-credits` prices and one Verify test row costs. The batch (8 seeds a week) is in the monthly figure.
+A run is one workflow run for one input record: here, one seed, and one Verify test row. There's no price to check yet: Verify measures it, starting with one row, and Gate B shows the credits per run and the month at this volume.
 
 **The contract.** Four assertions, each with the tool Verify will use:
 

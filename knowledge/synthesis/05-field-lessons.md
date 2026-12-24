@@ -4,7 +4,7 @@ Read this before Spec and Plan. Each lesson cost a real build a full round-trip 
 
 ## Cost and budgets
 1. **Every paid step costs data credits *and* action credits** (about 1 action per billed call). A run's worst case is data + action, not data alone (~13.9 data → ~22 total per person on an 8-step paid path). → State per-run and per-month bounds in both, and size batches from the total.
-2. **Shared counters can't enforce a budget.** Concurrent runs in one batch read the same counter and overwrite each other. A "credit cap" node built on a read-then-write field fails Verify every time. → Bound spend by construction: batch size × schedule × worst-case cost per person. If that isn't enough, it's a Gate A decision, not a build fix.
+2. **Shared counters can't enforce a budget.** Concurrent runs in one batch read the same counter and overwrite each other. A "credit cap" node built on a read-then-write field fails Verify every time. → Bound spend by construction: a batch size and a schedule. `maxCreditsPerPlay` limits test spend; a live cap is a Clay budget a person assigns.
 3. **Pass rates through suppression are low on CRM-derived lists.** On champion job change, about 1 in 20 discovered people passed customer, open-opp and recent-ADR-activity checks. → Plan from a measured or conservative yield; expect weeks with zero output at small batches; don't promise end-to-end test evidence from a small sample.
 
 ## Triggers

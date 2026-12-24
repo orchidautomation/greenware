@@ -54,6 +54,10 @@ export type HeldRequest = z.infer<typeof HeldRequest>;
 const TwinConfig = z.object({
   /** How many later reads a new workflow run stays unfinished for. 0: runs finish at once. */
   runTicks: z.number().int().min(0).optional(),
+  /** What the next test-data runs cost, in order; the last one repeats. Unset: the draft's estimate, a floor when it fans out. */
+  runCosts: z.array(z.object({ data: z.number(), action: z.number() })).optional(),
+  /** An unfinished run already shows its cost. Off, it shows 0: Clay's help doesn't say which it does. */
+  costWhileRunning: z.boolean().optional(),
   rules: z.array(FaultRule).default([]),
   requests: z.record(z.string(), HeldRequest).default({}),
   seq: z.number().default(0),
@@ -96,6 +100,23 @@ export function setRunTicks(root: string, runTicks: number | undefined): void {
   update(root, (c) => {
     c.runTicks = runTicks;
   });
+}
+
+/** Make later test-data runs cost these credits (the last repeats), shown before a run finishes when `whileRunning`. */
+export function setRunCosts(root: string, runCosts: { data: number; action: number }[] | undefined, whileRunning = false): void {
+  update(root, (c) => {
+    c.runCosts = runCosts;
+    c.costWhileRunning = whileRunning;
+  });
+}
+
+/** What the run being created costs, taken off the list set above. Callers hold the twin lock. */
+export function nextRunCost(root: string): { data: number; action: number } | undefined {
+  const config = loadTwinConfig(root);
+  if (!config.runCosts?.length) return undefined;
+  const [cost, ...rest] = config.runCosts;
+  if (rest.length) saveTwinConfig(root, { ...config, runCosts: rest });
+  return cost;
 }
 
 /** Ticks a new run stays unfinished for: the config file, else GW_TWIN_RUN_TICKS, else none. */

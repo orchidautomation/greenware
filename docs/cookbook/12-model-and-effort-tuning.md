@@ -5,7 +5,7 @@ description: Spend model tokens where judgment decides the play (the contract, t
 
 **Verification:** re-checked on v0.12.0 on the twin, with the cost query run on real headless stages (details at the bottom).
 
-A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, the plan's cost estimate, Gate A's budget). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
+A play has two bills. **Clay credits** pay for data and actions (`maxCreditsPerPlay`, and the credits per run Verify measures). **Model tokens** pay for the stage agents: every stage runs Claude Code under your own login. This page is about the second bill. The first is in each play recipe's "Cost levers".
 
 ## Where the tokens go
 

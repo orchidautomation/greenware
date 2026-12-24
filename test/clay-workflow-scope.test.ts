@@ -198,7 +198,7 @@ test("runs get counts action-only and mixed credits once, ignores foreign runs, 
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows runs")
     case "$3 $4" in
-      "get wfr_action") echo '{"runId":"wfr_action","workflow":{"id":"${wf}"},"status":"completed","actionCreditsUsed":4}';;
+      "get wfr_action") echo '{"runId":"wfr_action","workflow":{"id":"${wf}"},"status":"completed","dataCreditsUsed":0,"actionCreditsUsed":4}';;
       "get wfr_mix") echo '{"runId":"wfr_mix","workflow":{"id":"${wf}"},"status":"failed","dataCreditsUsed":1,"actionCreditsUsed":1}';;
       "get wfr_foreign") echo '{"runId":"wfr_foreign","workflow":{"id":"${foreign}"},"status":"completed","dataCreditsUsed":100}';;
       list*) echo '{"data":[]}';;
@@ -241,7 +241,6 @@ test("a pending Build node test blocks more Build spending until Clay settles it
   const { o, play, wf } = setup();
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
-  "workflows estimate-credits") echo '{"estimatedCredits":{"data":3,"action":1,"hasFanOut":false}}';;
   "workflows runs")
     if [[ "$3" = get ]]; then
       echo '{"runId":"wfr_partial","workflow":{"id":"${wf}"},"status":"running","dataCreditsUsed":0,"actionCreditsUsed":0}'
@@ -255,10 +254,7 @@ test("a pending Build node test blocks more Build spending until Clay settles it
 `);
   const live = { ...o, mode: "live" as const };
   expect(clayx(["approvals", "approve", "aar_full"], live).stderr).toContain("only a pending single-node test");
-  t.f.config.maxCreditsPerPlay = 3;
-  expect(clayx(["approvals", "approve", "aar_partial"], live).stderr).toContain("above Build's remaining 3 credits");
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("approvals approve");
-  t.f.config.maxCreditsPerPlay = 500;
   expect(clayx(["approvals", "approve", "aar_partial"], live).exitCode).toBe(0);
   expect(loadPlay(t.f, play).spend.buildTestPending).toEqual({ workflowId: wf, runId: "wfr_partial" });
   expect(clayx(["workflows", "nodes", "test", wf, "nd_1", "--inputs", "{}"], live).stderr).toContain("has not settled");
@@ -272,7 +268,7 @@ test("a person can approve only their draft's pending test-data operation and th
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
   "workflows runs")
-    if [[ "$3" = get ]]; then echo '{"runId":"wfr_human","workflow":{"id":"${wf}"},"status":"completed","actionCreditsUsed":5}';
+    if [[ "$3" = get ]]; then echo '{"runId":"wfr_human","workflow":{"id":"${wf}"},"status":"completed","dataCreditsUsed":0,"actionCreditsUsed":5}';
     else echo '{"data":[]}'; fi;;
   "approvals get")
     case "$3" in
@@ -280,7 +276,6 @@ test("a person can approve only their draft's pending test-data operation and th
       aar_foreign) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${foreign}"}}';;
       *) echo '{"action":"workflows.test-data.run","decision":null,"input":{"workflowId":"${wf}","input":{"rowIds":["wfts_1"]}},"result":{"status":200,"body":{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_human"}],"failedRowIds":[]}}}';;
     esac;;
-  "workflows estimate-credits") echo '{"estimatedCredits":{"data":5,"action":0,"hasFanOut":false}}';;
   "approvals approve") echo '{"result":{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_human"}]}}';;
 `);
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_foreign", confirmed: false }).stderr).toContain("not this play's draft");

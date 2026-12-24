@@ -1,6 +1,7 @@
 import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { withoutCostCaps } from "./credits.ts";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -348,7 +349,7 @@ export interface GateDecision {
   ackNoStandards?: boolean;
   /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
   byRuling?: boolean;
-  /** Gate A workflow approval only: the most items one input fans out to, so a fan-out graph's test runs can be priced (floor × this). */
+  /** What `--max-fanout` was given. Accepted so old commands still work, and ignored: runs are sized from measured cost (ORCHID-740). */
   maxFanout?: number;
   /** Gate A workflow approval only: the person-owned to-dos Build needs that the person has seen (done, or Build stops on them). */
   ackTodos?: string[];
@@ -421,7 +422,8 @@ export function holdoutsCoveredByDecision(f: Factory, ref: PlayRef): HoldoutsDec
 export function gateBCoverage(f: Factory, ref: PlayRef) {
   const dir = playDir(f, ref);
   const report = readJson(join(dir, "verification.json"), Verification);
-  const coverage = unverifiedCoverage(report.verdicts, f.config.maxUnverifiedShare);
+  const judged = withoutCostCaps(f, ref, report.verdicts);
+  const coverage = unverifiedCoverage(judged.length ? judged : report.verdicts, f.config.maxUnverifiedShare);
   const gateA = loadApproval(f, ref, "A");
   const contractPath = join(dir, "contract.json");
   const holdouts = existsSync(contractPath) ? readJson(contractPath, Contract).assertions.filter((a) => a.kind === "holdout") : [];
@@ -637,11 +639,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.waiveFieldMap !== undefined && (process.env.GW_STAGE || process.env.GW_PLAY)) {
     throw new FactoryError("--waive-field-map requires a person at the terminal, outside a play stage.");
   }
-  if (d.maxFanout !== undefined) {
-    if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--max-fanout applies only to approving a workflow at Gate A.");
-    if (!Number.isInteger(d.maxFanout) || d.maxFanout < 1) throw new FactoryError("--max-fanout needs a whole number of at least 1: the most items one input fans out to, as the person states it.");
-    if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--max-fanout is the person's number: it requires a person at the terminal, outside a play stage.");
-  }
   if (d.to !== undefined) {
     const stages: string[] = d.gate === "A" ? gateAStages(state.deliverable) : state.deliverable === "workflow" ? ["plan", "build", "verify"] : [];
     if (d.decision !== "rejected" || !stages.includes(d.to)) {
@@ -820,7 +817,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedLive,
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
-    maxFanout: d.maxFanout,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
   });
   let approval: Approval;
@@ -832,7 +828,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, maxFanout: approval.maxFanout, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.

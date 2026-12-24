@@ -150,7 +150,7 @@ describe("the full factory on the Clay twin", () => {
       const r = await scripted.runStage(ctx);
       audits++;
       if (audits === 1) {
-        writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "credits", severity: "blocker", finding: "email waterfall runs before suppression", fix: "move it after" }] }));
+        writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "safety", severity: "blocker", finding: "email waterfall runs before suppression", fix: "move it after" }] }));
       }
       return r;
     };
@@ -199,7 +199,7 @@ describe("the full factory on the Clay twin", () => {
     const ref = await toGateA();
     const audit = async (ctx: StageContext) => {
       const r = await scripted.runStage(ctx);
-      writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify({ verdict: "pass", findings: [{ area: "credits", severity: "needs_human", finding: "budget counts data credits only" }] }));
+      writeFileSync(join(ctx.dir, "audit.json"), JSON.stringify({ verdict: "pass", findings: [{ area: "safety", severity: "needs_human", finding: "budget counts data credits only" }] }));
       return r;
     };
     let play = await advance(t.f, ref, { runner: withOverrides({ audit }), maxSteps: 20 });
@@ -248,7 +248,7 @@ describe("the full factory on the Clay twin", () => {
         JSON.stringify({
           verdict: "changes_requested",
           findings: [
-            { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+            { area: "safety", severity: "needs_human", finding: "budget counts data credits only" },
             { area: "prompts", severity: "blocker", finding: "Claygent prompt has no output schema", fix: "add one" },
           ],
         }),
@@ -328,7 +328,7 @@ describe("the full factory on the Clay twin", () => {
             { area: "style", severity: "suggestion", finding: "node names mix cases" },
             { area: "prompts", severity: "needs_human", finding: "no candidate can reach qualified: fit caps at 20, threshold 60" },
             { area: "safety", severity: "needs_human", finding: "the write node stamps records whose lookup failed" },
-            { area: "credits", severity: "needs_human", finding: "trigger batch size not applied", fix: "set batch size 10" },
+            { area: "safety", severity: "needs_human", finding: "trigger batch size not applied", fix: "set batch size 10" },
           ],
         }),
       );
@@ -342,7 +342,7 @@ describe("the full factory on the Clay twin", () => {
     let play = await advance(t.f, ref, { runner: withOverrides({ audit: auditNeedsHuman() }), maxSteps: 20 });
     expect(play.status).toBe("manual");
     expect(play.statusMessage).toBe(
-      "Needs a human: F2: [prompts] no candidate can reach qualified: fit caps at 20, threshold 60 · F3: [safety] the write node stamps records whose lookup failed · F4: [credits] trigger batch size not applied → set batch size 10",
+      "Needs a human: F2: [prompts] no candidate can reach qualified: fit caps at 20, threshold 60 · F3: [safety] the write node stamps records whose lookup failed · F4: [safety] trigger batch size not applied → set batch size 10",
     );
     expect(() => acceptFindings(t.f, ref, { comment: " ", fix: "all" })).toThrow(/your ruling, which Build follows/);
     play = acceptFindings(t.f, ref, { comment: "All three are build defects: fix them.", by: "sam", fix: "all" });
@@ -353,7 +353,7 @@ describe("the full factory on the Clay twin", () => {
     expect(toBuild).toContain("All three are build defects: fix them.");
     expect(toBuild).toContain("- F2: [prompts] no candidate can reach qualified");
     expect(toBuild).toContain("- F3: [safety] the write node stamps records whose lookup failed");
-    expect(toBuild).toContain("- F4: [credits] trigger batch size not applied → set batch size 10");
+    expect(toBuild).toContain("- F4: [safety] trigger batch size not applied → set batch size 10");
     expect(toBuild).not.toContain("node names mix cases"); // a suggestion is not a fix
 
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 20 });
@@ -412,7 +412,7 @@ describe("the full factory on the Clay twin", () => {
     const wf = (created.json as { id: string }).id;
     const play = loadPlay(t.f, ref);
     savePlay(t.f, { ...play, spend: { ...play.spend, actualCredits: 500 } });
-    const r = clayx(["workflows", "test-data", "run", wf], o);
+    const r = clayx(["workflows", "test-data", "run", wf, "--rows", "wfts_x"], o);
     expect(r.exitCode).toBe(EXIT_BUDGET);
     expect(r.stderr).toContain("budget_exhausted");
   }, 30_000);

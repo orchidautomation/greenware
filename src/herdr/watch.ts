@@ -30,7 +30,7 @@ export interface Attention {
 }
 
 /** How a play should appear in Herdr's Agents view: blocked whenever it needs a human. */
-/** Estimated credits per run for the Herdr sidebar token: one decimal, "?" when not estimated yet. */
+/** Credits per run for the Herdr sidebar token: one decimal, "?" when nothing gives a figure yet. */
 export function creditsToken(estimated: number | null | undefined, atLeast = false): string {
   return estimated === null || estimated === undefined ? "?" : `${atLeast ? "≥" : ""}${Math.round(estimated * 10) / 10}`;
 }
@@ -192,7 +192,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const spent = Math.round(play.spend.actualCredits * 10) / 10;
-  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not priced yet", `${spent} credit${spent === 1 ? "" : "s"} spent`].filter(Boolean).join(" · ");
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not measured yet", `${spent} credit${spent === 1 ? "" : "s"} spent`].filter(Boolean).join(" · ");
   top.push(...wrapHanging(facts, width).map((l) => `${c.dim}${l}${c.reset}`));
 
   const questions = loadQuestions(f, play);

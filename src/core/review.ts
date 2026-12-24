@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { creditEstimate, creditLines, creditsShort } from "./credits.ts";
+import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
@@ -239,7 +239,7 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
-  const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^(?:fan-out|signal):/.test(text) ? "warn" : undefined }));
+  const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
@@ -348,7 +348,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   const problems: string[] = [];
   const verification = readOptional(dir, "verification.json", (raw) => Verification.parse(raw));
   const contract = readOptional(dir, "contract.json", (raw) => Contract.parse(raw));
-  const audit = readOptional(dir, "audit.json", (raw) => AuditRecord.parse(raw));
+  const audit = readOptional(dir, "audit.json", (raw) => adviseOnCredits(AuditRecord.parse(raw)).audit);
   if (verification.problem) problems.push(verification.problem);
   if (contract.problem) problems.push(contract.problem);
   if (audit.problem && "deliverable" in ref && ref.deliverable === "workflow") problems.push(audit.problem);

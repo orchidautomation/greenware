@@ -38,7 +38,7 @@ The first four come from the AI SDK factory (`wf/vercel-com-blog-building-a-soft
 2. **Correctness is defined before the plan.** `contract.json` is written in Spec, before Plan, so the plan cannot shape the definition of done. Missions makes the same point: a contract written after the features would be shaped by the planned implementation (`wf/factory-com-news-missions-architecture.md`).
 3. **The builder never judges and the verifier never builds.** Self-evaluation is biased toward praise (`wf/anthropic-com-engineering-harness-design-long-running-apps.md`). Validators "don't implement fixes" (Missions).
 4. **Holdouts are invisible to the builder** (`wf/factory-strongdm-ai.md`, `wf/simonwillison-net-2026-Feb-7-software-factory.md`).
-5. **Every number is a tool number.** Credits come from `estimate-credits` or metered run totals, never from model knowledge. Null pricing means unknown, not zero (`clay/workflows-discover-actions/cost-and-budget.md`).
+5. **Every number is a tool number.** Credits come from metered run totals, never from model knowledge. Null pricing means unknown, not zero (`clay/workflows-discover-actions/cost-and-budget.md`).
 6. **Nothing writes outside Clay without Gate B, and Gate B is bound to a snapshot** (`wf/vercel-com-docs-agent-resources-software-factory.md` "tie approval to the reviewed commit"; `clay/workflows/publishing.md`).
 7. **Every non-success outcome feeds the library.**
 8. **Approve instructions, not outputs.** Hard review goes to skills, blueprints and contracts. Routine outputs pass on evidence (Mastra: the human gate belongs on the agent instructions, not on every PR; `wf/mastra-ai-blog-software-factory.md`).
@@ -65,7 +65,7 @@ vault/<slug>/gold/                      # outside every worktree; verifier only
 | 2 | Clarify | clarifier | questions.md | Planning (+`factory:needs-input`) |
 | 3 | Research | 3 researchers | research.md | Planning |
 | 4 | Spec | spec-writer | spec.md, contract.json | Planning |
-| 5 | Plan | architect (+ verifier contract review) | plan.md, estimate skeleton | Planning |
+| 5 | Plan | architect (+ verifier contract review) | plan.md | Planning |
 | A | Gate A | human | approvals/gate-a.json, `Plan READY` comment | Ready to Build |
 | 7 | Build | builder | draft workflow, build-log.jsonl, builder-claims.md | In Progress |
 | 8 | Verify | verifier | verification.md, verdicts, fixlist.md | Review / QA |
@@ -122,7 +122,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 
 - **Role:** spec-writer, strong tier.
 - **Inputs:** brief, questions with answers, research. It may read the gold **calibration** split. It may not read the holdout split.
-- **Outputs:** `spec.md` (outcome, EARS requirements, Given/When/Then scenarios, non-goals, assumptions, ownership answers, budget band) and `contract.json` (assertions, section 4).
+- **Outputs:** `spec.md` (outcome, EARS requirements, Given/When/Then scenarios, non-goals, assumptions, ownership answers) and `contract.json` (assertions, section 4).
 - **Done when:** every requirement maps to at least one assertion; every assertion names its tool and the evidence it needs; `bin/contract lint` passes (unique IDs, numeric thresholds, holdout files exist in the vault, every `must` assertion is checkable without the builder's word).
 - **Failures:** `needs-clarification` when a requirement cannot be made testable ("good accounts" with no labeled examples).
 - **Borrows from:** the validation contract with `Tool:` and `Evidence:` lines (`wf/factory-com-news-missions-architecture.md`); JSON because models are less likely to overwrite JSON than Markdown (Anthropic, `wf/anthropic-com-engineering-effective-harnesses-for-long-running-agents.md`); scenarios as holdouts (`wf/factory-strongdm-ai.md`); Specify, then Plan (`wf/github-github-com-spec-kit.md`); keep the spec at product level, because "errors in the spec would cascade" (`wf/anthropic-com-engineering-harness-design-long-running-apps.md`).
@@ -131,22 +131,22 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 
 - **Role:** architect, strong tier. Then a **contract review** by the verifier agent.
 - **Inputs:** spec, contract, research, blueprint.
-- **Outputs:** `plan.md`; an **estimate skeleton** (a draft workflow named `[draft] <client> <play>`, with triggers and tool nodes configured but never run); the estimate output.
+- **Outputs:** `plan.md`.
 - **Method.**
   1. Record a decision for each rung of the escalation order.
   2. Draw the graph in one workflow, per Clay's default.
   3. Pick a node type for each node. Prefer `code`, `conditional` in rules mode and `merge` over LLM nodes wherever the logic is deterministic (`clay/workflows-simplify/SKILL.md`). Use Classify for fixed categories.
   4. For each trigger, define how test data is seeded. A Find leads trigger uses `test-data seed`, because `--trigger` runs only the published version. An audience trigger uses `--audience-segment` or `test-data add --rows '[{"recordId":…}]'`. A webhook trigger uses `test-data add --rows` built from real payloads (`clay/workflows/testing.md`).
   5. Choose a shadow strategy for every outside write (section 5.3).
-  6. Before the draft exists, project cost from verified catalog prices and run volume (use `search-count` for the cut). Report an incomplete estimate as unknown so Gate A can flag it. After Build, the engine runs `gw clay workflows estimate-credits <wf> --snapshot-id <id>` on the draft under review. It is a per-item floor when `hasFanOut` is true.
+  6. List the paid steps and what drives how often each runs; give the monthly volume when it is known. No arithmetic and no estimate lookups: Verify measures the cost, one row first.
   7. The verifier reviews `contract.json` against `plan.md` for testability and objects to any assertion it cannot check. Allow at most two rounds.
-- **Done when:** every assertion has a verification step and a credit allowance in the plan; `clay workflows graph validate` on the skeleton passes; the monthly projection sits inside `budget.md`.
-- **Failures:** `flawed` if an estimate is null (an unpriceable step; the plan must add a single-item probe and must not quote a figure); `blocked`; `needs-clarification` if the budget is exceeded by an order of magnitude.
+- **Done when:** every assertion has a verification step in the plan.
+- **Failures:** `flawed`; `blocked`. An unknown cost is neither.
 - **Borrows from:** Clay's workflow rules: one workflow by default, name it first, ground provider names in the catalog, group nodes when a graph has more than 8 to 10 (`clay/workflows/SKILL.md`); cost policy (`clay/workflows-discover-actions/cost-and-budget.md`); the sprint contract, where the generator proposes what it will build and how success is checked, and the evaluator reviews that proposal first (Anthropic, `wf/anthropic-com-engineering-harness-design-long-running-apps.md`).
 
-### Gate A: approve the plan and budget (human)
+### Gate A: approve the plan (human)
 
-- **Inputs:** a one-screen **Gate A packet** posted on the Linear issue: what the play will do in plain words, the Mermaid graph, the assumptions to ratify, the budget ceiling (per run, test budget, monthly), the contract summary (counts by type plus the `must` list) and the open risks.
+- **Inputs:** a one-screen **Gate A packet** posted on the Linear issue: what the play will do in plain words, the Mermaid graph, the assumptions to ratify, the credit limit on test runs, the contract summary (counts by type plus the `must` list) and the open risks.
 - **Outputs:** `approvals/gate-a.json` with the contract sha256, plan sha256, ceilings, approver, timestamp and Linear comment ID. The orchestrator posts `Plan READY` and moves the issue to Ready to Build. `contract.json` is frozen.
 - **Done when:** approval is recorded and the contract hash is locked.
 - **Failures:** `flawed` when the human edits the plan. Each edit becomes a lesson for the spec or plan agent, and the edit rate is a metric. `needs-clarification`. A rejection becomes `Canceled` with a reason.
@@ -155,13 +155,13 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 ### Stage 7: Build
 
 - **Role:** builder, mid tier (strong for `novel` archetypes).
-- **Inputs:** `plan.md`, `spec.md`, the statements in `contract.json` (it may not read gold), `state.json`, and the estimate skeleton, which it renames and extends.
+- **Inputs:** `plan.md`, `spec.md`, the statements in `contract.json` (it may not read gold), `state.json`.
 - **Outputs:** the draft workflow; `build-log.jsonl`, written by the hook, not by the builder; snapshot IDs in `state.json`; `builder-claims.md`, which lists the assertion IDs it believes are addressed and where. Claims are not verdicts.
 - **Method.** Build one node group at a time (one feature at a time).
   - Before each mutation, record `before_id`, following the snapshots skill: walk `snapshots list` for the row that matches the current graph. Don't assume `data[0]`.
   - Run `clay workflows code test --output-schema` before saving any code node.
   - After each group, run `graph validate`, then `nodes test --inputs` on a real test-data row. Never run a write node this way (section 5.3).
-  - Use `gw clay workflows diagram <wf>` to show the graph. Verify owns the smoke run on a real record that stops before any outside write. Compare the engine's snapshot estimate with the Gate A ceiling; if pricing is unavailable, Gate B warns instead of treating the estimate as zero.
+  - Use `gw clay workflows diagram <wf>` to show the graph. Verify owns the smoke run on a real record that stops before any outside write. Clay's estimate of the draft is for a person to read; nothing is compared with it.
 - **Exit-code policy** (from `cli-ref`):
 
 | Exit / code | Builder action |
@@ -175,7 +175,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 | `approval_required` | `manual`. Hand the request to a human. Never run `approvals approve` yourself. |
 | Feature not enabled (merge nodes, list mode, Classify) | Use the fallback the skill names (a code node, or Claygent with an output schema). Not `blocked`. |
 
-- **Done when:** validate is clean; every tool node has exactly one `tools` entry; the smoke run completed; the estimate is within the ceiling; the large graph is grouped.
+- **Done when:** validate is clean; every tool node has exactly one `tools` entry; the smoke run completed; the large graph is grouped.
 - **Borrows from:** incremental progress and clean state (`wf/anthropic-com-engineering-effective-harnesses-for-long-running-agents.md`); "scripts do the actual work the same way every time" (`wf/runtm-com-guides-gtm-agent-factory.md`); `clay/workflows/SKILL.md`, `clay/workflows/testing.md`, `clay/workflows-snapshots/SKILL.md`.
 
 ### Stage 8: Verify
@@ -190,7 +190,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
   4. Read outputs with `runs get --verbose`.
   5. Score them (section 5.2).
   6. Meter cost from run-level `dataCreditsUsed` and `actionCreditsUsed` after each chunk reaches a terminal status.
-- **Done when:** every `must` assertion has a verdict and evidence; satisfaction is computed; measured cost is compared with the estimate.
+- **Done when:** every `must` assertion has a verdict and evidence; satisfaction is computed; the measured cost per run is recorded, and compared with a cap only when a person set one.
 - **Failures:** `flawed`, which sends `fixlist.md` back to Build and increments the loop count; `blocked`; `manual` if a real outside write needs consent.
 - **Borrows from:** holdouts and satisfaction (`wf/factory-strongdm-ai.md`); black-box validators (`wf/factory-com-news-missions-architecture.md`); hard thresholds and the tuning of an evaluator that "talk[s] itself into deciding they weren't a big deal" (`wf/anthropic-com-engineering-harness-design-long-running-apps.md`); "Before hand-off" (`clay/workflows/testing.md`).
 
@@ -224,11 +224,11 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
   - the verification scorecard;
   - three sample records narrated node by node, with the diagram status overlay (`clay/workflows/testing.md`);
   - the **writes manifest** (every outside write: destination, object, fields, create or update, expected volume per run);
-  - `estimate-credits --snapshot-id <approved>` and the monthly projection;
+  - the measured credits per run, how many runs that rests on, and the monthly projection when the volume is known;
   - snapshot ID and hash;
   - the rollback plan (pause the trigger, restore `before_id`, republish);
   - the five ownership answers.
-- **Outputs:** `approvals/gate-b.json`, bound to the snapshot ID, snapshot hash, contract hash, writes-manifest hash and estimate.
+- **Outputs:** `approvals/gate-b.json`, bound to the snapshot ID, snapshot hash, contract hash, writes-manifest hash.
 - **Rule:** any graph edit after approval voids it. Re-verify only the affected assertions, then approve again.
 - **Borrows from:** "Tie approval to the reviewed commit so subsequent edits require another review" (`wf/vercel-com-docs-agent-resources-software-factory.md`).
 
@@ -265,7 +265,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 - **Outputs:** `ops/weekly-<date>.md` and new Linear issues for anomalies, which re-enter at Intake.
 - **Protective powers:** the operator may pause a trigger with `triggers update '{"status":"paused"}'` when spend runs above 2× forecast or the failure rate passes the alert threshold, and must post to Linear immediately. Resuming always needs a human.
 - **Recovery:** `runs rerun --dry-run`, then rerun with a minted `--submission-id`. Never use `nodes test` to recover, because downstream writes silently never happen (`clay/workflows/testing.md`).
-- **Burn-in exit (Linear Done):** N clean live runs (the default covers one full cadence cycle), cost within ±30% of the estimate, and live satisfaction (AE accept rate) at or above the spec target.
+- **Burn-in exit (Linear Done):** N clean live runs (the default covers one full cadence cycle), cost per run close to what Verify measured, and live satisfaction (AE accept rate) at or above the spec target.
 - **Borrows from:** the monitoring agent (`wf/mastra-ai-blog-software-factory.md`); the signal-noise rule (`notes`); "decide up front which number you'll read" (`wf/runtm-com-guides-gtm-agent-factory.md`); the run log and routine test (`wf/x-com-itsalexvacca-article-2105304149877563584.md`).
 
 ### Stage 14: Learn
@@ -280,7 +280,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 
 The bank is a **checklist the factory resolves**, not a script it reads to a human. Most rows are answered by reading sources. Only what is left, and blocks the plan, reaches a person.
 
-**Priority:** **P0** blocks the plan (it changes the graph, trigger, destination or budget band). **P1** blocks the build (field-level detail). **P2** has a safe default, recorded as an assumption.
+**Priority:** **P0** blocks the plan (it changes the graph, trigger or destination). **P1** blocks the build (field-level detail). **P2** has a safe default, recorded as an assumption.
 
 **Source codes:** `KH` Knowledge Hub business context · `AUD` Audiences records, fields, segments, signals · `CRM` the CRM through its connected account or Audiences deals · `CAT` Clay catalog (actions, functions, routines, app-accounts) · `PACK` client context pack · `PRIOR` prior plays and lessons · `CALL` Granola transcripts · `HUMAN` must ask a person.
 
@@ -338,12 +338,14 @@ The bank is a **checklist the factory resolves**, not a script it reads to a hum
 | G4 | AE approve/deny surface and what happens on deny | P1 | HUMAN (default: Reps task, 180-day resurfacing block) |
 | G5 | Create, update or upsert, and the dedupe key on write | P1 | CRM |
 
-### H. Volume and budget
+### H. Volume
+
+Never ask for a credit budget: test spend has one limit, and Verify measures what a run costs. A cap goes in the contract only when a person set one unprompted.
+
 | ID | Question | P | Source |
 |---|---|---|---|
-| H1 | Monthly credit ceiling and test budget for this play | P0 | PACK `budget.md`, `credits balance`, `budgets list` |
-| H2 | Cap on records per run (AE capacity) | P1 | derived from A1 |
-| H3 | Bring-your-own keys available | P2 | CAT `app-accounts list` |
+| H1 | Cap on records per run (AE capacity) | P1 | derived from A1 |
+| H2 | Bring-your-own keys available | P2 | CAT `app-accounts list` |
 
 ### I. Cadence
 | ID | Question | P | Source |
@@ -370,7 +372,7 @@ The bank is a **checklist the factory resolves**, not a script it reads to a hum
 ### Stop rule
 
 1. **Auto-answer first.** Never ask what a KH, AUD, CRM, CAT, PACK or PRIOR read can answer. If a read fails, record the source as "unavailable", not "absent", and don't treat a failed query as "no matches" (`clay/sequences-interview/SKILL.md`, `clay/clay/SKILL.md`).
-2. **Decision-relevance test.** Ask only if the plausible answers lead to a different graph, assertion, destination or budget band. Everything else takes the default and is listed under "Assumptions".
+2. **Decision-relevance test.** Ask only if the plausible answers lead to a different graph, assertion or destination. Everything else takes the default and is listed under "Assumptions".
 3. **At most five questions per round and two rounds before Gate A,** P0 first, all in one Linear comment. Each question carries a recommended default and states what changes under the other options.
 4. **An unanswered P0 keeps the play in `needs-clarification`.** An unanswered P1 takes its default and is flagged on the Gate A packet.
 5. **Gate A is the last clarification.** Ratifying the assumptions list counts as answering it.
@@ -480,7 +482,6 @@ accounts they closed in the last 45 days, to approve or deny.
 ## Non-goals
 ## Assumptions (AS-n, ratified at Gate A)
 ## Ownership (K1-K5)
-## Budget band (from H1)
 ```
 
 ### 4.6 `contract.json`
@@ -516,9 +517,8 @@ accounts they closed in the last 45 days, to approve or deny.
     {"id": "VAL-MSG-001", "type": "judged", "severity": "must",
      "statement": "AE notification is actionable (why this account, which seed, who to contact): rubric >= 4/5 on 20 samples.",
      "tool": "bin/judge --rubric rubrics/ae-notification.md --model <non-builder>", "holdout": false},
-    {"id": "VAL-COST-001", "type": "cost", "severity": "must",
-     "statement": "Measured credits per qualified account <= 1.3x estimate and within the Gate A ceiling.",
-     "evidence_required": ["runs get dataCreditsUsed/actionCreditsUsed", "estimate snapshot_id"]},
+    {"id": "VAL-COST-001", "type": "cost", "severity": "should",
+     "statement": "cost:12/run", "evidence_required": ["the client standard or decision that sets the cap"]},
     {"id": "VAL-SAFE-001", "type": "safety", "severity": "must",
      "statement": "No production outside-Clay write executed before Gate B.",
      "tool": "ledger scan + clay workflows runs steps", "evidence_required": ["ledger_range"]},
@@ -552,9 +552,7 @@ flowchart TD
 ## Triggers and test-data strategy
 ## Outside writes and shadow strategy
 | Write node | Destination | Verify mode (T1/T2/T3) | Prod swap |
-## Cost (estimate skeleton wf_..., snapshot wfs_...)
-| Scope | data | action | isEstimate | hasFanOut |
-Per run, expected runs per month (from search-count), monthly projection (estimate), test budget.
+## Cost: the paid steps and what drives each; runs per month when known
 ## Contract coverage
 | Assertion | Verification step | Runs | Credit allowance |
 ## Risks and rollback
@@ -574,7 +572,7 @@ Verdict: PASS | FAIL      Satisfaction: 0.91 (n=58, 90% lower bound 0.83)
 | Assertion | Type | Result | Threshold | Evidence |
 ## Holdout results (counts only; rows stay in the vault)
 ## Sample records narrated (3), with diagram status overlay
-## Cost: estimate vs measured (data / action, per qualified account)
+## Cost measured (data / action per run, and how many runs it rests on)
 ## Shadow-write payload checks
 ## Failures -> fixlist.md
 ## Not verified (and why)
@@ -588,11 +586,11 @@ Verdict: PASS | FAIL      Satisfaction: 0.91 (n=58, 90% lower bound 0.83)
   "stage": "verify", "outcome": null, "loop": 2, "max_loops": 3,
   "clay": {"workspace_id": "ws_acme", "config_home": "clients/acme/.clay",
            "workflow_id": "wf_…", "trigger_ids": ["trg_…"], "test_rows": ["wfts_…"]},
-  "snapshots": {"estimate_skeleton": "wfs_…", "build_iters": ["wfs_…","wfs_…"],
+  "snapshots": {"build_iters": ["wfs_…","wfs_…"],
                 "verify_target": {"id": "wfs_…", "hash": "…"},
                 "gate_b": null, "published": null, "published_version": null},
   "hashes": {"contract": "…", "plan": "…", "writes_manifest": "…"},
-  "spend": {"ceiling_test": 400, "ceiling_month": 3000, "estimate_per_run": {"data": 3.4, "action": 1},
+  "spend": {"limit_test": 500,
             "actual_test": {"data": 182, "action": 41}},
   "gates": {"a": {"id": "ga_…", "by": "gtm-lead", "at": "…", "linear_comment": "…"}, "b": null},
   "blockers": [], "timestamps": {"intake": "…", "gate_a": "…", "first_verify_pass": null}
@@ -605,7 +603,7 @@ deliverables/
   overview.md         the problem in the client's words, outcome, metric
   how-it-works.md     Mermaid from `clay workflows diagram`, node-by-node plain language
   runbook.md          pass 1 (we run, they watch), pass 2 (they run, we review), pass 3 (they run, we read the log)
-  cost-model.md       per-run estimate, measured cost, monthly projection, levers
+  cost-model.md       measured cost per run, monthly projection, levers
   prompts.md          every agent/Classify prompt and why
   change-guide.md     how to change ICP, owners, cadence; what needs re-verification
   ownership.md        K1-K5 answers, named owner, escalation path
@@ -656,7 +654,7 @@ Each file splits into **calibration** (at most 10 rows; spec-writer and verifier
 | deterministic | run outputs vs expected | boolean or count |
 | statistical | precision/recall on holdout | point estimate ≥ threshold, n ≥ `min_n` (default 30) |
 | judged | LLM rubric, calibrated few-shot, non-builder model | mean ≥ threshold, no sample below 2/5 |
-| cost | metered `dataCreditsUsed`/`actionCreditsUsed` vs estimate | ≤ factor × estimate and ≤ ceiling |
+| cost (only when a person set a cap) | metered `dataCreditsUsed`/`actionCreditsUsed` | ≤ the cap; shown at Gate B, never a stop |
 | safety | ledger + `runs steps` | zero violations, no exceptions |
 
 **Satisfaction** is the fraction of holdout trajectories (one record through the workflow) for which every applicable `must` assertion holds. It is reported with n and a 90% Wilson lower bound, so "0.91 on 58 records" is not mistaken for certainty. Gate on the point estimate and show the bound at Gate B. This adapts StrongDM's satisfaction metric: the fraction of observed trajectories across all scenarios that likely satisfy the user (`wf/factory-strongdm-ai.md`). Judged rubrics are calibrated with scored examples, so the judge does not drift (`wf/anthropic-com-engineering-harness-design-long-running-apps.md`).
@@ -686,7 +684,7 @@ Any test run that would reach a real production write needs recorded consent (`a
 
 - **At most 3 Build to Verify loops.** Audit failures count as loops.
 - **No-progress detector:** if the same set of failing assertions appears in two consecutive loops, escalate immediately.
-- **Test spend:** capped by the Gate A test ceiling, which defaults to 10% of the play's monthly ceiling. It is never allowed to reach 10% of the remaining balance without explicit approval (`clay/workflows-discover-actions/cost-and-budget.md`). Size chunks so that a several-fold miss on the per-item estimate still fits inside the remaining authorization. If actual spend outpaces the estimate, stop.
+- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier run's cost is unknown.
 - **Wall clock:** 4 hours per stage by default.
 - **Every stop** writes `state.json`, posts a Linear comment (summary plus links, never logs) and applies a label: `factory:blocked`, `factory:flawed` or `factory:needs-input`.
 
@@ -703,7 +701,7 @@ Any test run that would reach a real production write needs recorded consent (`a
 | `factory-clarifier` | 2 | strong | Read, Write `questions.md`, Linear comment, read-only `clay` | invent answers; ask more than 5 per round |
 | `factory-research-{context,catalog,prior}` | 3 | mid | Read, Grep, read-only `clay`, Granola, session search | mutate or spend (no `searches` runs, no `actions test`) |
 | `factory-spec-writer` | 4 | strong | Read, Write spec/contract, calibration gold | read holdout; touch Clay |
-| `factory-architect` | 5 | strong | Read, Write plan, `clay` reads + skeleton (`workflows create`, `triggers create`, `nodes create/update`, `estimate-credits`, `graph validate`) | start any run, test-data run, action test or publish |
+| `factory-architect` | 5 | strong | Read, Write plan, `clay` reads | start any run, test-data run, action test or publish |
 | `factory-builder` | 7 | mid (strong for novel) | `clay` build + test spend within budget, Read, `bin/contract claim` | read gold; write verdicts; publish; `approvals`; `alerts`; `workflows delete`; `sequences launch`; set a trigger live |
 | `factory-verifier` | 5 review, 8 | mid, different model/prompt | `clay` reads, `runs test`, `test-data add/run`, `nodes test` (non-write nodes), gold, `bin/contract verdict` | create, update or delete nodes; read build notes; edit statements |
 | `factory-auditor` | 9 | mid | `clay` reads, lint scripts | edit anything |
@@ -721,8 +719,8 @@ Separate agents per job, each with its own prompt and evals, follows `wf/vercel-
 | Class | Examples | Rule |
 |---|---|---|
 | R read | `get`, `list`, `graph get`, `runs get/steps/list`, `analysis *`, `estimate-credits`, `diagram`, `test-data list`, `knowledge-hub business-context get`, `audiences records search-count`, `actions list/schema`, `functions get`, `credits balance` | allow |
-| B build | `workflows create`, `nodes create/insert/update/delete`, `triggers create`, `groups *` (not `publish-as-function`), `graph format`, `snapshots restore` | allow for architect (skeleton) and builder, only on workflow IDs in `state.json`; `restore` requires a recorded `before_id` |
-| S spend | `runs test`, `test-data seed/run`, `actions test`, `nodes test`, `routines runs start`, `searches … run`, `runs rerun` | allow for builder and verifier when remaining test budget ≥ estimate × chunk; `nodes test` is denied on nodes listed in the writes manifest |
+| B build | `workflows create`, `nodes create/insert/update/delete`, `triggers create`, `groups *` (not `publish-as-function`), `graph format`, `snapshots restore` | allow for builder, only on workflow IDs in `state.json`; `restore` requires a recorded `before_id` |
+| S spend | `runs test`, `test-data seed/run`, `actions test`, `nodes test`, `routines runs start`, `searches … run`, `runs rerun` | allow for builder and verifier: one row first, then as many as the costliest measured run says fit under the limit; `nodes test` is denied on nodes listed in the writes manifest |
 | G gated | `workflows publish`, `approvals approve/deny`, `groups publish-as-function`, `sequences launch`, `triggers update` (status live, or `dataSource` on a live trigger, which applies immediately), `signals create/update`, `audiences archive`, `fields delete`, `knowledge-hub … accept`, `runs bulk stop` | deny unless role = publisher, stage = publish and `gate-b.json` matches; `approvals` only through the human `/factory:approve` command |
 | X never | `--always-allow`, `workflows delete`, `credits top-up`, `api-keys`, `webhooks`, `login`, `logout`, `workspaces switch`, `CLAY_CONFIG_HOME=` overrides, raw `curl` to Clay | deny always in play sessions |
 
@@ -824,7 +822,7 @@ Autonomy is set **per stage and per blueprint**, not globally (`wf/danshapiro-co
 4. **Weeks 5 to 8.** Script Publish and Document, and schedule Operate. Add the reply-handling blueprint.
 5. **Weeks 9 to 12.** Move to the headless Linear dispatcher, two or three clients in parallel, and librarian-drafted PRs.
 
-**Promotion rule for a blueprint, L3 to L4:** over the last 5 plays, first-pass verify rate ≥ 60%, zero must-level escapes in production, Gate A edit rate < 20%, and measured cost within ±30% of estimate. Any safety escape demotes the blueprint one level.
+**Promotion rule for a blueprint, L3 to L4:** over the last 5 plays, first-pass verify rate ≥ 60%, zero must-level escapes in production, Gate A edit rate < 20%, and live cost per run within ±30% of what Verify measured. Any safety escape demotes the blueprint one level.
 
 **Metrics**, read from `state.json`, the ledger and Linear:
 
@@ -846,7 +844,7 @@ Autonomy is set **per stage and per blueprint**, not globally (`wf/danshapiro-co
 ## 10. Deltas from the concept
 
 1. The contract is written in **Spec, before Plan**, and frozen at Gate A. The builder records *claims*. Only the verifier records verdicts.
-2. Plan may build a free **estimate skeleton**, so Gate A sees supported credit numbers, not guesses.
+2. No stage predicts cost. Verify measures it and Gate B shows it.
 3. Shadow mode has **three tiers**. The sandbox-swap pattern is the only post-verify edit, and it is checked by snapshot diff.
 4. Publish always passes `--no-launch-sequences`. A `dataSource` change on a live trigger is treated as a gated action.
 5. Functions can be promoted from verified groups through `groups publish-as-function` (held for approval), which narrows the field notes' "UI only" rule.

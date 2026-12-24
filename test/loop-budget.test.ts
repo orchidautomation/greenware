@@ -306,7 +306,7 @@ describe("the Audit loop comes from finding severities (GREE-14 #20)", () => {
     const ref = await toGateA();
     const findings = [
       { area: "simplify", severity: "suggestion", finding: "two nodes could be one" },
-      { area: "credits", severity: "blocker", finding: "email waterfall runs before suppression", fix: "move it after" },
+      { area: "safety", severity: "blocker", finding: "email waterfall runs before suppression", fix: "move it after" },
       { area: "style", severity: "needs_human", finding: "pick the sender name" },
     ];
     let play = await advance(t.f, ref, { runner: withOverrides({ audit: audit("changes_requested", findings) }), maxSteps: 30 });

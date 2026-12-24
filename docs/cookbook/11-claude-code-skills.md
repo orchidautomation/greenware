@@ -52,7 +52,7 @@ The skills call `gw`, so install the CLI too.
 ```text
 You:    what's waiting on me?
 Claude: (greenware) Two plays need you. acme/heat-01 has 3 questions. acme/inbound-01 is at Gate A
-        (~140 credits/run). Want to answer heat-01's questions?
+        for approval. Want to answer heat-01's questions?
 You:    yes
 Claude: (greenware-inbox) First, how the agent read your idea: … Is that right?
         Q1: Which signals and weights? Default: SDR job post 2, new sales leader 3, funding 3, intent 1 …
@@ -61,7 +61,7 @@ Claude: Recorded Q1 in your words. Q2 and Q3 take their defaults because you sai
         to Research → Spec → Plan in the background; I'll tell you when it reaches Gate A.
 You:    /greenware-gates
 Claude: (greenware-gates) acme/inbound-01 at Gate A. The graph: … Suppression sits before the paid
-        persona step. Contract: 6 assertions, 2 scored on the inbound_history holdout. Cost: … One
+        persona step. Contract: 6 assertions, 2 scored on the inbound_history holdout. Paid steps: … One
         blocked requirement: routing.roster (recommended: the RevOps weights). Approve with that ruling?
 You:    approve, roster as recommended
 Claude: gw approve acme/inbound-01 --gate A --comment "roster as recommended"   ← Claude Code asks you to confirm
