@@ -9,6 +9,7 @@ import type { Next } from "../core/next.ts";
 const REASONS: readonly [RegExp, string][] = [
   [/the user answers these; record their words with (gw answer \S+ Qn) "…" \(- accepts a default they chose\)/, 'answer each one with $1 "…" (- takes its default)'],
   [/: the user reopens Gate A (to rerun .*?|so Plan .*?), then approves again/, ": reopen Gate A $1, then approve again"],
+  [/( needs it): the user signs in again in their own terminal first$/, "$1: sign in again first"],
   [/'s agent needs the user: /, "'s agent needs you: "],
   [/; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude \(the prompt, not --yes; an agent never confirms\); /, "; save each CSV with this command and confirm what every play will exclude; "],
   [/^the user wants changes: /, "if you want changes: "],

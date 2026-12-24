@@ -591,6 +591,12 @@ describe("9. next: speaks to the person reading it", () => {
     expect((n as { reason: string }).reason).toStartWith("the user answers these");
   });
 
+  test("an expired Clay login, with the approval it holds up", () => {
+    const approve = { action: "approve_gate", command: "gw approve acme/la-01 --gate A", needsHuman: true, reason: "Gate A is the user's decision: show them spec.md" };
+    const n = { action: "login", command: "gw client login acme", needsHuman: true, reason: "acme's Clay login expired, and approving needs it: the user signs in again in their own terminal first", alternatives: [approve] } as never;
+    expect(forReader(n)).toMatchObject({ command: "gw client login acme", reason: "acme's Clay login expired, and approving needs it: sign in again first", alternatives: [{ command: approve.command, reason: "Gate A is your decision: review spec.md" }] });
+  });
+
   wired("[entry patch] text speaks to the person; --json keeps the agent's words", () => {
     const f = factory("acme");
     const out = gw(f.root, ["idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "la-01"]);
