@@ -1118,8 +1118,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
   // help included, so nothing runs. Unlike a permission denial, fixing the words is the right next step.
   if (classified.unknown) {
-    const lead = args.findIndex((a) => !/^[a-z][a-z-]*$/.test(a));
-    const typed = `clay ${(lead === -1 ? args : args.slice(0, lead)).slice(0, classified.path.length + (args[0] === "help" ? 2 : 1)).join(" ")}`;
+    const lead = args.findIndex((a) => a.startsWith("-"));
+    // After a real group the wrong word is the next one. Otherwise the path already holds it, and what follows is an argument.
+    const words = classified.path.length + (args[0] === "help" ? 1 : 0) + (isKnownCommand(classified.path) ? 1 : 0);
+    const typed = `clay ${(lead === -1 ? args : args.slice(0, lead)).slice(0, words).join(" ")}`;
     const suggestions = suggestCommands(args);
     const subs = isKnownCommand(classified.path) ? subcommandsOf(classified.path) : [];
     const mean = suggestions.length ? ` Did you mean ${suggestions.map((c) => `\`clay ${c}\``).join(" or ")}?` : "";

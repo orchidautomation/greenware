@@ -1,5 +1,6 @@
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
+import { COMMAND_NAME } from "./classes.ts";
 
 const exec = promisify(execFile);
 
@@ -16,6 +17,23 @@ export function withoutBuildMetadata(version: string): string {
 export function readClayVersion(bin: string): string | null {
   const r = spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 20_000 });
   return r.status === 0 ? withoutBuildMetadata((r.stdout || r.stderr).trim()) || null : null;
+}
+
+/**
+ * The subcommands a help page lists under `Commands:`. A command's line has the list's smallest indent; a deeper one
+ * continues a description. A command line without a name we can read is an error, because nobody reviews a command the
+ * catalog leaves out. Commands after a blank line, or under a heading other than `Commands:`, are not seen.
+ */
+function listedCommands(command: string, text: string): string[] {
+  const group = text.match(/^Commands:[ \t]*\r?\n((?:[ \t][^\n]*\n?)*)/m)?.[1] ?? "";
+  const lines = group.split("\n").map((line) => line.trimEnd()).filter(Boolean);
+  const indentOf = (line: string) => line.search(/\S/);
+  const indent = Math.min(...lines.map(indentOf));
+  return [...new Set(lines.filter((line) => indentOf(line) === indent).map((line) => {
+    const name = line.trim().split(/[\s|]/)[0]!;
+    if (!COMMAND_NAME.test(name)) throw new Error(`Could not read a command name from this line of the help for ${command}: ${JSON.stringify(line.trim())}`);
+    return name;
+  }))];
 }
 
 export async function generateClayCatalog(bin: string) {
@@ -40,9 +58,7 @@ export async function generateClayCatalog(bin: string) {
     }));
     for (const { path, text } of pages) {
       help.set(path.join(" "), text);
-      const group = text.match(/^Commands:[ \t]*\r?\n((?:[ \t][^\n]*\n?)*)/m)?.[1];
-      const subcommands = new Set((group?.split("\n") ?? []).flatMap((line) => line.match(/^ {2}([a-z][a-z0-9-]*)(?:\s|\|)/)?.[1] ?? []));
-      for (const sub of subcommands) if (sub !== "help") paths.push([...path, sub]);
+      for (const sub of listedCommands(["clay", ...path].join(" "), text)) if (sub !== "help") paths.push([...path, sub]);
     }
   }
   const commands = [...help.keys()].filter(Boolean).sort();

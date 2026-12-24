@@ -1,18 +1,19 @@
 import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { PACKAGE_ROOT, stateDir } from "../core/factory.ts";
+import pin from "./pin.json" with { type: "json" };
 
 export const CLAY_KNOWLEDGE = join(PACKAGE_ROOT, "knowledge", "clay-official");
 export const CLAY_SKILLS_PATH = "clay-official/agent-plugins/clay/skills";
 export const CLAY_SKILLS = join(PACKAGE_ROOT, "knowledge", CLAY_SKILLS_PATH);
-// clay-run/agent-plugins release clay-cli-v1.39.0 (ORCHID-685). Move these with the Clay CLI pin (src/clay/commands.json): setup refuses
-// a plugin whose cli-min-version is newer than the pinned CLI, and a test checks PLUGIN_CLI against the catalog.
+// The clay-run/agent-plugins release, from src/clay/pin.json, which also holds the Clay CLI version it goes with. scripts/bump-clay.ts
+// moves both together with the command catalog: setup refuses a plugin whose cli-min-version is newer than the pinned CLI.
 export const PLUGIN_REPO = "clay-run/agent-plugins";
-export const PLUGIN_TAG = "clay-cli-v1.39.0";
-export const PLUGIN_COMMIT = "fe9cf1c443b41c6b8f7678086b46441ba7d21a24";
-export const PLUGIN_SHA = "1d53eb4b81dbacd393ff9120daccbe4632fbbddd683db7d0dd098a6c8bd4b592";
+export const PLUGIN_TAG: string = pin.skills.tag;
+export const PLUGIN_COMMIT: string = pin.skills.commit;
+export const PLUGIN_SHA: string = pin.skills.sha256;
 /** The Clay CLI version the pinned plugin archive declares in clay/cli-min-version. */
-export const PLUGIN_CLI = "1.33.0";
+export const PLUGIN_CLI: string = pin.skills.cliMinVersion;
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?$/;
 

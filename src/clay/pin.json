@@ -1,0 +1,9 @@
+{
+  "cli": "1.39.0",
+  "skills": {
+    "tag": "clay-cli-v1.39.0",
+    "commit": "fe9cf1c443b41c6b8f7678086b46441ba7d21a24",
+    "sha256": "1d53eb4b81dbacd393ff9120daccbe4632fbbddd683db7d0dd098a6c8bd4b592",
+    "cliMinVersion": "1.33.0"
+  }
+}
