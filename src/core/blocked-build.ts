@@ -1,55 +1,262 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { Factory } from "./factory.ts";
+import { clayx } from "../clay/clayx.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { sha256 } from "./fsutil.ts";
+import { isGateApproved, loadApproval } from "./gates.ts";
+import { type BuildReason, BUILD_REASONS, decisions, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
 import { playDir, refString } from "./play.ts";
+import { blockedRequirements } from "./requirements.ts";
 import { BuildBlocked, type PlayState } from "./schemas.ts";
-import { personTodos } from "./setup.ts";
+import { type PersonTodo, personTodos } from "./setup.ts";
+
+/**
+ * What may stop a play between Gate A and Gate B (ORCHID-739): a Build only for a reason the engine can read in Clay,
+ * and Verify or Audit never for something a person already ruled on, unless the facts changed.
+ */
 
 /** How a Build that stopped on a person's to-do starts its status message; `next:` keys on it. */
 export const BUILD_BLOCKED = "Build stopped on ";
 
 export type BlockedBuildStop = { message: string; key: string | null } | { errors: string[] };
 
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+const clause = (s: string) => oneLineOf(s).replace(/[.\s]+$/, "");
+
+type Reason = { reason?: string; connection?: string };
+
 /**
- * A workflow Build that wrote `"blocked": true` in build.json stopped because something only a person can do isn't
- * done (a signal to create, an id only they have). That is a stop for the person, never a failed validation: the
- * play is blocked once, with the to-do and what to do, and the agent isn't run again until the person retries.
+ * Whether a reason to stop Build is true in Clay right now: false when the connection exists or Clay is logged in,
+ * null when Clay didn't say.
+ */
+export function reasonHolds(f: Factory, play: PlayState, r: Reason, stage: "plan" | "build"): boolean | null {
+  const call = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+  if (r.reason === "clay_login") return call(["whoami"]).exitCode !== 0;
+  if (r.reason !== "connection_missing" || !r.connection) return null;
+  const answer = call(["app-accounts", "list", "--filter", `type=${r.connection}`]);
+  const rows = (answer.json as { data?: { type?: unknown; app?: unknown }[] } | undefined)?.data;
+  if (answer.exitCode !== 0 || !Array.isArray(rows)) return null;
+  return !rows.some((x) => [x.type, x.app].some((v) => typeof v === "string" && v.toLowerCase() === r.connection));
+}
+
+const reasonText = (r: Reason) => (r.reason === "connection_missing" ? `Clay has no ${r.connection} connection` : BUILD_REASONS[r.reason as BuildReason]);
+
+function stopMessage(play: PlayState, todo: PersonTodo | undefined, action: string, why: string): string {
+  const ref = refString(play);
+  // The first part is the headline every view shows (its full stop ends the headline before the key's own dots
+  // could); the rest are the details (what to do, why), then the way on.
+  const head = todo ? `${BUILD_BLOCKED}your to-do ${todo.key}.` : `${BUILD_BLOCKED}something only a person can do.`;
+  // A listed to-do is recorded first (gw todo done signs its value into setup.json, where Build reads it); then a retry.
+  const wayOn = todo
+    ? `once it's done, record it with gw todo done ${ref} ${todo.key} --value "<its value, if it has one>", then gw retry ${ref} runs Build again`
+    : `once it's done, gw retry ${ref} runs Build again`;
+  return [head, ...(action ? [`do this: ${clause(action)}`] : []), clause(why), wayOn].join(" · ");
+}
+
+function readStub(dir: string): Record<string, unknown> | null {
+  const file = join(dir, "build.json");
+  if (!existsSync(file)) return null;
+  try {
+    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+    return raw && typeof raw === "object" && (raw as { blocked?: unknown }).blocked === true ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null; // the schema check reports unreadable JSON
+  }
+}
+
+const reasonOf = (raw: Record<string, unknown>): Reason => ({
+  ...(typeof raw.reason === "string" ? { reason: raw.reason.trim() } : {}),
+  ...(typeof raw.connection === "string" ? { connection: raw.connection.trim().toLowerCase() } : {}),
+});
+
+/**
+ * What Build would stop on, asked before its agent runs, so an unfinished to-do costs no model call the first time or
+ * on any retry. A to-do recorded done is taken at the person's word. Null: nothing stops it, run the agent.
+ */
+export function buildStopBeforeAgent(f: Factory, play: PlayState): { message: string; key: string | null } | null {
+  if (play.stage !== "build" || play.deliverable !== "workflow") return null;
+  for (const todo of personTodos(f, play)) {
+    if (todo.neededBy !== "build" || todo.done || todo.engine) continue;
+    if (todo.reason) {
+      if (reasonHolds(f, play, todo, "build") !== true) continue;
+      return { message: stopMessage(play, todo, todo.what, `still missing: ${reasonText(todo)}`), key: todo.key };
+    }
+    return { message: stopMessage(play, todo, todo.what, `still missing: setup.json doesn't record ${todo.key} done, and the workflow can't listen to a signal without its id`), key: todo.key };
+  }
+  // A stop on something the plan didn't list: the last Build named the reason, and Clay still says so.
+  const stub = readStub(playDir(f, play));
+  if (!stub || stub.prereq) return null;
+  const why = reasonOf(stub);
+  if (reasonProblem(why.reason, why.connection) || reasonHolds(f, play, why, "build") !== true) return null;
+  return { message: stopMessage(play, undefined, String(stub.personAction ?? stub.blockedReason ?? ""), `still missing: ${reasonText(why)}`), key: null };
+}
+
+const BUILD_ON = "Build the workflow without it: a value a person owes stays empty in the settings step, a row that needs it ends held with a reason, and build.json describes the real workflow";
+
+/**
+ * A workflow Build that wrote `"blocked": true` in build.json says only a person can unblock it. The stop stands for
+ * a reason the engine finds true in Clay; anything else comes back as errors, so the agent builds on without it.
  * Null when build.json doesn't say blocked (normal validation applies), or when this attempt (started at
- * `startedAt`) didn't write it: a stub an earlier attempt left behind doesn't stop the play again. A malformed stub
- * returns errors, which go through normal validation so the agent fixes it.
+ * `startedAt`) didn't write it: a stub an earlier attempt left behind doesn't stop the play again.
  */
 export function blockedBuildStop(f: Factory, play: PlayState, startedAt: string): BlockedBuildStop | null {
   if (play.stage !== "build" || play.deliverable !== "workflow") return null;
   const file = join(playDir(f, play), "build.json");
   if (!existsSync(file) || Math.floor(statSync(file).mtimeMs) < Date.parse(startedAt)) return null;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return null; // the schema check reports unreadable JSON
-  }
-  if (!raw || typeof raw !== "object" || (raw as { blocked?: unknown }).blocked !== true) return null;
+  const raw = readStub(playDir(f, play));
+  if (!raw) return null;
   const parsed = BuildBlocked.safeParse(raw);
   if (!parsed.success) {
-    return { errors: parsed.error.issues.map((i) => `build.json: a blocked stop needs ${i.path.join(".") || "its fields"}: ${i.message} (e.g. {"blocked": true, "prereq": "signal.news", "blockedReason": "the News signal doesn't exist yet"})`) };
+    return { errors: parsed.error.issues.map((i) => `build.json: a blocked stop needs ${i.path.join(".") || "its fields"}: ${i.message} (e.g. {"blocked": true, "reason": "connection_missing", "connection": "hubspot", "blockedReason": "the workflow writes to HubSpot, which isn't connected"})`) };
   }
   const stub = parsed.data;
   const todos = personTodos(f, play);
   const todo = stub.prereq ? todos.find((x) => x.key === stub.prereq) : undefined;
   if (stub.prereq && !todo) {
-    return {
-      errors: [`build.json: prereq "${stub.prereq}" isn't a to-do in prereqs.json external (${todos.map((x) => x.key).join(", ") || "it lists none"}). Name one of those, or leave prereq out and say in blockedReason and personAction what a person must do.`],
-    };
+    return { errors: [`build.json: prereq "${stub.prereq}" isn't a to-do in prereqs.json external (${todos.map((x) => x.key).join(", ") || "it lists none"}). ${BUILD_ON}.`] };
   }
-  const reason = stub.blockedReason.replace(/\s+/g, " ").replace(/[.\s]+$/, "");
-  const action = (stub.personAction ?? todo?.what ?? "").replace(/\s+/g, " ").replace(/[.\s]+$/, "");
-  // The first part is the headline every view shows (its full stop ends the headline before the key's own dots
-  // could); the rest are the details (what to do, why), then the way on.
-  const head = todo ? `${BUILD_BLOCKED}your to-do ${todo.key}.` : `${BUILD_BLOCKED}something only a person can do.`;
-  // A listed to-do is recorded first (gw todo done signs its value into setup.json, where Build reads it); then a retry.
-  const wayOn = todo && todo.neededBy !== "gate_a"
-    ? `once it's done, record it with gw todo done ${refString(play)} ${todo.key} --value "<its value, if it has one>", then gw retry ${refString(play)} runs Build again (build.md has the details)`
-    : `once it's done, gw retry ${refString(play)} runs Build again (build.md has the details)`;
-  const parts = [head, ...(action ? [`do this: ${action}`] : []), `Build says: ${reason}`, wayOn];
-  return { message: parts.join(" · "), key: todo?.key ?? null };
+  if (todo) {
+    const refused = todoCannotStop(todo);
+    if (refused) return { errors: [`build.json: ${refused}`] };
+  }
+  const why: Reason = todo ?? reasonOf(raw);
+  if (!todo || todo.reason) {
+    const problem = reasonProblem(why.reason, why.connection);
+    if (problem) {
+      return { errors: [`build.json: Build can't stop here: ${problem}. Only these stop it, as "reason": ${Object.entries(BUILD_REASONS).map(([k, v]) => `${k} (${v})`).join("; ")}. ${BUILD_ON}.`] };
+    }
+    if (reasonHolds(f, play, why, "build") === false) {
+      return { errors: [`build.json: ${why.reason === "clay_login" ? "Clay is logged in" : `Clay has a ${why.connection} connection`}, so Build isn't blocked on it. Finish the build.`] };
+    }
+  }
+  return { message: stopMessage(play, todo, stub.personAction ?? todo?.what ?? "", `Build says: ${stub.blockedReason}`), key: todo?.key ?? null };
+}
+
+/** Why a listed to-do can't stop Build, or null when it can. */
+export function todoCannotStop(todo: PersonTodo): string | null {
+  if (todo.done) return `${todo.key} is recorded done, so Build isn't blocked on it. Finish the build with what setup.json holds`;
+  if (todo.neededBy === "build") return null;
+  return `${todo.key} is due before go-live, not before Build, so Build doesn't stop on it. ${BUILD_ON}.`;
+}
+
+/** A to-do Build's own words name as what stops it, though it isn't due yet: a stop by another name. */
+export function todoNamedIn(f: Factory, play: PlayState, text: string): PersonTodo | undefined {
+  const names = (x: PersonTodo) => [x.key, ...(x.setting ? [x.setting.name] : [])];
+  return personTodos(f, play).find((x) => x.neededBy !== "build" && !x.done && names(x).some((n) => new RegExp(`(?<![\\w.])${n.replace(/\./g, "\\.")}(?![\\w])`, "i").test(text)));
+}
+
+/** Something a person has settled, which Verify and Audit don't stop the play on again. */
+export interface Settled {
+  /** Stable: from what was ruled on, never from its place in a report. */
+  id: string;
+  what: string;
+  by: string;
+  /** The person ruled on this very point. Only such a ruling can settle a safety finding or a blocker. */
+  specific: boolean;
+}
+
+/** Every ruling, accepted recommendation and accepted gap that stands on this play, with its id. */
+export function settledItems(f: Factory, play: PlayState): Settled[] {
+  const out: Settled[] = [];
+  const dir = playDir(f, play);
+  const a = isGateApproved(f, play, "A") ? loadApproval(f, play, "A") : null;
+  if (a) {
+    for (const d of decisions(rawPrereqs(dir))) {
+      const pick = d.options.find((o) => o.id === d.recommended);
+      if (pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${clause(pick.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`, by: a.by, specific: true });
+    }
+    for (const r of blockedRequirements(dir)) out.push({ id: `requirement.${r.key}`, what: `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by, specific: false });
+    if (a.waiveGold) out.push({ id: "gold-waived", what: `no gold data: ${clause(a.waiveGold)}`, by: a.by, specific: false });
+    if (a.comment?.trim()) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by, specific: false });
+  }
+  for (const r of play.accepted ?? []) {
+    const id = !r.finding || !r.findingText ? `${r.stage}.${sha256([r.text]).slice(0, 8)}` : r.stage === "verify" ? `verify.${r.finding}` : `audit.${sha256([r.findingText]).slice(0, 8)}`;
+    if (!out.some((x) => x.id === id)) out.push({ id, what: `accepted as it is: ${clause(r.text)}`, by: "a person", specific: !!r.finding && !!r.findingText });
+  }
+  return out;
+}
+
+const SETTLED_EXAMPLE = {
+  verify: '{"id":"A3","status":"failed","needsHuman":true,"evidence":"…","fix":"…","ruling":"verify.A3"}',
+  audit: '{"area":"simplify","severity":"needs_human","finding":"…","ruling":"decision.watch-scope","changed":"the plan watched 40 people; the audience now holds 4,100"}',
+};
+
+/** What Verify and Audit are told a person already settled, appended to their prompt. */
+export function settledPrompt(items: readonly Settled[], stage: "verify" | "audit"): string {
+  if (!items.length) return "";
+  return `\n\n## Already settled by a person\n\n${items.map((x) => `- \`${x.id}\`: ${cut(x.what, 400)} (${x.by})`).join("\n")}\n
+Don't stop the play on one of these again. On every ${stage === "verify" ? "failed verdict with `needsHuman`" : "`needs_human` finding"}, say which one covers it:
+- \`"ruling": "<id>"\` alone: it is recorded for Gate B and the play goes on.
+- with \`"changed": "<what is different now, and the evidence>"\`: the facts changed since the ruling, so the play stops and the person sees the ruling and the change.
+- \`"ruling": "none"\`: nobody has ruled on it.
+A new safety problem is always \`"none"\`. Example: \`${SETTLED_EXAMPLE[stage]}\`\n`;
+}
+
+interface Raised {
+  id: string;
+  text: string;
+  human: boolean;
+  safety: boolean;
+  ruling?: string;
+  changed?: string;
+}
+
+/** What the stage's report raises that would stop or loop the play, with the rulings it cites (the shared schemas pass over those keys). */
+function raisedBy(f: Factory, play: PlayState): Raised[] {
+  const word = (v: unknown) => (typeof v === "string" && v.trim() ? oneLineOf(v) : undefined);
+  const read = (file: string, key: string): Record<string, unknown>[] => {
+    try {
+      const v = (JSON.parse(readFileSync(join(playDir(f, play), file), "utf8")) as Record<string, unknown>)[key];
+      return Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : [];
+    } catch {
+      return []; // the report's own validation says so
+    }
+  };
+  const cites = (x: Record<string, unknown>) => ({ ...(word(x.ruling) ? { ruling: word(x.ruling) } : {}), ...(word(x.changed) ? { changed: word(x.changed) } : {}) });
+  const rows = [
+    ...(play.stage === "audit" ? [] : read("verification.json", "verdicts").flatMap((x) => (x.status === "failed" ? [{ stage: "verify", id: String(x.id), text: word(x.fix) ?? word(x.evidence) ?? "", human: x.needsHuman === true, safety: false, ...cites(x) }] : []))),
+    ...(play.stage === "verify" ? [] : read("audit.json", "findings").flatMap((x, i) => (x.severity === "needs_human" || x.severity === "blocker" ? [{ stage: "audit", id: `F${i + 1}`, text: word(x.finding) ?? "", human: x.severity === "needs_human", safety: x.area === "safety", ...cites(x) }] : []))),
+  ];
+  return rows;
+}
+
+/**
+ * What of a report a person's earlier ruling covers, by finding id. `changed` set: the facts moved, so it stops after
+ * all. A finding that cites nothing, or a ruling that doesn't exist, is new and stops the play: it is never sent back
+ * for a citation, because the rerun could leave the finding out.
+ */
+export function underRuling(f: Factory, play: PlayState): Map<string, { ruling: Settled; changed?: string; text: string }> {
+  const items = settledItems(f, play);
+  return new Map(raisedBy(f, play).flatMap((x) => {
+    const ruling = items.find((i) => i.id === x.ruling);
+    if (!ruling) return [];
+    // A general yes at Gate A never waves through a safety problem or something Build can fix.
+    if (!x.changed && !ruling.specific && (x.safety || !x.human)) return [];
+    return [[x.id, { ruling, text: x.text, ...(x.changed ? { changed: x.changed } : {}) }] as const];
+  }));
+}
+
+/** The ids `underRuling` settles: covered by a ruling, with nothing changed. */
+export const settledIds = (f: Factory, play: PlayState): Set<string> => new Set([...underRuling(f, play)].filter(([, x]) => !x.changed).map(([id]) => id));
+
+/** How a finding that reopens a ruling reads in the stop message. */
+export function reopenedLine(id: string, x: { ruling: Settled; changed?: string }): string {
+  return `${id} reopens your ruling ${x.ruling.id} (${cut(x.ruling.what, 110)}). What changed: ${cut(x.changed ?? "", 140)}`;
+}
+
+/** For an assertion a person accepted before that fails again in other words, with no ruling cited: what they said then. */
+export function ruledBefore(f: Factory, play: PlayState, id: string): string {
+  const was = play.stage === "verify" ? settledItems(f, play).find((x) => x.id === `verify.${id}`) : undefined;
+  return was ? ` (you ruled on ${id} before, ${cut(was.what, 110)}; Verify words it differently now and doesn't say it is the same)` : "";
+}
+
+/** The to-dos the plan puts before Build or Gate A with no reason the engine takes: due before go-live instead. */
+export const readAsLaunch = (f: Factory, play: PlayState): PersonTodo[] => personTodos(f, play).filter((x) => x.readAsLaunch);
+
+/** Reasons a new plan gives for stopping Build that aren't true in Clay today. */
+export function untrueReasons(f: Factory, play: PlayState): string[] {
+  return openTodos(rawPrereqs(playDir(f, play))).flatMap((x) => {
+    if (x.neededBy !== "build" || !x.reason || reasonProblem(x.reason, x.connection) || reasonHolds(f, play, x, "plan") !== false) return [];
+    return [`prereqs.json: to-do ${x.key} stops Build because ${x.reason === "clay_login" ? "Clay isn't logged in, but it is" : `${x.connection} isn't connected, but Clay has a ${x.connection} connection (gw clay app-accounts list --filter type=${x.connection})`}. Remove the to-do and use it`];
+  });
 }

@@ -20,7 +20,7 @@ import { addsCondition, changesWho, classifyReply, oneLine, quoteArg, rejectPlac
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
+import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
@@ -886,7 +886,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (problem) throw new FactoryError(problem.message);
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
-  const acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), d.ackTodos ?? [], refString(ref)) : undefined;
+  const acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []), refString(ref)) : undefined;
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
@@ -914,6 +914,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     // Publish applies golive.md after this approval; a file it can't read as edits would go live as nobody approved.
     const edits = goLiveEdits(f, ref);
+    const owed = goLiveProblem(f, ref, snapshotOf(f, ref)?.takenAt ?? nowIso(), `run gw reject ${refString(ref)} --gate B --to build --comment "use the values I supplied": Build puts them in, and Verify tests that draft`);
+    if (owed) throw new FactoryError(`Gate B: ${owed}.`);
     if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`);
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
@@ -1216,6 +1218,12 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string): vo
     const moved = savePlay(f, { ...play, stage: "decompose", clarifyRounds: 0, attempts: play.attempts.filter((a) => a.outcome !== "needs_clarification") });
     setStatus(f, moved, "ready", "Re-reading your idea with your correction");
   });
+}
+
+/** The keys acknowledged, less those an older Greenware asked for that are now due before go-live: naming one is harmless. */
+function ackedNow(f: Factory, ref: PlayRef, acked: string[]): string[] {
+  const later = new Set(personTodos(f, ref).filter((x) => x.readAsLaunch).map((x) => x.key));
+  return acked.filter((x) => !later.has(x.trim()));
 }
 
 /**
