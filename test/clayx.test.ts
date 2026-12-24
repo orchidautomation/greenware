@@ -490,8 +490,8 @@ describe("clayx", () => {
     const play = createPlay(t.f, "acme", "lookalikes");
     const wf = (clayx(["workflows", "create", "--name", "Test workflow"], { factory: t.f, client, stage: "build", play, mode: "twin" }).json as { id: string }).id;
     for (const [stage, args] of [
-      ["research", ["claygents", "list"]],
-      ["research", ["budgets", "list"]],
+      ["research", ["folders", "list"]],
+      ["research", ["users", "list"]],
       ["verify", ["workflows", "analysis", "runs", wf]],
     ] as Array<["research" | "verify", string[]]>) {
       const r = clayx(args, { factory: t.f, client, stage, play, mode: "twin" });
@@ -795,6 +795,17 @@ describe("unknown commands", () => {
     ] as const) {
       const odd = errorOf(clayx([...args], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
       expect(odd.message).toStartWith(`\`${typed}\` is not a Clay command.`);
+    }
+    // Commands agents guessed, which Clay doesn't have: the refusal names the one that does the job (ORCHID-768).
+    for (const [args, does] of [
+      [["workflows", "actions", "get", "pkg_1", "find-company"], "workflows actions schema"],
+      [["workflows", "runs", "export", "wf_1"], "workflows runs export start"],
+      [["workflows", "groups", "list", "wf_1"], "workflows graph get"],
+      [["audiences", "count", "--entity-type", "people"], "audiences records search-count"],
+    ] as const) {
+      const wrong = errorOf(clayx([...args], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
+      expect(wrong).toMatchObject({ code: "unknown_command", details: { suggestions: [`clay ${does}`] } });
+      expect(wrong.message).toEndWith(`Did you mean \`clay ${does}\`?`);
     }
     const bare = errorOf(clayx(["workflows"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
     expect(bare.code).toBe("unknown_command");

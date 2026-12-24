@@ -836,7 +836,13 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 ### `twin_unsupported`
 
-The Clay twin (`clay: twin`) doesn't simulate that command. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing.
+The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
+
+Three messages have a fix on your side:
+
+- **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
+- **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
+- **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
 
 ### `client_ambiguous`
 
