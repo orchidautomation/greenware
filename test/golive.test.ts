@@ -675,6 +675,9 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     ["an AI step's use case", 'node "Find email" tools.0.inputMappingConfig.useCase.value: "decision" → "claygent"'],
     ["an MCP connection", 'node "Find email" tools.0.inputMappingConfig.mcpSettings.value: null → "crm"'],
     ["a waterfall's providers", 'node "Find email" waterfallConfig: null → {"providers":[{"actionKey":"push-data"}]}'],
+    ["an AI step's whole settings, with another use case", 'node "Find email" tools.0.inputMappingConfig: null → {"useCase":{"type":"static","value":"claygent"}}'],
+    ["an AI step's browser tools", 'node "Find email" tools.0.inputMappingConfig.browserTools.value: null → true'],
+    ["a workflow function set inside a node's settings", 'node "Score fit" nodeConfig: null → {"subworkflowId":"wf_1"}'],
     ["a message on a step that had none", 'node "Score fit" message: null → {"body":"hi"}'],
   ])("an edit that changes what an inside step calls is one-way: %s", (_name, line) => {
     expect(doorOf(line, draft(ENRICH))).toEqual({ door: "one-way", why: "changes what the step calls, which the tested draft doesn't show" });

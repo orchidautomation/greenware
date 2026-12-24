@@ -312,11 +312,17 @@ function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readon
 const RUN_MODE = /run[\s_-]*mode/i;
 
 /** A field that decides what a step calls, wherever it sits in the node. */
-const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|message|repTask|useCase|providers|validation|agentClaygentId)$|mcp|claygent/i;
+const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|message|repTask|useCase|providers|validation|agentClaygentId)$|tool|mcp|claygent|browser/i;
 
-/** An edit that changes what the step calls: one of those fields, a whole tool entry, or a value that holds one. */
-const changesCall = (edit: GoLiveEdit) =>
-  edit.path.some((seg) => CALLS.test(seg)) || (edit.path[0] === "tools" && edit.path.length <= 2) || nestedTools(edit.to).length > 0;
+/** Every key anywhere inside a value. */
+const keysIn = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(keysIn) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [k, ...keysIn(x)]) : []);
+
+/** An edit that changes what the step calls: one of those fields, by path or inside the value it sets, or a whole tool entry. */
+const changesCall = (edit: GoLiveEdit) => {
+  const inTools = edit.path[0] === "tools";
+  // Under `tools` the first segment only says which list; what is set there decides.
+  return (inTools && edit.path.length <= 2) || [...edit.path.slice(inTools ? 1 : 0), ...keysIn(edit.to)].some((k) => CALLS.test(k));
+};
 
 /** The snapshot's record of a draft's nodes, by id. `from` (stepsBefore) is there when Build recorded the wiring. */
 export type DoorNodes = Readonly<Record<string, { name: string; nodeType?: string; tools?: readonly string[]; from?: readonly string[] }>>;
