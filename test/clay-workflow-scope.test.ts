@@ -248,6 +248,7 @@ test("a pending Build node test blocks more Build spending until Clay settles it
   const { o, play, wf } = setup();
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = get ]]; then
       echo '{"runId":"wfr_partial","workflow":{"id":"${wf}"},"status":"running","dataCreditsUsed":0,"actionCreditsUsed":0}'

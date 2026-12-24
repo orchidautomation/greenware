@@ -282,6 +282,10 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
+  gw client read-only <id> [<function-id>] [--note "..."] [--revoke] [--json]
+      say that a table function only reads, once for every play of the client
+      (Clay doesn't show what one does, so it counts as a write until then);
+      without a function id, list the declared ones; --revoke takes one back
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--json]
       record what a Clay call that never answered did, once you have
@@ -2118,6 +2122,30 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const { describeEntry } = await import("../core/fields.ts");
       console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);
     } else console.log(`${cid}: ${d.key} = ${d.value} (${d.by}, ${d.at.slice(0, 10)}). Every stage reads it from decisions.md.`);
+    return 0;
+  }
+  if (sub === "read-only") {
+    const { declareReadOnly, loadReadOnly } = await import("../core/read-only-functions.ts");
+    const given = p.positional[1];
+    if (!given) {
+      const { functions, problem } = loadReadOnly(f, cid);
+      if (problem) throw new FactoryError(problem);
+      if (io.json) io.emit({ command: "client read-only", client: cid, functions });
+      else if (!functions.length) console.log(`${cid} has declared no table function read-only.`);
+      else console.log(table(["FUNCTION", "NAME", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+      return 0;
+    }
+    const revoke = p.bool("revoke");
+    const r = declareReadOnly(f, cid, given, { note: p.str("note"), revoke });
+    if (io.json) {
+      io.emit({ command: "client read-only", client: cid, id: r.id, readOnly: !revoke, changed: r.changed });
+      return 0;
+    }
+    const called = r.name ? `${r.name} (${r.id})` : r.id;
+    console.log(revoke
+      ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
+      : r.changed ? `${green("✓")} ${called} only reads: every play of ${cid} may be tested through it. Greenware takes your word for this; it can't see the table's columns.` : `${called} is already declared read-only for ${cid}.`);
+    if (!revoke) note(`If the table changes and starts to write: gw client read-only ${cid} ${r.id} --revoke`);
     return 0;
   }
   if (sub === "resolve-call") {

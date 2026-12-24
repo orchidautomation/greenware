@@ -87,8 +87,9 @@ test("a downstream path isn't priced ahead: what it metered uses up Build's allo
 
 test("a downstream path that reaches outside Clay is refused, and nothing runs", () => {
   const d = chain();
-  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
+  // The row was typed, so it may run only while nothing in the draft sends (ORCHID-739).
   const source: string = json(clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row], d.verify)).data[0].run.id;
+  clayx(["workflows", "nodes", "create", d.wf, "--input", tool("Notify AE", "send-slack-message", d.nodes[2]!)], d.build);
   d.settle(source);
   const spent = d.spent();
   for (const o of [d.build, d.verify]) {

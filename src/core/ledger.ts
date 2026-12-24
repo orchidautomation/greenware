@@ -36,6 +36,8 @@ export interface LedgerCall {
   heldTestId?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
+  /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
+  personRows?: string[];
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
   heldSignalInputs?: string[];
@@ -203,4 +205,9 @@ export function signalEventRowIds(f: Factory, clientId: string, play: string, mo
   return new Set(readLedger(f, clientId).calls
     .filter((c) => c.play === play && c.stage === "human" && c.mode === mode && c.exitCode === 0)
     .flatMap((c) => c.signalRows ?? []));
+}
+
+/** The other test row ids a person added for this play. Verify counts none of them as real; no check calls them an agent's. */
+export function personRowIds(f: Factory, clientId: string, play: string, mode: string): Set<string> {
+  return new Set(readLedger(f, clientId).calls.filter((c) => c.play === play && c.stage === "human" && c.mode === mode && c.exitCode === 0).flatMap((c) => c.personRows ?? []));
 }

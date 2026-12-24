@@ -675,6 +675,16 @@ function heldApproval(stderr: string): string | undefined {
 
 const AddedRows = z.object({ data: z.array(z.object({ id: z.string(), inputs: z.unknown() })) });
 
+/** Typed inputs as an object, from the JSON or the file a flag holds; undefined when they can't be read as one. */
+function typedValues(given: string, cwd: string): unknown {
+  try {
+    const body: unknown = JSON.parse(/^\s*[{[]/.test(given) ? given : readFileSync(isAbsolute(given) ? given : resolve(cwd, given), "utf8"));
+    return body && typeof body === "object" && !Array.isArray(body) ? body : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const inputsDigest = (inputs: unknown) => sha256([canonical(inputs ?? null)]);
 
 /** The returned rows that are the submitted events: a row whose `inputs` match none of them is never counted. */
@@ -688,7 +698,7 @@ function submittedRowIds(rows: z.infer<typeof AddedRows>["data"], digests: reado
  * counts as real, or the approval request Clay held it on, so that approving it records the ids then. Only a
  * `stage: "human"` line carries either, and a stage agent cannot write one.
  */
-function signalRowEvidence(o: ClayCallOptions, args: string[], r: ClayCallResult, human: HumanTestData): { signalRows?: string[]; heldSignalAdd?: string; heldSignalInputs?: string[] } {
+function signalRowEvidence(o: ClayCallOptions, args: string[], r: ClayCallResult, human: HumanTestData): { signalRows?: string[]; personRows?: string[]; heldSignalAdd?: string; heldSignalInputs?: string[] } {
   if (r.classified.help || !o.play) return {};
   const command = r.classified.path.join(" ");
   if (human.signalInputs && command === "workflows test-data add") {
@@ -696,6 +706,10 @@ function signalRowEvidence(o: ClayCallOptions, args: string[], r: ClayCallResult
     if (held) return { heldSignalAdd: held, heldSignalInputs: human.signalInputs };
     const added = r.exitCode === 0 ? AddedRows.safeParse(r.json) : undefined;
     return added?.success ? { signalRows: submittedRowIds(added.data.data, human.signalInputs) } : {};
+  }
+  if (human.operation === "add" && command === "workflows test-data add") {
+    const added = r.exitCode === 0 ? AddedRows.safeParse(r.json) : undefined;
+    return added?.success ? { personRows: added.data.data.map((x) => x.id) } : {};
   }
   const id = args[2];
   if (command !== "approvals approve" || r.exitCode !== 0 || !id) return {};
@@ -1513,7 +1527,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     return deny(EXIT_DENIED, "approval_resubmit_requires_person", "a stage may not re-run a command Clay held for approval (--approval); a person decides held requests", {
       retryable: false,
       permittedStages: ["human"],
-      hint: "stop. Record the command and its approval request id (aar_…) in your artifact as a blocker. A person decides the request in Clay; a held read they can re-run with `gw clay … --approval <id>`, but Greenware has no re-run path yet for a held test run, draft edit or gated command, so the play stays blocked",
+      hint: "stop. Record the command and its approval request id (aar_…) in your artifact as a blocker. A person decides it: a held test run with `gw test-data <client>/<play> run --approve <aar_id>`, never on Clay's own screen, which skips Greenware's last look at the draft; anything else in Clay. A held read they can re-run with `gw clay … --approval <id>`, but Greenware has no re-run path yet for a held draft edit or gated command, so the play stays blocked",
     });
   }
   if (approval && o.stage === "verify" && !human) {
@@ -1937,13 +1951,14 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (!STOPS_RUNS.has(command)) {
       const refusal = spendRefusal(o, o.play, scope?.ids ?? new Set(), { plan, buildTest, workflowId, held: approval });
       if (typeof refusal === "function") return refusal(deny);
-      // Last before the send, on the draft as it is now: no invented signal event may be saved to a real record (ORCHID-739).
+      // Last before the send, on the draft as it is now: nothing invented may be sent, or saved to a real record (ORCHID-739).
       const { flags } = argParts(args, classified.path.length);
       if (workflowId && (approval || command === "workflows test-data run" || command === "workflows nodes test" || (command === "workflows runs test" && (flags.has("--inputs") || flags.has("--input"))))) {
         const deadline = Date.now() + METER_DEADLINE_MS;
         const rows = approval ? heldRows : flags.get("--rows")?.split(",").map((x) => x.trim()).filter(Boolean);
+        const typedInputs = approval ? undefined : flags.get("--inputs") ?? flags.get("--input");
         const invented = madeEventRefusal(o.factory, o.play, {
-          command, workflowId, human: o.stage === "human", typed: approval ? heldTyped : command === "workflows runs test", ...(rows ? { rows } : {}), ...((testNode ?? nodeId) ? { nodeId: testNode ?? nodeId } : {}),
+          command, workflowId, human: o.stage === "human", typed: approval ? heldTyped : typedInputs !== undefined || command === "workflows runs test", ...(typedInputs !== undefined ? { inputs: typedValues(typedInputs, callDir(o)) } : {}), ...(rows ? { rows } : {}), ...((testNode ?? nodeId) ? { nodeId: testNode ?? nodeId } : {}),
           fromHere: args.includes("--from-here") || (approval && !!sourceRun), ...((sourceRun ?? flags.get("--source-run")) ? { sourceRun: sourceRun ?? flags.get("--source-run") } : {}),
         }, (read) => meterRead(read, o, deadline) ?? undefined);
         if (invented) return deny(EXIT_DENIED, invented.code, invented.message, { retryable: invented.retryable, hint: invented.hint });
