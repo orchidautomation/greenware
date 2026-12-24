@@ -35,7 +35,7 @@ gw: "Beta Corp" can't be a client id: ids are lowercase letters, digits and dash
 next: gw client add beta-corp --domain <company.com>
 ```
 
-`gw start` offers the same id and goes on, and asks again for a domain it can't read. Ctrl-D at any of its questions means no: nothing is accepted or created.
+`gw start` offers the same id and goes on, and asks again for a domain it can't read. At its last question, paste the ask as it is: all of its lines become the one idea. Ctrl-D at any of its questions means no: nothing is accepted or created.
 
 An id that an earlier client used is refused while that client's files or plays are still there, because the new one would inherit its Clay login, suppression lists and standards. Move the folders named in the message out of the factory, or pick another id; gw deletes nothing.
 
@@ -44,7 +44,7 @@ Options:
 - `--name "Acme Corp"`: display name (defaults to the id).
 - `--domain acme.com`: the primary web domain research starts from. A domain with accents (`münchen.de`) is saved in the form browsers use (`xn--mnchen-3ya.de`).
 - `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all the first client needs; a second one uses `gw client login <id>` to get its own twin workspace.
-- `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`).
+- `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`). Inside the factory only a folder git ignores is accepted, so name it `.clay-<something>`, or give a path outside the factory.
 
 Start each client with `gw client add`, not by copying another client's folder: `client.yaml`'s `id` must equal the folder name, and a folder whose id differs is refused by every command (`gw doctor` lists it).
 
@@ -67,7 +67,15 @@ Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two client
   gw: Clay workspace ws_demo is already pinned to client kestrel; one workspace belongs to one client. Add dupe without --workspace-id and run gw client login dupe to sign it in to its own workspace. Nothing was added.
   ```
 
-Connect the client's other tools (the CRM, the sequencer) in that Clay workspace, never by pasting a key into gw. Ideas are saved in the factory and read by agents, so `gw idea` refuses text that holds a password, API key or token before it saves anything, and says which kind it found.
+Connect the client's other tools (the CRM, the sequencer) in that Clay workspace, never by pasting a key into gw. Ideas are saved in the factory and read by agents, so `gw idea` refuses text that holds a password, API key or token before it saves anything, and says which kind it found. Only ideas are checked for now; keep logins out of answers and gate comments yourself.
+
+A known key, a private key or a link with a login in it is always refused. A word like "password" with a value after it may be a mistake, so gw names the line and, when it holds no secret, lets you go on: at a terminal it asks (Enter is no), and elsewhere it prints the command.
+
+```text
+$ gw idea acme "Subject line for IT directors - password: goodbye"
+gw: This idea looks like it holds a password on line 1, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login. If you have read it there and it is no secret, go on with --not-a-secret.
+next: gw idea acme - --not-a-secret   # and the same idea again
+```
 
 From then on clayx asserts that workspace on every non-read Clay call. A mismatch stops the call. A client whose `client.yaml` was copied or edited onto another client's workspace can make no Clay call at all (`workspace_shared`, exit 78), and `gw doctor` names both clients.
 

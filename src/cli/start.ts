@@ -15,7 +15,7 @@ import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from
 import { runDemo } from "./demo.ts";
 import { gwProcess } from "./drive.ts";
 import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
-import { ttyAsker } from "./tty.ts";
+import { type TtyAsker, ttyAsker } from "./tty.ts";
 import { saidYes, yesOr } from "./yes.ts";
 
 type Log = (line: string) => void;
@@ -90,10 +90,10 @@ export interface StartDeps {
  */
 export async function runStart(deps: StartDeps = {}): Promise<number> {
   const log = deps.log ?? console.log;
-  const r = deps.asker ?? ttyAsker();
+  const r: TtyAsker = deps.asker ?? ttyAsker();
   // Null at the end of input (Ctrl-D): never a yes, and never a default the person didn't take.
-  const ask = async (q: string) => {
-    const a = await r.question(`${q} › `);
+  const ask = async (q: string, opts?: { lines?: boolean }) => {
+    const a = await r.question(`${q} › `, opts);
     if (a === null) log("");
     return a?.trim() ?? null;
   };
@@ -265,7 +265,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       log("  Research recommends:");
       ideas.forEach((idea, n) => log(`   ${n + 1}. ${idea}`));
     }
-    const pick = await ask(`  ${ideas.length ? "Pick a number, or describe" : "Describe"} the play in your own words (blank to stop here)`);
+    const pick = await ask(`  ${ideas.length ? "Pick a number, or describe" : "Describe"} the play in your own words (blank to stop here)`, { lines: true });
     if (!pick) return finish(log, `gw idea ${cid} "<the raw ask>"`, cid);
     const idea = /^\d+$/.test(pick) && ideas[Number(pick) - 1] ? ideas[Number(pick) - 1]! : pick;
     (deps.startPlay ?? startPlay)(f, cid, idea);
@@ -275,10 +275,14 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
   }
 }
 
+/** The most text a command line takes as one argument, with room to spare (Linux: 128 KiB). */
+const ARGUMENT_BYTES = 100_000;
+
 /** Start a play exactly as `gw idea` does (Herdr tab, or this terminal). */
 function startPlay(f: Factory, client: string, idea: string): void {
-  const { argv, cwd, env } = gwProcess(f, ["idea", client, "--", idea]);
-  spawnSync(argv[0]!, argv.slice(1), { cwd, stdio: "inherit", env });
+  const long = Buffer.byteLength(idea) > ARGUMENT_BYTES;
+  const { argv, cwd, env } = gwProcess(f, long ? ["idea", client, "-"] : ["idea", client, "--", idea]);
+  spawnSync(argv[0]!, argv.slice(1), { cwd, stdio: [long ? "pipe" : "inherit", "inherit", "inherit"], env, ...(long ? { input: `${idea}\n` } : {}) });
 }
 
 /** The close of every run: the everyday commands (with the client filled in when there is one), then what to run next. */

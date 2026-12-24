@@ -1,11 +1,12 @@
 import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
 import { isThere } from "./disk.ts";
 import { closest, FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
 import { printable, shellArg } from "./printable.ts";
+import { shownBack } from "./secrets.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
@@ -278,6 +279,7 @@ clients/*/ledger.jsonl
 plays/*/*/deliverables/*.csv
 plays/*/*/deliverables/results.json
 plays/*/*/results.json
+plays/*/*/.table-export-*/
 # Per-stage context snapshots (copies of client files and knowledge)
 plays/*/*/.greenware/
 # Onboarding and shortlist work folders (raw web pages and Clay facts)
@@ -290,42 +292,70 @@ prereqs/
 *.tmp
 `;
 
-/** A pattern with a slash inside it means the same with one in front; git ignores spaces after either. */
-const ignorePattern = (line: string) => line.trim().replace(/^\/(?=[^/]+\/[^/])/, "");
+/** A pattern with a slash inside it means the same with one in front. Git drops spaces after either, and keeps those before. */
+const ignorePattern = (line: string) => line.replace(/[ \t]+$/, "").replace(/^\/(?=[^/]+\/[^/])/, "");
 
-/** The lines of FACTORY_GITIGNORE this factory's .gitignore lacks: all of them when it has no such file. */
+/**
+ * The lines of FACTORY_GITIGNORE this factory's .gitignore lacks: all of them when it has no such file. It compares
+ * lines, for when there is no git to ask; `gw doctor` asks git (src/cli/ignore-lines.ts).
+ */
 export function missingIgnores(root: string): string[] {
   const path = join(root, ".gitignore");
   const have = new Set(existsSync(path) ? readFileSync(path, "utf8").split(/\r?\n/).map(ignorePattern) : []);
   return FACTORY_GITIGNORE.split("\n").filter((line) => line && !line.startsWith("#") && !have.has(line));
 }
 
+/** What a pattern this factory needs, and FACTORY_GITIGNORE lacks, is for. */
+const LOGIN_NOTE = "# The folder a client's Clay login is kept in (clayConfigHome in its client.yaml)";
+
 /**
  * Give the factory's .gitignore the lines it lacks, and return them. A file that is already there is the person's: it
- * keeps every byte, and the new lines go at the end (last wins in git, so nothing above can let a login back in).
+ * keeps every byte, and the new lines go at the end (last wins in git, so nothing above can let a login back in; that
+ * is also why `patterns` may name one the file has already). A link is never written through: git doesn't read a
+ * .gitignore that is one, and what it points to may be another project's.
  */
-export function addMissingIgnores(root: string): string[] {
+export function addMissingIgnores(root: string, patterns: readonly string[] = missingIgnores(root)): string[] {
   const path = join(root, ".gitignore");
-  const missing = missingIgnores(root);
-  if (!existsSync(path)) writeAtomic(path, FACTORY_GITIGNORE);
-  else if (missing.length) {
-    const text = readFileSync(path, "utf8");
-    const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
-    const add: string[] = [];
-    let notes: string[] = [];
-    for (const line of FACTORY_GITIGNORE.split("\n").filter(Boolean)) {
-      if (line.startsWith("#")) {
-        notes.push(line);
-        continue;
-      }
-      // A pattern brings the comment above it; a comment whose patterns are all there already stays out.
-      if (missing.includes(line)) add.push(...notes.filter((n) => !have.has(n)), line);
-      notes = [];
-    }
-    appendFileSync(path, `${text && !text.endsWith("\n") ? "\n" : ""}${text.trim() ? "\n" : ""}${add.join("\n")}\n`);
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    const at = shellArg(path);
+    throw new FactoryError(`${path} is a link, and git doesn't read a .gitignore through one, so nothing in it counts. Put the file itself there: cp ${at} ${shellArg(`${path}.new`)} && mv ${shellArg(`${path}.new`)} ${at}`);
   }
-  return missing;
+  const own = FACTORY_GITIGNORE.split("\n").filter(Boolean);
+  const more = patterns.filter((p) => !own.includes(p));
+  const made = !existsSync(path);
+  if (made) writeAtomic(path, FACTORY_GITIGNORE);
+  const text = readFileSync(path, "utf8");
+  const have = new Set(text.split(/\r?\n/).map((l) => l.trim()));
+  const add: string[] = [];
+  let notes: string[] = [];
+  for (const line of more.length ? [...own, LOGIN_NOTE, ...more] : own) {
+    if (line.startsWith("#")) {
+      notes.push(line);
+      continue;
+    }
+    // A pattern brings the comment above it; a comment whose patterns are all there already stays out.
+    if (patterns.includes(line) && !(made && own.includes(line))) add.push(...notes.filter((n) => !have.has(n)), line);
+    notes = [];
+  }
+  if (add.length) appendFileSync(path, `${text && !text.endsWith("\n") ? "\n" : ""}${text.trim() ? "\n" : ""}${add.join("\n")}\n`);
+  return [...patterns];
 }
+
+/**
+ * Where a client's Clay login is kept, from the factory's root, when that is inside the factory; null outside it. Every
+ * Clay call signs in from there, so git must ignore it.
+ */
+export function loginFolder(f: Factory, client: ClientConfig): string | null {
+  const home = resolve(clayConfigHome(f, client));
+  for (const root of [resolve(f.root), realpathSync(f.root)]) {
+    const rel = relative(root, home);
+    if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel.split(sep).join("/");
+  }
+  return null;
+}
+
+/** The folders FACTORY_GITIGNORE keeps a login out of git in. */
+const LOGIN_FOLDER = /^clients\/[^/]+\/(?:\.clay[^/]*|clay-login)(?:\/|$)/;
 
 export function initFactory(root: string, opts: { runner?: FactoryConfig["runner"]; clay?: FactoryConfig["clay"] } = {}): Factory {
   const path = join(root, "factory.yaml");
@@ -363,12 +393,24 @@ export function clientNames(f: Factory, id: string): string[] {
   return [...new Map(names.map((n) => [n.toLowerCase(), n])).values()].sort((a, b) => b.length - a.length);
 }
 
-/** The client a mistyped name most likely meant (`amce`, "Acme Corp", acme.com), or null when none is close. */
-export function nearestClient(f: Factory, typed: string): string | null {
-  const text = printable(typed).toLowerCase();
-  if (!text) return null;
+/** A name the way it is compared: any letter case, and a space, a dash and an underscore are the same. */
+export function nameKey(name: string): string {
+  return printable(name.normalize("NFKC")).toLowerCase().replace(/[\s_\p{Pd}]+/gu, " ").trim();
+}
+
+/**
+ * The clients a mistyped name may have meant (`amce`, "Acme Corp", acme.com): one when it is clear, none when nothing is
+ * close, and all of them when they fit equally well, so nothing is suggested by the order of a folder.
+ */
+export function nearestClients(f: Factory, typed: string): string[] {
+  const text = nameKey(typed);
+  if (!text) return [];
   const ids = listClients(f);
-  return ids.find((id) => clientNames(f, id).some((n) => n.toLowerCase() === text)) ?? closest(text, ids);
+  const named = ids.filter((id) => clientNames(f, id).some((n) => nameKey(n) === text));
+  if (named.length) return named;
+  const best = closest(text, ids.map(nameKey));
+  // As close as the best: `closest` keeps the first of two equals, so put each in front of it.
+  return best === null ? [] : ids.filter((id) => closest(text, [nameKey(id), best]) === nameKey(id));
 }
 
 /** "acme, globex", cut to a readable number of them. */
@@ -382,9 +424,9 @@ export function resolveClient(f: Factory, typed: string): string {
 }
 
 function unknownClient(f: Factory, id: string): FactoryError {
-  const shown = printable(id);
-  const near = nearestClient(f, id);
-  if (near) return new FactoryError(`Unknown client "${shown}". Did you mean ${near}?`);
+  const shown = shownBack(id);
+  const near = nearestClients(f, id);
+  if (near.length) return new FactoryError(`Unknown client "${shown}". Did you mean ${near.join(" or ")}?`);
   // An id `gw client add` would refuse can't name a client, so don't send anyone there.
   if (!ClientConfig.shape.id.safeParse(id).success) {
     return new FactoryError(
@@ -534,6 +576,12 @@ export function addClient(
     clayWorkspaceId: input.clayWorkspaceId ?? null,
     ...(input.clayConfigHome ? { clayConfigHome: input.clayConfigHome } : {}),
   });
+  const login = loginFolder(f, client);
+  if (login !== null && !LOGIN_FOLDER.test(login)) {
+    throw new UsageError(
+      `--clay-config-home ${shownBack(client.clayConfigHome)} would put ${id}'s Clay login in ${login ? `${printable(login)}/ in the factory` : "the factory folder itself"}, where git would commit it. Name it .clay-<something>, which git ignores, or give a folder outside the factory.\nnext: gw client add ${id}${domain ? ` --domain ${domain}` : ""} --clay-config-home .clay-login`,
+    );
+  }
   mkdirSync(join(dir, "gold"), { recursive: true });
   writeYaml(join(dir, "client.yaml"), client);
   writeAtomic(join(dir, "CLAUDE.md"), CLIENT_CLAUDE_MD(client.name));

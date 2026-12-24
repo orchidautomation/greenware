@@ -7,7 +7,7 @@ import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resol
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
 import { printable } from "./printable.ts";
-import { refuseSecrets } from "./secrets.ts";
+import { NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -23,7 +23,7 @@ export function playDir(f: Factory, ref: PlayRef): string {
 export function parseRef(text: string): PlayRef {
   const norm = text.trim().replace(/\/+$/, "").toLowerCase();
   const m = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/.exec(norm);
-  if (!m) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
+  if (!m) throw new FactoryError(`Expected <client>/<play-id>, got "${shownBack(text)}"`);
   return { client: m[1]!, id: m[2]! };
 }
 
@@ -34,15 +34,15 @@ export function parseRef(text: string): PlayRef {
 export function resolveRef(f: Factory, text: string): PlayRef {
   const norm = text.trim().replace(/\/+$/, "").toLowerCase();
   if (norm.includes("/")) return parseRef(text);
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(norm)) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(norm)) throw new FactoryError(`Expected <client>/<play-id>, got "${shownBack(text)}"`);
   const hits = playDirs(f).filter((r) => r.id === norm);
   if (hits.length === 1) return hits[0]!;
   if (!hits.length) {
     const client = findClient(f, norm);
     if (client) throw new FactoryError(`No play "${client}": that is a client. ${playsOf(f, client)}`);
   }
-  if (hits.length > 1) throw new FactoryError(`"${text}" names plays of ${hits.length} clients (${hits.map(refString).join(", ")}); use <client>/<play-id>.`);
-  throw new FactoryError(`No play "${text}". Use <client>/<play-id>; gw status lists every play.`);
+  if (hits.length > 1) throw new FactoryError(`"${norm}" names plays of ${hits.length} clients (${hits.map(refString).join(", ")}); use <client>/<play-id>.`);
+  throw new FactoryError(`No play "${norm}". Use <client>/<play-id>; gw status lists every play.`);
 }
 
 /** Every play folder (client/id) that has a state.json, without reading it. */
@@ -195,15 +195,18 @@ export function playSlug(idea: string, max = 40): string {
   return i > 0 ? cut.slice(0, i) : s.slice(0, max);
 }
 
-/** Refuse text no play can start from, before anything is written: a stray "?", an emoji, or a pasted password or key. */
-export function checkIdea(idea: string, client = "<client>"): void {
-  refuseSecrets(idea, "This idea");
+/**
+ * Refuse text no play can start from, before anything is written: a stray "?", an emoji, or a pasted password or key.
+ * `notASecret`: a person says that what looks like one isn't; a known key is refused all the same.
+ */
+export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
+  refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}   # and the same idea again` });
   if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
 /** Starts a play from the person's own words, which are saved exactly as given. */
-export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string } = {}): PlayState {
-  checkIdea(idea, findClient(f, named) ?? undefined);
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean } = {}): PlayState {
+  checkIdea(idea, findClient(f, named) ?? undefined, opts);
   const problem = opts.id === undefined ? null : newIdProblem(opts.id);
   if (problem) throw new UsageError(`"${printable(opts.id!)}" can't be a play id: ${problem}. Use --id ${slugify(opts.id!)}, or leave --id out and gw names the play from the idea.`);
   const client = resolveClient(f, named); // validates the client exists

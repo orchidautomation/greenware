@@ -21,7 +21,7 @@ import { runStart } from "../src/cli/start.ts";
 import { saidYes, yesOr } from "../src/cli/yes.ts";
 import { addClient, clientDir, type Factory, findClient, initFactory, listClients, loadClient, loadFactory, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { workspaceMismatch } from "../src/core/onboard.ts";
-import { createPlay, listPlays, loadPlay, playDir, playDirs, refString, savePlay, setStatus } from "../src/core/play.ts";
+import { createPlay, listPlays, loadPlay, parseRef, playDir, playDirs, refString, resolveRef, savePlay, setStatus } from "../src/core/play.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
 import { refuseSecrets, SecretError, secretKinds } from "../src/core/secrets.ts";
 import type { Asker } from "../src/herdr/interactive.ts";
@@ -50,14 +50,14 @@ function factory(...clients: string[]): Factory {
   return f;
 }
 
-/** `gw idea …` in this process, without running the play: what a person sees, or the error's text. */
-async function idea(f: Factory, args: string[], opts: { json?: boolean; asker?: Asker } = {}): Promise<{ code: number; out: string; json: Record<string, unknown> | null }> {
+/** `gw idea …` in this process, without running the play unless `run`: what a person sees, or the error's text. */
+async function idea(f: Factory, args: string[], opts: { json?: boolean; asker?: Asker; run?: boolean } = {}): Promise<{ code: number; out: string; json: Record<string, unknown> | null }> {
   const out: string[] = [];
   let json: Record<string, unknown> | null = null;
   const io: Io = { json: opts.json ?? false, print: (l) => void out.push(l), emit: (o) => void (json = o as Record<string, unknown>) };
   try {
-    const p = parseCommand("idea", [...args, "--no-run"], () => new UsageError("no subcommands"));
-    const code = await ideaCommand(f, p, io, { noRun: true, id: p.str("id"), ...(opts.asker ? { asker: () => opts.asker! } : {}) });
+    const p = parseCommand("idea", [...args, ...(opts.run ? [] : ["--no-run"])], () => new UsageError("no subcommands"));
+    const code = await ideaCommand(f, p, io, { noRun: !opts.run, id: p.str("id"), ...(opts.asker ? { asker: () => opts.asker! } : {}) });
     return { code, out: out.join("\n"), json };
   } catch (e) {
     return { code: e instanceof UsageError ? 2 : 1, out: (e as Error).message, json };
@@ -205,8 +205,26 @@ describe("2. the saved idea is the typed idea, and the person sees it", () => {
     const pasted = '  companies over $50M ARR, "not a fit" ones out\n\n  - `AE` owned & \\backslash\\ $(date) 日本語 🎯\n\ttabbed  \n'; // spaces and a blank line at the ends are kept too
     expect(ideaOnStdin(f, ["acme", "-", "--id", "p-01"], `${pasted}\n`)).toMatchObject({ code: 0, out: expect.stringContaining("companies over $50M ARR") });
     expect(savedIdea(f, "p-01")).toBe(`# Idea\n\n${pasted}\n`);
-    expect(ideaOnStdin(f, ["acme", "--id", "p-02"], `${pasted}\n`).code).toBe(0); // piped, with no - typed
-    expect(savedIdea(f, "p-02")).toBe(`# Idea\n\n${pasted}\n`);
+  });
+
+  test("only a - reads stdin: an empty idea in a loop never takes the next clients' lines", () => {
+    const f = factory("acme", "globex");
+    const rest = "globex renewals due in 60 days\nacme inbound demos\n";
+    const empty = ideaOnStdin(f, ["acme", ""], rest);
+    expect(empty.code).not.toBe(0);
+    expect(empty.err).toStartWith("What should the play do for acme?");
+    const none = ideaOnStdin(f, ["acme", "--id", "p-02"], rest); // `$i` with no quotes
+    expect(none.code).not.toBe(0);
+    expect(none.err.trimEnd()).toEndWith("\nnext: gw idea acme -");
+    expect(listPlays(f)).toEqual([]);
+  });
+
+  wired("[entry patch] while read -r c i, over a file with an empty line for one client", () => {
+    const f = factory("acme", "globex");
+    writeFileSync(join(f.root, "ideas.txt"), "acme\nglobex renewals due in 60 days\nacme route inbound demos\n");
+    const loop = `while read -r c i; do bun ${MAIN} idea "$c" "$i" --no-run --json || true; done < ideas.txt`;
+    Bun.spawnSync(["bash", "-c", loop], { cwd: f.root, env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
+    expect(listPlays(f).map((p) => [p.client, p.idea]).sort()).toEqual([["acme", "route inbound demos"], ["globex", "renewals due in 60 days"]]);
   });
 
   test("empty and binary input start nothing", () => {
@@ -234,7 +252,7 @@ describe("3. a pasted password or key is refused before anything is written", ()
       const before = everyFile(f.root);
       const r = await idea(f, ["acme", `sync closed-won to the CRM, login is ${value} thanks`]);
       expect(r.code).toBe(1);
-      expect(r.out).toStartWith(`This idea looks like it holds ${kind}, so nothing was saved.`);
+      expect(r.out.replace(" on line 1,", ",")).toStartWith(`This idea looks like it holds ${kind}, so nothing was saved.`);
       expect(r.out).toContain("connect the tool in Clay instead");
       expect(r.out).not.toContain(value.slice(-12));
       expect(everyFile(f.root)).toEqual(before);
@@ -285,6 +303,10 @@ describe("3. a pasted password or key is refused before anything is written", ()
 
   test("a corrected command never repeats one", () => {
     expect(gwCommand(["idea", "acme", `use ${FAKE["a GitHub token"]}`])).toBe('gw idea acme "…"');
+    // Typed without quotes, no word alone looks like a password.
+    const words = ["idea", "acme", "sync", "deals,", "password:", ["hunt", "er2"].join(""), "thanks"];
+    expect(gwCommand(words)).toBe('gw idea acme sync deals, password: "…" thanks');
+    expect(message(() => parseCommand("status", ["acme", "password:", words[5]!], () => new UsageError("sub")))).not.toContain(words[5]!);
   });
 
   test("a long transcript is checked quickly", () => {
@@ -332,16 +354,53 @@ describe("4. one line warns about an idea that is probably a slip", () => {
     expect((await idea(f, ["acme", "route inbound demos", "--id", "p-04"])).out).not.toContain("already has");
   });
 
-  test("another client's name warns, in --json too, and never blocks", async () => {
+  test("another client's name, with nobody to ask: saved, not started, and both ways on", async () => {
     const f = factory("acme", "globex");
-    const r = await idea(f, ["acme", "lookalikes of Globex customers", "--id", "p-01"], { json: true });
+    const text = "lookalikes of Globex customers, over $50M";
+    const r = await idea(f, ["acme", text, "--id", "p-01"], { json: true, run: true });
     expect(r.code).toBe(0);
-    expect(r.json).toMatchObject({ ref: "acme/p-01", created: true, idea: "lookalikes of Globex customers" });
-    expect(r.json!.warnings).toContain('The idea names Globex, another client here. If it is for globex, undo this one: gw stop acme/p-01 --force --comment "meant for globex"');
+    expect(r.json).toMatchObject({ ref: "acme/p-01", ok: true, created: true, idea: text, ran: [], to: { status: "ready" }, held: { clients: ["globex"], run: "gw run acme/p-01" }, next: { needsHuman: true } });
+    const { move } = r.json!.held as { move: string };
+    expect(move).toStartWith('gw stop acme/p-01 --force --comment "meant for globex" && ');
+    expect((r.json!.warnings as string[]).join("\n")).toContain(`so it is saved and not started. If it is for acme: gw run acme/p-01. If it is for globex: ${move}`);
+    // The move, as a shell runs it: the same words for the other client, to the byte.
+    const bin = tmp();
+    writeFileSync(join(bin, "gw"), `#!/bin/sh\nexec bun ${MAIN} "$@"\n`, { mode: 0o755 });
+    const moved = Bun.spawnSync(["bash", "-c", `${move} --no-run`], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
+    expect(moved.exitCode).toBe(0);
+    expect(listPlays(f).map((p) => [p.client, p.status, p.idea])).toEqual([["acme", "stopped", text], ["globex", "ready", text]]);
     // Not a whole word, and the client's own longer name.
     expect((await idea(f, ["acme", "globexity scores", "--id", "p-02"])).out).not.toContain("another client");
     addClient(f, { id: "acme-eu", name: "Acme EU", clayWorkspaceId: "ws_eu" });
     expect((await idea(f, ["acme-eu", "Acme EU renewals", "--id", "p-01"])).out).not.toContain("another client");
+  });
+
+  test("initech and initech-eu: the longest name wins, however its words are joined", async () => {
+    const f = factory("initech");
+    addClient(f, { id: "initech-eu", name: "Initech Europe", clayWorkspaceId: "ws_eu" });
+    for (const name of ["Initech EU", "initech-eu", "INITECH_EU", "Initech – EU", "Initech Europe"]) {
+      expect([name, nextOf((await idea(f, [`${name}: renewals due in 60 days`])).out)]).toEqual([name, 'gw idea initech-eu "renewals due in 60 days"']);
+      expect((await idea(f, ["initech", `${name} renewals due in 60 days`], { json: true })).json).toMatchObject({ held: { clients: ["initech-eu"] } });
+      expect((await idea(f, ["initech-eu", `${name} renewals due in 60 days`], { json: true })).json!.held).toBeUndefined();
+    }
+    expect(nextOf((await idea(f, ["Initech: renewals"])).out)).toBe('gw idea initech "renewals"');
+    expect(nextOf((await idea(f, ["initech_eu", "renewals due"])).out)).toBe('gw idea initech-eu "renewals due"');
+    // A client that isn't here is not the shorter one that is.
+    expect((await idea(f, ["Initech US: renewals due"])).out).not.toContain('gw idea initech "US');
+  });
+
+  test("clients that fit equally well are all listed, and none is suggested", async () => {
+    const f = factory();
+    for (const id of ["hooli-us", "hooli-uk"]) addClient(f, { id, name: "Hooli", clayWorkspaceId: `ws_${id}` });
+    for (const args of [["Hooli", "renewals due"], ["Hooli: renewals due"], ["hooli-ux", "renewals due"]]) {
+      const r = await idea(f, args);
+      expect([args, r.out]).toEqual([args, expect.stringContaining("hooli-uk") as unknown as string]);
+      expect(r.out).toContain("hooli-us");
+      expect(nextOf(r.out)).toBe('gw idea <client> "renewals due"');
+    }
+    expect(message(() => clientArg(f, "Hooli", ["status", "Hooli"]))).toBe('Unknown client "Hooli". Did you mean hooli-uk or hooli-us?');
+    addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: "ws_acme" });
+    expect((await idea(f, ["acme", "Hooli renewals"], { json: true })).json).toMatchObject({ held: { clients: ["hooli-uk", "hooli-us"], move: expect.stringContaining("| gw idea <client> -") } });
   });
 
   test("every undo command is one gw accepts", async () => {
@@ -519,6 +578,14 @@ describe("7. slips on the command line", () => {
     const m = message(() => addClient(f, { id: "beta", domain: "not a domain" }));
     expect(m).toBe(`"not a domain" isn't a web domain; one looks like acme.com.\nnext: gw client add beta --domain <company.com>`);
     expect(existsSync(clientDir(f, "beta"))).toBe(false);
+  });
+
+  test("a play that isn't one is echoed on one line, without codes or a pasted secret", () => {
+    const f = factory("acme");
+    for (const run of [parseRef, (t: string) => resolveRef(f, t)]) {
+      expect(message(() => run("a b\u001b[31m\r\n/x\u0007"))).toMatch(/^Expected <client>\/<play-id>, got "[ -~]+"$/);
+      expect(message(() => run(`password: ${["hunt", "er2"].join("")}`))).toBe('Expected <client>/<play-id>, got "…"');
+    }
   });
 
   test("gw new, list and delete point to idea, status and retire", () => {

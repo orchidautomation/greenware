@@ -5,18 +5,20 @@
  */
 import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
-import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nearestClient, NotFoundError, resolveClient } from "../core/factory.ts";
+import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { checkIdea, createPlay, listPlays, playDir, type PlayRef, refString } from "../core/play.ts";
-import { printable } from "../core/printable.ts";
+import { printable, shellArg } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
-import { refuseSecrets } from "../core/secrets.ts";
+import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, shownBack } from "../core/secrets.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { type Parsed, UsageError } from "./args.ts";
 import { carryOn, type Io } from "./drive.ts";
 import { dim, green, termWidth, truncate, yellow } from "./format.ts";
 import { gwCommand, ideaCommandLine } from "./shell.ts";
 import { ttyAsker } from "./tty.ts";
+import { playLine } from "./views.ts";
+import { saidYes } from "./yes.ts";
 
 const ASK = '"<raw idea>"';
 
@@ -26,49 +28,72 @@ const SHOWN_WIDTHS = 2;
 /** The `gw idea` command. `opts.asker` is the person at the keyboard; without a terminal nothing is asked. */
 export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?: boolean; detach?: boolean; id?: string; asker?: () => Asker } = {}): Promise<number> {
   const [first] = p.positional;
-  const typed = p.text();
+  const named = first ? findClient(f, first) : null;
+  let notASecret = p.bool("not-a-secret");
+  const id = p.str("id");
+  const flags = [...(id ? ["--id", id] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
+  const goOn = `gw idea ${named ?? "<client>"} -${gwCommand(flags).slice("gw".length)} ${NOT_A_SECRET}   # and the same idea again`;
+  const atTerminal = !io.json && process.stdin.isTTY === true && process.stdout.isTTY === true;
   // Before anything else: an error below may show the idea back in the command to run.
-  refuseSecrets(p.positional.join(" "), "This idea");
+  if (!named || !atTerminal) refuseSecrets(p.positional.join(" "), "This idea", { notASecret, goOn });
+
   const piped = stdinIsPiped();
   if (!first) throw new UsageError(`Name the client, then the idea.\nnext: gw idea ${onlyClient(f) ?? "<client>"} ${piped ? "-" : ASK}`);
-  const named = findClient(f, first);
-  if (!named) throw wrongClient(f, p.positional, piped);
-  const fromStdin = typed === "-" || (!typed && piped);
-  if (!typed && !fromStdin) throw new UsageError(`What should the play do for ${named}? Put the idea in quotes, or run gw idea ${named} - and paste it.\nnext: gw idea ${named} ${ASK}`);
+  if (!named) throw wrongClient(f, p.positional, piped && p.positional.length === 1);
+  const typed = p.text();
+  // Only a `-` reads stdin. In a loop over a file, an empty idea must not take the lines of the clients after it.
+  if (piped && p.positional.length === 1) throw new UsageError(`Something is piped in, but gw reads the idea from there only when a - stands where the idea goes.\nnext: gw idea ${named} -`);
+  if (!typed) throw new UsageError(`What should the play do for ${named}? Put the idea in quotes, or run gw idea ${named} - and paste it.\nnext: gw idea ${named} ${ASK}`);
+  const fromStdin = typed === "-";
   const idea = fromStdin ? await readStdin(named) : typed;
-  checkIdea(idea, named);
 
   // The client the idea names, when it isn't the one the command names: only the person knows which is right.
   let client = named;
   const others = otherClientsNamed(f, named, idea);
   let asked = false;
-  if (others.length && !io.json && !fromStdin && process.stdin.isTTY && process.stdout.isTTY) {
-    const asker = (opts.asker ?? ttyAsker)();
-    try {
-      const picked = await whichClient(asker, named, others);
-      if (!picked) {
-        io.print("Nothing was started.");
-        return 1;
+  if (atTerminal) {
+    const secrets = notASecret ? [] : findSecrets(idea);
+    const doubt = secrets.length > 0 && !secrets.some((x) => x.certain);
+    if (!doubt) checkIdea(idea, named, { notASecret });
+    if (doubt || others.length) {
+      const asker = (opts.asker ?? ttyAsker)();
+      try {
+        if (doubt) {
+          console.log(`This idea looks like it holds ${whatAndWhere(secrets)}. Everything in an idea reaches the agents, and git if you commit the play.`);
+          if (!saidYes(await asker.question("Is it safe to save as it is? [y/N] › "))) {
+            io.print("Nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login.");
+            return 1;
+          }
+          notASecret = true;
+        }
+        if (others.length) {
+          const picked = await whichClient(asker, named, others);
+          if (!picked) {
+            io.print("Nothing was started.");
+            return 1;
+          }
+          client = picked;
+          asked = true;
+        }
+      } finally {
+        asker.close();
       }
-      client = picked;
-      asked = true;
-    } finally {
-      asker.close();
     }
   }
+  refuseSecrets(idea, "This idea", { notASecret, goOn });
 
   const twin = sameIdea(f, client, idea);
   const t0 = nowIso();
-  const play = createPlay(f, client, idea, { id: opts.id });
-  const undo = (why: string) => `gw stop ${refString(play)} --force --comment "${why}"`;
+  const play = createPlay(f, client, idea, { id: opts.id, notASecret });
+  const ref = refString(play);
+  const undo = (why: string) => `gw stop ${ref} --force --comment "${why}"`;
   const notes: string[] = [];
-  if (clientNames(f, client).some((n) => same(n, idea))) notes.push(`That is only the client's name, so the play has nothing to build. Undo: ${undo("started without an idea")}`);
+  if (clientNames(f, client).some((n) => nameKey(n) === nameKey(idea))) notes.push(`That is only the client's name, so the play has nothing to build. Undo: ${undo("started without an idea")}`);
   if (twin) notes.push(`${twin} already has this exact idea. Undo: ${undo(`repeat of ${twin}`)}`);
-  if (others.length && !asked) {
-    const [other] = others;
-    notes.push(`The idea names ${other!.name}, another client here. If it is for ${other!.id}, undo this one: ${undo(`meant for ${other!.id}`)}`);
-  }
   if (!fromStdin && LOST_DOLLARS.test(idea)) notes.push(`The shell may have dropped part of a dollar amount. If so: ${undo("the shell changed the idea")}, then put the idea in single quotes`);
+  // Nobody was there to say which client it is for, so it waits: the words are safe, and nothing runs for the wrong one.
+  const held = others.length && !asked ? hold(f, play, others, undo, notASecret && findSecrets(idea).length > 0) : null;
+  if (held) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. If it is for ${client}: ${held.run}. If it is for ${listed(held.clients, "or")}: ${held.move}`);
 
   const notOnboarded = readinessWarning(f, client);
   const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...notes.map((n) => yellow(`! ${n}`))];
@@ -82,8 +107,33 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
     );
   }
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
-  return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra: { idea, ...(warnings.length ? { warnings } : {}) } }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
+  const extra = { idea, ...(warnings.length ? { warnings } : {}), ...(held ? { held } : {}) };
+  if (!held) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
+  // An agent does what `next` says, so there it asks the person first instead of running the play.
+  const reason = `the idea names ${listed(held.clients, "and")} too: ask which client it is for before running it`;
+  const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: { ...(o as { next?: object }).next, needsHuman: true, reason } }) };
+  return carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
 }
+
+interface Held {
+  /** The other clients the idea names. */
+  clients: string[];
+  /** Starts it for the client it was typed for. */
+  run: string;
+  /** Stops it and starts the same words for the client they name. */
+  move: string;
+}
+
+/** The two ways on for a play whose idea names another client. Its words are moved from its own file, byte for byte. */
+function hold(f: Factory, play: PlayRef, others: NamedClient[], undo: (why: string) => string, notASecret: boolean): Held {
+  const clients = others.map((o) => o.id);
+  const to = clients.length === 1 ? clients[0]! : "<client>";
+  const file = shellArg(join(playDir(f, play), "idea.md"));
+  return { clients, run: `gw run ${refString(play)}`, move: `${undo(clients.length === 1 ? `meant for ${to}` : "meant for another client")} && tail -n +3 ${file} | gw idea ${to} -${notASecret ? ` ${NOT_A_SECRET}` : ""}` };
+}
+
+/** "a", "a or b", "a, b or c". */
+const listed = (names: readonly string[], word: "and" | "or") => (names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} ${word} ${names.at(-1)}`);
 
 /** The saved idea, read back: whole when it is short, else its start and the file that has every word. */
 function savedIdea(f: Factory, ref: PlayRef, idea: string): string[] {
@@ -113,28 +163,35 @@ interface NamedClient {
   name: string;
 }
 
+/** Every name of every client, the longest first, so "Initech EU" is found before the "Initech" inside it. */
+const everyName = (f: Factory) =>
+  listClients(f)
+    .flatMap((id) => clientNames(f, id).map((name) => ({ id, name })))
+    .sort((a, b) => nameKey(b.name).length - nameKey(a.name).length);
+
+/** `name` as a pattern: a space, a dash and an underscore match one another. */
+const spelled = (name: string) => name.normalize("NFKC").split(/[\s_\p{Pd}]+/u).filter(Boolean).map(escaped).join("[\\s_\\p{Pd}]{1,3}");
+
 /**
- * The factory's other clients that `idea` mentions by name, id or domain, as whole words. The client's own names are
- * taken out first, so acme-eu's idea about "Acme EU" doesn't also name acme. A name of three letters or fewer must
- * match its case: a client called AE isn't in "routed to aes". With no client, every one the idea names.
+ * The factory's other clients that `idea` mentions by name, id or domain, as whole words. The longest name is taken out
+ * first, whoever has it, so an idea about "Acme EU" doesn't also name acme. Clients that share a name are all named by
+ * it, except that the one the command names has the first claim. A name of three letters or fewer must match its case:
+ * a client called AE isn't in "routed to aes". With no client, every one the idea names.
  */
 function otherClientsNamed(f: Factory, client: string | null, idea: string): NamedClient[] {
-  let text = printable(idea);
-  const take = (name: string): string | undefined => {
-    const word = new RegExp(`(?<![\\p{L}\\p{N}])${escaped(name)}(?![\\p{L}\\p{N}])`, name.length > 3 ? "giu" : "gu");
-    const written = text.match(word)?.[0];
-    text = text.replace(word, " · ");
-    return written;
-  };
-  if (client) for (const name of clientNames(f, client)) take(name);
-  const rest = listClients(f)
-    .filter((id) => id !== client)
-    .flatMap((id) => clientNames(f, id).map((name) => ({ id, name })))
-    .sort((a, b) => b.name.length - a.name.length);
+  let text = printable(idea.normalize("NFKC"));
+  const names = everyName(f);
   const found = new Map<string, NamedClient>();
-  for (const { id, name } of rest) {
-    const written = take(name);
-    if (written && !found.has(id)) found.set(id, { id, name: written });
+  for (const { name } of names) {
+    const pattern = spelled(name);
+    if (!pattern) continue;
+    const word = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, name.length > 3 ? "giu" : "gu");
+    const written = text.match(word)?.[0];
+    if (!written) continue;
+    text = text.replace(word, " · ");
+    const theirs = names.filter((n) => nameKey(n.name) === nameKey(name)).map((n) => n.id);
+    if (client && theirs.includes(client)) continue;
+    for (const id of theirs) if (!found.has(id)) found.set(id, { id, name: written });
   }
   return [...found.values()];
 }
@@ -142,29 +199,33 @@ function otherClientsNamed(f: Factory, client: string | null, idea: string): Nam
 /** Which client the idea is for: Enter keeps the one typed, an id picks another. Null at the end of input. */
 async function whichClient(asker: Asker, named: string, others: NamedClient[]): Promise<string | null> {
   const ids = [named, ...others.map((o) => o.id)];
-  console.log(`This idea names ${others.map((o) => o.name).join(" and ")}, ${others.length === 1 ? "another client" : "other clients"} here.`);
+  console.log(`This idea names ${listed([...new Set(others.map((o) => o.name))], "and")}, ${others.length === 1 ? "another client" : "other clients"} here.`);
   for (;;) {
     const answer = await asker.question(`Which client is the play for: ${ids.join(" or ")}? [${named}] › `);
     if (answer === null) {
       console.log("");
       return null;
     }
-    const pick = answer.trim().toLowerCase();
+    const pick = nameKey(answer);
     if (!pick) return named;
-    const hit = ids.find((id) => id === pick) ?? others.find((o) => o.name.toLowerCase() === pick)?.id;
-    if (hit) return hit;
+    const hits = ids.filter((id) => nameKey(id) === pick);
+    if (!hits.length) hits.push(...others.filter((o) => nameKey(o.name) === pick).map((o) => o.id));
+    if (hits.length === 1) return hits[0]!;
     console.log(`Type ${ids.join(" or ")}, or press Enter for ${named}.`);
   }
 }
 
-/** The client the words start with, and the words after it: "acme: …", "for acme …", "Globex Corp - …". */
-function clientInFront(f: Factory, words: string): { client: string; idea: string } | null {
-  const names = listClients(f)
-    .flatMap((id) => clientNames(f, id).map((name) => ({ id, name })))
-    .sort((a, b) => b.name.length - a.name.length);
-  for (const { id, name } of names) {
-    const front = words.match(new RegExp(`^(?:for\\s+)?${escaped(name)}(?:\\s*[:,;]\\s*|\\s+[–—-]\\s+|\\s+|$)`, "iu"))?.[0];
-    if (front) return { client: id, idea: words.slice(front.length) };
+/** The clients the words start with, and the words after: "acme: …", "for acme …", "Globex Corp - …". Several when they share the name. */
+function clientInFront(f: Factory, words: string): { clients: string[]; idea: string } | null {
+  const names = everyName(f);
+  for (const { name } of names) {
+    const pattern = spelled(name);
+    const front = pattern && words.match(new RegExp(`^(?:for\\s+)?${pattern}(?:\\s*[:,;]\\s*|\\s+\\p{Pd}\\s+|\\s+|$)`, "iu"))?.[0];
+    if (!front) continue;
+    const idea = words.slice(front.length);
+    // "Initech EU: …" with only initech here is about a client that isn't, not an idea that starts with "EU:".
+    if (/[^:,;]\s+$/.test(front) && !/\p{Pd}\s+$/u.test(front) && /^[\p{L}\p{N}]+(?:\s[\p{L}\p{N}]+)?\s*:/u.test(idea)) return null;
+    return { clients: [...new Set(names.filter((n) => nameKey(n.name) === nameKey(name)).map((n) => n.id))], idea };
   }
   return null;
 }
@@ -183,16 +244,20 @@ function onlyClient(f: Factory): string | null {
 function wrongClient(f: Factory, words: string[], piped: boolean): FactoryError {
   const ids = listClients(f);
   const [first = "", ...others] = words;
-  const shown = printable(first);
+  const shown = shownBack(first);
   const rest = others.join(" ").trim();
   const ask = (client: string, idea: string) => (idea === "-" || (!idea && piped) ? `gw idea ${client} -` : idea ? ideaCommandLine(client, idea) : `gw idea ${client} ${ASK}`);
   if (!ids.length) return new NotFoundError(`There are no clients yet, so there is nowhere to start a play.\nnext: gw client add <id> --domain <company.com>`);
 
   // gw idea "acme: lookalikes off closed won", gw idea for acme lookalikes …: the client is in there, in front.
   const front = clientInFront(f, words.join(" ").trim());
-  if (front) return new NotFoundError(`The client goes first, ${/\s/.test(first.trim()) ? "outside the quotes" : "by itself"}.\nnext: ${ask(front.client, front.idea)}`);
-  const near = nearestClient(f, first);
-  if (near) return new NotFoundError(`Unknown client "${shown}". Did you mean ${near}?\nnext: ${ask(near, rest)}`);
+  if (front) {
+    const [one, ...more] = front.clients;
+    const which = more.length ? ` ${listed(front.clients, "and")} share that name, so use the id.` : "";
+    return new NotFoundError(`The client goes first, ${/\s/.test(first.trim()) ? "outside the quotes" : "by itself"}.${which}\nnext: ${ask(more.length ? "<client>" : one!, front.idea)}`);
+  }
+  const near = nearestClients(f, first);
+  if (near.length) return new NotFoundError(`Unknown client "${shown}". Did you mean ${listed(near, "or")}?\nnext: ${ask(near.length === 1 ? near[0]! : "<client>", rest)}`);
 
   const only = ids.length === 1 ? ids[0]! : null;
   const clients = only ? `Your client is ${only}.` : `Your clients: ${clientsInWords(ids)}.`;
@@ -215,11 +280,11 @@ export function clientArg(f: Factory, typed: string | undefined, argv: readonly 
   if (typed === undefined) return undefined;
   const id = findClient(f, typed);
   if (id) return loadClient(f, id).id;
-  const near = nearestClient(f, typed);
+  const [near, ...more] = nearestClients(f, typed);
   const at = argv.indexOf(typed);
-  if (!near || at < 0) return resolveClient(f, typed);
+  if (!near || more.length || at < 0) return resolveClient(f, typed);
   const end = argv.indexOf("#");
-  throw new NotFoundError(`Unknown client "${printable(typed)}". Did you mean ${near}?\nnext: ${gwCommand([...argv.slice(0, at), near, ...argv.slice(at + 1, end < 0 ? undefined : end)])}`);
+  throw new NotFoundError(`Unknown client "${shownBack(typed)}". Did you mean ${near}?\nnext: ${gwCommand([...argv.slice(0, at), near, ...argv.slice(at + 1, end < 0 ? undefined : end)])}`);
 }
 
 /** Something was piped or redirected in. A socket or an inherited terminal isn't: waiting on one could wait forever. */

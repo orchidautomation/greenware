@@ -21,6 +21,7 @@
  */
 import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
+import { hideSecrets, shownBack } from "../core/secrets.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -80,7 +81,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
   "client list": { boolean: ["json"], positionals: [] },
 
-  idea: { value: ["id"], boolean: [...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
+  idea: { value: ["id"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   recheck: { boolean: ["json"], positionals: [] },
@@ -168,7 +169,7 @@ function allFlags(spec: CommandSpec): string[] {
 
 function positiveInt(flag: string, v: string, command: string): number {
   if (!/^[0-9]+$/.test(v) || Number(v) < 1 || !Number.isSafeInteger(Number(v))) {
-    throw new UsageError(`${flag} must be a positive whole number, got "${v}" (gw ${command})`);
+    throw new UsageError(`${flag} must be a positive whole number, got "${shownBack(v)}" (gw ${command})`);
   }
   return Number(v);
 }
@@ -298,7 +299,7 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   }
   // --comment “looks good”: the shell split the sentence at its spaces, so its end is left over here.
   if (positional.length > maxPos && argv.some((a) => OPENS_CURLY.test(a.replace(/^--[a-z-]+=/, "")))) throw curly(positional.slice(maxPos).join(" "));
-  if (positional.length > maxPos) throw extraPositionals(command, spec, positional.slice(maxPos));
+  if (positional.length > maxPos) throw extraPositionals(command, spec, hideSecrets(positional).slice(maxPos));
 
   const check = (name: string, kinds: string[]) => {
     const k = kindOf(spec, name);
@@ -322,10 +323,10 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   };
 }
 
-function extraPositionals(command: string, spec: CommandSpec, extras: string[]): UsageError {
+function extraPositionals(command: string, spec: CommandSpec, extras: (string | null)[]): UsageError {
   const takes = spec.positionals.length ? `it takes ${spec.positionals.join(" ")}` : "it takes no arguments";
   const comment = spec.value?.includes("comment") ? `; put free text in --comment "…"` : "";
-  return new UsageError(`unexpected argument ${extras.map((e) => JSON.stringify(e)).join(" ")} for gw ${command} (${takes}${comment})`);
+  return new UsageError(`unexpected argument ${extras.map((e) => (e === null ? '"…"' : JSON.stringify(printable(e)))).join(" ")} for gw ${command} (${takes}${comment})`);
 }
 
 /**
@@ -344,7 +345,7 @@ export function parseCommand(cmd: string, argv: readonly string[], unknownSub: (
     const nestedSubs = sub === undefined ? [] : Object.keys(SPECS).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
     if (nestedSubs.length > 0) {
       const msg = sub2
-        ? `unknown subcommand "${sub2}" for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`
+        ? `unknown subcommand "${shownBack(sub2)}" for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`
         : `missing subcommand for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`;
       throw new UsageError(msg);
     }

@@ -3,7 +3,7 @@
  * notes, the client's name in the wrong place, and factories made before gw's newer ignore lines.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand, UsageError } from "../src/cli/args.ts";
@@ -12,7 +12,7 @@ import { runDoctor } from "../src/cli/doctor.ts";
 import { ideaCommand } from "../src/cli/idea-input.ts";
 import { addClient, addMissingIgnores, type Factory, FACTORY_GITIGNORE, initFactory, missingIgnores } from "../src/core/factory.ts";
 import { createPlay, listPlays, playDir } from "../src/core/play.ts";
-import { secretKinds } from "../src/core/secrets.ts";
+import { findSecrets, refuseSecrets, SecretError, secretKinds } from "../src/core/secrets.ts";
 
 setDefaultTimeout(60_000);
 
@@ -38,6 +38,28 @@ async function ideaError(f: Factory, args: string[]): Promise<string> {
     return (e as Error).message;
   }
   return "";
+}
+
+const message = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "";
+};
+/** Run `fn` as if a person were at the keyboard and the screen. */
+async function atTerminal<T>(fn: () => Promise<T>): Promise<T> {
+  const was = [process.stdin.isTTY, process.stdout.isTTY] as const;
+  const log = console.log;
+  console.log = () => {};
+  process.stdin.isTTY = process.stdout.isTTY = true;
+  try {
+    return await fn();
+  } finally {
+    console.log = log;
+    [process.stdin.isTTY, process.stdout.isTTY] = was;
+  }
 }
 
 // Built from pieces at run time, so no scanner reads this file as a leak. None was ever a real key.
@@ -251,6 +273,163 @@ describe("a login in a curl command, and the word for password in other language
   });
 });
 
+describe("passwords as chat apps and documents write them", () => {
+  const [V, T] = [j("Summer", "2026", "!"), j("Tr0ub", "4dor", "&3")];
+  const pasted: [string, string][] = [
+    ["a long dash", `Password — ${V}`],
+    ["a plain dash", `pw - ${T}`],
+    ["an arrow", `password → ${j("hunter", "2")}`],
+    ["a no-break space", `password\u00a0:\u00a0${V}`],
+    ["a zero-width space in the word", `pass\u200bword: ${V}`],
+    ["a full-width colon", `password： ${V}`],
+    ["the value on the next line", `Password:\n${V}`],
+    ["a blank line between", `Password:\r\n\r\n${j("hunter", "2")}`],
+    ["the next line, no colon", `Password\n${V}`],
+    ["a table row", `| Password | ${V} |`],
+    ["a table with headings", `| Tool | Login | Password |\n|---|---|---|\n| HubSpot | ops | ${V} |`],
+    ["cells from a spreadsheet", `Tool\tLogin\tPassword\nHubSpot\tops\t${j("hunter", "22")}`],
+    ["a CSV", `tool,login,password\nhubspot,ops,${V}`],
+    ["the tool in brackets", `password (HubSpot): ${j("hunter", "2")}`],
+    ["the tool before the colon", `password HubSpot: ${V}`],
+    ["is now", `password is now ${T}`],
+    ["has been changed to", `The password has been changed to ${T}`],
+    ["creds", `creds: svc_clay ${V}`],
+    ["creds, a plain value", `creds: svc_clay ${j("hunter", "22")}`],
+    ["a plain word, then the rest of the login", `password: ${j("sword", "fish")}, user: ops`],
+    ["credentials with a colon", `credentials: ops:${V}`],
+    ["an address, then the next line", `ops@acme.com\n${V}`],
+  ];
+  for (const [name, text] of pasted) test(name, () => expect(secretKinds(`Notes from the call.\n${text}\nThanks!`)).toEqual(["a password"]));
+
+  test("an API key the same ways", () => {
+    for (const text of [`API key — ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
+  });
+
+  test("the saved idea keeps the characters the check reads past", () => {
+    const f = factory(["acme"]);
+    const text = "Lookalikes\u00a0— “closed\u200b won”, 50–200 people\r\nＡＢＣ list";
+    expect(createPlay(f, "acme", text, { id: "p-01" }).idea).toBe(text);
+    expect(readFileSync(join(playDir(f, { client: "acme", id: "p-01" }), "idea.md"), "utf8")).toBe(`# Idea\n\n${text}\n`);
+  });
+});
+
+describe("keys known by their shape", () => {
+  const shapes: [string, string][] = [
+    ["a Linear API key", j("lin_", "api_", mixed(40))],
+    ["an Airtable token", j("pat", mixed(14), ".", hex(64))],
+    ["a Notion token", j("ntn_", mixed(46))],
+    ["a Notion token", j("secret_", mixed(43))],
+    ["an OpenRouter API key", j("sk-", "or-v1-", hex(64))],
+    ["a Hugging Face token", j("hf_", mixed(34))],
+    ["a Groq API key", j("gsk_", mixed(52))],
+    ["a Postman API key", j("PMAK-", hex(24), "-", hex(34))],
+    ["an Azure storage key", j("DefaultEndpointsProtocol=https;AccountName=acme;Account", "Key=", mixed(86), "==")],
+    ["a signed link", j("https://acme.blob.core.windows.net/leads.csv?sv=2024-01-01&sig", "=", mixed(43), "%3D")],
+    ["a Zapier webhook URL", j("https://hooks.zapier.com/", "hooks/catch/123456/", "ab12cd3/")],
+    ["a Discord webhook URL", j("https://discord.com/", "api/webhooks/123456789012345678/", mixed(68))],
+    ["a LinkedIn session cookie", j("li_at", "=AQED", mixed(60))],
+  ];
+  for (const [kind, key] of shapes) {
+    test(`${kind}: certain, so --not-a-secret doesn't let it in`, () => {
+      expect(findSecrets(`Use this one ${key} for the list`)).toMatchObject([{ kind, certain: true, line: 1 }]);
+      expect(() => refuseSecrets(key, "This idea", { notASecret: true })).toThrow(SecretError);
+    });
+  }
+});
+
+describe("ideas about security, identity and IT are ideas", () => {
+  // The first four are the review's; the rest are asks a security, identity or IT vendor's team would make.
+  const ideas = [
+    "Passwords are dead. Find CISOs who just hired a Head of Identity.",
+    "passwords are IT's #1 support ticket, target IT directors at 500+ companies",
+    "password: CISO, IT director, Head of IAM",
+    "Hook: passwords are broken",
+    "Password managers: companies on 1Password or LastPass with 200+ seats up for renewal in Q3",
+    "Lookalikes of our passwordless wins (FIDO2, passkeys) at B2B SaaS, routed to AEs",
+    "Password reset tickets cost $70 each: find Heads of IT at 1,000-5,000 person firms",
+    "API key leaks: engineering leaders whose company had a GitHub incident in 2025",
+    "secret scanning buyers: DevSecOps leads at Series-B startups using GitGuardian",
+    "token theft is up 40%, so target SOC managers at banks running Okta or Auth0",
+    "Find accounts still on SOC2 Type-2 prep, plus anyone hiring for ISO27001",
+    "credentials: CISSP, CISM or ISO27001 lead auditor in the title or bio",
+    "login: SSO via Okta, then M365. Who else runs that stack?",
+    "MFA fatigue is the pain, password sprawl is the hook, CIOs are the persona",
+    "Access token pricing changed, so reach every API-first company on our old plan",
+    "password - CISOs at B2B SaaS\nphishing - Heads of Security Awareness",
+    "Persona | Pain | Password\nCISO | breaches | rotation every 90 days",
+    "password → passkey migration, FIDO2-ready, 500+ employees",
+    "Password: 365-day rotation rules are gone in NIST 800-63B, tell compliance leads",
+    "IT service desks: passwords, VPN, M365 licences. Score by ticket volume",
+    "Identity teams replacing CyberArk after the password: vaulting contract ends FY26",
+    "username enumeration bug, CVE-2024-12345: which of our prospects run that version?",
+    "private key management (HSM, KMS): platform leads at fintechs with PCI-DSS 4.0 due",
+    "Bearer of bad news sequence: tell admins their Windows-10 support ends",
+  ];
+  for (const text of ideas) test(text.slice(0, 60), () => expect(findSecrets(text)).toEqual([]));
+
+  test("Gong and Loom passcodes, like Zoom's", () => {
+    for (const text of [
+      j("Recording: https://acme.app.gong.io/call?id=83719283719 passcode: ", "aB3xYz9"),
+      j("https://us-1234.app.gong.io/e/c-share/?tkn=abc\nIntro call with Jo\nPasscode: ", "493021"),
+      j("https://www.loom.com/share/", hex(32), " password: ", "Demo", "2026!"),
+      j("Loom passcode: ", "aB3xYz9", ", watch the part about churn"),
+      j("Gong call passcode is ", "493021"),
+    ]) {
+      expect([text, secretKinds(text)]).toEqual([text, []]);
+    }
+    expect(secretKinds(j("https://www.loom.com/share/", hex(32), "\nand the Salesforce passcode: ", "aB3xYz9"))).toEqual(["a password"]);
+  });
+});
+
+describe("a wrong refusal is cheap", () => {
+  const likely = `Lookalikes of our best customers.\nTheme: password: ${j("sword", "fish")}\nRoute to AEs`;
+  const certain = `Lookalikes.\nkey ${j("sk-", "ant-", mixed(40))}`;
+
+  test("a likely one: the line, the kind, never the value, and the command that goes on", () => {
+    const f = factory(["acme"]);
+    const error = message(() => createPlay(f, "acme", likely));
+    expect(error).toStartWith("This idea looks like it holds a password on line 2, so nothing was saved.");
+    expect(error).not.toContain("swordfish");
+    expect(error).toContain("\nnext: gw idea acme - --not-a-secret");
+    expect(listPlays(f)).toEqual([]);
+    expect(createPlay(f, "acme", likely, { notASecret: true }).idea).toBe(likely);
+  });
+
+  test("a certain one: refused with the flag too, and no way on is offered", () => {
+    const f = factory(["acme"]);
+    for (const notASecret of [false, true]) {
+      const error = message(() => createPlay(f, "acme", certain, { notASecret }));
+      expect(error).toContain("holds an Anthropic API key on line 2, so nothing was saved.");
+      expect(error).not.toContain("--not-a-secret");
+    }
+    expect(listPlays(f)).toEqual([]);
+  });
+
+  test("the flag on the command, and the flags already typed are kept in the command that goes on", async () => {
+    const f = factory(["acme"]);
+    expect(await ideaError(f, ["acme", likely, "--id", "p-07", "--json"])).toContain("next: gw idea acme - --id p-07 --json --not-a-secret");
+    expect(await ideaError(f, ["acme", likely, "--id", "p-07", "--not-a-secret"])).toBe("");
+    expect(listPlays(f).map((p) => p.idea)).toEqual([likely]);
+  });
+
+  test("at a terminal gw asks, and only a typed yes saves it", async () => {
+    const f = factory(["acme"]);
+    const ask = async (answer: string | null) => {
+      const asked: string[] = [];
+      const asker = { question: async (q: string) => (asked.push(q), answer), close: () => {} };
+      const lines: string[] = [];
+      const code = await atTerminal(() => ideaCommand(f, parseCommand("idea", ["acme", likely], () => new UsageError("sub")), { json: false, print: (l) => void lines.push(l), emit: () => {} }, { noRun: true, asker: () => asker }));
+      return { code, asked: asked.join("\n"), out: lines.join("\n") };
+    };
+    for (const answer of ["", "no", null]) expect(await ask(answer)).toMatchObject({ code: 1, out: expect.stringContaining("Nothing was saved") });
+    expect(listPlays(f)).toEqual([]);
+    const yes = await ask("y");
+    expect(yes.asked).toContain("[y/N]");
+    expect(yes.asked + yes.out.split("Created")[0]).not.toContain("swordfish");
+    expect(listPlays(f)).toHaveLength(1);
+  });
+});
+
 test("a long run of any one thing is checked in time that grows with its length", () => {
   const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
   let x = 7;
@@ -308,7 +487,8 @@ describe("a factory made before the newer ignore lines", () => {
     expect(missing).not.toContain("clients/*/.clay/"); // there, whatever its line end
     expect(missing).not.toContain("clients/*/gold/"); // there, as /clients/*/gold/
     const check = ignoreLinesCheck(f)!;
-    for (const line of missing) expect(check.detail).toContain(line);
+    // Git's own answer: the .greenware/ that is there covers the plays' too.
+    for (const line of missing.filter((l) => l !== "plays/*/*/.greenware/")) expect(check.detail).toContain(line);
     expect(check.ok).toBeNull();
     expect(check.fix).toStartWith("gw doctor --fix");
   });
@@ -389,5 +569,108 @@ describe("a factory made before the newer ignore lines", () => {
     addMissingIgnores(root);
     expect(ignored()).toBe(true);
     expect(existsSync(join(root, "factory.yaml"))).toBe(true);
+  });
+});
+
+describe("git is asked what it would commit", () => {
+  const repo = (f: Factory) => Bun.spawnSync(["git", "init", "-q"], { cwd: f.root });
+  const commits = (f: Factory, path: string) => Bun.spawnSync(["git", "check-ignore", "-q", path], { cwd: f.root }).exitCode !== 0;
+  const write = (f: Factory, path: string, text: string) => (mkdirSync(join(f.root, path, ".."), { recursive: true }), writeFileSync(join(f.root, path), text));
+
+  test("a line that lets a login back in: a failure in a git repository, and --fix wins it back at the end", () => {
+    const f = factory(["acme"]);
+    write(f, "clients/acme/.clay/session.json", "{}");
+    write(f, ".gitignore", `${FACTORY_GITIGNORE}!clients/acme/.clay/\n!.env\n`);
+    expect(missingIgnores(f.root)).toEqual([]); // every line is there
+    expect(ignoreLinesCheck(f)!.ok).toBeNull(); // not in git yet: a note
+    repo(f);
+    expect(commits(f, "clients/acme/.clay/session.json")).toBe(true);
+    expect(ignoreLinesCheck(f)).toMatchObject({ ok: false, detail: expect.stringContaining("missing or undone further down: .env, clients/*/.clay/"), fix: expect.stringMatching(/^gw doctor --fix/) });
+    expect(ignoreLinesFixed(f.root)).toStartWith("✓ Added 2 lines to .gitignore: .env, clients/*/.clay/");
+    for (const path of ["clients/acme/.clay/session.json", ".env"]) expect([path, commits(f, path)]).toEqual([path, false]);
+    expect(readFileSync(join(f.root, ".gitignore"), "utf8")).toStartWith(`${FACTORY_GITIGNORE}!clients/acme/.clay/\n!.env\n`);
+    expect(ignoreLinesCheck(f)).toBeNull();
+  });
+
+  test("a .gitignore further down: --fix can't help, so the file and line are named", () => {
+    const f = factory(["acme"]);
+    repo(f);
+    write(f, "clients/acme/.gitignore", "# ours\n!.clay/\n");
+    write(f, "clients/acme/.clay/session.json", "{}");
+    expect(commits(f, "clients/acme/.clay/session.json")).toBe(true);
+    const check = ignoreLinesCheck(f)!;
+    expect(check).toMatchObject({ ok: false, detail: expect.stringContaining("delete line 2 of clients/acme/.gitignore (!.clay/), which lets git commit clients/acme/.clay") });
+    expect(check.fix).toBe("delete line 2 of clients/acme/.gitignore (!.clay/), then run gw doctor again");
+    const before = readFileSync(join(f.root, ".gitignore"), "utf8");
+    expect(ignoreLinesFixed(f.root)).toStartWith("✗ .gitignore: delete line 2 of clients/acme/.gitignore");
+    expect(readFileSync(join(f.root, ".gitignore"), "utf8")).toBe(before);
+  });
+
+  test("a .gitignore that is a link: git doesn't read it, and --fix never writes through it", () => {
+    const f = factory(["acme"]);
+    repo(f);
+    const shared = join(tmp(), "shared-ignores");
+    writeFileSync(shared, "node_modules/\n");
+    rmSync(join(f.root, ".gitignore"));
+    symlinkSync(shared, join(f.root, ".gitignore"));
+    const check = ignoreLinesCheck(f)!;
+    expect(check).toMatchObject({ ok: false, detail: expect.stringContaining(".gitignore is a link") });
+    expect(() => ignoreLinesFixed(f.root)).toThrow("is a link, and git doesn't read a .gitignore through one");
+    expect(readFileSync(shared, "utf8")).toBe("node_modules/\n");
+    // The command it prints makes it a file, and then --fix does the rest.
+    expect(Bun.spawnSync(["bash", "-c", check.fix!], { cwd: f.root }).exitCode).toBe(0);
+    expect(ignoreLinesFixed(f.root)).toStartWith("✓ Added ");
+    expect(ignoreLinesCheck(f)).toBeNull();
+    expect(readFileSync(shared, "utf8")).toBe("node_modules/\n");
+  });
+
+  test("odd spaces: a space in front makes it another pattern, one behind doesn't", () => {
+    const f = factory(["acme"]);
+    repo(f);
+    write(f, ".gitignore", FACTORY_GITIGNORE.replace("clients/*/.clay/\n", " clients/*/.clay/\n").replace("clients/*/.clay*/\n", "\u00a0clients/*/.clay*/\n").replace("clients/*/gold/\n", "clients/*/gold/  \n"));
+    expect(commits(f, "clients/acme/.clay/session.json")).toBe(true);
+    const { detail } = ignoreLinesCheck(f)!;
+    expect(detail).toContain("clients/*/.clay/");
+    expect(detail).not.toContain("gold");
+    ignoreLinesFixed(f.root);
+    expect(commits(f, "clients/acme/.clay/session.json")).toBe(false);
+  });
+
+  test("a login git already has: ignoring it isn't enough, and the command that takes it out", () => {
+    const f = factory(["acme"]);
+    repo(f);
+    write(f, "clients/acme/.clay/session.json", "{}");
+    Bun.spawnSync(["git", "add", "-f", "clients/acme/.clay/session.json"], { cwd: f.root });
+    expect(ignoreLinesCheck(f)).toMatchObject({ ok: false, detail: expect.stringContaining("git already has a file of a login or secret"), fix: expect.stringContaining("rm -r --cached -- clients/acme/.clay") });
+  });
+
+  test("a login folder with a name of its own: refused by gw client add, found by gw doctor", () => {
+    const f = factory(["acme"]);
+    for (const clayConfigHome of ["login", ".", join(f.root, "logins")]) {
+      const error = message(() => addClient(f, { id: "globex", domain: "globex.com", clayConfigHome }));
+      expect(error).toContain("where git would commit it");
+      expect(error).toEndWith("\nnext: gw client add globex --domain globex.com --clay-config-home .clay-login");
+      expect(existsSync(join(f.root, "clients/globex"))).toBe(false);
+    }
+    for (const [i, clayConfigHome] of [".clay-login", "clay-login", tmp(), "~/logins/x"].entries()) addClient(f, { id: `ok-${i}`, clayConfigHome });
+    repo(f);
+    expect(ignoreLinesCheck(f)).toBeNull();
+    // Set by hand, or by an older gw.
+    const yaml = join(f.root, "clients/acme/client.yaml");
+    const text = readFileSync(yaml, "utf8");
+    writeFileSync(yaml, text.replace(/clayConfigHome: .*/, "clayConfigHome: login"));
+    expect(ignoreLinesCheck(f)).toMatchObject({ ok: false, detail: expect.stringContaining("clients/acme/login/") });
+    expect(ignoreLinesFixed(f.root)).toBe("✓ Added 1 line to .gitignore: clients/acme/login/");
+    expect(commits(f, "clients/acme/login/session.json")).toBe(false);
+    writeFileSync(yaml, text.replace(/clayConfigHome: .*/, "clayConfigHome: ."));
+    expect(ignoreLinesCheck(f)!.fix).toContain("clients/acme/client.yaml keeps the client's Clay login among its other files");
+    expect(ignoreLinesFixed(f.root)).toStartWith("✗ ");
+    expect(commits(f, "clients/acme/CLAUDE.md")).toBe(true); // nothing else was hidden
+  });
+
+  test("the folder an export is written in", () => {
+    const f = factory(["acme"]);
+    repo(f);
+    expect(commits(f, "plays/acme/la-01/.table-export-Ab12/runs.csv")).toBe(false);
   });
 });
