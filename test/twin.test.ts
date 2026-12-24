@@ -20,6 +20,13 @@ function c(args: string[]) {
   return { code: r.exitCode, json: r.json as Record<string, any>, err: r.stderr };
 }
 
+/** A Write to Audiences mapping as real Clay takes it (fixtures/twin/recorded-action-shapes.json). */
+const WRITE = {
+  entityType: { type: "static", value: "ACCOUNT" },
+  "lookupFields|selectedLookupFields": { type: "static", value: ["domain"] }, "lookupFields|domain": { type: "reference", expression: "{{domain}}" },
+  "recordFields|selectedRecordFields": { type: "static", value: ["org_name"] }, "recordFields|org_name": { type: "reference", expression: "{{org_name}}" },
+};
+
 function buildMinimal() {
   const wf = c(["workflows", "create", "--name", "Lookalikes"]).json.id as string;
   const trig = c(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}']).json;
@@ -32,10 +39,10 @@ describe("Clay twin reproduces the real CLI's traps", () => {
   test("a conditional without an isDefaultRoute edge fails validation (exit 0 upstream → clayx exit 2)", () => {
     t = tempFactory();
     const { wf, cond } = buildMinimal();
-    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Write fit", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, match_key: { type: "static", value: "domain" } } }], incomingEdges: [{ sourceNode: cond, ruleId: "fit" }] })]);
+    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Write fit", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: WRITE }], incomingEdges: [{ sourceNode: cond, ruleId: "fit" }] })]);
     const bad = c(["workflows", "graph", "validate", wf]);
     expect(bad.code).toBe(2);
-    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Write rejected", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, match_key: { type: "static", value: "domain" } } }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
+    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Write rejected", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: WRITE }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
     expect(c(["workflows", "graph", "validate", wf]).json.valid).toBe(true);
   });
 
@@ -77,7 +84,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
   test("every edit takes a snapshot; test-data seeds real-origin rows and runs report credits", () => {
     t = tempFactory();
     const { wf, cond } = buildMinimal();
-    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, match_key: { type: "static", value: "domain" } } }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
+    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: WRITE }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
     expect(c(["workflows", "snapshots", "list", wf]).json.data.length).toBe(4);
     const seeded = c(["workflows", "test-data", "seed", wf]).json.data;
     expect(seeded.every((r: { origin: string }) => ["csv", "record", "search", "ai"].includes(r.origin))).toBe(true);
@@ -94,7 +101,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
     const empty = c(["workflows", "create", "--name", "Test workflow"]).json.id as string;
     expect(pub(["workflows", "publish", empty, "--no-launch-sequences"]).exitCode).toBe(2);
     const { wf, cond } = buildMinimal();
-    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, match_key: { type: "static", value: "domain" } } }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
+    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: WRITE }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
     const latest = c(["workflows", "snapshots", "list", wf]).json.data[0].id;
     const r = pub(["workflows", "publish", wf, "--no-launch-sequences"]);
     expect(r.exitCode).toBe(0);
