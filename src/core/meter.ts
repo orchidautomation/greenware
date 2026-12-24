@@ -63,11 +63,21 @@ export interface PlayMeter {
 
 export const costOf = (c: RunCost | null): number => (c ? c.data + (c.action ?? 0) : 0);
 
-/** The credits in a run as Clay returned it, or null when a figure is missing, negative or not a number. */
-export function runCost(run: { dataCreditsUsed?: unknown; actionCreditsUsed?: unknown }): RunCost | null {
+/**
+ * The credits in a run as Clay returned it, or null when a figure is missing, negative or not a number. While a run is
+ * going, its repeat, map and reduce nodes report their own `creditsUsed`; when those add up to more than the run's
+ * total says so far, they count. A finished run's cost is always its total.
+ */
+export function runCost(run: { status?: unknown; dataCreditsUsed?: unknown; actionCreditsUsed?: unknown; nodes?: unknown }): RunCost | null {
   const valid = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
   const { dataCreditsUsed: data, actionCreditsUsed: action } = run;
-  return valid(data) && (action === null || valid(action)) ? { data, action } : null;
+  if (!valid(data) || !(action === null || valid(action))) return null;
+  if (SETTLED_RUN.includes(String(run.status)) || !Array.isArray(run.nodes)) return { data, action };
+  const byNode = run.nodes.reduce<number>((sum, n) => {
+    const used = (n as { mapReduce?: { creditsUsed?: unknown } } | null)?.mapReduce?.creditsUsed;
+    return valid(used) ? sum + used : sum;
+  }, 0);
+  return { data: Math.max(data, byNode - (action ?? 0)), action };
 }
 
 /** Node types that run their downstream nodes once per item, so code and prompts can change how much a run does. */

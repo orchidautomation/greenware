@@ -138,7 +138,7 @@ Decide
         [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
-      approve a gate (A: plan and budget, B: publishing)
+      approve a gate (A: plan, B: publishing)
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment "<your rulings>" is required and goes to Build.
       --update-audience <id> (workflow A): change that saved audience, named by
@@ -146,9 +146,8 @@ Decide
       counts. Without it, a differing saved filter is shown and refused
       --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
       (prereqs.json, neededBy build); Gate A refuses until each is named
-      --max-fanout <N> (workflow A): the most items one input fans out to;
-      prices a fan-out graph's Verify test runs at floor × N against the credit
-      ceiling
+      --max-fanout <N>: does nothing, and says so; old commands still work.
+      Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
       both hashes and the changed files, if the artifacts moved since
   gw reject <client>/<play> --gate A|B --comment "what to change"
@@ -535,7 +534,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   say(bold(showHeadline(play, width, replan)));
   say("");
   const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "plan" ? creditsShort(priced) : `${creditsShort(priced)} estimated`;
+  const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
   const stamp = builtByStamp(play);
   say(
     fields(
@@ -1431,6 +1430,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
         throw new UsageError("Pass --waive-gold or --reuse-waive-gold, not both");
       }
+      if (cmd === "approve" && p.int("max-fanout") !== undefined) {
+        console.error("--max-fanout does nothing now: test runs start with one row and are sized from what it cost. You can drop the flag.");
+      }
       try {
         decideGate(f, ref, {
           gate,
@@ -1460,9 +1462,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const name = refString(ref);
       let said: string;
       if (cmd === "approve") {
-        const cost = gate === "A" ? creditEstimate(f, ref) : null;
-        const credits = cost?.total != null ? ` (cost ${cost.atLeast ? "at least " : "~"}${cost.total} credits a run)` : "";
-        said = done(`Approved Gate ${gate} for ${name}${credits}`);
+        said = done(`Approved Gate ${gate} for ${name}`);
       } else {
         const to = p.str("to") ?? (gate === "A" ? "plan" : "build");
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(to as StageId).title} with your comment`);

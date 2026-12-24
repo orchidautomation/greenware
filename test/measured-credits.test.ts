@@ -207,6 +207,22 @@ describe("runs that don't finish", () => {
     expect([waited.exitCode, json(waited).status]).toEqual([0, "paused"]);
   });
 
+  test("a fan-out still going counts what its map node says it used, and is paused past the limit", () => {
+    const run = (status: string, total: number, used: number) =>
+      `{"runId":"wfr_a","workspace":{"id":"ws_demo"},"workflow":{"id":"wf_mine"},"status":"${status}","dataCreditsUsed":${total},"actionCreditsUsed":0,"nodes":[{"nodeId":"wfn_map","mapReduce":{"creditsUsed":${used}}}]}`;
+    const at = (body: string) => live(`      "workflows runs") case "$3" in pause) echo '{"success":true}';; *) echo '${body}';; esac;;\n`);
+    const going = at(run("running", 0, 600));
+    expect(clayx(["workflows", "runs", "get", "wfr_a"], going.o).exitCode).toBe(0);
+    expect(going.calls()).toContain("workflows runs pause wf_mine wfr_a");
+    expect(readMeter(t.f, going.play, "live").runs.get("wfr_a")?.cost).toEqual({ data: 600, action: 0 });
+    t.cleanup();
+    // Once it has finished, Clay's total is the cost, whatever the node said.
+    const done = at(run("completed", 12, 600));
+    clayx(["workflows", "runs", "get", "wfr_a"], done.o);
+    expect(loadPlay(t.f, done.play).spend.actualCredits).toBe(12);
+    expect(done.calls()).not.toContain("runs pause");
+  });
+
   test("Clay showing no cost until a run ends: the play goes over by that one run, and nothing starts after it", () => {
     const d = draft();
     setRunTicks(t.f.root, 5);

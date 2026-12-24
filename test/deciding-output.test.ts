@@ -78,7 +78,7 @@ test("a play from Clarify to done through the deciding commands, each one styled
   refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw approve acme/la-01 --gate A");
 
   const a = gw("approve", "acme/la-01", "--gate", "A");
-  styled(a, /^✓ Approved Gate A for acme\/la-01 \(cost ~\d+(\.\d+)? credits a run\)$/, "gw approve acme/la-01 --gate B --ack-no-standards");
+  styled(a, "✓ Approved Gate A for acme/la-01", "gw approve acme/la-01 --gate B --ack-no-standards");
   expect(a.lines.some((l) => l.startsWith("acme/la-01 is at Gate B: "))).toBe(true);
   expect(a.out).toContain("or gw reject acme/la-01 --gate B");
 

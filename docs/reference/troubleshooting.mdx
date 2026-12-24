@@ -284,7 +284,7 @@ A Clay call that can change Clay or spend credits writes a `started` line to the
 you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened|did-not-happen
 ```
 
-Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
+Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit limit counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
 
 Once you know what Clay did, answer it once, from your own terminal:
 
@@ -668,7 +668,28 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### `budget_exhausted` (exit 79)
 
-The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.
+The play's test runs have spent `maxCreditsPerPlay`, as Clay metered them. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
+
+### `budget_would_exceed` (exit 79)
+
+The call starts more rows than fit. Before a first run of the draft has completed, that is more than one row; after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
+
+### `budget_unverifiable` (exit 79)
+
+What the play has spent isn't known yet, so nothing new starts. The message says which:
+
+- a run is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), or stop it with `gw clay workflows runs pause <workflowId> <runId>`;
+- a finished run has no usable `dataCreditsUsed` or `actionCreditsUsed`: read it again in a moment, and check it in Clay if it stays that way;
+- a call was cut off before Clay named its runs: Clay can take up to 60 seconds to list them, and `retryAfterSeconds` says how long is left;
+- Clay's runs couldn't be read after several tries: retry when Clay answers.
+
+### `budget_unbounded` (exit 79)
+
+The call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`). Name the rows.
+
+### Gate B warns "over a cost cap"
+
+The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
 
 ### `downstream_writes_outside` (exit 77)
 
@@ -1180,18 +1201,6 @@ Before Document writes the operator docs, the engine reads the published workflo
 ### Document fails: "README.md must describe the audience the workflow runs on"
 
 The README doesn't name the live audience the engine read into `audience-live.json`. It must contain each audience's name, id, member count written as `<count> records`, and its `filterText` as is (spacing may differ). Document retries once with the error; if it lands in `manual`, the usual cause is a README written from `plan.md` after the audience was renamed or re-cut in Clay. Retry with `gw retry <client>/<play>`.
-
-### Gate A warns the plan is "above this factory's hard ceiling"
-
-The plan's credits per run (one run for one input record), times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. A plan written before v0.13.0 may have priced a whole batch as one run; if its per-run figure is really a week's volume, ask Plan to restate it per record. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.
-
-### Plan fails: "states a signal's price as fact"
-
-```txt
-plan.md "## Cost estimate": "News signal: 12 credits per result, ~40 results/month." states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "Signal: News — price per result unknown until the signal is created" on its own line, and keep signal charges out of the Estimate line
-```
-
-The Clay CLI (1.39.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
 
 ### Gate A says a signal's "price per result unknown until the signal is created"
 

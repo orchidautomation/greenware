@@ -740,7 +740,7 @@ export const AuditRecord = z.object({
   findings: z.array(
     z.object({
       area: z.enum(["credits", "simplify", "prompts", "style", "safety"]),
-      /** needs_human: only a person can resolve it (access, a budget, a decision); another build loop won't help. */
+      /** needs_human: only a person can resolve it (access, a decision); another build loop won't help. A credits finding is always read as a suggestion (adviseOnCredits). */
       severity: z.enum(["blocker", "needs_human", "suggestion"]),
       finding: z.string(),
       fix: z.string().optional(),
@@ -768,7 +768,7 @@ export const Approval = z.object({
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
-  /** Gate A: the person-stated most items one input fans out to. A fan-out graph's estimate is a per-item floor; Verify prices its test runs at floor × this against the credit ceiling. Signed with the approval. */
+  /** The most items one input fans out to, in approvals signed before ORCHID-740. Never written or used now; kept so those approvals still load and verify. */
   maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
@@ -860,7 +860,7 @@ export const FactoryConfig = configObject({
   maxBuildLoops: z.number().int().positive().default(3),
   maxUnverifiedShare: z.number().min(0).max(1).default(DEFAULT_MAX_UNVERIFIED_SHARE),
   minRealRowsPerAssertion: z.number().int().positive().default(DEFAULT_MIN_REAL_ROWS),
-  /** Hard ceiling on the Clay data plus action credits a play's test runs may spend before Gate B: a spend call whose estimate could cross what is left is refused. */
+  /** The one hard limit on the Clay data plus action credits a play's test runs may spend, on what Clay metered (src/core/meter.ts), never on an estimate. */
   maxCreditsPerPlay: z.number().nonnegative().default(500),
   maxNewFieldsPerPlay: z.number().int().nonnegative().default(5),
   /** Hard ceiling on records a one-off search play may page out of Clay Search (each counts against the results quota). */
