@@ -80,7 +80,7 @@ test("when the facts changed, the play stops and names the ruling and the change
 
 test("a new safety finding stops the play: uncited, citing a general approval, or citing a ruling that doesn't exist", async () => {
   const safety = human({ area: "safety", finding: "A sequence launches on every run" });
-  for (const cite of [{}, { ruling: "none" }, { ruling: "gate-a" }, { ruling: "gold-waived" }, { ruling: "decision.made-up" }]) {
+  for (const cite of [{}, { ruling: "none" }, { ruling: "gate-a" }, { ruling: "gold-waived" }, { ruling: "decision.scope" }, { ruling: "decision.made-up" }]) {
     const play = await audit(await approved(), { ...safety, ...cite });
     expect(play).toMatchObject({ stage: "audit", status: "manual" });
     expect(play.statusMessage).toContain("A sequence launches on every run");
@@ -99,8 +99,11 @@ test("a new safety finding beside a settled one still stops, and accepting it le
 
 test("a general approval never waves a blocker through: it still goes back to Build", async () => {
   const ref = await approved();
-  const play = await advance(t.f, ref, { runner: runner({ audit: () => [human({ severity: "blocker", ruling: "gate-a" })] }), maxSteps: 3 });
+  const play = await advance(t.f, ref, { runner: runner({ audit: () => [human({ severity: "blocker", area: "safety", ruling: "gate-a" })] }), maxSteps: 3 });
   expect(play).toMatchObject({ stage: "build", buildLoops: 1 });
+  // Nor does the recommendation they accepted there, whatever the finding says it is about.
+  const again = await advance(t.f, ref, { runner: runner({ audit: () => [human({ severity: "blocker", area: "safety", ruling: "decision.scope" })] }), maxSteps: 3 });
+  expect(again).toMatchObject({ stage: "build", buildLoops: 2 });
 });
 
 test("an accepted Audit finding keeps its id when a later run numbers findings afresh and words it differently", async () => {

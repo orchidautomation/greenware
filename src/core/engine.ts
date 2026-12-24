@@ -58,6 +58,7 @@ import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
 import { requireSubstance } from "./reasons.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
+import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { openPlanErrors, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
@@ -506,7 +507,10 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown): Pla
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
-  if (!next) return setStatus(f, play, "done");
+  if (!next) {
+    refreshOwedDocs(f, play);
+    return setStatus(f, play, "done", owedSummary(f, play) || undefined);
+  }
   const moved = savePlay(f, { ...play, stage: next });
   const def = stageDef(next);
   if (def.gate === "A") {
@@ -590,8 +594,16 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
     const under = settledIds(f, moved).size;
     const tested = testedOnMade(f, moved);
-    const owed = moved.deliverable === "workflow" ? personTodos(f, moved).filter((x) => (x.setting || x.readAsLaunch) && x.required && !x.done && !x.engine) : [];
-    const waits = owed.length ? ` · only you can supply ${owed.map((x) => (x.setting ? `${x.setting.name} (${x.key})` : x.key)).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"}: gw todo done ${refString(moved)} ${owed.length === 1 ? owed[0]!.key : "<key>"} --value "<value>", then gw reject ${refString(moved)} --gate B --to build --comment "use the values I supplied"` : "";
+    // What Clay can answer is read there first, so the person is asked only for what no lookup can see.
+    checkOwedTodos(f, moved);
+    const owed = moved.deliverable === "workflow" ? personTodos(f, moved).filter((x) => owedTodos(f, moved).some((o) => o.key === x.key && o.holds)) : [];
+    const free = owed.filter((x) => !(x.setting && x.required));
+    const values = owed.filter((x) => !free.includes(x));
+    const ref = refString(moved);
+    const waits = owed.length ? ` · only you can supply ${owed.map((x) => (x.setting ? `${x.setting.name} (${x.key})` : x.key)).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${[
+      values.length && `gw todo done ${ref} ${values.length === 1 ? values[0]!.key : "<key>"} --value "<value>", then gw reject ${ref} --gate B --to build --comment "use the values I supplied"`,
+      free.length && `${free.map((x) => `gw todo done ${ref} ${x.key}`).join(", ")} once it's done, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
+    ].filter(Boolean).join("; ")}` : "";
     return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
@@ -944,11 +956,12 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
 function runSystemStage(f: Factory, ref: PlayRef): PlayState {
   let play = loadPlay(f, ref);
   if (play.stage === "publish") {
-    const owed = play.deliverable === "workflow" ? goLiveProblem(f, play, snapshotOf(f, play)?.takenAt ?? nowIso(), `run gw reopen ${refString(play)} --gate B --comment "use the values I supplied": Build puts them in, and Verify tests that draft`) : null;
+    const owed = play.deliverable === "workflow" ? goLiveProblem(f, play, snapshotOf(f, play)?.takenAt ?? nowIso(), `run gw reopen ${refString(play)} --gate B --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: loadApproval(f, play, "B")?.acknowledgedTodos, again: `gw retry ${refString(play)}` }) : null;
     if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. Nothing was published`);
     play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);
+    refreshOwedDocs(f, ref);
     appendEvent(f, ref, "note", { published: true, version: r.versionNumber }, "publish");
     return moveOn(f, loadPlay(f, ref));
   }
@@ -1042,7 +1055,11 @@ function stageAddendum(f: Factory, play: PlayState): string {
   }
   if (play.stage === "document") {
     const tested = testedOnMade(f, play);
-    return tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}.${tested.startsWith("not") ? "" : " Those events were made, not observed."} Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "";
+    const owed = owedTodos(f, play);
+    return [
+      tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}.${tested.startsWith("not") ? "" : " Those events were made, not observed."} Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "",
+      owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "",
+    ].join("");
   }
   if (play.stage !== "build" || play.deliverable !== "workflow") return "";
   const settings = playSettings(f, play);

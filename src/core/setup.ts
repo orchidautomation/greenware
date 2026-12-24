@@ -14,6 +14,7 @@ import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDir
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
+import { type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -95,25 +96,32 @@ export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
 }
 
 /**
- * What keeps a play from going live complete: a required value nobody supplied, or one supplied after Build took its
- * snapshot, which the draft doesn't hold. Gate B and Publish both refuse on it. An older plan's before-Build to-do
- * counts too, since Build no longer waited for it. `after` is the way on once every value is recorded.
+ * What keeps a play from going live complete: a required value nobody supplied, one supplied after Build took its
+ * snapshot, which the draft doesn't hold, or a connection, a list or an account the live workflow can't work without
+ * (owed.ts). Gate B and Publish both refuse on it, naming all of it at once. The person may publish without the last
+ * kind: `acked` holds the keys they named in --ack-todo. `after` is the way on when the draft must be built again,
+ * `again` when it needn't be.
  */
-export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string): string | null {
+export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string } = {}): string | null {
   const recorded = loadSetup(f, ref)?.external ?? [];
-  const owed = personTodos(f, ref).filter((x) => !x.engine && (x.setting || x.readAsLaunch));
-  const missing = owed.filter((x) => x.required && !x.done);
-  const late = owed.filter((x) => {
+  const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
+  const open = owedTodos(f, ref).filter((x) => x.holds && (x.needsValue || !opts.acked?.includes(x.key)));
+  const late = [...todos.values()].filter((x) => {
     const r = recorded.find((s) => s.key === x.key);
-    return x.done && !!r?.value && !!r.doneAt && Date.parse(r.doneAt) >= Date.parse(snapshotAt);
+    return !x.engine && (x.setting || x.readAsLaunch) && x.done && !!r?.value && !!r.doneAt && Date.parse(r.doneAt) >= Date.parse(snapshotAt);
   });
-  if (!missing.length && !late.length) return null;
-  const where = refString(ref);
+  if (!open.length && !late.length) return null;
+  const line = (x: OwedTodo) => {
+    const s = todos.get(x.key)?.setting;
+    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}): ${x.command}${x.needsValue ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
+  };
+  const rebuild = late.length > 0 || open.some((x) => x.needsValue);
+  const way = rebuild ? after : opts.again ?? "approve again";
   const parts = [
-    missing.length && `${missing.length === 1 ? "one thing only you can supply is" : `${missing.length} things only you can supply are`} still missing: ${missing.map((x) => `${x.setting?.name ?? x.key} (${oneLineOf(x.what)}${x.setting?.where ? `; find it in ${oneLineOf(x.setting.where)}` : ""}): gw todo done ${where} ${x.key}${x.setting ? ' --value "<value>"' : ' --value "<its value, if it has one>"'}`).join("; ")}`,
+    open.length && `${open.length === 1 ? "one thing only you can supply is" : `${open.length} things only you can supply are`} still missing: ${open.map(line).join("; ")}`,
     late.length && `${late.map((x) => x.setting?.name ?? x.key).join(", ")} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the draft doesn't hold ${late.length === 1 ? "it" : "them"}`,
   ].filter(Boolean);
-  return `${parts.join(". Also, ")}. ${missing.length ? `Then ${after}` : `${after[0]!.toUpperCase()}${after.slice(1)}`}`;
+  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}`;
 }
 
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
@@ -209,6 +217,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     const external = raw.external.map((x) => (x.key === key ? { ...x, status: "done", value, doneBy: by, doneAt: at } : x));
     writeSignedRecord(f, p, "setup.json", { ...raw, external });
     appendEvent(f, ref, "note", { todoDone: done });
+    refreshOwedDocs(f, ref);
   });
   return done;
 }
