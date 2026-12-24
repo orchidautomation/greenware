@@ -1869,6 +1869,26 @@ export class ClayTwin {
         if (!args.includes("--wait")) this.tick(s);
         return ok(result);
       }
+      case "workflows runs list": {
+        const limit = flag(args, "limit");
+        if (limit !== undefined && (!/^\d+$/.test(limit) || Number(limit) < 1)) return bad(invalidOption(key, "--limit", limit, "--limit must be a positive integer"));
+        if (limit !== undefined && Number(limit) > 100) return bad(invalidOption(key, "--limit", limit, "--limit must be less than or equal to 100"));
+        const statuses = args.flatMap((a, i) => (a === "--status" ? [args[i + 1]!] : []));
+        const unknown = statuses.find((x) => !RUN_STATUSES.includes(x));
+        if (unknown !== undefined) return bad(invalidOption(key, "--status", unknown, `--status must be one of: ${RUN_STATUSES.join(", ")}`));
+        const w = getWf(pos[0]);
+        if ("exitCode" in w) return w;
+        const snapshotId = flag(args, "snapshot-id");
+        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
+        const from = Number(flag(args, "cursor") ?? 0);
+        const page = runs.slice(from, from + Number(limit ?? 50));
+        const body = {
+          data: page.map((r) => ({ runId: r.id, workflow: { id: w.id, name: w.name }, status: this.runView(s, r).status, createdAt: r.startedAt, updatedAt: r.startedAt, workflowSnapshot: { id: r.snapshotId } })),
+          ...(from + page.length < runs.length ? { cursor: String(from + page.length) } : {}),
+        };
+        this.tick(s);
+        return ok(body);
+      }
       case "workflows runs steps":
       case "workflows runs entries": {
         const text = (name: string) => parsed!.flags.get(name) as string | undefined;
@@ -1941,26 +1961,6 @@ export class ClayTwin {
           }),
           ...(from + page.length < runs.length ? { cursor: String(from + page.length) } : {}),
         });
-      }
-      case "workflows runs list": {
-        const limit = flag(args, "limit");
-        if (limit !== undefined && (!/^\d+$/.test(limit) || Number(limit) < 1)) return bad(invalidOption(key, "--limit", limit, "--limit must be a positive integer"));
-        if (limit !== undefined && Number(limit) > 100) return bad(invalidOption(key, "--limit", limit, "--limit must be less than or equal to 100"));
-        const statuses = args.flatMap((a, i) => (a === "--status" ? [args[i + 1]!] : []));
-        const unknown = statuses.find((x) => !RUN_STATUSES.includes(x));
-        if (unknown !== undefined) return bad(invalidOption(key, "--status", unknown, `--status must be one of: ${RUN_STATUSES.join(", ")}`));
-        const w = getWf(pos[0]);
-        if ("exitCode" in w) return w;
-        const snapshotId = flag(args, "snapshot-id");
-        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
-        const from = Number(flag(args, "cursor") ?? 0);
-        const page = runs.slice(from, from + Number(limit ?? 50));
-        const body = {
-          data: page.map((r) => ({ runId: r.id, workflow: { id: w.id, name: w.name }, status: this.runView(s, r).status, createdAt: r.startedAt, updatedAt: r.startedAt, workflowSnapshot: { id: r.snapshotId } })),
-          ...(from + page.length < runs.length ? { cursor: String(from + page.length) } : {}),
-        };
-        this.tick(s);
-        return ok(body);
       }
       case "workflows nodes test": {
         const sourceRun = flag(args, "source-run");
