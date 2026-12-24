@@ -9,7 +9,7 @@ import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { ledgerPath, readLedger } from "../core/ledger.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
-import { costOf, costShape, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
+import { costOf, costShape, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, settledSpend, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
@@ -23,7 +23,7 @@ import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
-import { RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
+import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { ClayTwin } from "./twin.ts";
 import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
@@ -799,9 +799,9 @@ function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number, spare: 
   if (!o.play) return true;
   const ref = o.play;
   const read = () => readMeter(o.factory, ref, o.mode);
-  const counted = new Set(loadPlay(o.factory, ref).spend.countedRuns);
-  const listed = new Set<string>();
   const before = read();
+  const counted = new Set(settledSpend(before, loadPlay(o.factory, ref).spend).countedRuns);
+  const listed = new Set<string>();
   let at: Omit<RunsListed, "workflowId"> = before.listed.get(wf) ?? {};
   let resumed = at.cursor !== undefined;
   for (;;) {
@@ -824,8 +824,10 @@ function meterWorkflow(o: ClayCallOptions, wf: string, deadline: number, spare: 
     });
     for (const { runId } of seen) listed.add(runId);
     const newest = Math.max(at.newest ?? at.through ?? 0, ...seen.map((r) => r.createdAt ?? 0)) || undefined;
-    // What was there before the play's first call can't be the play's, so then one page is enough.
-    const more = before.called.has(wf) && page.cursor && page.cursor !== at.cursor;
+    // What was there before the play's first call can't be the play's, so then only its newest run matters, with every
+    // other one created at that same moment.
+    const oldest = Date.parse(page.data.at(-1)?.createdAt ?? "") || undefined;
+    const more = (before.called.has(wf) || oldest === newest) && page.cursor && page.cursor !== at.cursor;
     at = more ? { ...at, cursor: page.cursor, newest } : { through: newest };
     recordRuns(o.factory, ref, o.mode, seen, { workflowId: wf, ...at });
     if (more) continue;
@@ -887,7 +889,8 @@ function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>)
   if (ws && ws !== o.client.clayWorkspaceId) return null;
   const r = json as { runId?: string; workflow?: { id?: string }; status?: string; dataCreditsUsed?: unknown; actionCreditsUsed?: unknown };
   if (!r.runId || !r.workflow?.id || !owned.has(r.workflow.id)) return null;
-  const known = readMeter(o.factory, o.play, o.mode).runs.get(r.runId);
+  const meter = readMeter(o.factory, o.play, o.mode);
+  const known = meter.runs.get(r.runId);
   const shown = runCost(r);
   const status = r.status ?? "unknown";
   const settled = SETTLED_RUN.includes(status);
@@ -895,14 +898,14 @@ function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>)
   const final = settled && (known?.kind ? shown !== null && known.settledAt !== undefined && since(known.settledAt) >= SETTLE_MS : known !== undefined);
   const run: RunReading = { runId: r.runId, workflowId: r.workflow.id, status, cost: shown ?? known?.cost ?? null, ...(final ? { final } : {}) };
   const p = loadPlay(o.factory, o.play);
-  const counted = p.spend.countedRuns.includes(run.runId);
+  const { actualCredits, countedRuns } = settledSpend(meter, p.spend);
+  const counted = countedRuns.includes(run.runId);
   if ((known?.final && settled) || (counted && !known)) return run;
-  recordRuns(o.factory, o.play, o.mode, [run]);
   const total = costOf(run.cost);
   const more = counted ? total - costOf(known!.cost) : total;
-  if (counted ? more !== 0 : settled && (total > 0 || (final && run.cost))) {
-    savePlay(o.factory, { ...p, spend: { ...p.spend, actualCredits: p.spend.actualCredits + more, countedRuns: counted ? p.spend.countedRuns : [...p.spend.countedRuns, run.runId] } });
-  }
+  const changes = counted ? more !== 0 : settled && (total > 0 || (final && run.cost));
+  recordRuns(o.factory, o.play, o.mode, [run], undefined, changes ? actualCredits + more : undefined);
+  if (changes) savePlay(o.factory, { ...p, spend: { ...p.spend, actualCredits: actualCredits + more, countedRuns: counted ? countedRuns : [...countedRuns, run.runId] } });
   // Paused and waiting count as stopped for Build: it can't resume a run (that is spend), so waiting on would block every later node test.
   if (status === "waiting" || STOPPED_RUN.includes(status)) settleBuildTest(o, run.runId, total);
   return run;
@@ -1169,14 +1172,23 @@ function downstreamPath(o: ClayCallOptions, workflowId: string, nodeId: string, 
 /** `part`: not whole runs of the draft. `seed`: it starts none, and may charge credits. */
 interface SpendPlan { runs: number; node?: string; fromHere?: true; part?: true; seed?: true }
 
-/** Why a call whose runs Clay never names is refused, and the calls that do the same by name. */
-function unnamedRuns(command: string, wf = "<workflowId>", trigger = "<triggerId>"): string {
-  const target = `${wf} --trigger ${trigger}`;
-  return `\`clay ${command}\` never names the runs it starts, so nobody can tell what they cost from other runs; refused. Test the same records by name: gw clay workflows test-data seed ${target} (or test-data add ${target} --rows '[…]' with rows of your own; an audience trigger takes {"recordId":<id>}), then gw clay workflows test-data run ${target} --rows <row ids>`;
+type DraftTrigger = { id: string; triggerType: string };
+
+/**
+ * Why a call whose runs Clay never names is refused, and what to run instead: `trigger` is the one whose test rows'
+ * runs Clay does name, null when the draft has none, undefined when that couldn't be read.
+ */
+function unnamedRuns(command: string, wf: string, trigger: DraftTrigger | null | undefined): string {
+  const refused = `\`clay ${command}\` never names the runs it starts, so nobody can tell what they cost from other runs; refused.`;
+  if (trigger === undefined) return `${refused} The draft's triggers couldn't be read, so the command to use instead isn't known: retry in a moment`;
+  if (trigger === null) return `${refused} No trigger of this draft keeps test rows, and Clay has no command that runs a record through such a draft and names its run. Test its nodes: gw clay workflows nodes test ${wf} <nodeId> --inputs '<json>'. Mark what only a whole run can prove unverified, and go on`;
+  const target = `${wf} --trigger ${trigger.id}`;
+  const own = holdsRecordSamples(trigger.triggerType) ? `[{"recordId":<id>}]` : trigger.triggerType === SIGNAL_EVENT_TRIGGER ? null : `[{"inputs":{"<name>":"<value>"}}]`;
+  return `${refused} Test the same records by name: gw clay workflows test-data seed ${target}${own ? ` (or, with rows of your own, gw clay workflows test-data add ${target} --rows '${own}')` : ""}, then gw clay workflows test-data run ${target} --rows <row ids>`;
 }
 
 /** What a spend call will start; a string says why the call can't be bounded. */
-function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, held: { runs?: number; part: boolean } | undefined, heldFromSource = false, datasetTrigger: () => string | null | undefined = () => null): SpendPlan | string {
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, held: { runs?: number; part: boolean } | undefined, heldFromSource: boolean, wf: string, datasetTrigger: () => DraftTrigger | null | undefined): SpendPlan | string {
   const { flags } = argParts(args, pathLen);
   // Clay takes the word after a flag such as --intent as its text, `--dry-run` and `--limit` included. So a flag that
   // makes a call cheaper counts only where Clay reads it as a flag, and one that makes it bigger counts anywhere.
@@ -1206,16 +1218,11 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
       if (mentions("--trigger")) return unbounded("uses --trigger, whose run count --limit doesn't bound for every source; use test-data run --trigger <id> --rows a,b");
       if (mentions("--replay")) return unbounded("re-runs every record the source has found (--replay)");
       if (mentions("--live")) return unbounded("runs the published version (--live), which measurements of the draft say nothing about");
-      if (mentions("--audience-segment")) {
-        // Clay never names these runs. A draft whose triggers hold no test dataset has no other way to run a real record.
-        const trigger = datasetTrigger();
-        if (trigger !== null) return unnamedRuns(command, args[pathLen], trigger);
-        return flags.get("--limit") === "1" ? { runs: 1 } : unbounded("never names the runs it starts, so it may start one at a time: pass --limit 1");
-      }
+      if (mentions("--audience-segment")) return unnamedRuns(command, wf, datasetTrigger());
       return has("--inputs") || has("--input") ? { runs: 1 } : unbounded("has no --inputs");
     }
     case "workflows triggers csv run":
-      return unnamedRuns(command, "<workflowId>", args[pathLen]);
+      return unnamedRuns(command, wf, { id: args[pathLen] ?? "<triggerId>", triggerType: "csv_upload" });
     case "workflows runs rerun":
       return "`clay workflows runs rerun` runs the published version again, not the play's draft; refused. To test a row again, run it on the draft: gw clay workflows test-data run <workflowId> --rows <row>";
     case "workflows runs resume":
@@ -1291,10 +1298,10 @@ function readDraft(o: ClayCallOptions, wf: string, deadline: number): { triggers
 }
 
 /** A trigger of the draft whose test rows' runs Clay names: null when it has none, undefined when that can't be read. */
-function datasetTrigger(o: ClayCallOptions, wf: string): string | null | undefined {
+function datasetTrigger(o: ClayCallOptions, wf: string): DraftTrigger | null | undefined {
   const triggers = readDraft(o, wf, Date.now() + METER_DEADLINE_MS)?.triggers;
-  const holds = triggers?.find((x) => x?.triggerType && holdsTestDataset(x.triggerType));
-  return holds ? holds.id : triggers?.every((x) => x?.triggerType) ? null : undefined;
+  const holds = triggers?.find((x): x is DraftTrigger => !!x?.id && !!x.triggerType && holdsTestDataset(x.triggerType));
+  return holds ?? (triggers?.every((x) => x?.triggerType) ? null : undefined);
 }
 
 /** Up to five of the runs, by id. */
@@ -1921,11 +1928,13 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       });
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
-    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart } : undefined, heldFromSource, () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
+    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart } : undefined, heldFromSource, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
     if (typeof plan === "string") {
       return deny(EXIT_BUDGET, "budget_unbounded", plan, {
         retryable: true,
-        hint: "bound the call so its cost can be limited: name each test row once (test-data run --rows a,b,c); --all, --record-ids, --replay, --live, runs test --trigger or --audience-segment, and triggers csv run are refused",
+        hint: plan.includes("never names the runs it starts")
+          ? "follow the message; this command is refused however it is written"
+          : "bound the call so its cost can be limited: name each test row once (test-data run --rows a,b,c); --all, --record-ids, --replay, --live and runs test --trigger are refused",
       });
     }
     // Stopping runs is never refused for money.
@@ -2194,11 +2203,14 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
   return { exitCode: 0, classified, json: projected, stdout: `${JSON.stringify(projected)}\n`, stderr: "" };
 }
 
+/** Clay refused a call for want of credits or of a plan that covers it, so nothing ran (exit 1, like errors that say less). */
+const UNPAID = new Set(["quota_exceeded", "plan_upgrade_required"]);
+
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
 interface StartedRuns { started: string[] | null; notStarted?: number }
 
 function runsStarted(raw: { exitCode: number; stderr: string }, r: ClayCallResult, { runs, seed }: SpendStart, receiptJson: unknown, resumed?: string): StartedRuns {
-  if (raw.exitCode !== 0) return heldApproval(raw.stderr) || definitelyNotAccepted(r) ? { started: [], notStarted: runs } : { started: null };
+  if (raw.exitCode !== 0) return heldApproval(raw.stderr) || definitelyNotAccepted(r) || UNPAID.has(clayErrorCode(raw.stderr) ?? "") ? { started: [], notStarted: runs } : { started: null };
   // A seed whose charge isn't known counts as one assumed cost, like a run nobody named.
   if (seed) return seedCredits(r.json) === null ? { started: null } : { started: [], notStarted: 1 };
   const parts = (json: unknown) => {
@@ -2227,7 +2239,8 @@ function countSeedCredits(o: ClayCallOptions, json: unknown): void {
   const charged = seedCredits(json);
   if (!o.play || !charged) return;
   const p = loadPlay(o.factory, o.play);
-  savePlay(o.factory, { ...p, spend: { ...p.spend, actualCredits: p.spend.actualCredits + charged } });
+  const { actualCredits } = settledSpend(readMeter(o.factory, o.play, o.mode), p.spend);
+  savePlay(o.factory, { ...p, spend: { ...p.spend, actualCredits: actualCredits + charged } });
 }
 
 /** Every check that runs on the CLI's answer, then the ledger. */

@@ -334,7 +334,7 @@ Once you know what Clay did, answer it once, from your own terminal:
 gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen --note "no workflow in Clay"
 ```
 
-`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten, and the answer changes no credit count. Refusals:
+`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten. While a test call has no answer and Clay shows no run for it, it counts as one assumed cost against the play's credit limit. `did-not-happen` takes that cost away, unless a run of the call turns up in Clay later; `happened` keeps it. Refusals:
 
 | Message | Meaning |
 | --- | --- |
@@ -748,12 +748,18 @@ What the play has spent isn't known yet, so nothing new starts. The message says
 
 ### `budget_unbounded` (exit 79)
 
-The call named no rows (`--all`, `--record-ids`, `runs test --trigger`, or `nodes test --from-here` without `--source-run` or with `--inputs`), named a row twice, or would start runs Clay never names (`runs test --audience-segment`, `triggers csv run`), whose cost nobody could tell from other runs'. Name each row once. For a segment or a CSV the message gives the two commands to use:
+The call named no rows (`--all`, `--record-ids`, `runs test --trigger`, or `nodes test --from-here` without `--source-run` or with `--inputs`), named a row twice, or would start runs Clay never names (`runs test --audience-segment`, `triggers csv run`), whose cost nobody could tell from other runs'. Name each row once. For a segment or a CSV the message gives the two commands to use, with your workflow's and trigger's IDs:
 
 ```bash
 gw clay workflows test-data seed wf_abc --trigger trg_abc
 gw clay workflows test-data run wf_abc --trigger trg_abc --rows wfts_1,wfts_2
 ```
+
+A draft whose triggers keep no test rows (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) has no command that runs a record through it and names the run. The message says so; Verify tests the nodes one at a time, and Gate B lists what only a whole run could prove as unverified.
+
+### `quota_exceeded` or `plan_upgrade_required` (exit 1)
+
+Clay refused the call: the client's workspace is out of credits or over a quota, or its plan doesn't include what the call needs. This is Clay's limit, not `maxCreditsPerPlay`. Nothing ran, and the call costs the play nothing. Add credits or upgrade the plan in Clay, then `gw retry <client>/<play>`.
 
 ### `run_not_started_by_play` (exit 77)
 

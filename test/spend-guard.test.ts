@@ -7,7 +7,7 @@ import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.t
 import { showJson } from "../src/cli/views.ts";
 import { creditLines, spentCredits } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { ledgerPath } from "../src/core/ledger.ts";
+import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { readMeter } from "../src/core/meter.ts";
 import { NO_TEST_DATASET_TRIGGERS, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
@@ -946,7 +946,7 @@ describe("third review", () => {
   test("3. a workflow's runs from before the play's first call are not paged through", () => {
     const d = live();
     const old = { status: "running", created: Date.now() - 3_600_000 };
-    paged(d, Array.from({ length: 70 }, () => [old]), 99);
+    paged(d, Array.from({ length: 70 }, (_, n) => [0, 1].map((i) => ({ ...old, created: old.created - (n * 2 + i) * 1000 }))), 99);
     expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
     expect(listCalls(d)).toHaveLength(1);
     // From then on Clay is asked only for what is newer, by its own clock.
@@ -1026,30 +1026,140 @@ describe("third review", () => {
       expect([type, refused.code]).toEqual([type, "budget_unbounded"]);
       expect(refused.message).toContain("gw clay workflows test-data seed wf_mine --trigger trg_1");
       expect(refused.message).toContain("gw clay workflows test-data run wf_mine --trigger trg_1 --rows");
+      // Clay takes a recordId only on these two.
+      expect([type, refused.message.includes("recordId")]).toEqual([type, ["audience_segment", "audience_scheduled"].includes(type)]);
     }
     d.trigger({ data: [{ id: "trg_1", reactionSettings: { workflowId: "wf_mine" } }] });
     const csv = errorOf(d.clay("workflows", "triggers", "csv", "run", "trg_1", "--limit", "1"));
     expect(csv.code).toBe("budget_unbounded");
-    expect(csv.message).toContain("test-data run <workflowId> --trigger trg_1 --rows");
+    expect(csv.message).toContain("test-data run wf_mine --trigger trg_1 --rows");
     expect(d.calls("workflows runs test") + d.calls("workflows triggers csv")).toBe(0);
   });
 
-  test("a trigger with no test dataset may run one segment member, and the next call waits for that run", () => {
+  test("a draft with no test rows can't run a segment member in Clay, so the refusal names node tests and no way to retry", () => {
+    const d = live();
     for (const type of NO_TEST_DATASET_TRIGGERS) {
-      const d = live();
       d.trigger({ triggerType: type });
-      const segment = (n: number) => d.clay("workflows", "runs", "test", "wf_mine", "--audience-segment", "seg_1", "--limit", String(n));
-      expect([type, errorOf(segment(2)).code]).toEqual([type, "budget_unbounded"]);
-      d.answer({}, { wfr_seg: { status: "running", data: 0 } });
-      expect(segment(1).exitCode).toBe(0);
-      expect(errorOf(segment(1)).code).toBe("budget_unverifiable");
-      later(61);
-      expect(errorOf(segment(1)).details.unfinishedRuns).toEqual(["wfr_seg"]);
-      d.set("wfr_seg", { status: "completed", data: 5 });
-      expect(segment(1).exitCode).toBe(0);
+      for (const n of ["1", "2"]) {
+        const { code, message, details } = errorOf(d.clay("workflows", "runs", "test", "wf_mine", "--audience-segment", "seg_1", "--limit", n));
+        expect([type, code]).toEqual([type, "budget_unbounded"]);
+        expect(message).toContain("gw clay workflows nodes test wf_mine <nodeId> --inputs");
+        expect(message).toContain("unverified");
+        expect(`${message} ${details.hint}`).not.toMatch(/--limit|test-data/);
+      }
+    }
+    expect(d.calls("workflows runs test")).toBe(0);
+  });
+
+  test("a draft whose triggers can't be read: the refusal says so and to retry", () => {
+    const d = live();
+    writeFileSync(d.at("graph.json"), "{}");
+    expect(errorOf(d.clay("workflows", "runs", "test", "wf_mine", "--audience-segment", "seg_1", "--limit", "1")).message).toContain("couldn't be read");
+  });
+});
+
+describe("fourth review", () => {
+  /** `n` pages of 100 finished runs of a person's, all created at `created`. */
+  const oldRuns = (d: ReturnType<typeof live>, n: number, created: number) => {
+    for (let p = 0; p < n; p++) writeFileSync(d.at(`page${p}.json`), JSON.stringify({ data: Array.from({ length: 100 }, (_, i) => ({ runId: `wfr_old${p}_${i}`, status: "completed", createdAt: new Date(created).toISOString() })), ...(p < n - 1 ? { cursor: String(p + 1) } : {}) }));
+    patchClay('cat "$d/list.json";;', 'n=0; p=""; for a in "$@"; do [[ "$p" == --cursor ]] && n="$a"; p="$a"; done; cat "$d/page$n.json";;');
+    patchClay('if [[ -f "$d/$4.json" ]]; then', `if [[ "$4" == wfr_old* ]]; then echo '{"runId":"'$4'","workflow":{"id":"wf_mine"},"status":"completed","dataCreditsUsed":2,"actionCreditsUsed":0}'; elif [[ -f "$d/$4.json" ]]; then`);
+  };
+
+  test("1. 400 runs a person made a week before the play's first call never count, though its answer was lost", () => {
+    const d = live();
+    oldRuns(d, 4, Date.now() - 7 * 86_400_000);
+    d.lost(1);
+    later(61);
+    expect(d.row({ status: "completed", data: 5 }).result.exitCode).toBe(0);
+    expect(d.spent()).toMatchObject({ others: { runs: 400 } });
+  }, 120_000);
+
+  test("1. a run listed only after a lost call is a person's when it is older than the newest listed before it", () => {
+    const d = live();
+    const listed = Date.now() - 60_000;
+    d.set("wfr_listed", { status: "completed", data: 1, created: listed });
+    d.lost(1);
+    later(61);
+    d.set("wfr_older", { status: "completed", data: 90, created: listed - 61_001 });
+    // Created at the very same moment: it may be the call's.
+    d.set("wfr_same", { status: "completed", data: 7, created: listed - 61_000 });
+    d.call(1);
+    expect(d.spent()).toMatchObject({ total: 7, assumed: 0, others: { runs: 2 } });
+  });
+
+  test("1. with nothing listed before the call, whatever turns up after it counts", () => {
+    const d = live();
+    d.lost(1);
+    d.set("wfr_first", { status: "completed", data: 7, created: Date.now() - 30_000 });
+    later(61);
+    d.call(1);
+    expect(d.spent()).toMatchObject({ total: 7, assumed: 0, others: { runs: 0 } });
+  });
+
+  for (const code of ["quota_exceeded", "plan_upgrade_required"]) {
+    test(`2. a call Clay refused with ${code} costs nothing, and the next one says the same, not a budget error`, () => {
+      const d = live();
+      d.row({ status: "completed", data: 200 });
+      patchClay('cat "$(dirname "$0")/answer.json";;', `if [[ -f "$(dirname "$0")/quota" ]]; then echo '{"error":{"code":"${code}","message":"out of credits"}}' >&2; exit 1; fi; cat "$(dirname "$0")/answer.json";;`);
+      writeFileSync(d.at("quota"), "");
+      for (let i = 0; i < 3; i++) expect(errorOf(d.call(1))).toMatchObject({ code, message: "out of credits" });
+      expect(d.spent()).toMatchObject({ total: 200, assumed: 0 });
+      rmSync(d.at("quota"));
+      expect(d.row({ status: "completed", data: 200 }).result.exitCode).toBe(0);
+    });
+  }
+
+  test("2. a network error says nothing about what ran, so it still counts", () => {
+    const d = live();
+    d.row({ status: "completed", data: 200 });
+    patchClay('cat "$(dirname "$0")/answer.json";;', `echo '{"error":{"code":"network_error","message":"reset"}}' >&2; exit 5;;`);
+    d.call(1);
+    later(61);
+    expect(d.spent()).toMatchObject({ total: 400, assumed: 200 });
+  });
+
+  /** A call killed before it answered, five minutes past its deadline. */
+  const killed = () => appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ phase: "started", callId: "killed", ts: new Date().toISOString(), play: "acme/guard", stage: "verify", mode: "live", args: ["workflows", "test-data", "run", "wf_mine", "--rows", "wfts_0"], class: "spend", starts: { workflowId: "wf_mine", runs: 1, kind: "full", shape: null }, pid: 999999, host: "gone", deadline: new Date(Date.now() - 300_000).toISOString() })}\n`);
+
+  test("3. a killed call a person recorded as did-not-happen costs nothing; as happened, it still does", () => {
+    for (const [outcome, assumed] of [["did-not-happen", 0], ["happened", 200]] as const) {
+      const d = live();
+      d.row({ status: "completed", data: 200 });
+      killed();
+      expect(d.spent()).toMatchObject({ total: 400, assumed: 200 });
+      resolveInterruptedCall(t.f, "acme", "killed", outcome, { by: "someone" });
+      expect([outcome, d.spent()]).toMatchObject([outcome, { total: 200 + assumed, assumed }]);
       t.cleanup();
     }
     live();
+  });
+
+  test("3. a run of that call that turns up after the person's answer counts", () => {
+    const d = live();
+    d.row({ status: "completed", data: 200, created: Date.now() + 400_000 });
+    killed();
+    resolveInterruptedCall(t.f, "acme", "killed", "did-not-happen", { by: "someone" });
+    d.set("wfr_late", { status: "completed", data: 30, created: Date.now() + 400_000 });
+    d.call(1);
+    expect(d.spent()).toMatchObject({ total: 230, assumed: 0 });
+  });
+
+  test("5. a kill between the ledger write and state.json loses no correction, and no first cost", () => {
+    const d = live();
+    const state = join(t.f.root, "plays", "acme", "guard", "state.json");
+    const { id } = d.row({ status: "completed", data: 5 });
+    d.set(id, { status: "completed", data: 105 });
+    later(70);
+    for (const total of [105, 145]) {
+      const before = readFileSync(state);
+      fits(d);
+      writeFileSync(state, before);
+      fits(d);
+      expect(d.spent().total).toBe(total);
+      d.row({ status: "completed", data: 40 });
+    }
+    expect(d.spent().total).toBe(185);
   });
 });
 
