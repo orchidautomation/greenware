@@ -2,7 +2,7 @@
  * A to-do nobody did is never forgotten (ORCHID-739): Gate B lists every open one first, the ones the live workflow
  * can't work without hold the publish, and after it they stay in gw show, the board, ops.md and the README.
  */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
@@ -18,11 +18,15 @@ import type { Runner } from "../src/runner/types.ts";
 import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
 const bin = process.env.GW_CLAY_BIN;
+let reconnect = () => {};
+beforeEach(() => { reconnect = twinWithout("slack", "hubspot"); });
 afterEach(() => {
+  reconnect();
   if (bin === undefined) delete process.env.GW_CLAY_BIN;
   else process.env.GW_CLAY_BIN = bin;
   t?.cleanup();
