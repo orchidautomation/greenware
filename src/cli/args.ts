@@ -105,6 +105,10 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   // Block until the play stops moving.
   wait: { int: ["timeout"], boolean: ["json"], positionals: ["<client>/<play>"] },
 
+  "skills link": { positionals: [] },
+  "skills unlink": { positionals: [] },
+  "skills status": { boolean: ["json"], positionals: [] },
+
   "herdr setup": { boolean: ["chrome", "toasts", "undo-chrome"], positionals: [] },
   "herdr view": { positionals: [] },
   "herdr open": { positionals: ["<client>/<play>"] },
@@ -118,7 +122,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 };
 
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
-export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo", "bench"];
+export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo", "bench", "skills"];
 
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {

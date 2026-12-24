@@ -380,6 +380,16 @@ Maintenance
   gw doctor [--fix]
       check Bun, Claude Code, Clay, Herdr and the factory
       (the pinned Clay CLI and the clients' Clay logins too)
+  gw skills link
+      link Greenware's skills for Codex and OpenCode
+      one link per skill in ~/.agents/skills, into the folder this gw runs from,
+      so updating gw updates them. Also repoints broken links and another
+      install's. Never replaces what gw didn't create: names it and exits 1
+  gw skills unlink
+      remove those links, and nothing else
+  gw skills status [--json]
+      do the skills your agents see match this gw?
+      (the links, and Claude Code's plugin version); exit 1 when they don't
   gw models [--json]
       the model and effort each agent runs with
       and which factory.yaml key set it
@@ -931,6 +941,8 @@ async function main(argv: string[], io: Io): Promise<number> {
     console.log(nextLine("gw client add <id> --domain <company.com>", "or gw start for a guided setup"));
     return 0;
   }
+
+  if (cmd === "skills") return (await import("./skills.ts")).skillsCommand(p, io);
 
   const f = loadFactory();
 
