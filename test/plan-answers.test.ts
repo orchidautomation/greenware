@@ -78,7 +78,9 @@ describe("a person's Clarify answers bind Plan (ORCHID-297)", () => {
     t = tempFactory();
     const ref = await toPlan();
     const asking = planner((plan, ctx) => {
-      writeFileSync(join(ctx.dir, "needs-ruling.md"), `# Needs your ruling\n\n- Q1: keep your ${ANSWER} seeds, or seed from US + Canada as planned? I recommend US + Canada: every closed-won seed is North American.\n`);
+      const file = join(ctx.dir, "prereqs.json");
+      const decision = { id: "seeds", question: `Q1: keep your ${ANSWER} seeds, or seed from US + Canada as planned?`, recommended: "north-america", options: [{ id: "north-america", action: "approve", what: "US + Canada: every closed-won seed is North American" }, { id: "yours", action: "later", what: `${ANSWER}, once there are closed-won seeds there` }] };
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions: [decision] }));
       return deviating(plan);
     });
     let play = await advance(t.f, ref, { runner: asking, maxSteps: 10 });

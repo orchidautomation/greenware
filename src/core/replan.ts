@@ -20,6 +20,19 @@ function contractScope(bytes: Buffer): string {
   }
 }
 
+/**
+ * prereqs.json without `decisions`: the person's ruling answers those questions, so a replan that drops them is what the
+ * ruling asked for. One that raises a question gets a needs-ruling.md, which stops a standing approval on its own.
+ */
+function prereqsScope(bytes: Buffer): string | Buffer {
+  try {
+    const { decisions, ...rest } = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return canonical(rest);
+  } catch {
+    return bytes;
+  }
+}
+
 const PLAN_LIMIT = /^Plan limit:/i;
 
 function planLimitLines(ruling: string): string[] {
@@ -90,6 +103,7 @@ export function expectedReplan(dir: string, gateArtifacts: readonly string[], ru
     }
     const content =
       file === "contract.json" ? contractScope(bytes)
+      : file === "prereqs.json" ? prereqsScope(bytes)
       : file === "plan.md" && directives[0] ? ruledPlan(bytes, directives[0])
       : file === "plan.md" && coversEstimate ? withoutEstimate(new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes))
       : bytes;

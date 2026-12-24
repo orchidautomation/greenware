@@ -1,7 +1,6 @@
 {
   "blocked": true,
-  "prereq": "signal.news",
-  "blockedReason": "No Audiences News signal exists in the workspace (gw clay signals list shows none), so the trigger has nothing to listen to",
-  "personAction": "Create the Audiences News signal, paused, in Clay",
-  "workflowId": null
+  "prereq": "crm.hubspot",
+  "blockedReason": "Clay has no HubSpot connection (gw clay app-accounts list --filter type=hubspot shows none), so the workflow has nothing to write to",
+  "personAction": "Connect HubSpot in Clay: Settings > Connections"
 }
