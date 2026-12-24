@@ -269,7 +269,7 @@ const YES_WORDS = new Set(
   happy pleased satisfied with very really so thanks thank thx please pls and love like a lets now just work job the reviewed checked live`.split(/\s+/),
 );
 /** A clause needs one of these: the words around them ("it", "is", "to me") agree to nothing by themselves. */
-const YES = /\b(yes|yep|yeah|yup|y|sure|ok|okay|k|kk|fine|good|great|nice|cool|perfect|excellent|awesome|amazing|wonderful|fantastic|brilliant|lovely|beautiful|solid|correct|right|exactly|absolutely|definitely|totally|agree|agreed|accept|accepted|approve|approved|approving|confirmed|lgtm|sgtm|go|proceed|ship|publish|launch|happy|pleased|satisfied|thanks|thank|thx|love|alright)\b/;
+const YES = /\b(yes|yep|yeah|yup|y|sure|ok|okay|k|kk|fine|good|great|nice|cool|perfect|excellent|awesome|amazing|wonderful|fantastic|brilliant|lovely|beautiful|solid|correct|right|exactly|absolutely|definitely|totally|agree|agreed|accept|accepted|approve|approved|approving|confirmed|lgtm|sgtm|go|proceed|ship|publish|launch|happy|pleased|satisfied|love|alright)\b/;
 /** What a yes may stand next to: "reviewed, looks good". */
 const READ_IT = /^((i|we|ive) )?(reviewed|checked)( (it|this|all|everything|the (workflow|play)))?$/;
 /** Whole phrases that mean yes and use a word YES_WORDS can't have on its own. */
@@ -298,12 +298,16 @@ export function isAgreement(text: string): boolean {
   const plain = said.replace(YES_EMOJI, " ").replace(/\bwe['’]re\b/gi, "we are").replace(/\b100%/g, "100 ");
   // Letters, digits and plain punctuation only: a stop sign, a hidden character or a question isn't a yes.
   if (/[^\p{L}\p{M}\p{N}\s.,;:!'"’‘“”()&/*_~+–—…-]/u.test(plain) || /[:;]-?\(/.test(plain)) return false;
+  // "ok for US" names a market; "ok for us" doesn't.
+  if (MARKET.test(plain)) return false;
   const clauses = plain.split(/[.,;:!()\n–—…]+| - /).map(phrase).filter(Boolean);
   if (!clauses.length) return plain !== said;
   const kinds = clauses.map((c): "yes" | "read" | null => {
     if (YES_ALONE.has(c)) return "yes";
     if (READ_IT.test(c)) return "read";
     const p = YES_PHRASES.reduce((x, [r, as]) => x.replace(r, as), c).trim();
+    // Thanks alone agrees to nothing; next to a yes it's polite.
+    if (p === "thanks") return "read";
     // "is it good to go" asks.
     return !/^(is|are|am)\b/.test(p) && p.split(" ").every((w) => YES_WORDS.has(w)) && YES.test(p) ? "yes" : null;
   });

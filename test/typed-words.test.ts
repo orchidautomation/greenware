@@ -575,6 +575,22 @@ test("review 10: no decision that is a person's can be taken inside a stage sess
   expect(loadPlay(t.f, REF).stage).toBe("build");
 });
 
+test("a market in capitals is a condition, and thanks alone isn't a yes", () => {
+  for (const text of ["ok for US", "good for EU", "yes for UK", "thanks", "Thank you!", "thx", "thanks, reviewed"]) expect([text, isAgreement(text)]).toEqual([text, false]);
+  for (const text of ["ok for us", "good with us", "thanks, looks good", "ship it, thanks so much", "ok thanks", "great thx"]) expect([text, isAgreement(text)]).toEqual([text, true]);
+});
+
+test("review 6: gw reject --json and gw reopen --json carry the answers they applied and didn't", async () => {
+  await atGateA();
+  const rejected = cli("reject", NAME, "--gate", "A", "--comment", "Q1: EMEA only; Q9: weekly", "--no-run", "--json");
+  expect(JSON.parse(rejected.out).answers).toMatchObject([{ id: "Q1", applied: true }, { id: "Q9", applied: false }]);
+  t.cleanup();
+  await atGateA();
+  decideGate(t.f, REF, { gate: "A", decision: "approved" });
+  stopPlay(t.f, REF, { comment: "changing an answer" });
+  expect(JSON.parse(cli("reopen", NAME, "--gate", "A", "--comment", "Q9: weekly", "--no-run", "--json").out).answers).toMatchObject([{ id: "Q9", applied: false }]);
+});
+
 // 2 ---------------------------------------------------------------------------------------------------------
 
 test("2: after Gate A a stopped play can be reopened, and every refusal names that command", async () => {
