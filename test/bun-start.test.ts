@@ -403,6 +403,8 @@ const STARTS_IN: Record<string, string> = {
   // Maintainers' scripts.
   "scripts/setup.ts: spawnSync(\"bun\")": "root",
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
+  // The factory folder, or the throwaway checkout or temp folder it made.
+  "scripts/upgrade-check.ts: spawn(argv[0]!)": "o.cwd",
 };
 
 /** Starts of Bun or Clay in the current folder, each with what makes that safe. */
