@@ -3,8 +3,6 @@ title: Golden records and holdouts
 description: Two ways to keep a play honest. Golden records pin how specific companies must come out under a client standard, and every plan must map them. Holdouts are labeled data only the independent verifier can read.
 ---
 
-**Verification:** verified on the twin, including the failure case (details at the bottom).
-
 An agent can write a plan that reads well and a workflow that runs green on three test rows, and still send a customer into an outbound sequence. Greenware's answer is to make the expected outcome a fact the engine checks, not a judgment an agent makes. Two tools do that:
 
 | | Golden records | Holdouts (gold) |
@@ -26,10 +24,13 @@ gw client standard acme customer.definition \
   --rule "Active, paused and in-trial accounts are customers; churned over 12 months ago are not" \
   --impl "Account.Type in (Customer, Paused, Trial)" \
   --golden "companies:1042=excluded as customer;companies:2077=excluded as customer (acquired sub-brand)"
-# acme: customer.definition v1 set. Every plan must map it; Verify runs its 2 golden record(s).
 ```
 
-Separate several records with `;`. Each looks like `companies:<id>=<expected>` or `people:<id>=<expected>`. Pick the records that broke a past play, or would: the acquired brand whose own flag is missing (field lesson 12), the customer whose LinkedIn URL resolves to a company it bought (lesson 11).
+```text
+✓ acme: customer.definition v1 set. Every plan must map it; Verify runs its 2 golden record(s).
+```
+
+Separate several records with `;`. Each looks like `companies:<id>=<expected>` or `people:<id>=<expected>`. Pick the records that broke a past play, or would: the acquired brand whose own flag is missing, the customer whose LinkedIn URL resolves to a company it bought.
 
 Standards are versioned. Setting the same key again bumps the version and keeps the history in `standards-history.jsonl`. Only a person changes a standard.
 
@@ -59,9 +60,9 @@ Verify loads golden records into the draft's test dataset as record rows, and Cl
 { "id": "A5", "statement": "std:customer.definition: companies 1042 and 2077 come out excluded as customers", "kind": "deterministic", "tool": "gw clay workflows nodes test <wf> <suppression node> --inputs gold/golden.json", "status": "pending" }
 ```
 
-### The failure case, on the twin
+### See it fail on a practice run
 
-The twin's scripted planner maps each standard to a node of its sample plan, but its recorded contract has no `std:` assertion. Set `customer.definition` with the two golden records above and start a play:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), the recorded plan maps each standard to a node, but its contract has no `std:` assertion. Set `customer.definition` with the two golden records above and start a play:
 
 ```text
 $ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lal-std
@@ -71,6 +72,9 @@ next: Plan failed validation after the agent saw the errors (contract.json needs
       std:customer.definition (its statement starts with the tag) that runs its golden records
       (companies 1042, companies 2077)). Read them all with gw logs; if the cause is in the client's
       files or settings (standards, decisions, gw client refresh), fix that first, then retry
+  → gw retry acme/lal-std
+  or gw logs acme/lal-std --json
+     (every attempt's errors)
 ```
 
 That is the check working. The validator is code, not an LLM's opinion. An invalid plan makes the stage `flawed`, the agent gets one retry with the validation errors in front of it, and a second failure stops the play for you (`manual`). There's no fallback that lets a plan through without mapping your rules. A real planner reads the error and adds the assertion. Other messages you may see:
@@ -89,18 +93,18 @@ After fixing the cause (a standard you didn't mean to set, say), `gw retry acme/
 
 A holdout is labeled data. "Our 400 accounts" is a population, not labels. "These 40 closed in the last 45 days, these 30 were disqualified for fit, this lead went to this rep and became an SQL" are labels. Say in the play what the label is.
 
-From a saved audience (free, read-only):
+From a saved audience (free, read-only). Save the segment in Clay first (closed-won companies, last 12 months, say), then find its id and export it:
 
 ```bash
-gw clay --client acme audiences create --entity-type companies --name "[GREENWARE] Closed-won: last 12 months" --filter won.json
-gw client gold acme closed_won_12m --audience <audience-id> --limit 500
+gw clay --client acme audiences list --entity-type companies
+gw client gold acme closed_won_12m --audience "<audience-id>" --limit 500
 ```
 
 From a CRM export, when the plan has no Audiences:
 
 ```bash
-gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
-gw client gold acme known_bad  --csv examples/csv/gold-known-bad.csv
+gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
+gw client gold acme known_bad  --csv ~/.greenware/app/examples/csv/gold-known-bad.csv
 ```
 
 Both write `clients/<id>/gold/<name>.jsonl` and a `<name>.source.json` that records where it came from. Spec gets a gold index (`gold-index.json` in its context: names, entity types, record counts, no rows) so its holdouts name a file that exists, and a `gold/<name>.csv` reference is met by the `.jsonl` of the same name. Email and phone fields, and any value that looks like an email, are removed unless you pass `--keep-contact`. Keep them out: a holdout rarely needs to reach anyone. `gold/` is gitignored.
@@ -119,14 +123,25 @@ The pattern is the same each time: find a question the play's own output can't a
 
 ### When Verify can't score it
 
-Gate A won't approve a plan whose holdout file is missing (`gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`) unless you waive it with a reason: `--waive-gold "<reason>"`. On the twin, the lookalikes contract's backtest (A2) then comes back `unverified`, and Gate B says so: `Gate B: approve publishing … · 1 assertion unverified · holdout A2 waived at Gate A · --accept-unverified "<reason>" required`. Unverified is not passed, and a bare `gw approve --gate B` is refused. If that assertion is why you're building the play, add the holdout and send it back:
+Gate A won't approve a plan whose holdout file is missing (`gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`) unless you waive it with a reason: `--waive-gold "<reason>"`. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
+
+```text
+acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin25
+  · 1 assertion unverified
+  · holdout A2 waived at Gate A
+  · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
+```
+
+The second flag is there because this client has no standards. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
+
+Unverified is not passed, and a bare `gw approve --gate B` is refused. If that assertion is why you're building the play, add the holdout and send it back:
 
 ```bash
-gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
+gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
 gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run the A2 backtest"
 ```
 
-With real stage agents, Verify now scores A2. The twin's scripted Verify replays its recording, so there A2 stays `unverified` after the rejection; that's the twin's limit, not the holdout's.
+With real agents, Verify now scores A2. On a practice run A2 stays `unverified` after the rejection, because the practice agents replay a recording.
 
 ### A client with no holdouts
 
@@ -153,13 +168,16 @@ A plain `gw retry` keeps the loop count, so a crash or a Clay error in the middl
 
 ```bash
 gw client standards acme                                   # what's set
-gw client standard acme customer.definition --rule "…" --golden "companies:1042=excluded as customer"
+gw client standard acme customer.definition --rule "Active, paused and in-trial accounts are customers" --golden "companies:1042=excluded as customer"
 gw client status acme                                      # core standards, golden records, holdouts
-gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
-gw client gold acme known_bad --csv examples/csv/gold-known-bad.csv
-gw idea acme "<the play>"
-gw show <client>/<play>                                    # Gate A: plan.md ## Standards, std: assertions
+gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
+gw client gold acme known_bad --csv ~/.greenware/app/examples/csv/gold-known-bad.csv
+gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-02
+gw answer acme/lookalikes-02 --defaults
+gw show acme/lookalikes-02                                 # Gate A: plan.md ## Standards, std: assertions
 ```
+
+On a practice run the play stops at Plan instead of Gate A, for the reason shown [above](#see-it-fail-on-a-practice-run).
 
 ## Failure modes
 
@@ -170,9 +188,3 @@ gw show <client>/<play>                                    # Gate A: plan.md ## 
 | Plan keeps failing on one standard | The planner can't place it, often because the rule is vague or wrong for this client | Read the error in `gw logs <play>`; fix the rule with `gw client standard`, then `gw retry <play>` |
 | A holdout assertion is always `unverified` | The spec names a holdout the client doesn't have | Add it with `gw client gold`, or reject at Gate A and ask for one it has |
 | A backtest that leaks | Fit scored on data from after the opp (engagement, say) | Score as of before the opp date; say so in the assertion |
-
-## Verification
-
-**Verified on the twin** (isolated factory): `gw client standard … --golden` with two records set `customer.definition v1`; `gw client standards` and `gw client status` showed it and the missing core keys; with that standard set, a new play stopped at Plan, `manual`, with `contract.json needs an assertion tagged std:customer.definition … (companies 1042, companies 2077)` (re-run when the scripted plan learned to map standards). `gw client gold --csv` imported both sample files with contact fields removed, and the lookalikes play, approved at Gate A with `--waive-gold` because no holdout existed, reached Gate B with "1 assertion unverified" (v0.12.0). Adding `closed_won` and rejecting Gate B `--to verify` re-ran the scripted Verify, which left A2 unverified as described. The other validator messages are quoted from `src/core/standards.ts`.
-
-**Not run:** `gw client gold --audience` and `gw clay audiences create` (live Audiences), a real planner adding the `## Standards` table, and Verify scoring a real holdout.
