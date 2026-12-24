@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
+import { isThere } from "./disk.ts";
 import { FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
@@ -268,7 +269,7 @@ export function loadClient(f: Factory, id: string): ClientConfig {
     );
   }
   const path = join(clientDir(f, id), "client.yaml");
-  if (!existsSync(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
+  if (!isThere(path)) throw new FactoryError(`Unknown client "${id}". Run \`gw client add ${id}\`.`);
   const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
   // A folder that arrived any other way than `gw client add` (a copy, a restore, a template) can carry the
   // original's id, and every Clay call, login, standard, holdout and ledger write follows the id, not the folder.
@@ -296,7 +297,7 @@ export function clientIdMismatch(f: Factory, folder: string): string | null {
 export function listClients(f: Factory): string[] {
   const dir = join(f.root, "clients");
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((d) => existsSync(join(dir, d, "client.yaml"))).sort();
+  return readdirSync(dir).filter((d) => isThere(join(dir, d, "client.yaml"))).sort();
 }
 
 export function clayConfigHome(f: Factory, client: ClientConfig): string {

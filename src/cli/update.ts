@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { markUpdating } from "../core/engine-version.ts";
 import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
@@ -17,7 +17,7 @@ export interface UpdateStep {
 }
 
 /** `reinstall`: the one step is the release installer, which replaces the whole app folder before its Clay setup. */
-export type UpdatePlan = { ok: true; how: string; steps: UpdateStep[]; reinstall?: true } | { ok: false; reason: string };
+export type UpdatePlan = { ok: true; how: string; steps: UpdateStep[]; reinstall?: true } | { ok: false; reason: string; next?: string };
 
 function git(dir: string, args: string[]): string | null {
   const r = spawnSync("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 10_000 });
@@ -25,13 +25,44 @@ function git(dir: string, args: string[]): string | null {
 }
 
 /**
+ * The git repository `dir` is in, or null. `own`: `dir` is that repository's top folder, so it is a checkout of
+ * Greenware. Otherwise the repository is someone else's (a home folder kept in git, around ~/.greenware/app), and
+ * nothing about it says anything about this gw.
+ */
+export function repositoryAround(dir: string): { top: string; own: boolean } | null {
+  const top = git(dir, ["rev-parse", "--show-toplevel"]);
+  if (!top) return null;
+  try {
+    return { top, own: realpathSync(top) === realpathSync(dir) };
+  } catch {
+    return { top, own: false };
+  }
+}
+
+/** The installer command that updates the copy in `dir`, as a person pastes it. */
+function installerCommand(dir: string, tag?: string): string {
+  const env = [
+    ...(process.env.GREENWARE_REPO ? [`GREENWARE_REPO=${shellQuote(RELEASE_REPO)}`] : []),
+    ...(dir === join(process.env.HOME ?? "~", ".greenware", "app") ? [] : [`GREENWARE_HOME=${shellQuote(dir)}`]),
+  ];
+  return `curl -fsSL greenware.sh | ${[...env, "sh"].join(" ")}${tag ? ` -s -- ${tag}` : ""}`;
+}
+
+const shellQuote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
+
+/**
  * How to update the copy of Greenware this `gw` runs from.
+ * - A folder inside somebody else's git repository: change nothing, and give the installer command.
  * - An installed release (scripts/install.sh, ~/.greenware/app): run the newest release's installer again.
  * - A clean git checkout of main (or detached on it, like ~/.greenware/live): move it to origin/main.
  * - A development checkout (another branch, or uncommitted edits): refuse; that's the developer's to move.
  */
 export function updatePlan(dir: string = PACKAGE_ROOT, tag?: string): UpdatePlan {
   if (tag !== undefined && !/^v\d[\w.-]*$/.test(tag)) return { ok: false, reason: `"${tag}" isn't a release tag (like v0.4.0)` };
+  const repo = repositoryAround(dir);
+  if (repo && !repo.own) {
+    return { ok: false, reason: `${dir} is inside another git repository (${repo.top}), not a checkout of its own, so nothing was changed. The installer updates this copy and leaves that repository alone`, next: installerCommand(dir, tag) };
+  }
   const head = git(dir, ["rev-parse", "HEAD"]);
   if (!head) {
     // The release's own installer, reinstalled in place (it also refreshes the Claude Code and Herdr plugins).
@@ -93,7 +124,7 @@ export interface InstallKind {
 }
 
 export function installKind(dir: string = PACKAGE_ROOT): InstallKind {
-  const head = git(dir, ["rev-parse", "--short", "HEAD"]);
+  const head = repositoryAround(dir)?.own ? git(dir, ["rev-parse", "--short", "HEAD"]) : null;
   if (!head) return { kind: "release", label: "installed release", path: dir };
   const branch = git(dir, ["rev-parse", "--abbrev-ref", "HEAD"]);
   const dirty = (git(dir, ["status", "--porcelain", "--untracked-files=no"]) ?? "").split("\n").filter(Boolean).length;
@@ -124,6 +155,7 @@ export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT, plan: Update
   }
   if (!plan.ok) {
     console.error(`gw update: ${plan.reason}`);
+    if (plan.next) console.error(nextLine(plan.next));
     if (tag !== undefined && !/^v\d/.test(tag)) console.error(nextLine("gw update", "the newest release"));
     return 1;
   }

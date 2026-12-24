@@ -70,10 +70,10 @@ test("a Clay call killed mid-call leaves a started line that every reader report
   const warning = interruptedWarning("acme", interruptedClayCalls(t.f, play));
   expect(warning).toContain("1 Clay call started and never answered, so Clay may have done the work and spent credits");
   expect(warning).toContain(`(call ${started[0].callId})`);
-  expect(warning).toContain(`gw client resolve-call acme ${started[0].callId} happened|did-not-happen`);
+  expect(warning).toContain(`gw client resolve-call acme ${started[0].callId} "<happened or did-not-happen>"`);
   const check = interruptedCallsCheck(t.f, "acme");
   expect(check).toMatchObject({ ok: null, detail: expect.stringContaining("acme/p1 build: clay workflows create --name Killed mid-call") });
-  expect(check?.fix).toContain(`gw client resolve-call acme ${started[0].callId} happened|did-not-happen`);
+  expect(check?.fix).toContain(`gw client resolve-call acme ${started[0].callId} "<happened or did-not-happen>"`);
 
   // ORCHID-450: a person checks Clay and answers once; every reader then stops reporting it, and the old line is untouched.
   const before = readFileSync(ledgerFile(), "utf8");

@@ -165,7 +165,7 @@ test("doctor groups its checks, and every ✗ has its next:", () => {
     expect(after.slice(0, end === -1 ? undefined : end).some((x) => x.trimStart().startsWith("next: "))).toBe(true);
   });
   // The fix wraps under the row; read together it is the whole command and its note.
-  expect(`${ls[client + 1]!.trim()} ${ls[client + 2]!.trim()}`).toBe("next: gw client login acme (checklist: gw client status acme)");
+  expect(`${ls[client + 1]!.trim()} ${ls[client + 2]!.trim()}`).toBe("next: gw client login acme # checklist: gw client status acme");
 }, 30_000);
 
 test("client audience list: before refresh, after refresh, --json, and duplicate-predicate warning on refresh", () => {
