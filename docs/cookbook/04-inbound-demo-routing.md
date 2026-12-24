@@ -126,6 +126,8 @@ The holdout here is the sample file. For a real client, use your own export with
 
 In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7` line (the recorded play asks only `Q1` and `Q2`). The recorded play also wants a `closed_won` holdout, so approve its gates with these two lines instead:
 
+<!-- walkthrough: practice-gates -->
+
 ```bash
 gw approve acme/inbound-01 --gate A --waive-gold "practice run"
 gw approve acme/inbound-01 --gate B --accept-unverified "practice run"

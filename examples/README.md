@@ -27,16 +27,18 @@ Copy-paste assets for the [cookbook](../docs/cookbook/index.md). Every company, 
 
 ## Try them on the twin
 
-No Clay account, no model calls, and your real factory untouched:
+No Clay account, no model calls, and your real factory untouched. An installed Greenware has this folder at `~/.greenware/app/examples`. Run this in one terminal; the `export` lines end with it:
+
+<!-- walkthrough: examples -->
 
 ```bash
 export GREENWARE_STATE_DIR=$(mktemp -d) GW_HOME=$(mktemp -d)
 gw init "$GW_HOME" --clay twin --runner scripted
 gw client add acme --workspace-id ws_demo
-bash examples/client/standards.sh acme
-bash examples/client/decisions.sh acme
-gw client suppression acme customers --csv examples/csv/suppression-customers.csv --yes
-gw client gold acme closed_won --csv examples/csv/gold-closed-won.csv
+bash ~/.greenware/app/examples/client/standards.sh acme
+bash ~/.greenware/app/examples/client/decisions.sh acme
+gw client suppression acme customers --csv ~/.greenware/app/examples/csv/suppression-customers.csv --yes
+gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
 ```
 
 Holdouts and suppression lists are client data in a real factory. Its `.gitignore` keeps `clients/*/gold/` and `clients/*/suppression/` out of git.
