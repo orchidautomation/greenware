@@ -290,24 +290,27 @@ Plan writes each trigger into `prereqs.json` as `{"need": …, "type": …}`, an
 
 ### Real events for a signal trigger
 
-An `audience_signal` trigger runs on a signal event. It has no test rows of its own: Clay holds no `recordId` rows on it, and what gets typed or generated there never counts as real. Greenware writes test events from the plan's cases, so Verify runs without you, and what only they test is `unverified` at Gate B. To pass those assertions, add events that really happened. A play planned before Greenware wrote test events still waits for yours: Gate A (`gw show`) says so and shows the shape:
+An `audience_signal` trigger runs on a signal event, and Clay has no test rows for one. So Greenware makes them. After Build it takes real records from the audience the signal watches, your golden records first, and gives each a plausible event: enough on every branch for a pass (`minRealRowsPerAssertion`, 3). For a job change the branches are a move to a company that should fit, a move to one that shouldn't, and a move with no usable new company; when the plan has test cases, those are the branches.
+
+Nothing waits for you. Making the events starts and spends nothing: they go only into the draft's test data in your Clay workspace, and the signal stays paused. Running them stays inside the play's credit limit. Gate A (`gw show`) says so:
 
 ```txt
-  This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until
-  you add 3 or more real signal events:
-  gw test-data acme/signal-01 add --signal-event <file> then: gw retry acme/signal-01
-  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal":
-  {"type": "News", "…": "…"}}]
-  include an event for each golden record: companies 101 (std:customer.definition)
+  This plan listens to a signal, which has no test rows of its own. After Build, Greenware makes test
+  events from real records in the audience it watches. Nothing waits for you, and making them starts
+  and spends nothing.
 ```
 
-For such a play, once Build has made the draft, Verify stops before its agent runs, so no agent time or test credits are spent:
+These events are made, not observed. They can pass an assertion, but they never count as real records, and Gate B and the play's `README.md` say so in the same words:
 
 ```txt
-$ gw status
-PLAY            STAGES        STATUS
-acme/signal-01  ✓✓✓✓✓✓✓⊘····  blocked · Verify needs real signal events
+  Verification (verification.json): 4 passed · 0 failed · 1 unverified · 0 real records tested
+  tested on 3 events Greenware made from real records. They show what the workflow does with such an
+  event; nobody observed one. They aren't counted as real records.
 ```
+
+An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
+
+**To test on events that really happened,** add your own after Build. Yours come first: with 3 or more, Greenware makes none and stops counting any it made earlier; with fewer, it makes only the rest. Include an event for each golden record you want checked.
 
 Write the events that happened to a file. `fields` is the record the signal fired for, `signal` what it reported:
 
@@ -321,8 +324,10 @@ Write the events that happened to a file. `fields` is the record the signal fire
 
 ```bash
 gw test-data acme/signal-01 add --signal-event events.json
-gw retry acme/signal-01
+gw reject acme/signal-01 --gate B --to verify --comment "test on the events I added"
 ```
+
+The second command is for a play already at Gate B: it runs Verify again.
 
 Gate B then names the rows that came from you:
 
@@ -332,7 +337,7 @@ Gate B then names the rows that came from you:
   wfts_twin27, wfts_twin28
 ```
 
-A plan that also has a trigger with real rows of its own (a segment entry point, a CSV) doesn't stop: add events only if you want the signal's entry point tested too. `gw test-data` never runs inside a stage session, so an agent can't add its own evidence.
+A plan that also has a trigger with real rows of its own (a segment entry point, a CSV) is tested on those, and Greenware makes no events: add some if you want the signal's entry point tested too. `gw test-data` never runs inside a stage session, so an agent can't add its own evidence.
 
 ### A signal the plan creates for you
 

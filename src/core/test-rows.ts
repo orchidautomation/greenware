@@ -226,14 +226,6 @@ export function writeTestRows(dir: string, supplied: ReadonlySet<string> = new S
   return out;
 }
 
-/** Whether the plan's own test cases give its signal trigger events, so Verify needs none from a person. */
-export function casesCoverSignal(dir: string): boolean {
-  const raw = rawPrereqs(dir);
-  const all = triggers(raw);
-  const signals = all.filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name);
-  return testCases(raw).some((c) => signals.includes(all.find((t) => t.name === c.trigger)?.name ?? defaultTrigger(all)?.name ?? ""));
-}
-
 /** The CSVs a person put in test-rows/, as a stage finds them. */
 export function personRowFiles(dir: string): Map<string, string> {
   const at = join(dir, TEST_ROWS_DIR);

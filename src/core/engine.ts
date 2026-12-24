@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, wr
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayBinEnv } from "../clay/bin.ts";
+import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { harnessProblem, sweepHarnessFiles } from "../runner/harness.ts";
@@ -60,10 +61,11 @@ import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from 
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { openPlanErrors, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
-import { casesCoverSignal, guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
+import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { missingSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { addMadeEvents, loadMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText } from "./made-events.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -586,9 +588,10 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
     const under = settledIds(f, moved).size;
+    const tested = testedOnMade(f, moved);
     const owed = moved.deliverable === "workflow" ? personTodos(f, moved).filter((x) => (x.setting || x.readAsLaunch) && x.required && !x.done && !x.engine) : [];
     const waits = owed.length ? ` · only you can supply ${owed.map((x) => (x.setting ? `${x.setting.name} (${x.key})` : x.key)).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"}: gw todo done ${refString(moved)} ${owed.length === 1 ? owed[0]!.key : "<key>"} --value "<value>", then gw reject ${refString(moved)} --gate B --to build --comment "use the values I supplied"` : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");
@@ -1031,8 +1034,14 @@ function holdOldGoLive(f: Factory, play: PlayState): PlayState | null {
 function stageAddendum(f: Factory, play: PlayState): string {
   const dir = playDir(f, play);
   if (play.stage === "verify" || play.stage === "audit") {
-    const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)), "verify") : "";
+    // A signal trigger's rows are the events the engine already added (made-events.ts); the agent adds the others.
+    const signals = play.stage === "verify" && needsSignalEvents(f, play) ? (loadPrereqs(dir)?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name) : [];
+    const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
     return rows + settledPrompt(settledItems(f, play), play.stage);
+  }
+  if (play.stage === "document") {
+    const tested = testedOnMade(f, play);
+    return tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}. Those events were made, not observed. Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "";
   }
   if (play.stage !== "build" || play.deliverable !== "workflow") return "";
   const settings = playSettings(f, play);
@@ -1049,6 +1058,21 @@ function stageAddendum(f: Factory, play: PlayState): string {
     parts.push(`\n\n## Not done yet, and not a reason to stop\n\nThe plan put these before Build, but they are due before go-live. Build without them: guess nothing, and end a row that needs one as held, with the reason.\n\n${later.map((x) => `- \`${x.key}\`: ${x.what}`).join("\n")}\n`);
   }
   return parts.join("") + testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)), "build");
+}
+
+/** The engine's words for the made events Verify cited, or null when it cited none. */
+function testedOnMade(f: Factory, play: PlayState): string | null {
+  const file = join(playDir(f, play), "verification.json");
+  if (play.deliverable !== "workflow" || !loadMadeEvents(f, play) || !existsSync(file)) return null;
+  return madeEventsText(f, play, readJson(file, Verification).runs.map((r) => r.rowId));
+}
+
+/** The operator docs say what the workflow was tested on in the engine's words, so made events never read as observed ones. */
+function madeEventDocErrors(f: Factory, play: PlayState): string[] {
+  const tested = testedOnMade(f, play);
+  if (!tested) return [];
+  const readme = readFileSync(join(playDir(f, play), "deliverables", "README.md"), "utf8").replace(/\s+/g, " ");
+  return readme.toLowerCase().includes(tested.toLowerCase()) ? [] : [`deliverables/README.md must say the workflow was "${tested}": those events were made, not observed`];
 }
 
 const suppliedNames = (f: Factory, play: PlayState): Set<string> => new Set(playSettings(f, play).filter((s) => s.value !== null).map((s) => s.name));
@@ -1178,6 +1202,20 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     play = finishAttempt(f, ref, run, key, "blocked", [problem]);
     return setStatus(f, play, "blocked", problem);
   }
+  if (play.stage === "verify" && play.deliverable === "workflow") {
+    // A signal trigger has no test rows of its own: the engine makes its events, so nobody has to (ORCHID-739).
+    let problem: string | null;
+    try {
+      problem = addMadeEvents(f, play);
+    } catch (e) {
+      const why = (e as Error).message;
+      problem = why.startsWith(MADE_EVENTS_STOP) ? why : `${MADE_EVENTS_STOP}${why}. gw retry ${refString(ref)} tries again`;
+    }
+    if (problem) {
+      play = finishAttempt(f, ref, run, key, "blocked", [problem]);
+      return setStatus(f, play, "blocked", problem);
+    }
+  }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
   const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play);
@@ -1239,12 +1277,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       attempts[attempts.length - 1] = { ...attempts.at(-1)!, testDataRows };
       play = savePlay(f, { ...play, attempts, verifiedReportHash: undefined });
       ctx.play = play;
-      // Greenware's own events exercise the signal path, so nobody has to write one; they never count as real rows.
-      const missing = casesCoverSignal(playDir(f, play)) ? null : missingSignalEvents(f, play, testDataRows.map((r) => r.id));
-      if (missing) {
-        play = finishAttempt(f, ref, run, key, "blocked", [missing]);
-        return setStatus(f, play, "blocked", missing);
-      }
     } catch (e) {
       const message = (e as Error).message;
       play = finishAttempt(f, ref, run, key, "blocked", [message]);
@@ -1368,6 +1400,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();
     if (!errors.length && play.stage === "build") errors = postBuildChecks(f, play, started);
     if (!errors.length && play.stage === "build") errors = settingsErrors(f, play);
+    if (!errors.length && play.stage === "document") errors = madeEventDocErrors(f, play);
     if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
       errors = postFunctionVerifyChecks(f, play, started);
     } else if (!errors.length && play.stage === "verify") {
