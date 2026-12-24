@@ -523,7 +523,7 @@ When the play is in `manual`, fix the field the message names, then run `gw retr
 Refusing to write plays/acme/lookalikes-01/approvals/A.json: the engine built a gate approval its readers would reject (decision: Invalid option: expected one of "approved"|"rejected"). This is a Greenware bug: report it with this message; nothing was recorded.
 ```
 
-Greenware checks each record it signs (`state.json`, `setup.json`, `snapshot.json`, gate approvals, `segment-count.json`, `search-size.json`) against the schema its readers use before writing it. This error means the engine itself built a record that doesn't match. Nothing was written: the gate decision, to-do or count isn't recorded, and the file keeps what it held. Run `gw version`, then report the message along with the command you ran. Don't edit the file by hand: it's signed, and an edited copy no longer counts.
+Greenware checks each record it signs (`state.json`, `setup.json`, `snapshot.json`, gate approvals, `segment-count.json`, `search-size.json`, `made-events.json`) against the schema its readers use before writing it. This error means the engine itself built a record that doesn't match. Nothing was written: the gate decision, to-do or count isn't recorded, and the file keeps what it held. Run `gw version`, then report the message along with the command you ran. Don't edit the file by hand: it's signed, and an edited copy no longer counts.
 
 ### Plan fails: `triggers is missing`
 
@@ -569,9 +569,18 @@ The plan's only source of test rows is an `audience_signal` trigger, so Greenwar
 | `Clay refused <n> rows (<code>)` | `gw retry`. If Clay refuses again, add your own with `gw test-data <client>/<play> add --signal-event <file>` |
 | `Clay gave no answer to the add of <n> rows` | `gw retry`. If Clay had taken them, they are found again, not added twice |
 | `the audience the signal watches (<id>) can't be read` | Check the audience still exists in Clay, then `gw retry` |
-| `the draft's test data is full (50 rows)` | Delete rows you no longer need with the printed command, then `gw retry` |
 
 Before this version Verify stopped with "Verify needs real signal events" and waited for a person. `gw retry` on such a play now goes on.
+
+### A test is refused: `made_event_write`
+
+```txt
+The step "Save the new employer" writes to Audiences, and the tested draft doesn't hold it off, so a test would save a made-up person or company. This test holds an event nobody observed on a record that isn't Greenware's sample: the run could save an invented fact to a real person or company
+```
+
+The play listens to a signal, so its test events were made and never happened. Just before a test starts, Greenware reads the draft and refuses a run that could save one. It covers rows an agent typed on the signal trigger, and a test of the writing step alone. `made_event_unverifiable` is the same check when the draft or its rows couldn't be read: retry in a moment.
+
+The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). Events that really happened, added with `--signal-event`, are never refused.
 
 ### Document fails: "must say the workflow was …"
 

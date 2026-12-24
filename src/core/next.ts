@@ -440,7 +440,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
       }
       // Clay didn't take the test events Greenware makes for a signal: a retry sends them again, once a held add is approved.
       if (play.status === "blocked" && play.stage === "verify" && msg.startsWith(MADE_EVENTS_STOP)) {
-        return { action: "retry", command: `gw retry ${ref}`, needsHuman: / --approve | delete --rows /.test(msg), reason: cut(msg, 400), review: existing(f, play, ["prereqs.json"]) };
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: / --approve /.test(msg), reason: cut(msg, 400), review: existing(f, play, ["prereqs.json"]) };
       }
       // The engine couldn't confirm a signal Gate A approved as created paused: the person settles it in Clay. A retry
       // only re-reads (a create that may have reached Clay is never sent again), so lead with recording it.

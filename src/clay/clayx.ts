@@ -16,6 +16,7 @@ import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { nodeFacts, nodeReach } from "../core/golive.ts";
+import { madeEventRefusal } from "../core/made-guard.ts";
 import { edgeSource, edgeTarget } from "../core/plan-graph.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
@@ -1053,7 +1054,7 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
  * Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; part?: true; fromSource?: true } {
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; heldRows?: string[]; heldTyped?: true; testNode?: string; sourceRun?: string; part?: true; fromSource?: true } {
   if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
     return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
@@ -1105,7 +1106,10 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
   }
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
   const part = PART_ACTIONS.has(req.action) || req.input?.input?.startingNodeId !== undefined;
-  return { workflowId: wf, nodeId, heldRuns: human?.operation === "run" ? heldRunCount(req.input?.input) : undefined, ...(part ? { part: true as const } : {}), ...(fromSource ? { fromSource: true as const } : {}) };
+  const held = req.input?.input;
+  const heldRows = [held?.rowIds, held?.rows].flatMap((v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [v as string[]] : typeof v === "string" && v.trim() ? [v.split(",").map((x) => x.trim())] : []))[0];
+  const testNode = nodeId ?? [held?.startingNodeId, held?.nodeId].find((v) => typeof v === "string") as string | undefined;
+  return { workflowId: wf, nodeId, ...(testNode ? { testNode } : {}), ...(heldRows ? { heldRows } : {}), ...(!heldRows && (req.action === "workflows.runs.test" || held?.inputs !== undefined) ? { heldTyped: true as const } : {}), ...(typeof held?.sourceRunId === "string" ? { sourceRun: held.sourceRunId } : {}), heldRuns: human?.operation === "run" ? heldRunCount(held) : undefined, ...(part ? { part: true as const } : {}), ...(fromSource ? { fromSource: true as const } : {}) };
 }
 
 function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
@@ -1406,6 +1410,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   let workflowId: string | undefined;
   let nodeId: string | undefined;
   let heldRuns: number | undefined;
+  let heldRows: string[] | undefined;
+  let heldTyped = false;
+  let sourceRun: string | undefined;
+  let testNode: string | undefined;
   let heldPart = false;
   let heldFromSource = false;
   let starts: SpendStart | undefined;
@@ -1500,6 +1508,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     workflowId = resolved.workflowId;
     nodeId = resolved.nodeId;
     heldRuns = resolved.heldRuns;
+    heldRows = resolved.heldRows;
+    heldTyped = resolved.heldTyped === true;
+    sourceRun = resolved.sourceRun;
+    testNode = resolved.testNode;
     heldPart = resolved.part === true;
     heldFromSource = resolved.fromSource === true;
     classified =
@@ -1880,6 +1892,17 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (!STOPS_RUNS.has(command)) {
       const refusal = spendRefusal(o, o.play, scope?.ids ?? new Set(), { plan, buildTest, workflowId, held: approval });
       if (typeof refusal === "function") return refusal(deny);
+      // Last before the send, on the draft as it is now: no invented signal event may be saved to a real record (ORCHID-739).
+      const { flags } = argParts(args, classified.path.length);
+      if (workflowId && (approval || command === "workflows test-data run" || command === "workflows nodes test" || (command === "workflows runs test" && (flags.has("--inputs") || flags.has("--input"))))) {
+        const deadline = Date.now() + METER_DEADLINE_MS;
+        const rows = approval ? heldRows : flags.get("--rows")?.split(",").map((x) => x.trim()).filter(Boolean);
+        const invented = madeEventRefusal(o.factory, o.play, {
+          command, workflowId, human: o.stage === "human", typed: approval ? heldTyped : command === "workflows runs test", ...(rows ? { rows } : {}), ...((testNode ?? nodeId) ? { nodeId: testNode ?? nodeId } : {}),
+          fromHere: args.includes("--from-here") || (approval && !!sourceRun), ...((sourceRun ?? flags.get("--source-run")) ? { sourceRun: sourceRun ?? flags.get("--source-run") } : {}),
+        }, (read) => meterRead(read, o, deadline) ?? undefined);
+        if (invented) return deny(EXIT_DENIED, invented.code, invented.message, { retryable: invented.retryable, hint: invented.hint });
+      }
       starts = refusal;
     }
   }
