@@ -144,7 +144,7 @@ describe("document tabs render markdown, not its markers", () => {
     setup!.renderer.destroy();
     const cost = await board(200, 50, [...TAB.Cost]);
     noMarkers(cost);
-    expect(cost).toContain("Plan's cost model");
+    expect(cost).toContain("What the plan says drives cost");
     expect(cost).toMatch(/│Find leads search\s+│25 hits\s+│25 × S/);
   });
 

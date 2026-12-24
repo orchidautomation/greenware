@@ -2,9 +2,11 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
+import { costCapWarnings } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
@@ -65,29 +67,60 @@ test("gw show prints the gate hash and --json reports the same one (ORCHID-427)"
   expect(flat(gw("show", "acme/gates").out)).toContain(`gate A hash ${hash}`);
 });
 
-test("the estimate shows data, action and total credits, and marks fan-out as at least (GREE-13 #19, GREE-14 #14, GREE-16 #19, GREE-17 #12)", async () => {
+test("before a run is measured, the board shows Clay's estimate with both kinds of credits, and marks fan-out as at least; Gate B still says not measured (GREE-13 #19, GREE-14 #14, GREE-16 #19, GREE-17 #12, ORCHID-740)", async () => {
   const ref = await gateB();
-  setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
   const play = loadPlay(t.f, ref);
-  expect(showJson(t.f, play).credits).toMatchObject({ data: 7, action: 11, estimated: 18, atLeast: false });
+  const ledger = ledgerPath(t.f, "acme");
+  const lines = readFileSync(ledger, "utf8").split("\n");
+  writeFileSync(ledger, lines.filter((l) => !l.includes('"phase":"metered"')).join("\n"));
+  setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
+  expect(showJson(t.f, play).credits).toMatchObject({ measured: null, data: 7, action: 11, estimated: 18, atLeast: false });
   let text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("~18/run (7 data + 11 action) estimated");
-  expect(text).not.toContain("~7/run");
+  expect(text).toContain("measured credits per run: not measured");
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: true });
   expect(showJson(t.f, play).credits).toMatchObject({ estimated: 18, atLeast: true });
   text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("at least ~18/run (7 data + 11 action; per-item floor, the graph fans out)");
-  expect(text).toContain("Verify test runs are refused");
-  expect(gateCreditWarning(t.f, play, "B")).toContain("per-item floor");
+  expect(text).not.toContain("refused");
+  expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 }, 30_000);
+
+test("Gate B and ops.md show what test runs measured: data and action credits, how many runs, and a month at the plan's volume (ORCHID-740)", async () => {
+  const ref = await gateB();
+  const play = loadPlay(t.f, ref);
+  const m = showJson(t.f, play).credits.measured!;
+  expect(m.data).toBeGreaterThan(0);
+  expect(m.perMonth).toBeGreaterThan(0);
+  expect(m.runs).toBeGreaterThan(1);
+  const line = `${m.perRun} credits (${m.data} data + ${m.action} action), the mean of ${m.runs} completed test runs`;
+  const text = flat(gw("show", "acme/gates").out);
+  expect(text).toContain(line);
+  expect(text).toContain(`about ${m.perMonth} credits a month at the plan's`);
+
+  // A cap a person set below what was measured is said at Gate B; it doesn't stop the play or ask for --accept-failed.
+  const contract = join(playDir(t.f, ref), "contract.json");
+  expect(costCapWarnings(t.f, ref)).toEqual([]);
+  const saved = readFileSync(contract, "utf8");
+  const c = JSON.parse(saved) as { assertions: Record<string, unknown>[] };
+  c.assertions.push({ ...c.assertions[0], id: "A99", statement: "cost:1/run", goldRef: null });
+  writeFileSync(contract, JSON.stringify(c));
+  expect(gateCreditWarning(t.f, play, "B")).toContain(`A99: measured ${m.perRun} credits a run`);
+  expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
+  writeFileSync(contract, saved);
+
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot only", ackNoStandards: true });
+  await advance(t.f, ref, { runner: scripted });
+  expect(flat(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8"))).toContain(line);
+}, 60_000);
 
 test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and the review list is every bound artifact (GREE-13 #14)", async () => {
   const ref = await gateA();
   const play = loadPlay(t.f, ref);
   const json = showJson(t.f, play);
-  expect(json.gate?.summary.join("\n")).toContain("~40/run planned");
+  expect(json.gate?.summary.join("\n")).toContain("~40/run · ");
   expect(json.gate?.summary.join("\n")).toMatch(/creates, in the client's Clay workspace[\s\S]*\d+ fields?: \[GREENWARE\]/);
   for (const file of ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"]) {
     expect(json.gate?.review).toContain(file);
@@ -97,7 +130,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   expect(nextStep(t.f, loadPlay(t.f, ref)).review).toContain("golive.md");
   const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("Approving Gate A creates");
-  expect(text).toContain("hard ceiling 500 credits");
+  expect(text).toContain("500 metered credits for the whole play");
 });
 
 test("Gate B is rendered from verification.json, contract.json and audit.json, and prose that disagrees is flagged (GREE-14 #13)", async () => {

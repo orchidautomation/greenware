@@ -39,8 +39,9 @@
 | Fit >= 70 | conditional | Find buyers by persona (max 3), Audiences: rejected |
 | Find buyers by persona (max 3) | tool | Code: review card |
 | Code: review card | code | Audiences: pending_ae_review |
-| Audiences: pending_ae_review | tool | Rep task: seed AE |
+| Audiences: pending_ae_review | tool | Rep task: seed AE, Run output: held:pending_ae_review |
 | Rep task: seed AE | rep task | — |
+| Run output: held:pending_ae_review | code | — |
 
 Linear with two rejection branches; see workflow.mmd. Approval re-entry is a second workflow (agreed at Gate A if multi-trigger isn't enabled).
 
@@ -63,4 +64,3 @@ A run is one seed: ~25 candidates, similarity ~1 credit/candidate, contacts ~2 c
 3. gw clay workflows nodes create/insert for nodes 2-11
 4. gw clay workflows graph validate <wf>
 5. gw clay workflows diagram <wf>
-6. gw clay workflows estimate-credits <wf>

@@ -39,9 +39,9 @@
     },
     {
       "id": "Q4",
-      "question": "What is the monthly credit ceiling for this play?",
-      "why": "The budget band decides batch size and schedule.",
-      "default": "300 credits a month",
+      "question": "Who reviews each account before anyone contacts it?",
+      "why": "The review step routes to this person.",
+      "default": "The account owner",
       "source": "human",
       "priority": "P0",
       "status": "open"

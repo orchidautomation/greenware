@@ -68,7 +68,7 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
   }
   const out = printed.join("\n");
   expect(out).toContain("Assumed answers (defaults and the agent's own answers)");
-  expect(out).toContain("  Q4 [P0] What is the monthly credit ceiling for this play? assumed: 300 credits a month (default)");
+  expect(out).toContain("  Q4 [P0] Who reviews each account before anyone contacts it? assumed: The account owner (default)");
   expect(out).toContain('change one: gw reject acme/many-01 --gate A --to research');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });

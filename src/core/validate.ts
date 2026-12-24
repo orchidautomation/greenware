@@ -16,9 +16,11 @@ import { lastRound } from "./questions.ts";
 import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
-import { signalPriceErrors } from "./credits.ts";
+import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
+import { foldName, saysNothing } from "./lenient.ts";
+import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
@@ -30,14 +32,15 @@ export const REQUIRED_HEADINGS: Record<string, string[]> = {
   "breakdown.md": ["## Job", "## Trigger", "## Inputs", "## Decisions", "## Outputs", "## Destinations", "## Unknowns", "## Blueprint match"],
   "research.md": ["## Client context", "## Existing data", "## Decision field profiles", "## Activities and signals", "## Workspace catalog", "## Prior builds", "## Corpus notes", "## Risks"],
   "spec.md": ["## Goal", "## Scope", "## Acceptance criteria", "## Out of scope", "## Assumptions"],
-  "plan.md": ["## Blueprint", "## Audiences", "## Function reuse", "## Primitives", "## Graph", "## Gates", "## Cost estimate", "## Risks", "## Build steps"],
+  "plan.md": ["## Blueprint", "## Audiences", "## Function reuse", "## Primitives", "## Graph", "## Gates", "## Risks", "## Build steps"],
   "build.md": ["## Built", "## Deviations from plan", "## Open issues"],
   "verification.md": ["## Summary", "## Assertions", "## Real records tested", "## Cost observed", "## Fix list"],
   "audit.md": ["## Credits", "## Simplify", "## Prompts", "## Style", "## Verdict"],
   "deliverables/README.md": ["## What it does", "## How it works", "## Cost", "## Runbook", "## How to change it"],
 };
 
-function checkHeadings(dir: string, file: string, errors: string[]): void {
+/** `mayBeEmpty`: headings that say all they have to by being blank. */
+function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: readonly string[] = []): void {
   const path = join(dir, file);
   if (!existsSync(path)) {
     errors.push(`${file} is missing`);
@@ -47,8 +50,14 @@ function checkHeadings(dir: string, file: string, errors: string[]): void {
   for (const h of REQUIRED_HEADINGS[file] ?? []) {
     const re = new RegExp(`^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
     if (!re.test(text)) errors.push(`${file} is missing the heading "${h}"`);
-    else if (!section(text, h)) errors.push(`${file}: "${h}" is empty (write "none" and why, never leave it blank)`);
+    else if (!section(text, h) && !mayBeEmpty.includes(h)) errors.push(`${file}: "${h}" is empty (write "none" and why, never leave it blank)`);
   }
+}
+
+/** A Fix list with nothing under it says there is nothing to fix, which verification.json confirms: no verdict failed. */
+function nothingToFix(dir: string): boolean {
+  const verdicts = readOptionalJson(join(dir, "verification.json"))?.verdicts;
+  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
 }
 
 function readOptionalJson(path: string): Record<string, unknown> | null {
@@ -57,6 +66,41 @@ function readOptionalJson(path: string): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** A savable cut as prereqs.json writes it: the DSL that counts it and the same cut as a filter AST. */
+function audienceCutExample(entityType: unknown): string {
+  const people = entityType === "people";
+  const field = people ? "seniority" : "country";
+  const value = people ? "VP" : "United States";
+  return JSON.stringify({
+    query: `count from ${people ? "people" : "companies"} where ${field} = "${value}"`,
+    filter: {
+      type: "GroupOp",
+      combinationMode: "And",
+      items: [{ type: "BinOp", key: field, dataPath: [people ? "contact_entity_field_values" : "account_entity_field_values", "field", field], operator: "Equal", value, entityType: people ? "CONTACT" : "ACCOUNT" }],
+    },
+  });
+}
+
+/**
+ * A new audience's cut has two forms (a DSL query with its AST, or a plan field and its value), so the schema reports a
+ * mistake in either only as "Invalid input". Say which part is wrong, for the form the entry was written in.
+ */
+function audienceFilterError(file: string, issue: z.core.$ZodIssue, raw: unknown): string | null {
+  if (file !== "prereqs.json" || issue.path[0] !== "audiences" || issue.path.length !== 2 || issue.code !== "invalid_union") return null;
+  const entry = (raw as { audiences: Record<string, unknown>[] }).audiences[issue.path[1] as number] ?? {};
+  const { filter, query, entityType } = entry;
+  const symbolic = typeof filter === "string";
+  const got = (path: PropertyKey[]) => {
+    const value = path.reduce<unknown>((at, key) => (at && typeof at === "object" ? (at as Record<PropertyKey, unknown>)[key] : undefined), entry);
+    return value === undefined ? "it is missing" : `got ${(JSON.stringify(value) ?? String(value)).slice(0, 80)}`;
+  };
+  const wrong: string[] = [];
+  if (symbolic && query !== undefined) wrong.push(`filter is the text ${JSON.stringify(filter)}, which can't stand beside a query`);
+  else for (const i of issue.errors[symbolic ? 1 : 0] ?? []) wrong.push(`${i.path.join(".")} is wrong (${i.message.replace(/^Invalid (?:input|option|string): /, "")}; ${got(i.path)})`);
+  const where = `${file}: audiences.${String(issue.path[1])}${typeof entry.name === "string" ? ` (${JSON.stringify(entry.name)})` : ""}`;
+  return `${where}: ${[...new Set(wrong)].join("; ")}. Write the cut as a query and the same cut as a filter AST, e.g. ${audienceCutExample(entityType)}; only a staging, held or output audience on a field this plan creates may use "filter":"field:<field name>=<value>", with no query`;
 }
 
 function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, errors: string[]): z.infer<S> | null {
@@ -74,7 +118,9 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   }
   const r = schema.safeParse(raw);
   if (!r.success) {
-    for (const issue of r.error.issues) errors.push(`${file}: ${issue.path.join(".") || "(root)"}: ${issue.message}`);
+    for (const issue of r.error.issues) {
+      errors.push(audienceFilterError(file, issue, raw) ?? `${file}: ${issue.path.join(".") || "(root)"}: ${issue.message}`);
+    }
     return null;
   }
   return r.data;
@@ -249,9 +295,27 @@ export function audienceOrigin(cell: string): (typeof AUDIENCE_ORIGINS)[number] 
   return word === "existing" ? "existing" : word === "new" ? "new" : "net-new";
 }
 
-/** The stated reason a net-new row must carry (prompts/stages/plan.md): presence is checked, not wording. */
+/** The field a net-new row states its reason in (prompts/stages/plan.md); {@link givesNetNewReason} reads other wordings too. */
 export const NET_NEW_REASON = "why not CRM:";
-const NET_NEW_REASON_FIELD = /\bwhy not (?:in )?(?:the )?CRM\s*:\s*\S/i;
+
+const CRM = String.raw`\b(?:CRM|Salesforce|HubSpot|Attio|Pipedrive)\b`;
+const NOT = String.raw`(?:\b(?:not|no|never|none|nowhere|absent|missing|outside|only|lacks?|without|cannot)\b|n['’]t\b)`;
+const CRM_LACKS_IT = new RegExp(String.raw`${NOT}[^.;]*${CRM}|${CRM}[^.;]*${NOT}`, "i");
+/** The CRM does hold it, or the records arrive with the run: whatever else the cell says, the row isn't a net-new search. */
+const NOT_NET_NEW = new RegExp(String.raw`(?<!(?:not|n['’]t)\s)\balready\b[^.;]*${CRM}|${CRM}\s+already\b|\b(?:webhook|csv|run export|delivered)\b`, "i");
+
+/**
+ * Whether a net-new row says why the CRM doesn't already hold its records: the `why not CRM:` field, or a clause
+ * anywhere in the row that says so in its own words ("the CRM only holds customers"). "Not in CRM" on its own repeats
+ * the claim and gives no reason, and a row whose records are already in the CRM or arrive with the run isn't net-new.
+ */
+function givesNetNewReason(cells: readonly string[]): boolean {
+  const fields = cells.flatMap((c) => /\bwhy not (?:in )?(?:the )?CRM\s*:\s*(.*)$/i.exec(c)?.[1] ?? []);
+  if (fields.length) return fields.some((x) => !saysNothing(x));
+  if (cells.some((c) => NOT_NET_NEW.test(c))) return false;
+  return cells.some((cell) =>
+    cell.replace(/^[\s`*_]*net[\s-]?new\b/i, "").split(/[.;](?:\s|$)/).some((clause) => CRM_LACKS_IT.test(clause) && (clause.match(/[\p{L}\p{N}][\p{L}\p{N}'’-]*/gu) ?? []).length >= 5));
+}
 
 /** The cells of a `## Audiences` table row; markdown escapes a literal pipe inside a cell as "\\|". */
 function audienceCells(row: string): string[] {
@@ -580,8 +644,8 @@ function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | nul
       }
     } else if (kind === "existing" && !ids.length) {
       errors.push(`plan.md "## Audiences": the existing row "${audience.slice(0, 40)}" must name the saved audience's id in its Audience cell, e.g. | source | Closed-won accounts (audseg_abc123) | audience.source.closed-won | existing | ~40 | recipe closed-won |; Gate A reads it back and counts it`);
-    } else if (kind === "net-new" && !cells.slice(1).some((c) => NET_NEW_REASON_FIELD.test(c))) {
-      errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a stated reason the CRM doesn't already hold it (Audiences → Search escalation), written in its Origin cell as "net-new — ${NET_NEW_REASON} <reason>"${alternative}`);
+    } else if (kind === "net-new" && !givesNetNewReason(cells.slice(1))) {
+      errors.push(`plan.md "## Audiences": the net-new row "${audience}" needs a stated reason the CRM doesn't already hold it (Audiences → Search escalation), anywhere in the row, most simply written in its Origin cell as "net-new — ${NET_NEW_REASON} <reason>", e.g. "net-new — ${NET_NEW_REASON} it only holds accounts we have already sold to"${alternative}`);
     }
   }
   checkAudienceKeys(dir, table.keyed, bound, errors, prereqs);
@@ -847,7 +911,8 @@ function contractAssertions(dir: string): Array<{ id: string; tool: string; kind
   if (!raw || !Array.isArray(raw.assertions)) return [];
   return raw.assertions.flatMap((a) => {
     const parsed = Assertion.safeParse(a);
-    return parsed.success ? [{ id: parsed.data.id, tool: parsed.data.tool, kind: parsed.data.kind }] : [];
+    // The engine compares a cost cap with metered spend itself, so it needs no test rows.
+    return parsed.success && !costCap(parsed.data.statement) ? [{ id: parsed.data.id, tool: parsed.data.tool, kind: parsed.data.kind }] : [];
   });
 }
 
@@ -877,6 +942,35 @@ export function checkGoldenTrigger(dir: string, triggers: readonly PlanTrigger[]
     );
   }
   return errors;
+}
+
+/**
+ * Every contract pathNode must name a node or trigger of the plan's Graph table, checked here, before a person approves
+ * the plan: Spec names them before the graph exists, and Build, which compares the same names with the draft, runs after
+ * Gate A, when neither the plan nor the contract can change (ORCHID-733). A name that only one node or trigger can mean
+ * passes however it is written.
+ */
+function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: string[]): void {
+  const planFile = join(dir, "plan.md");
+  if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
+  const plan = planGraph(dir);
+  if (!plan) {
+    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
+    return;
+  }
+  const scope = { nodes: plan.graph.nodes, ...pathTriggers(dir, triggers) };
+  const raw = readOptionalJson(join(dir, "contract.json"))?.assertions;
+  for (const a of (Array.isArray(raw) ? raw : []) as Array<{ id?: unknown; pathNode?: unknown } | null>) {
+    if (typeof a?.pathNode !== "string" || !a.pathNode.trim()) continue; // Spec's own check
+    const id = String(a.id);
+    const target = resolvePathNode(a.pathNode, scope);
+    if (target.kind === "none" && !triggers.length && scope.triggerRows?.some((r) => foldName(r) === foldName(String(a.pathNode)))) continue; // the missing triggers are reported instead
+    if (target.kind === "none") {
+      errors.push(`contract.json: ${id} names pathNode ${JSON.stringify(a.pathNode)}, which no row of plan.md's "## Graph" table names. Give the node that proves ${id} exactly that name in the table, or set ${id}'s pathNode to a name the plan has: ${pathNodeChoices(scope)}`);
+    } else if (target.kind === "ambiguous") {
+      errors.push(`contract.json: ${id} names pathNode ${JSON.stringify(a.pathNode)}, which fits more than one of the plan's names (${target.matches.join(", ")}). Set ${id}'s pathNode to exactly one of them`);
+    }
+  }
 }
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
@@ -955,7 +1049,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         const ids = c.assertions.map((a) => a.id);
         if (new Set(ids).size !== ids.length) errors.push("contract.json: assertion ids must be unique");
         if (!atGate && c.assertions.some((a) => a.status !== "pending")) errors.push("contract.json: every assertion must start as pending; only Verify may change status");
-        if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
+        if (kind === "workflow") for (const a of c.assertions) if (!a.pathNode && !costCap(a.statement)) errors.push(`contract.json: ${a.id} needs the planned node name (pathNode) real rows must reach`);
         if (!c.assertions.some((a) => a.kind === "holdout")) errors.push("contract.json: at least one holdout assertion is required");
         if (play && c.play !== play) errors.push(`contract.json: play is "${c.play}", but this play is "${play}"`);
         for (const a of c.assertions) if (a.kind === "holdout" && !a.threshold?.trim()) errors.push(`contract.json: holdout ${a.id} needs a threshold (the score Verify must reach, like "recall@20% >= 0.60")`);
@@ -1001,10 +1095,10 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         errors.push(...realRowTriggerErrors(prereqs.triggers, contractAssertions(dir), { minRows: config.minRealRowsPerAssertion, proseTypes: triggerTypesIn(planText) }));
         errors.push(...checkGoldenTrigger(dir, prereqs.triggers));
         checkGoLive(dir, errors, prereqs.triggers);
+        checkPathNodes(dir, prereqs.triggers, errors);
       }
       if (planText) {
         errors.push(...checkStandards(dir, planText, "plan.md"));
-        errors.push(...signalPriceErrors(planText));
       }
       // Standards with machine-checked constraints (required input values, node order): ORCHID-295.
       errors.push(...checkStandardConstraints(dir));
@@ -1042,7 +1136,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       break;
     }
     case "verify": {
-      checkHeadings(dir, "verification.md", errors);
+      checkHeadings(dir, "verification.md", errors, nothingToFix(dir) ? ["## Fix list"] : []);
       const v = checkJson(dir, "verification.json", Verification, errors);
       const c = checkJson(dir, "contract.json", Contract, errors);
       const snap = checkJson(dir, "snapshot.json", SnapshotRecord, errors);
@@ -1060,7 +1154,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     }
     case "audit":
       checkHeadings(dir, "audit.md", errors);
-      const audit = checkJson(dir, "audit.json", AuditRecord, errors);
+      const written = checkJson(dir, "audit.json", AuditRecord, errors);
+      const audit = written && adviseOnCredits(written).audit;
       if (audit?.verdict === "pass" && audit.findings.some((x) => x.severity === "blocker")) {
         errors.push('audit.json: the verdict is "pass" but a finding is a blocker. A blocker means "changes_requested"; lower its severity only if it is not one');
       }

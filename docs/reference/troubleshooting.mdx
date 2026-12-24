@@ -352,7 +352,7 @@ A Clay call that can change Clay or spend credits writes a `started` line to the
 you found: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a "<happened or did-not-happen>"
 ```
 
-Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit ceiling counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
+Check it in Clay before you run the command again: `gw clay workflows runs list <workflowId>` for a run, the play's resources for a create. The play's credit limit counts any run it started, because spend is metered from Clay. The line stays in `clients/<id>/ledger.jsonl` as the record, and `gw doctor` keeps a note (`·`, not a failure) for the client until you answer.
 
 Once you know what Clay did, answer it once, from your own terminal:
 
@@ -360,11 +360,12 @@ Once you know what Clay did, answer it once, from your own terminal:
 gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen --note "no workflow in Clay"
 ```
 
-`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten, and the answer changes no credit count. Refusals:
+`happened` and `did-not-happen` both settle it: gw appends a `resolved` line (your OS user, the time, your note) and `gw show` and `gw doctor` stop listing the call. The original lines are never rewritten. While a test call has no answer and Clay shows no run for it, it counts as one assumed cost against the play's credit limit. `did-not-happen` takes that cost away, unless a run of the call turns up in Clay later; `happened` keeps it. Refusals:
 
 | Message | Meaning |
 | --- | --- |
 | `No call <id> in <client>'s ledger` | The id is wrong or belongs to another client. Copy it from the warning |
+| `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all; there is nothing to resolve |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
 | `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
@@ -580,7 +581,7 @@ On a play whose triggers cannot supply real rows on their own (dataset-less trig
 - Node test: `gw clay workflows nodes test <wf> <nodeId> …`.
 - Code test: `gw clay workflows code test …`.
 
-Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise).
+Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise). When the contract names the plan's trigger, leave `nodeId` out: rows count when they came in through that trigger.
 
 ### Plan fails on golden records: "can't hold record test samples"
 
@@ -758,7 +759,42 @@ The save prints which plays still need which lists, so with several plays waitin
 
 ### `budget_exhausted` (exit 79)
 
-The play spent `maxCreditsPerPlay` in test runs, or a call's estimate could have crossed what is left (`budget_would_exceed`; the message gives the price per run and what remains). Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`. `budget_unbounded` means a call named no rows or limit (`--all`, `--record-ids`, a trigger without `--limit`, or `nodes test --from-here` without `--source-run` or with `--inputs`); `budget_unverifiable` means Clay's runs couldn't be read or the graph couldn't be priced (a fan-out estimate is only a per-item floor), so test that workflow in Clay yourself, raise the ceiling knowingly, or, if the graph fans out, reopen Gate A and approve with `--max-fanout N` (the most items one input fans out to): each run is then priced at floor × N and checked against the ceiling.
+The play's test runs have spent `maxCreditsPerPlay`. The message says how much of that is assumed, and for which runs: a run counts as an assumed cost while Clay shows none for it (it is paused, has no usable figure, or was deleted; see [Budget](/reference/security)). When it gives `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. It also says how much came from runs that appeared after a test call whose answer never named its runs, with their IDs: they count because they may be that call's. If you started them yourself, raise the limit by what they cost. The run that crossed the limit still finished; nothing new starts. Raise `maxCreditsPerPlay` in `factory.yaml` if the spend is expected, then `gw retry`.
+
+### `budget_would_exceed` (exit 79)
+
+The call starts more rows than fit. Before a first run of the draft has completed at a cost Clay has settled, that is more than one row (0 credits counts as settled about a minute after the run finished); after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
+
+### `budget_unverifiable` (exit 79)
+
+What the play has spent isn't known yet, so nothing new starts. The message says which:
+
+- a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry. One that only waits (`waiting`, for a person's step or a long delay) stops holding after 10 minutes with nothing changed, and counts as an assumed cost; `retryAfterSeconds` says when;
+- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them. The wait lasts that long whatever else is listed;
+- not all of the play's runs could be read from Clay in time: retry, and it goes on from where it stopped.
+
+### `budget_unbounded` (exit 79)
+
+The call named no rows (`--all`, `--record-ids`, `runs test --trigger`, or `nodes test --from-here` without `--source-run` or with `--inputs`), named a row twice, or would start runs Clay never names (`runs test --audience-segment`, `triggers csv run`), whose cost nobody could tell from other runs'. Name each row once. For a segment or a CSV the message gives the two commands to use, with your workflow's and trigger's IDs:
+
+```bash
+gw clay workflows test-data seed wf_abc --trigger trg_abc
+gw clay workflows test-data run wf_abc --trigger trg_abc --rows wfts_1,wfts_2
+```
+
+A draft whose triggers keep no test rows (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) has no command that runs a record through it and names the run. The message says so; Verify tests the nodes one at a time, and Gate B lists what only a whole run could prove as unverified.
+
+### `quota_exceeded` or `plan_upgrade_required` (exit 1)
+
+Clay refused the call: the client's workspace is out of credits or over a quota, or its plan doesn't include what the call needs. This is Clay's limit, not `maxCreditsPerPlay`. Nothing ran, and the call costs the play nothing. Add credits or upgrade the plan in Clay, then `gw retry <client>/<play>`.
+
+### `run_not_started_by_play` (exit 77)
+
+A stage tried to pause, bulk pause or resume a run that no test call of its play named: yours, the client's own automation's, or one of a call whose answer never named its runs. Stages may stop only their own runs, by run ID (`workflows runs bulk pause` with `--status` or `--query` is refused too). Pause or resume the run yourself in Clay if it should stop.
+
+### Gate B warns "over a cost cap"
+
+The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
 
 ### `downstream_writes_outside` (exit 77)
 
@@ -844,7 +880,7 @@ The draft holds a value `golive.md` says only goes live after Gate B (for exampl
 
 Build compares the real draft (read back with `gw clay workflows graph get`) with the node table under `## Graph` in `plan.md`. Each message names the difference and the exact `planDeltas` entry that records it:
 
-- `the built graph has node "…", which the plan's graph does not plan` (also `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`): build the node the plan names, or add `{"kind":"node-added","node":"…","reason":"…"}` to `build.json` `planDeltas` with why the change is right. Each kept difference is shown at Gate B.
+- `the built graph has node "…", which the plan's graph does not plan` (also `node-dropped`, `node-retyped`, `edge-added`, `edge-removed`): build the node the plan names, or add `{"kind":"node-added","node":"…","reason":"…"}` to `build.json` `planDeltas` with why the change is right. A connection can be written as `"node": "A -> B"`. The reason has to be a real one: `<why>` is refused. Each kept difference is shown at Gate B.
 - `contract.json A2 names pathNode "…", but the built graph has no node by that name`: the contract is frozen at Gate A, so a delta cannot waive this. Name an existing node in the draft (it must be what the assertion's rows reach), or reject to Plan so the plan and contract agree.
 - `plan.md's ## Graph has no node table (| Node | Type | Goes to |)`: the plan predates the table, or the planner left it out, so the approved graph is only a picture. Reject to Plan (`gw reject <client>/<play> --gate A --to plan --comment "add the ## Graph node table"`) and approve it again; Build cannot compare a graph it cannot read.
 
@@ -928,8 +964,10 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
 
-Three messages have a fix on your side:
+Five messages have a fix or a reason worth knowing:
 
+- **`Simulated Clay does not model "ORDER" in a SOQL query`** (or another word, object or field): the simulated Salesforce reads `SELECT … FROM … WHERE … AND … LIMIT` on six objects. The query may be fine on real Clay.
+- **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
 - **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
 - **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
@@ -1149,6 +1187,19 @@ The cause is rarely the agent's output. Read every error with `gw logs <client>/
 
 The play was specced before v0.10.0, and Verify now needs every assertion to name the node real rows must reach. Nothing ran and no credits were spent. Rerun Spec: `gw reopen <client>/<play> --gate A --comment "<why>"`, then approve the new plan at Gate A. See [Plays in flight](/install).
 
+### Plan fails with "names pathNode …, which no row of plan.md's Graph table names"
+
+An assertion in `contract.json` says which node real rows must reach to prove it, and the plan has no node or trigger with that name. The message lists the names it may use:
+
+```text
+contract.json: A4 names pathNode "Run output: held", which no row of plan.md's "## Graph" table names. Give the node
+that proves A4 exactly that name in the table, or set A4's pathNode to a name the plan has: "Hard ICP filters", …
+```
+
+Plan retries once with the error, which usually settles it. The name of the plan's trigger counts too, and so does a node's name with a note in brackets (`Find buyers (max 3)`). When the name `fits more than one of the plan's names`, the message lists them; use one exactly.
+
+A play planned by an older gw can be stopped by this at Gate A or later, because older versions only found it at Build. [`gw recheck`](/reference/cli#gw-recheck) lists those plays, each with the command that sends it back to Plan. Say in its comment that every node the contract names needs a row in the Graph table, then approve the new plan.
+
 ### Build stops with "No Clay changes since the last rejection"
 
 After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
@@ -1298,18 +1349,6 @@ Before Document writes the operator docs, the engine reads the published workflo
 ### Document fails: "README.md must describe the audience the workflow runs on"
 
 The README doesn't name the live audience the engine read into `audience-live.json`. It must contain each audience's name, id, member count written as `<count> records`, and its `filterText` as is (spacing may differ). Document retries once with the error; if it lands in `manual`, the usual cause is a README written from `plan.md` after the audience was renamed or re-cut in Clay. Retry with `gw retry <client>/<play>`.
-
-### Gate A warns the plan is "above this factory's hard ceiling"
-
-The plan's credits per run (one run for one input record), times the real rows Verify must test, would cross `maxCreditsPerPlay`, so a live Verify would be refused partway. A plan written before v0.13.0 may have priced a whole batch as one run; if its per-run figure is really a week's volume, ask Plan to restate it per record. Raise `maxCreditsPerPlay` in `factory.yaml`, or reject and ask Plan for a cheaper design. On the twin with the scripted runner nothing is spent, so the sample play's warning doesn't stop it.
-
-### Plan fails: "states a signal's price as fact"
-
-```txt
-plan.md "## Cost estimate": "News signal: 12 credits per result, ~40 results/month." states a signal's price as fact, but Clay shows no signal price until the signal is created (no read-only command returns one). Write "Signal: News — price per result unknown until the signal is created" on its own line, and keep signal charges out of the Estimate line
-```
-
-The Clay CLI (1.39.0) has no read-only way to learn what a signal costs before it exists: `signals get`, `signals list`, `audiences signals summary` and `workflows estimate-credits` return no signal price. A figure in the plan would be a guess that Gate A shows next to the engine's own estimate. Plan retries once with the error (an assumed figure for the monthly total is fine on a line that also says the price is unknown); if the play stops in `manual`, `gw retry <client>/<play>` runs Plan again. The same check rejects a `Signal:` line whose type isn't one `clay signals create --type` takes (`JobChange`, `Promotion`, `NewHire`, `JobPost`, `News`, `PersonTopicIntent`, `CompanyTopicIntent`, case-sensitive).
 
 ### Gate A says a signal's "price per result unknown until the signal is created"
 

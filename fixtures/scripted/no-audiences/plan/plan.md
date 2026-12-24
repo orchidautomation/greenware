@@ -33,10 +33,8 @@
 |---|---|---|
 | csv_upload | trigger | Find similar companies |
 | Find similar companies | tool | [GREENWARE] suppress: customers |
-| [GREENWARE] suppress: customers | code | Hard ICP filters |
-| Hard ICP filters | conditional | Code: fit score, [GREENWARE] result |
-| Code: fit score | code | Fit >= 70 |
-| Fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] result |
+| [GREENWARE] suppress: customers | code | Not suppressed, hard ICP filters, fit >= 70 |
+| Not suppressed, hard ICP filters, fit >= 70 | conditional | Find buyers by persona (max 3), [GREENWARE] result |
 | Find buyers by persona (max 3) | tool | Code: review card |
 | Code: review card | code | [GREENWARE] result |
 | [GREENWARE] result | code | — |
@@ -62,4 +60,3 @@ A run is one seed: ~25 candidates, similarity ~1 credit/candidate, contacts ~2 c
 3. gw clay workflows nodes create/insert for nodes 2-11
 4. gw clay workflows graph validate <wf>
 5. gw clay workflows diagram <wf>
-6. gw clay workflows estimate-credits <wf>

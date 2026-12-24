@@ -76,7 +76,7 @@ Start with `# {{clientName}}: onboarding brief`. Sections:
 ## Output 3: `{{workDir}}/standards.json` (proposed client standards; a person accepts them)
 The always-on rules every future play for this client must follow. They aren't questions, they're the gotchas an agent building a new play must not miss. Write the ones your evidence supports:
 - the core five: `customer.definition` (which accounts count as customers, including sub-brands and acquired products), `reach.company.exclude` (customers, open opps, competitors, partners, do-not-prospect, across every account sharing the domain or company LinkedIn), `reach.person.exclude` (opt-outs and recent contact), `persona.default` (default buyer titles) and `icp.company.default` (size, geography, type);
-- then any of `reach.company.cooldown`, `outreach.handoff` (the sequencer and the Slack tenant), `budget.play` and `naming.prefix` that the workspace shows.
+- then any of `reach.company.cooldown`, `outreach.handoff` (the sequencer and the Slack tenant) and `naming.prefix` that the workspace shows.
 
 Shape: `{"standards":[{"key":"customer.definition","rule":"…one or two sentences…","implementation":"…the fields, functions or audiences that implement it, by id…"}]}`. Keys are dotted lowercase. Mark inferences **(confirm)** inside the rule. Leave out golden records: a person adds them later with real record ids.
 

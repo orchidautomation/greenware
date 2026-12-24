@@ -10,7 +10,7 @@ import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
-import { creditEstimate, planEstimate } from "../core/credits.ts";
+import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
@@ -74,22 +74,27 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
   return [];
 }
 
-/** Per-run cost: the draft's data, action and total (a fan-out graph is "at least"), or the plan's figure before Build. */
+/** What a run costs: measured from the draft's completed test runs, Clay's estimate of the draft, and the plan's figure. */
 function credits(f: Factory, play: PlayState) {
-  const e = creditEstimate(f, play);
+  const m = measuredCredits(f, play);
+  const e = draftEstimate(f, play);
+  const s = spentCredits(f, play);
   return {
-    /** Data plus action credits per run; null until Build prices the draft, or when either part is unknown. */
-    estimated: e?.source === "draft" ? e.total : null,
-    data: e?.source === "draft" ? e.data : null,
-    action: e?.source === "draft" ? e.action : null,
-    /** True when the graph fans out: every figure here is a per-item floor. */
+    /** The mean of the completed whole test runs of the draft; null when none has completed. */
+    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: m.perMonth },
+    /** Clay's estimate, data plus action credits per run; null until Build, or when either part is unknown. Nothing is refused on it. */
+    estimated: e?.total ?? null,
+    data: e?.data ?? null,
+    action: e?.action ?? null,
+    /** True when the graph fans out: the three estimates above are per-item floors. */
     atLeast: e?.atLeast ?? false,
-    /** The person-stated most items one input fans out to (signed into the Gate A approval), and floor × that. */
-    maxFanout: e?.maxFanout ?? null,
-    worstCase: e?.worstCase ?? null,
     planned: planEstimate(f, play)?.perRun ?? null,
     perMonth: planEstimate(f, play)?.perMonth ?? null,
-    spent: Math.round(play.spend.actualCredits * 10) / 10,
+    /** Against the cap. `assumed` is the part of it Clay has not shown: a paused run, or one with no usable cost. */
+    spent: s.total,
+    assumed: s.assumed,
+    /** Runs of the workflow that no test call of the play started. Not in `spent`. */
+    others: s.others,
     cap: f.config.maxCreditsPerPlay,
   };
 }

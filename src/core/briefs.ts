@@ -15,6 +15,7 @@ import { z } from "zod";
 import { currentDecisions } from "./decisions.ts";
 import type { Factory } from "./factory.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
+import { measuredLine } from "./credits.ts";
 import { playDir } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { loadStandards } from "./standards.ts";
@@ -166,6 +167,14 @@ export function flowBlock(text: string): string | null {
   return m ? m[1]! : null;
 }
 
+/** The words a reader reads as prose: the stamp, the headings and the flow picture every brief must carry don't count. */
+function proseWords(text: string): number {
+  const body = text.replace(STAMP, "");
+  const head = body.split(/^## /m)[0] ?? "";
+  const prose = body.slice(head.length);
+  return `${head.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/m, "")}${prose}`.replace(/^#{1,6}\s.*$/gm, "").split(/\s+/).filter(Boolean).length;
+}
+
 /** A flow fits an 80-column terminal. */
 export const FLOW_WIDTH = 80;
 const ARROW = /[▶▼◀▲→↓←↑]|-->|──>|->/;
@@ -202,8 +211,8 @@ export function validateBriefs(dir: string): string[] {
       if (wide >= 0) errors.push(`${file}: flow line ${wide + 1} is ${[...flow.split("\n")[wide]!].length} characters; keep the flow within ${FLOW_WIDTH} columns so it fits a terminal`);
     }
     const cap = BRIEF_MAX_WORDS[role];
-    const words = text.replace(STAMP, "").split(/\s+/).filter(Boolean).length;
-    if (cap && words > cap) errors.push(`${file} is ${words} words; keep it to about one page (${cap} words at most)`);
+    const words = proseWords(text);
+    if (cap && words > cap) errors.push(`${file} is ${words} words, headings and flow picture not counted; keep it to about one page (${cap} words at most)`);
     if (role === "crm-admin") {
       for (const f of plannedFields(dir)) if (!text.includes(f.name)) errors.push(`${file} must name every field the plan writes, exactly: "${f.name}" (${f.entityType}, ${f.dataType}) is missing`);
     }
@@ -423,7 +432,7 @@ export function renderBrief(f: Factory, play: PlayState, role: BriefRole): strin
   const title = (readme?.match(/^# (.+)$/m)?.[1] ?? play.idea.charAt(0).toUpperCase() + play.idea.slice(1)).trim();
   const goal = mdSection(spec, "## Goal") || job;
   const dests = x.destinations.length ? x.destinations.map((d) => `- ${d}`).join("\n") : "- See the runbook (deliverables/README.md).";
-  const cost = plan ? (mdSection(plan, "## Cost estimate").split("\n").find((l) => l.trim()) ?? "") : "";
+  const cost = firstLines(mdSection(plan, "## Cost estimate"), 6);
   const budget = currentDecisions(f, play.client).find((d) => d.key === "budget.credits")?.value;
   const owner = typeof published?.approvedBy === "string" ? published.approvedBy : null;
   const reviewed = REVIEW.test(`${mdSection(plan, "## Gates")} ${x.destinations.join(" ")}`);
@@ -445,7 +454,7 @@ export function renderBrief(f: Factory, play: PlayState, role: BriefRole): strin
       `${job}.`,
       "",
       "## Cost",
-      `${cost || "No estimate in the plan."}${budget ? `\n\nThe client's credit budget: ${budget}.` : ""}\nTest spend before go-live is capped at ${f.config.maxCreditsPerPlay} credits for the whole play.`,
+      `Credits per run: ${measuredLine(f, play)}.${cost ? `\n\nWhat drives it, from the plan:\n${cost}` : ""}${budget ? `\n\nThe client's credit budget: ${budget}.` : ""}\nTest spend before go-live is capped at ${f.config.maxCreditsPerPlay} credits for the whole play.`,
       "",
       "## Risks and safeguards",
       firstLines([mdSection(plan, "## Gates"), mdSection(plan, "## Risks")].filter(Boolean).join("\n") || "- None recorded in the plan.", 6),

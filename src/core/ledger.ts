@@ -4,10 +4,12 @@ import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
 import { appendJsonl, FactoryError } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
+import { readMeter } from "./meter.ts";
+import { parseRef, playDir } from "./play.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
- * (resolveInterruptedCall below) writes a resolution line. Nothing rewrites or deletes a line. Three kinds of line:
+ * (resolveInterruptedCall below) writes a resolution line. Nothing rewrites or deletes a line. Four kinds of line:
  *
  * - A call record: what Clay answered (exitCode, denied, testRuns, …). Ledgers written before ORCHID-239 have only
  *   these, with no callId.
@@ -16,6 +18,7 @@ import { hostName, pidAlive, sameProcess } from "./lease.ts";
  *   `gw` was killed, crashed or timed out mid-call, and Clay may have done the work and spent the credits.
  * - A `resolved` line (ORCHID-450): a person checked Clay and recorded whether an interrupted call happened. It has
  *   no play, stage or mode, so it is never a call record and never Verify evidence or a Build read-back.
+ * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
 
 export interface LedgerCall {
@@ -37,6 +40,8 @@ export interface LedgerCall {
   heldSignalAdd?: string;
   heldSignalInputs?: string[];
   changedRows?: boolean;
+  /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
+  started?: string[] | null;
 }
 
 export interface LedgerStart {
@@ -126,6 +131,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       if (typeof e.callId === "string") started.set(e.callId, e as LedgerStart);
       continue;
     }
+    if (e.phase === ("metered" as unknown)) continue;
     if (e.phase === ("resolved" as unknown)) {
       const r = resolutionSchema.safeParse(entry);
       if (r.success && !resolutions.has(r.data.callId)) resolutions.set(r.data.callId, r.data);
@@ -172,6 +178,9 @@ export function resolveInterruptedCall(
   if (ledger.calls.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} has an answer from Clay, so there is nothing to resolve.`);
   const call = ledger.interrupted.find((c) => c.callId === callId);
   if (!call) throw new FactoryError(`No call ${callId} in ${clientId}'s ledger. gw show <client>/<play> lists the calls that never answered.`);
+  const ref = call.play ? parseRef(call.play) : null;
+  const seen = outcome === "did-not-happen" && ref && existsSync(playDir(f, ref)) ? [...readMeter(f, ref, call.mode).runs.values()].filter((r) => r.found === callId).map((r) => r.runId) : [];
+  if (seen.length) throw new FactoryError(`Clay lists ${seen.length} run${seen.length === 1 ? "" : "s"} that call ${callId} may have started (${seen.slice(0, 5).join(", ")}${seen.length > 5 ? ", …" : ""}), so it can't be recorded as did-not-happen. If they are someone else's, raise maxCreditsPerPlay by what they cost; then record the call as happened.`);
   const note = o.note?.trim();
   const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}) };
   appendJsonl(ledgerPath(f, clientId), resolution);

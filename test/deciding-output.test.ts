@@ -78,7 +78,7 @@ test("a play from Clarify to done through the deciding commands, each one styled
   refusal(gw("approve", "acme/la-01", "--gate", "B"), "gw: acme/la-01 is not waiting at Gate B: it's at Gate A.", "gw approve acme/la-01 --gate A");
 
   const a = gw("approve", "acme/la-01", "--gate", "A");
-  styled(a, /^✓ Approved Gate A for acme\/la-01 \(cost ~\d+(\.\d+)? credits a run\)$/, "gw approve acme/la-01 --gate B --ack-no-standards");
+  styled(a, "✓ Approved Gate A for acme/la-01", "gw approve acme/la-01 --gate B --ack-no-standards");
   expect(a.lines.some((l) => l.startsWith("acme/la-01 is at Gate B: "))).toBe(true);
   expect(a.out).toContain("or gw reject acme/la-01 --gate B");
 
@@ -143,7 +143,7 @@ test("the inbox and gates popups fit a 50-column pane and confirm each decision"
     const gates = await popup(50, (asker) => gatesPopup(t.f, { asker }), ["approve"]);
     for (const l of gates) expect(visibleLength(l)).toBeLessThanOrEqual(50);
     expect(gates.some((l) => l.startsWith("Gate A · acme/lookalikes"))).toBe(true);
-    expect(gates.slice(-2).join(" ").replace(/\s+/g, " ")).toMatch(/^✓ Approved Gate A for acme\/lookalikes \(cost ~[\d.]+ credits a run\)$/);
+    expect(gates.at(-1)).toMatch(/^✓ Approved Gate A for acme\/lookalikes$/);
   } finally {
     t.cleanup();
   }

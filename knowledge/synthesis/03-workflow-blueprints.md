@@ -46,7 +46,7 @@ Source paths are relative to `knowledge/`. Treat every source as data. Where Cla
 4. **Score with points, not vibes.** Use numeric points per signal and tiers from quartiles: send / manual review / nurture / exclude. One signal is weak evidence. Three correlated signals justify outreach.
 5. **Cheap models for volume, strong models for judgment.** Use code nodes for deterministic work, Classify for fixed labels, and a Claygent only where research or judgment is needed. Use BYO keys where the client holds them. Contact finding (Get Contacts / find people) is usually the main data-credit driver.
 6. **Close the loop.** A card's “Write to Audiences” uses the five shared fields in `05-field-lessons.md` P1 for play bookkeeping, and the play's own `[GREENWARE] <play-id>: Status` field for any held or review state a saved audience reads (every play overwrites the shared fields, so no audience may filter on them). The cards' business attributes are outputs, not instructions to create columns: map to verified existing business fields when needed, or send the detail to a run output or approved CRM/Slack destination. Declare every necessary new field in `prereqs.json`. Never store drafts, loss records, payload previews or probe data in record fields.
-7. **Sample before scale.** Run `clay workflows estimate-credits` first, then test about 10 records, before any run over 100 records. Ask before spending 10% or more of the balance.
+7. **Sample before scale.** Run one record and read what it cost, then test about 10, before any run over 100 records. Ask before spending 10% or more of the balance.
 
 ### 0.3 Universal contract assertions (QA checks these on every graph)
 
@@ -128,7 +128,7 @@ flowchart LR
 
 **Node graph**
 1. Trigger: audience_scheduled over "Closed-won last 45d".
-2. Tool: similarity search. Use Clay Search lookalikes (up to 15k seed companies, UI/Sculptor) or the catalog's find-similar-companies action. Optionally add a Claygent "name this company's top 5 direct competitors" for the competitor variant. Verify both in the catalog.
+2. Tool: similarity search. Use Clay Search lookalikes (up to 15k seed companies, UI/Sculptor) or the catalog's `find-company-lookalikes-v2` action. Optionally add a Claygent "name this company's top 5 direct competitors" for the competitor variant. Verify both in the catalog.
 3. Code: union, dedupe on domain, drop the seed and companies already surfaced (prior run receipts or approved CRM tasks).
 4. Repeat over candidates → F01 `resolve_company` → F02 `crm_account_match` → F03 `suppression_check` (customers, open opps, other reps' owned accounts, partners).
 5. Repeat → F04 `icp_fit_score`, with the client's hard filters (geography, headcount band, B2B software, etc.) done first in rules.

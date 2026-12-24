@@ -5,7 +5,6 @@ import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, Fact
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { creditEstimate } from "../core/credits.ts";
 import { correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -230,9 +229,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           return;
         }
         if (d.decision === "approved") {
-          const cost = gate === "A" ? creditEstimate(f, play) : null;
-          const credits = cost?.total != null ? ` (cost ${cost.atLeast ? "at least " : "~"}${cost.total} credits a run)` : "";
-          say(`${green("✓")} Approved Gate ${gate} for ${refString(play)}${credits}`);
+          say(`${green("✓")} Approved Gate ${gate} for ${refString(play)}`);
         } else {
           say(`${green("✓")} Rejected Gate ${gate} for ${refString(play)}: back to ${stageDef((d.to ?? (gate === "A" ? "plan" : "build")) as StageId, play.deliverable).title} with your comment`);
         }
@@ -279,7 +276,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         say(`full review, in ${dir}: ${gateReviewFiles(f, play, "B").join(", ")}`, dim);
       }
-      // The same warning the board and gw show give: approving past it lets a play reach a step that will be refused.
+      // The same warning the board and gw show give: a measured cost above a cap a person set.
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) say(creditWarning, bold);
       // One key never approves: approving takes the whole word, as on the board.
@@ -319,15 +316,6 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           }
           ackNoStandards = true;
         }
-        let maxFanout: number | undefined;
-        if (gate === "A" && play.deliverable === "workflow" && creditEstimate(f, play)?.atLeast) {
-          const typed = ((await r.question("The plan fans out, so its estimate is a floor. Most items one input fans out to (blank = none; Verify's test runs on this graph then stay refused) › ")) ?? "").trim();
-          if (typed && !/^[1-9]\d*$/.test(typed)) {
-            say("That is not a whole number of at least 1, so nothing was approved.", red);
-            continue;
-          }
-          if (typed) maxFanout = Number(typed);
-        }
         if (allowTables.length && (await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))?.trim().toLowerCase() !== "y") {
           say("Table use was not approved; leaving Gate A open.");
           continue;
@@ -336,9 +324,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
           const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
-          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, maxFanout });
+          if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
           else say("No ruling, so nothing was approved.");
-        } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, maxFanout });
+        } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
       }
       if (d === "r") {
         const comment = ((await r.question("what should change? › ")) ?? "").trim();

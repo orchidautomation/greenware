@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { addResource } from "../src/clay/resources.ts";
 import { ClayUnavailableError } from "../src/clay/clayx.ts";
 import { gateCreditWarning, postBuildChecks, snapshotOf } from "../src/core/checks.ts";
+import { creditLines, draftEstimate } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, playDir, refString } from "../src/core/play.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -35,7 +36,10 @@ test("post-build pricing is bound to the signed snapshot and distinguishes unava
     };
     run("echo '{\"estimatedCredits\":{\"data\":0,\"action\":null,\"hasFanOut\":false}}'; exit 2");
     expect(snapshotOf(t.f, play)?.estimatedCredits).toBeNull();
-    expect(gateCreditWarning(t.f, play, "B")).toContain("no draft credit estimate");
+    // A missing estimate is no warning any more (ORCHID-740), and it is never shown as zero.
+    expect(gateCreditWarning(t.f, play, "B")).toBeNull();
+    expect(draftEstimate(t.f, play)).toBeNull();
+    expect(creditLines(t.f, play, "B")[0]).toStartWith("cost: measured credits per run: not measured");
     run("echo '{\"estimatedCredits\":null}'");
     expect(snapshotOf(t.f, play)?.estimatedCredits).toBeNull();
     run("echo '{\"estimatedCredits\":{\"data\":0,\"action\":null,\"hasFanOut\":false}}'");
@@ -85,7 +89,7 @@ test("the built graph must be the planned graph, and every contract pathNode mus
       { id: "A2", pathNode: "Extra", statement: "two", kind: "deterministic", evidence: "e", tool: "t" },
       { id: "A3", pathNode: "Sample", statement: "three", kind: "holdout", threshold: "x >= 1", evidence: "e", tool: "t" },
     ] }));
-    expect(postBuildChecks(t.f, play, "2000-01-01")).toEqual(['contract.json A1 names pathNode "Missing node", but the built graph has no node by that name; build the node the contract names, or replan so A1 names a node that exists (a plan delta cannot waive this)']);
+    expect(postBuildChecks(t.f, play, "2000-01-01")).toEqual(['contract.json A1 names pathNode "Missing node", but the built graph has no node by that name (it has "Sample", "Extra"); build the node the contract names, or replan so A1 names a node that exists (a plan delta cannot waive this)']);
   } finally {
     if (before === undefined) delete process.env.GW_CLAY_BIN;
     else process.env.GW_CLAY_BIN = before;

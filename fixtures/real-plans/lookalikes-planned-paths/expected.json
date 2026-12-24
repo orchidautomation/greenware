@@ -1,0 +1,12 @@
+{
+  "summary": "baseline-lookalikes with a row in the ## Graph table for the run output its assertion A4 names, so every pathNode has one match in the plan: a plan every check accepts. Its A2 names two planned nodes joined with +.",
+  "origin": "synthetic",
+  "issue": "ORCHID 733",
+  "captured": {
+    "plan": "pass",
+    "gateA": "pass"
+  },
+  "verdictChanges": [],
+  "plan": [],
+  "gateA": []
+}

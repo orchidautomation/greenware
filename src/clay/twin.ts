@@ -7,7 +7,7 @@ import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
-import { type FaultRule, faultError, loadTwinConfig, nextFault, runTicks, saveTwinConfig, twinDir, twinLockPath } from "./twin-faults.ts";
+import { type FaultRule, faultError, loadTwinConfig, nextFault, nextRunCost, runTicks, saveTwinConfig, twinDir, twinLockPath } from "./twin-faults.ts";
 import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
 import { sleepSync, withTwinLock } from "./twin-store.ts";
 import { invalidOption as invalidOptionOf, PINNED_CLAY_VERSION, type ParsedArgs, parseClayArgs, recordedCommands } from "./twin-args.ts";
@@ -117,18 +117,28 @@ interface CatalogParam {
   required?: boolean;
   type?: string;
   /** A "grouped" parameter is a container: its elements are the inputs, each named `<container>|<field>`. */
-  typeSettings?: { type?: string; elements?: CatalogParam[] };
+  typeSettings?: { type?: string; elements?: CatalogParam[]; constant?: boolean };
 }
-interface CatalogAction {
+/** A definition as Clay gave it (fixtures/twin/recorded-handoff-actions.json). */
+interface RecordedAction {
   packageId: string;
   actionKey: string;
   displayName: string;
-  category?: string;
   inputParameters: CatalogParam[];
   outputParameters: unknown[];
+  dynamicParameters?: { parameterPath: string; type: string }[];
+  requiredInputCombinations?: string[][];
+}
+interface CatalogAction extends RecordedAction {
+  category?: string;
   creditsPerRun?: number;
-  requiresAppAccount?: string;
-  writesOutsideClay?: boolean;
+  provider?: string;
+  /** The connection type the action works through. */
+  app?: string;
+  /** Its definition is Clay's own, not the simulator's. */
+  recorded?: boolean;
+  /** The simulator's own action, and the real one Clay has in its place. */
+  madeUpFor?: string;
 }
 interface CatalogFunction {
   id: string;
@@ -139,14 +149,53 @@ interface CatalogFunction {
 interface Catalog {
   actions: CatalogAction[];
   functions: CatalogFunction[];
-  appAccounts: unknown[];
+  appAccounts: { app: string; [k: string]: unknown }[];
 }
 
 let catalogCache: Catalog | null = null;
+/** The simulated workspace's catalog. A recorded action's definition is read from the recording, so the two can't drift. */
 export function twinCatalog(): Catalog {
-  if (!catalogCache) catalogCache = JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", "default", "catalog.json"), "utf8")) as Catalog;
-  return catalogCache;
+  if (catalogCache) return catalogCache;
+  const read = (...path: string[]) => JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures", "twin", ...path), "utf8"));
+  const own = read("default", "catalog.json") as Catalog & { recorded: Record<string, Partial<CatalogAction>> };
+  const { actions } = read("recorded-handoff-actions.json") as { actions: RecordedAction[] };
+  const real = Object.entries(own.recorded).map(([key, extra]) => {
+    const found = actions.find((a) => a.actionKey === key);
+    if (!found) throw new Error(`The twin's catalog lists ${key} as recorded, but recorded-handoff-actions.json has no such action`);
+    return { ...extra, ...found, recorded: true };
+  });
+  return (catalogCache = { ...own, actions: [...real, ...own.actions] });
 }
+
+/** What `actions list` and `actions search` say of an action. The simulator's stand-ins for a real one are left out. */
+function listedActions(cat: Catalog) {
+  return cat.actions.filter((a) => !a.madeUpFor).map((a) => ({
+    actionKey: a.actionKey, actionPackageId: a.packageId, name: a.displayName, category: a.category, ...(a.provider ? { provider: a.provider } : {}),
+    ...(a.app ? { appAccountType: a.app, availableAppAccounts: cat.appAccounts.filter((x) => x.app === a.app) } : {}),
+  }));
+}
+
+/** What a reader of an action's schema can't take as Clay's own. */
+function assumptionOf(a: CatalogAction): string | undefined {
+  if (a.madeUpFor) return `This action is made up and does not exist in Clay. Clay has ${a.madeUpFor}: use that`;
+  if (a.recorded && !a.outputParameters.length) return "Clay declares no output for this action. What a simulated run returns is the simulator's own shape, except that a lookup which finds nothing returns result null, as Clay's help says. Read the real paths from `runs steps` of a test in the client's workspace";
+  return undefined;
+}
+
+/**
+ * How a node binds a recorded action's inputs wrongly. A bare dynamic field, or any name the definition lacks, is
+ * dropped at run time (`actions dynamic-fields --help`; mechanics reference, 2.4); an input marked `constant` takes a
+ * literal value. Whether Clay's own validation says so is not recorded, so these are warnings.
+ */
+function boundWrongly(action: CatalogAction, mapping: Record<string, unknown>): { dropped: string[]; notLiteral: string[] } {
+  const containers = action.inputParameters.filter((p) => p.type === "dynamic-fields").map((p) => p.name);
+  const plain = action.inputParameters.filter((p) => p.type !== "dynamic-fields");
+  return {
+    dropped: Object.keys(mapping).filter((k) => !plain.some((p) => p.name === k) && !containers.some((c) => k.startsWith(`${c}|`) && k.length > c.length + 1)),
+    notLiteral: plain.filter((p) => p.typeSettings?.constant && isObject(mapping[p.name]) && (mapping[p.name] as { type?: unknown }).type !== "static").map((p) => p.name),
+  };
+}
+const dynamicContainer = (action: CatalogAction) => action.inputParameters.find((p) => p.type === "dynamic-fields")?.name;
 
 /** The inputs a node can bind: a container's elements in place of the container (`workflows actions schema --help`). */
 function bindable(params: CatalogParam[]): CatalogParam[] {
@@ -426,7 +475,15 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
           }
           if (!a && tool.actionKey === UNRECORDED_ACTION) errors.push({ code: "twin_unsupported", message: `Tool node "${n.name}": simulated Clay does not model ${unrecordedAction}`, nodeId: n.id });
           else if (!a) errors.push({ code: "unknown_action", message: `Tool node "${n.name}" uses ${tool.actionPackageId}/${tool.actionKey}, which is not in the workspace catalog`, nodeId: n.id });
-          else required = bindable(a.inputParameters).filter((p) => p.required).map((p) => p.name);
+          else {
+            required = bindable(a.inputParameters).filter((p) => p.required).map((p) => p.name);
+            if (a.recorded) {
+              const { dropped, notLiteral } = boundWrongly(a, tool.inputMappingConfig ?? {});
+              const container = dynamicContainer(a);
+              for (const key of dropped) warnings.push({ code: "input_dropped", message: `Tool node "${n.name}" maps "${key}", which is not an input of ${a.actionKey}: Clay drops it when the step runs${container ? `. Bind a field as ${container}|<field>` : ""}`, nodeId: n.id });
+              for (const key of notLiteral) warnings.push({ code: "input_not_literal", message: `Tool node "${n.name}" maps "${key}" from another step, but ${a.actionKey} takes only a fixed value there`, nodeId: n.id });
+            }
+          }
         } else if (tool.toolType === "clay_function") {
           const fn = twinCatalog().functions.find((x) => x.id === tool.tableId);
           if (!fn) errors.push({ code: "unknown_function", message: `Tool node "${n.name}" calls function ${tool.tableId}, which does not exist`, nodeId: n.id });
@@ -1066,7 +1123,10 @@ export class ClayTwin {
       root: this.root, budget, ...(this.options.python === null ? { python: null } : {}),
       nodes: w.nodes as Node[], triggerIds: w.triggers.map((t) => t.nodeId), declared: Object.fromEntries(w.triggers.map((t) => [t.nodeId, Object.keys(schemaOf(t.settings.inputSchema).properties)])), edges: (n) => edgesOf(n as NodeT), onNodeFailure: w.onNodeFailure,
       creditsOf: (n) => estimate({ ...w, nodes: [n as NodeT] }).data,
-      action: (packageId, actionKey) => cat.actions.find((a) => a.packageId === packageId && a.actionKey === actionKey),
+      action: (packageId, actionKey) => {
+        const a = cat.actions.find((x) => x.packageId === packageId && x.actionKey === actionKey);
+        return a && { ...a, ...(a.recorded ? { dropped: (inputs: Record<string, unknown>) => boundWrongly(a, inputs).dropped, container: dynamicContainer(a) } : {}) };
+      },
       tableFunction: (id) => cat.functions.find((f) => f.id === id && f.kind !== "workflow_function"),
       workflowFunction: (ref) => {
         const id = ref.replace(/^workflow:/, "");
@@ -1095,7 +1155,7 @@ export class ClayTwin {
   /** What a read of the run shows at the current clock: pending, then running, then its recorded outcome. */
   private runView(s: State, run: z.infer<typeof Run>) {
     if (run.readyAt === undefined || s.clock >= run.readyAt) return { settled: true, status: run.status, error: run.error, data: run.dataCreditsUsed, action: run.actionCreditsUsed };
-    return { settled: false, status: s.clock <= (run.queuedAt ?? 0) ? "pending" : "running", error: undefined, data: 0, action: 0 };
+    return { settled: false, status: s.clock <= (run.queuedAt ?? 0) ? "pending" : "running", error: undefined, ...(loadTwinConfig(this.root).costWhileRunning ? { data: run.dataCreditsUsed, action: run.actionCreditsUsed } : { data: 0, action: 0 }) };
   }
 
   /**
@@ -1222,19 +1282,29 @@ export class ClayTwin {
       case "workflows runs query reference":
         return ok({ reference: RUN_QUERY_REFERENCE });
       case "workflows actions list":
-        return ok({ data: cat.actions.map((a) => ({ actionKey: a.actionKey, actionPackageId: a.packageId, name: a.displayName, category: a.category })) });
+        return ok({ data: listedActions(cat) });
       case "workflows actions search": {
         const q = (flag(args, "query") ?? pos0.join(" ")).toLowerCase();
         const words = q.split(/\s+/).filter(Boolean);
-        const hits = cat.actions.filter((a) => words.some((w) => `${a.displayName} ${a.actionKey} ${a.category ?? ""}`.toLowerCase().includes(w)));
-        return ok({ data: hits.map((a) => ({ actionKey: a.actionKey, actionPackageId: a.packageId, name: a.displayName, category: a.category })) });
+        const limit = Number(flag(args, "limit") ?? 10);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 10) return fail(2, "validation_error", "--limit must be a whole number from 1 to 10");
+        // ASSUMED: the ranking. Clay ranks by meaning; the twin counts the words an action's names share with the query.
+        const score = (a: { name: string; actionKey: string; provider?: string; category?: string }) => words.filter((w) => `${a.provider ?? ""} ${a.name} ${a.actionKey} ${a.category ?? ""}`.toLowerCase().includes(w)).length;
+        const hits = listedActions(cat).map((a) => ({ a, score: score(a) })).filter((x) => x.score > 0).sort((x, y) => y.score - x.score);
+        return ok({ data: hits.slice(0, limit).map((x) => x.a) });
       }
       case "workflows actions schema": {
         const a = cat.actions.find((x) => x.packageId === pos0[0] && x.actionKey === pos0[1]);
         if (!a && pos0[1] === UNRECORDED_ACTION) return fail(80, "twin_unsupported", `Simulated Clay does not model ${unrecordedAction}`);
         if (!a) return fail(6, "not_found", `No action ${pos0[0]}/${pos0[1]} in this workspace`);
-        const { creditsPerRun: _c, category: _k, ...schema } = a;
-        return ok({ ...schema, inputOptionsIncluded: args.includes("--include-options"), dynamicParameters: [] });
+        const { packageId, actionKey, displayName, inputParameters, outputParameters, dynamicParameters = [], requiredInputCombinations } = a;
+        const assumption = assumptionOf(a);
+        return ok({
+          packageId, actionKey, displayName, inputParameters, outputParameters, inputOptionsIncluded: args.includes("--include-options"), dynamicParameters, ...(requiredInputCombinations ? { requiredInputCombinations } : {}),
+          // The fields and choices come from a connected account, and none is recorded.
+          ...(args.includes("--resolve-dynamic") && dynamicParameters.length ? { resolvedDynamicParameters: dynamicParameters.map((p) => ({ ...p, dynamicData: [], errors: [{ errorMessage: "Simulated Clay has no real account to read these from. Bind a field by its API name, as <container>|<field>", errorStatus: "NOT_SIMULATED", isBlocking: false }] })) } : {}),
+          ...(assumption ? { simulatorAssumption: assumption } : {}),
+        });
       }
       case "functions list":
         return ok({ data: cat.functions.map((f) => ({ id: f.id, name: f.name, kind: f.kind, description: f.description })) });
@@ -1832,6 +1902,7 @@ export class ClayTwin {
             failedRows.push({ id });
             continue;
           }
+          const cost = nextRunCost(this.root) ?? est;
           const broken = errors.length > 0 || warnings.some((x) => x.code === "default_target_node_id");
           const run = {
             id: this.id(s, "wfr"),
@@ -1841,8 +1912,8 @@ export class ClayTwin {
             startedAt: new Date().toISOString(),
             status: broken ? "failed" : "completed",
             error: errors[0]?.message ?? (broken ? "no default route connected" : undefined),
-            dataCreditsUsed: broken ? 0 : est.data,
-            actionCreditsUsed: broken ? 0 : est.action,
+            dataCreditsUsed: broken ? 0 : cost.data,
+            actionCreditsUsed: broken ? 0 : cost.action,
             ...this.timing(s),
           };
           s.runs[run.id] = run;
@@ -1877,10 +1948,18 @@ export class ClayTwin {
         if (wait !== undefined && !/^[1-9]\d*$/.test(wait)) return bad("--wait <seconds> is not a positive integer");
         const run = s.runs[runId];
         if (!run) return fail(6, "not_found", `No run ${runId}`);
-        if (args.includes("--wait")) this.tick(s, run.readyAt);
+        if (args.includes("--wait")) this.tick(s, wait === undefined ? run.readyAt : Math.min(run.readyAt ?? s.clock, s.clock + Number(wait)));
         const result = this.runResult(s, run, parsed!);
         if (!args.includes("--wait")) this.tick(s);
         return ok(result);
+      }
+      case "workflows runs pause": {
+        const run = s.runs[pos[1] ?? ""];
+        if (!run || run.workflowId !== pos[0]) return fail(6, "not_found", `No run ${pos[1]} on workflow ${pos[0]}`);
+        const view = this.runView(s, run);
+        if (view.settled) return bad(`Run ${run.id} is already ${view.status}`);
+        s.runs[run.id] = { ...run, status: "paused", readyAt: undefined, dataCreditsUsed: view.data, actionCreditsUsed: view.action };
+        return done(ok({ runId: run.id, status: "paused" }));
       }
       case "workflows runs list": {
         const limit = flag(args, "limit");
@@ -1892,7 +1971,7 @@ export class ClayTwin {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
         const snapshotId = flag(args, "snapshot-id");
-        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId)).reverse();
+        const runs = Object.values(s.runs).filter((r) => r.workflowId === w.id && (!statuses.length || statuses.includes(this.runView(s, r).status)) && (!snapshotId || r.snapshotId === snapshotId) && !(Date.parse(r.startedAt ?? "") <= Date.parse(flag(args, "created-after") ?? ""))).reverse();
         const from = Number(flag(args, "cursor") ?? 0);
         const page = runs.slice(from, from + Number(limit ?? 50));
         const body = {

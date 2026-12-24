@@ -45,7 +45,7 @@ function auditFirstRun(): Runner {
                 verdict: "changes_requested",
                 findings: [
                   { area: "prompts", severity: "blocker", finding: "Claygent prompt has no output schema", fix: "add one" },
-                  { area: "credits", severity: "needs_human", finding: "budget counts data credits only" },
+                  { area: "safety", severity: "needs_human", finding: "budget counts data credits only" },
                   { area: "style", severity: "needs_human", finding: "pick the sender name" },
                   { area: "simplify", severity: "suggestion", finding: "two nodes could be one" },
                 ],
@@ -77,7 +77,7 @@ describe("gw accept --fix with a Build-fixable finding beside needs-a-human ones
     expect(play.accepted).toBeUndefined();
     expect(play.fixed).toBeUndefined();
     expect(play.unruled?.map((u) => [u.stage, u.finding, u.findingText])).toEqual([
-      ["audit", "F2", "[credits] budget counts data credits only"],
+      ["audit", "F2", "[safety] budget counts data credits only"],
       ["audit", "F3", "[style] pick the sender name"],
     ]);
     expect(existsSync(approvalPath(t.f, ref, "B"))).toBe(false);
@@ -87,13 +87,13 @@ describe("gw accept --fix with a Build-fixable finding beside needs-a-human ones
     expect(toBuild).not.toContain("pick the sender name");
     const ruling = read(ref, feedback(ref, "accepted-audit-").at(-1)!);
     expect(ruling).not.toContain("Accepted as they are");
-    expect(ruling).toContain("Not ruled on (still waiting for a person; not accepted):\n- F2: [credits] budget counts data credits only\n- F3: [style] pick the sender name");
+    expect(ruling).toContain("Not ruled on (still waiting for a person; not accepted):\n- F2: [safety] budget counts data credits only\n- F3: [style] pick the sender name");
 
     // The next Audit passes clean and doesn't raise F2 or F3: they still wait for a person, so the play stops, not at Gate B.
     play = await advance(t.f, ref, { runner, maxSteps: 30 });
     expect(play).toMatchObject({ stage: "audit", status: "manual" });
     expect(play.statusMessage).toBe(
-      "Needs a human: F2: [credits] budget counts data credits only (raised on an earlier draft and still unruled) · F3: [style] pick the sender name (raised on an earlier draft and still unruled)",
+      "Needs a human: F2: [safety] budget counts data credits only (raised on an earlier draft and still unruled) · F3: [style] pick the sender name (raised on an earlier draft and still unruled)",
     );
 
     // A person rules on them: accepted, the list empties, and the play reaches Gate B.
@@ -138,7 +138,7 @@ describe("gw accept --fix with a Build-fixable finding beside needs-a-human ones
 
     // A needs-a-human finding whose acceptance carried onto this draft is already ruled on: --fix refuses it.
     const snapshotId = snapshotOf(t.f, play)!.snapshotId;
-    savePlay(t.f, { ...loadPlay(t.f, ref), accepted: [{ finding: "F2", stage: "audit", text: "Audit F2 (sam: fine)", findingText: "[credits] budget counts data credits only", snapshotId }] });
+    savePlay(t.f, { ...loadPlay(t.f, ref), accepted: [{ finding: "F2", stage: "audit", text: "Audit F2 (sam: fine)", findingText: "[safety] budget counts data credits only", snapshotId }] });
     expect(() => acceptFindings(t.f, ref, { comment: "fix it after all", fix: ["F2"], by: "sam" })).toThrow("F2 is already ruled on for this draft");
     expect(feedback(ref, "accepted-")).toEqual([]);
   }, 120_000);
@@ -154,7 +154,7 @@ describe("gw accept --fix with a Build-fixable finding beside needs-a-human ones
     expect(play.unruled?.map((u) => u.finding)).toEqual(["F3"]);
     const toBuild = read(ref, feedback(ref, "audit-").at(-1)!);
     expect(toBuild).toContain("no output schema → add one");
-    expect(toBuild).toContain("- F2: [credits] budget counts data credits only");
+    expect(toBuild).toContain("- F2: [safety] budget counts data credits only");
     expect(toBuild).not.toContain("pick the sender name");
   }, 120_000);
 

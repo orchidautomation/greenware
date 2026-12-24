@@ -4,7 +4,7 @@ Read this before Spec and Plan. Each lesson cost a real build a full round-trip 
 
 ## Cost and budgets
 1. **Every paid step costs data credits *and* action credits** (about 1 action per billed call). A run's worst case is data + action, not data alone (~13.9 data → ~22 total per person on an 8-step paid path). → State per-run and per-month bounds in both, and size batches from the total.
-2. **Shared counters can't enforce a budget.** Concurrent runs in one batch read the same counter and overwrite each other. A "credit cap" node built on a read-then-write field fails Verify every time. → Bound spend by construction: batch size × schedule × worst-case cost per person. If that isn't enough, it's a Gate A decision, not a build fix.
+2. **Shared counters can't enforce a budget.** Concurrent runs in one batch read the same counter and overwrite each other. A "credit cap" node built on a read-then-write field fails Verify every time. → Bound spend by construction: a batch size and a schedule. `maxCreditsPerPlay` limits test spend; a live cap is a Clay budget a person assigns.
 3. **Pass rates through suppression are low on CRM-derived lists.** On champion job change, about 1 in 20 discovered people passed customer, open-opp and recent-ADR-activity checks. → Plan from a measured or conservative yield; expect weeks with zero output at small batches; don't promise end-to-end test evidence from a small sample.
 
 ## Triggers
@@ -31,7 +31,7 @@ P2. **Test mode vs production.** Prefer designs with nothing to flip at publish.
 ## Identity and suppression
 11. **A resolver can return a stale or acquired account.** Example: a company's LinkedIn URL matched the account of a company it had acquired, which came back "Clear", while the company's own domain was an active customer with an open opp. → Suppress on the union of every account that shares the company's domain **or** company LinkedIn URL; hold when the matches disagree.
 12. **House "is customer" logic may miss brands.** Example: a resolver computed customer flags for two acquired sub-brands but left them out of its status. → Check the client's customer definition (client standard `customer.definition`) separately, with golden records.
-13. **Match email and company domains on the registrable domain**, using a multi-part public suffix list (co.uk, co.il, com.au, co.jp, com.br, …). `about.gitlab.com` must match `gitlab.com`, and `othercompany.co.il` must not match `acme.co.il`.
+13. **Match email and company domains on the whole host, without `www`.** Never shorten a host to a shorter domain: any short list of endings merges strangers (`acme.asso.fr` with `other.asso.fr`, `acme.weebly.com` with `bakery.weebly.com`). The same host matches. A sub-domain of it (`about.gitlab.com` for `gitlab.com`) may be the same company: hold it, never count it as a match or as no match. So may a record whose website is a page on it: `etsy.com/shop/acme` is a shop on Etsy, not Etsy. Only a front page, such as `acme.com` or `acme.com/en`, is a match. A CRM search with `LIKE '%domain%'` only finds candidates (`box.com` finds `dropbox.com`): compare its rows this way in a code step. Personal email domains and sites many companies share (`myshopify.com`) match nobody. `07-handoffs-graph.md` has the code.
 14. **Profiles keep old roles marked current.** "Same company" must compare the most recent current role by start date, not any current role.
 
 ## Workspace conventions
