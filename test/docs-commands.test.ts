@@ -2,7 +2,7 @@
  * Every `gw …` command a page shows must be one this gw takes. test/cli-docs.test.ts checks that the reference
  * documents every flag; this checks the other direction, everywhere: each command in the README, the docs, the plugin
  * skills and the examples goes through the CLI's own parser (src/cli/args.ts), and an unknown command, an unknown flag
- * or, in a block people copy, an extra argument fails. test/walkthrough.test.ts then runs a few of those blocks.
+ * or, in a block people copy, an extra argument fails. The walkthrough tests then run some of those blocks.
  */
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
