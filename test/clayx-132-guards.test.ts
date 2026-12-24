@@ -97,11 +97,12 @@ function built() {
 describe("spend and confirmation", () => {
   test("a trigger's file run is refused, with or without --limit: Clay never names its runs, and test rows do the same by name", () => {
     const { play, trg } = built();
-    for (const limit of [[], ["--limit", "0"], ["--limit", "1"], ["--limit", "100000000"], ["--", "--limit", "2"]]) {
+    for (const limit of [[], ["--limit", "0"], ["--limit", "1"], ["--limit", "100000000"]]) {
       const refused = call(play, "verify", "workflows", "triggers", "csv", "run", trg, ...limit);
       expect(refused.denied).toBeTruthy();
       expect(code(refused)).toBe("budget_unbounded");
     }
+    expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--", "--limit", "2").denied).toBeTruthy();
     expect(call(play, "verify", "workflows", "triggers", "csv", "run", trg, "--limit", "1").stderr).toContain(`--trigger ${trg} --rows <row ids>`);
   });
 

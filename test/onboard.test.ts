@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { injectFault } from "../src/clay/twin-faults.ts";
 import { addClient, anyCase, BUN_PATH_CONFIGS, clientDir, initFactory, loadClient, normalizeDomain, saveClient } from "../src/core/factory.ts";
 import { shortlistArgs, shortlistFunctions } from "../src/core/functions.ts";
 import { allowedMcpConfig, collectClayFacts, onboardClient, pinWorkspace, researchArgs, writeResearchMcpConfig } from "../src/core/onboard.ts";
@@ -53,6 +54,7 @@ echo '{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.2
 
 test("onboarding a template client installs CLAUDE.md and the brief, with the Clay facts it read", async () => {
   t = tempFactory({ workspaceId: null });
+  injectFault(t.f.root, { command: "budgets list", kind: "error", exitCode: 1, code: "internal_error", message: "budgets are unavailable" });
   const r = await onboardClient(t.f, "acme", { domain: "https://www.Acme.example/pricing" });
   const dir = clientDir(t.f, "acme");
   expect(r.installed).toBe("CLAUDE.md");

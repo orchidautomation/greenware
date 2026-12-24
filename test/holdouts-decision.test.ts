@@ -145,9 +145,9 @@ describe("onboarding offers holdouts with the exact command", () => {
   test("an Audiences client gets --audience, a no-Audiences client --csv, and the decision marks it done", () => {
     t = tempFactory();
     let gold = clientReadiness(t.f, "acme").items.find((i) => i.key === "gold")!;
-    expect(gold).toMatchObject({ state: "missing", next: "gw client gold acme <name> --audience <audience id>" });
+    expect(gold).toMatchObject({ state: "missing", next: "gw client gold acme <name> --audience <audience-id>" });
     expect(gold.detail).toContain("verify.holdouts");
-    expect(holdoutsOffer(t.f, "acme").join("\n")).toContain("gw client gold acme <name> --audience <audience id>");
+    expect(holdoutsOffer(t.f, "acme").join("\n")).toContain("gw client gold acme <name> --audience <audience-id>");
 
     writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
     gold = clientReadiness(t.f, "acme").items.find((i) => i.key === "gold")!;

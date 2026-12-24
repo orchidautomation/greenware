@@ -188,7 +188,7 @@ export function interruptedLine(s: LedgerStart): string {
 }
 
 /** The command a person runs once they have checked Clay (ORCHID-450). */
-export const resolveCallCommand = (clientId: string, callId: string): string => `gw client resolve-call ${clientId} ${callId} happened|did-not-happen`;
+export const resolveCallCommand = (clientId: string, callId: string): string => `gw client resolve-call ${clientId} ${callId} "<happened or did-not-happen>"`;
 
 /**
  * The test row ids a person added as signal events for this play (GitHub #196). Clay lists them as `manual`, but they

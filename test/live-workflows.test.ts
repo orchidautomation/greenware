@@ -48,7 +48,7 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
   expect(gate.statusMessage).toContain(`--ack-live ${v1Workflow}`);
 
   const next = nextStep(t.f, gate);
-  expect(next.command).toContain("--ack-live <workflow id, only if the user keeps it live>");
+  expect(next.command).toContain('--ack-live "<workflow id, only if the user keeps it live>"');
   expect(next.command).not.toContain(v1Workflow);
   expect(renderNext(next)).toContain(v1Workflow);
 
