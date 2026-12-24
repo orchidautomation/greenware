@@ -243,7 +243,9 @@ test("the page's code stops on an empty answer or another shape, and says no acc
   // A record without the field the check reads is a wrong query, not a wrong company.
   expect(pick(list({ Id: "001000000000001AAA", Name: "Acme" })).status).toBe("failed");
   // Whole hosts (field lesson 13), in whatever form the CRM holds them.
-  for (const [website, route] of [["https://www.acme.com/en?x=1", "owner"], ["ACME.com:443", "owner"], ["shop.acme.com", "hold"], ["Acme (acme.com)", "hold"], ["notacme.com", "none"], ["acme.com.br", "none"], ["https://acme.com.evil.org", "none"], ["https://www.facebook.com/acme.com", "none"]] as const) expect([website, pick(list(one(website))).output.route]).toEqual([website, route]);
+  for (const [website, route] of [["https://www.acme.com/en?x=1", "owner"], ["ACME.com:443", "owner"], ["shop.acme.com", "hold"], ["Acme (acme.com)", "hold"], ["notacme.com", "none"], ["acme.com.br", "none"], ["https://acme.com.evil.org", "none"], ["https://www.facebook.com/acme.com", "none"],
+    // A front page is the company. Any other page may be someone else's, as etsy.com/shop/tinycandles is not Etsy.
+    ["https://acme.com/", "owner"], ["acme.com/en-us/", "owner"], ["acme.com/index.html#top", "owner"], ["https://www.acme.com/shop/tinycandles", "hold"], ["acme.com/search?q=tiny", "hold"], ["acme.com/@tiny", "hold"], ["acme.com//shop", "hold"]] as const) expect([website, pick(list(one(website))).output.route]).toEqual([website, route]);
   // Two records, one of them unreadable: a person looks.
   expect(pick(list(one("acme.com"), one("see acme.com", { Id: "001000000000002AAA", Name: "Acme Two" }))).output).toMatchObject({ route: "hold", check: "Acme (001000000000001AAA), Acme Two (001000000000002AAA)" });
   expect(pick(list(...Array.from({ length: 7 }, (_, i) => one("acme.com", { Id: `00100000000000${i}AAA` })))).output.check).toMatch(/004AAA\) and 2 more$/);
@@ -257,7 +259,7 @@ test("the page's code stops on an empty answer or another shape, and says no acc
 
   const clean = (domain: string) => step("Clean the domain", { domain }).output.domain;
   expect(["HTTPS://WWW.Acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"].map(clean)).toEqual(["acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"]);
-  const held = ["about.gitlab.com", "co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.asso.fr", "acme.firm.in", "acme.pages.dev", "web.app", "squarespace.com", "acme.com?x=1", "50%.com", "a_c.com"];
+  const held = ["about.gitlab.com", "co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.asso.fr", "acme.firm.in", "acme.pages.dev", "web.app", "squarespace.com", "netlify.app", "uk.com", "acme.com?x=1", "50%.com", "a_c.com"];
   expect(held.map((domain) => [domain, clean(domain)])).toEqual(held.map((domain) => [domain, ""]));
   expect(step("Lead created?", { made: { success: true, result: { recordId: "00QSIM000000001AAA" } } })).toMatchObject({ status: "failed", error: expect.stringContaining("no lead Id came back") });
 });

@@ -73,7 +73,7 @@ def handler(context):
     return {"suppressed": key in SUPPRESSED, "key": key}
 ```
 
-It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, ask at Gate A for a step before the node that reduces each address to its main domain, or list the subdomains.
+It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, add them to the list too. Don't ask for a step that shortens each address to a main domain: it can merge two companies that share an ending, such as `acme.asso.fr` and `other.asso.fr`.
 
 **Holdouts** come from a CRM export:
 

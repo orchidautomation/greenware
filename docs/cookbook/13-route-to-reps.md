@@ -132,13 +132,19 @@ LIMIT = 50  # the same number as in the queries
 SECOND = {"ac", "co", "com", "edu", "go", "gob", "gov", "gouv", "ltd", "me", "ne", "net", "nom", "or", "org", "plc", "sch"}
 # Personal email, and sites many companies share: no one company's own domain.
 MAIL = {"aol", "gmail", "gmx", "googlemail", "hotmail", "icloud", "live", "msn", "outlook", "proton", "protonmail", "yahoo", "yandex"}
-SITES = {"163.com", "blogspot.com", "facebook.com", "github.io", "instagram.com", "linkedin.com", "mail.com", "me.com", "myshopify.com", "notion.site",
-         "pages.dev", "qq.com", "squarespace.com", "web.app", "web.de", "weebly.com", "wixsite.com", "wordpress.com", "x.com", "youtube.com"}
+SITES = {"163.com", "blogspot.com", "br.com", "co.com", "de.com", "eu.com", "facebook.com", "github.io", "herokuapp.com", "instagram.com",
+         "linkedin.com", "mail.com", "me.com", "myshopify.com", "netlify.app", "notion.site", "pages.dev", "qq.com", "squarespace.com", "uk.com",
+         "us.com", "vercel.app", "web.app", "web.de", "webflow.io", "weebly.com", "wixsite.com", "wordpress.com", "x.com", "youtube.com"}
 
 def host(text):
     """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
     m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
     return m[1] if m else None
+
+def home(text):
+    """Is this a site's front page, such as acme.com or acme.com/en, not a page on it, such as etsy.com/shop/acme?"""
+    path = re.sub(r"^https?://|[?#].*$", "", str(text or "").strip().lower()).partition("/")[2].strip("/")
+    return bool(re.fullmatch(r"(?:home|index\.[a-z]+|[a-z]{2}(?:[-_][a-z]{2})?)?", path))
 
 def own(text):
     """The company's own domain, or None. Nothing is shortened: a sub-domain, a path or a shared site is held."""
@@ -167,13 +173,13 @@ def few(names):
     return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
 
 def match(out, domain, name):
-    """The one record whose website is this very host. Or why a person has to look, and at which records."""
+    """The one record whose website is the front page of this very host. Or why a person has to look, and at which records."""
     found = rows(out)
     if len(found) >= LIMIT:
         return None, "too many records contain this domain to be sure", few(f"{r[name]} ({r['Id']})" for r in found)
     hosts = [(r, host(r["Website"])) for r in found]
-    same = [r for r, h in hosts if h == domain]
-    close = [r for r, h in hosts if h is None or h.endswith("." + domain)]
+    same = [r for r, h in hosts if h == domain and home(r["Website"])]
+    close = [r for r, h in hosts if h is None or h.endswith("." + domain) or h == domain and not home(r["Website"])]
     if close or len(same) > 1:
         reason = "a record's website is close to this domain, but not the same" if close else "more than one record has this website"
         return None, reason, few(f"{r[name]} ({r['Id']})" for r in same + close)
@@ -314,7 +320,7 @@ delta.example          → Tell the team                               the CRM k
 shop.northwind.example → Tell the team                               the domain is blank, a sub-domain, or not one company's own. Check: nothing to open in the CRM
 ```
 
-Hosts are compared whole, so the input `shop.northwind.example` is held for someone to give the company's own domain. What the graph still can't see: an account with neither a website nor contacts, and contacts whose address is on a sub-domain. Those become leads.
+Hosts are compared whole, so the input `shop.northwind.example` is held for someone to give the company's own domain. A record whose website is a page, such as `etsy.com/shop/acme`, is held too: it may be a shop on Etsy, not Etsy. Shortening that website to the company's own front page clears the hold. What the graph still can't see: an account with neither a website nor contacts, and contacts whose address is on a sub-domain. Those become leads.
 
 A held company costs a person time, so report how many were held for each reason. Often one fix in the CRM, such as filling in missing websites, clears a whole group.
 

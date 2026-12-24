@@ -12,7 +12,7 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 |---|---|
 | Blank or unsafe domain | hold it before any lookup |
 | Near match only (`dropbox.com` for `box.com`) | treat it as no account |
-| A record on a sub-domain of it, or an unreadable website | hold it |
+| A record on a sub-domain of it, on a page of it (`etsy.com/shop/acme` for `etsy.com`), or with an unreadable website | hold it |
 | One exact match | go on with that record, not the first row |
 | Several exact matches, or the query's limit reached | hold it, listing the candidates |
 | No account | look for an open lead, then for people at that email domain, then create a lead for the rep the client's rule names |
