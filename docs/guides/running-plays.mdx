@@ -445,7 +445,9 @@ $ gw approve acme/lookalikes-01 --gate A --comment "yes but only US"
 gw: Nothing was approved: "yes but only US" reads as a change, and approving would build the plan without it. To make the change: gw reject acme/lookalikes-01 --gate A --to research --comment "yes but only US". If it is only a note, approve again with note: in front: --comment "note: yes but only US"
 ```
 
-When `gw` takes a remark for a change, put `note:` in front: the plan is approved unchanged. Gate B refuses a condition the same way.
+When `gw` takes a remark for a change, put `note:` in front: the plan is approved unchanged.
+
+An approval can't wait either, because Build starts as soon as Gate A is approved. Words that say to hold off ("not yet", "wait for Bob", "lgtm once legal signs", "ship it monday") approve nothing. To wait, do nothing: the play stays at the gate until you decide.
 
 `gw` can't recognize every way of asking for a change, so any other comment is approved and answered, with the commands that would make it a change:
 
@@ -455,11 +457,20 @@ Approved as planned. Your comment doesn't change the plan: "looks great, but wat
 ✓ Approved Gate A for acme/lookalikes-01
 ```
 
-At Gate B, Publish runs right after the approval, so the answer also has the `gw idea` command for once it has finished. A plain "ok", "looks good" or a `note:` gets no answer. `--json` has the same answer in `comment`.
+A plain "ok", "looks good" or a `note:` gets no answer. `--json` has the same answer in `comment`.
+
+**Gate B is stricter, because Publish runs right after it.** Only a plain yes ("looks great", "ship it", "yes, go"), no comment at all, or a `note:` that doesn't say to wait publishes. Anything else, a typo included, publishes nothing, says how `gw` read it and prints both commands:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards
+gw: Nothing was approved or published: "hold off until the client signs" reads as a reason to wait, and approving publishes the draft right away without acting on it. To approve it exactly as it is: gw approve acme/lookalikes-01 --gate B --ack-no-standards. To send it back with the change instead: gw reject acme/lookalikes-01 --gate B --comment "hold off until the client signs". To wait, do nothing: the play stays at Gate B until you decide.
+```
+
+Gate A of a segment or a one-off search works the same way, because approving it saves the segment or runs the search at once. A reason such as `--accept-unverified "not yet"` is refused too.
 
 The board and the gates popup approve only on the word `approve`. If you type `approve, watch the credits`, nothing is approved yet: type `approve` on its own, and the comment goes along and is answered the same way.
 
-Two comments aren't checked for a change, because they are decisions: one that answers a [ruling the planner asked for](#when-the-planner-needs-a-ruling), and any Gate A comment on a function or routine, which answers the spec's open decisions. Build follows both, and the answer to your approval says so.
+Two Gate A comments aren't checked for a change, because they are decisions: one that answers a [ruling the planner asked for](#when-the-planner-needs-a-ruling), and any Gate A comment on a function or routine, which answers the spec's open decisions. Build follows both, and the answer to your approval says so. Whether a ruling is open is decided from the audience counts Clay gives at that moment. When a cut has become empty since you were shown the counts, the approval is refused once and shows it, so a comment about something else can't pass as your ruling on it; run the same command again if it already says what to do. Words that only say to hold off still approve nothing; when they answer a question, put its number or key in front (`1: wait for enrichment before routing`).
 
 Gate B quotes everything you typed at Gate A, says when no assertion tests it, and lists the steps that were built, so you can see a change that was missed before it goes live:
 

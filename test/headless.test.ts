@@ -369,7 +369,7 @@ test("gw stop --force records the attempt as interrupted even when the driver se
  * A driver killed between its two writes: on SIGTERM it saves the attempt as ended (`outcome`), as it does when it sees
  * its agent die, and never gets to the play's status. It holds the play's lease and outlives SIGTERM.
  */
-async function tornDriver(outcome: "blocked" | "success" | "needs_clarification") {
+async function tornDriver(outcome: "blocked" | "success" | "needs_clarification" | "flawed, then a second attempt") {
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
   const src = join(import.meta.dir, "..", "src", "core");
   const script = join(t.f.root, "torn-driver.ts");
@@ -386,7 +386,9 @@ if ("busy" in lease) throw new Error("busy");
 savePlay(f, { ...loadPlay(f, ref), status: "running", attemptSeq: 1, attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date().toISOString(), errors: [], runner: "headless", runId: "run-torn" }] });
 process.on("SIGTERM", () => {
   const play = loadPlay(f, ref);
-  savePlay(f, { ...play, attempts: [{ ...play.attempts[0], endedAt: new Date().toISOString(), outcome: "${outcome}", errors: ${outcome === "blocked" ? `["claude exited with code 143"]` : "[]"} }] });
+  ${outcome === "flawed, then a second attempt"
+    ? `savePlay(f, { ...play, attemptSeq: 2, attempts: [{ ...play.attempts[0], endedAt: new Date().toISOString(), outcome: "flawed", errors: ["breakdown.md is missing"] }, { ...play.attempts[0], attempt: 2, startedAt: new Date().toISOString() }] });`
+    : `savePlay(f, { ...play, attempts: [{ ...play.attempts[0], endedAt: new Date().toISOString(), outcome: "${outcome}", errors: ${outcome === "blocked" ? `["claude exited with code 143"]` : "[]"} }] });`}
   writeFileSync("${join(t.f.root, "torn")}", "");
 });
 writeFileSync("${join(t.f.root, "ready")}", "");
@@ -420,6 +422,15 @@ test("gw stop --force leaves the attempt alone when its stage had finished befor
     expect(play).toMatchObject({ status: "stopped", attempts: [{ outcome, errors: [] }] });
     t.cleanup();
   }
+});
+
+test("gw stop --force keeps a real failure on record when the next attempt started just before the kill", async () => {
+  t = tempFactory();
+  const { ref, proc } = await tornDriver("flawed, then a second attempt");
+  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam", killGraceMs: 2_000 });
+  await proc.exited;
+  expect(play.status).toBe("stopped");
+  expect(play.attempts).toMatchObject([{ attempt: 1, outcome: "flawed", errors: ["breakdown.md is missing"] }, { attempt: 2, outcome: "interrupted", errors: ["stopped by sam (--force)"] }]);
 });
 
 test("a play whose driver died between those two writes is recovered without gw stop: ready to run, the recorded outcome kept", async () => {

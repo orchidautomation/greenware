@@ -1084,9 +1084,27 @@ gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 
 Your approval comment asks for something the plan doesn't do ("yes but only US"), and approving would drop it. Nothing was approved or created. Run the `gw reject` command it prints to make the change. If the comment is only a remark, approve again with `note:` in front of it (`--comment "note: …"`): the plan is approved as it is, and Gate B quotes the note. A comment `gw` can't read (not in Latin script) is refused the same way. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
+### "Nothing was approved: … reads as a reason to wait"
+
+Your approval comment says to hold off ("not yet", "wait for Bob") or ties the approval to a time or an "if" ("lgtm once legal signs", "ship it monday"). Approving Gate A starts Build at once, so `gw` can't keep the wait, and it approved nothing. To wait, do nothing: the play stays at the gate. To go ahead, run the `gw approve` command it prints. If the words are only a remark, put `note:` in front; if they answer an open question, put its number or key in front (`1: wait for enrichment before routing`).
+
+The same words given as a reason are refused too: `Nothing was approved: --accept-unverified says "not yet", which reads as a reason to wait`. Give the reason it is fine to go ahead, or leave the gate open.
+
+### "Nothing was approved or published: … reads as …"
+
+Approving this gate can't be taken back: Gate B publishes right away, and Gate A of a segment or a one-off search saves it or runs it right away. So only a plain yes ("looks great", "ship it", "yes, go"), no comment, or a `note:` that doesn't say to wait goes through. Anything else approves nothing and publishes nothing, a question and a mistyped yes included. The message says how `gw` read the words and prints both commands: `gw approve` without the comment, to approve exactly what you reviewed, and `gw reject` with your words, to send it back. To wait, do nothing. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+
+### "Nothing was approved: an audience cut has become empty since you were shown the counts"
+
+`gw` reads each audience's count from Clay when you approve. A source or suppression cut that had records when you were shown the plan matches none now, so running with none is your decision, and your comment was written before you could see it. The message names the cut. If your comment already says what to do, run the same command again: it is now recorded as your ruling. Otherwise approve with `--comment "<your ruling>"`, reject to replan, or wait until the records are back.
+
+### "… is a person's to decide, so nothing was changed"
+
+`gw approve`, `gw reject`, `gw reopen`, `gw stop` and `gw answer` found `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` in their environment. The engine sets those for a stage's agent only, and an agent can't approve its own plan. If you are a person at your own shell, they are left over from an earlier session: `unset GW_STAGE GW_PLAY GW_STAGE_PROOF`, then run the command again. The board, the popups and the maestro's pane don't have them.
+
 ### "Approved as planned. Your comment doesn't change the plan"
 
-The approval went through, and your comment says something `gw` didn't read as a change. The plan is built as approved: Build is shown the comment as a remark, and Gate B quotes it next to what was built. If you meant it as a change, run the two commands it prints (`gw stop`, then `gw reopen`). At Gate B the message starts "Approved as built": Publish runs next, so once it has finished use the `gw idea` command it prints instead. "Your comment goes to Build as your ruling" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+The approval went through, and your comment says something `gw` didn't read as a change. The plan is built as approved: Build is shown the comment as a remark, and Gate B quotes it next to what was built. If you meant it as a change, run the two commands it prints (`gw stop`, then `gw reopen`). "Your comment goes to Build as your ruling" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
 ### "… doesn't say what to change" or "… doesn't say what was read wrong"
 
@@ -1271,7 +1289,9 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 ### "This play is finished" or "is already published"
 
-Its workflow is live, so it can't be answered, rejected, retried or reopened. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
+
+"may already be published" means Publish was sent to Clay and `gw` has no record that it went through. `gw retry <client>/<play>` checks Clay first and never publishes twice. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
 
 ### "That row is gone" or "was answered meanwhile" (the board)
 

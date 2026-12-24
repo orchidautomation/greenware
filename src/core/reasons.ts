@@ -8,7 +8,7 @@ import { FactoryError } from "./factory.ts";
 
 const ACKNOWLEDGEMENTS = new Set([
   "ok", "okay", "k", "kk", "yes", "y", "yep", "yeah", "yup", "sure", "fine", "good", "great", "right", "correct", "approve", "approved", "agree", "agreed", "accept", "accepted",
-  "lgtm", "ack", "acknowledged", "noted", "proceed", "go", "ahead", "ship", "it", "looks", "sounds", "all", "as", "is", "done", "na", "none", "nothing", "skip", "waive", "waived", "please", "pls", "thanks", "thx", "thank", "you",
+  "lgtm", "ack", "acknowledged", "noted", "proceed", "go", "ahead", "ship", "it", "looks", "sounds", "all", "as", "is", "done", "na", "waive", "waived", "please", "pls", "thanks", "thx", "thank", "you",
   "a", "perfect", "exactly", "absolutely", "nice", "cool", "very", "that", "thats", "this", "its", "look", "sound", "seems", "to", "me", "confirm", "confirmed",
   "the", "reading", "plan", "everything", "i", "im", "am", "happy", "with", "spot", "on",
   "si", "sí", "oui", "ja", "да", "はい", "是", "好", "네",
@@ -21,9 +21,17 @@ function wordsOf(text: string): string[] {
 
 const phrase = (text: string) => wordsOf(text).join(" ");
 
+/** "Nothing", "none" and "skip" agree only in these phrases: "nothing looks right" and "skip this" say the opposite. */
+const NOTHING_MORE = /\b(nothing (to (add|change|report)|else|more|further|(id|i would|id like to) change)|(none|nothing|skip)$)/;
+
 /** True for text that says nothing a stage could act on: "ok", "yes", "fine", "looks good", "n/a", "👍", no words at all. A ruling, waiver or acceptance reason must be more; how short it is, or its script, doesn't matter. */
 export function isBareAcknowledgement(text: string): boolean {
-  return wordsOf(text).every((w) => ACKNOWLEDGEMENTS.has(w));
+  return text.split(/[.,;:!?\n—–]+| - /).every((clause) => {
+    const words = phrase(clause);
+    if (/^(none|nothing|skip)$/.test(words) || wordsOf(clause).every((w) => ACKNOWLEDGEMENTS.has(w))) return true;
+    const rest = words.replace(NOTHING_MORE, "");
+    return rest !== words && !/\b(none|nothing|skip)$/.test(words) && rest.split(" ").every((w) => !w || ACKNOWLEDGEMENTS.has(w));
+  });
 }
 
 /** Text that is one `<…>` placeholder and nothing else: gw's own printed command, pasted without filling it in. */
@@ -83,6 +91,7 @@ const VAGUES = [
   /^(this |that |it |its |thats |the (plan|reading|idea) )?(is |are |looks |look |feels |feel |seems |seem |sounds )?(still )?(a bit |a little |slightly |somewhat |all |completely |totally )?(wrong|off|incorrect|bad)$/,
   /^(this |that |it |its |thats |the (plan|reading|idea) )?(is |are |looks |look |feels |feel |seems |seem |sounds )?(still )?(not|isnt|doesnt (look|feel|seem|sound)|dont (look|feel|seem|sound))( quite| really| entirely| exactly| totally| yet)?( all)? (right|correct|good|it|there|great|what i (want|wanted|meant|mean|asked for|had in mind))$/,
   /^i (dont|do not) (like|love) (it|this|that|the plan)$/,
+  /^(?!(nothing|none)$)(nothing|none)( here| of (it|this|that|them|these|those))?( (looks?|is|are|seems?|sounds?|feels?|works?))?( (right|correct|good|ok|okay|fine|great|working))?( (here|about (it|this|that)))?$/,
   /^(something|somethings)( is|s)? (wrong|off|not right|missing)$/,
   /^(it )?needs (more )?work$/,
 ];
@@ -126,9 +135,16 @@ export function requireSpecific(text: string, retry: string): void {
   if (classifyReply(text) === "vague") throw new FactoryError(`"${oneLine(text)}" doesn't say what to change, so nothing was recorded. ${WHAT_IS_WRONG} Say it in the same command: ${retry}`);
 }
 
-/** Text on one line, for a sentence or a command a person copies. */
+const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)|\x1b[ -/]*[0-~]/g;
+/** Characters that move the cursor, reorder the line or can't be seen. The joiners emoji and some scripts need (U+200C, U+200D) stay. */
+const UNSEEN = /[\p{Cc}\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+
+/** Text as one line a terminal can be given: without escape codes, control characters or bidi controls; a line break or tab in it is a space. */
+export const visible = (line: string): string => line.replace(ESCAPES, "").replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, " ").replace(UNSEEN, "").replace(/[^\S ]/g, " ");
+
+/** Text on one line, for a sentence or a command a person copies. It may be an agent's (a question, a default), so it is `visible` too. */
 export function oneLine(text: string): string {
-  return text.replace(/\s+/g, " ").trim();
+  return visible(text).replace(/\s+/g, " ").trim();
 }
 
 /** A person's words as one shell argument: in double quotes when that is safe, else in single quotes. */
@@ -146,7 +162,8 @@ const HARMLESS = [
   /\bjust (watch|keep an eye|checking|checked|saying|fyi|a note|great|fine|perfect|right|what i (wanted|needed|meant|asked for)|do it|go|ship|run it|approve|approving|as|in time|(read|reviewed) (it|this|the plan|everything))\b/g,
   /\b(without|no|zero) (any )?(further |more |other )?(changes?|comments?|issues?|problems?|reservations?|hesitation|edits?|notes?|concerns?)( needed| required| from me)?\b/g,
   /\b(dont|do not|wouldnt|would not) change (a thing|anything|it)\b/g,
-  /\bnothing (to|i would|id) change\b/g,
+  /\bnothing (to|i would|id|id like to) change\b/g,
+  /\bnothing (to (add|report)|else|more|further|wrong|but (good|praise))\b/g,
   /\b(love|like) (the|this|that|these|your) (\w+ )?changes?\b/g,
   /\b(the|your|these|those) (\w+ )?changes? (look|looks|are|is|seem|seems|work|works|make|makes)\b/g,
   /\bnot (bad|a (blocker|problem|big deal|concern))\b/g,
@@ -163,7 +180,7 @@ const HARMLESS = [
   /\b(send|make|run|use) (it|this|that)( so)?$/g,
 ];
 
-const CONDITION = /\b(but|only|except|excepting|excluding|exclude|excludes|unless|without|instead|rather than|just|change|changes|changed|however|although|as long as|provided|on condition|pero|solo|sólo|mais|seulement|sauf|aber|nur|excepto|swap|replace|remove|drop|dont|do not|never|not|should|must|needs? to|limit to)\b/;
+const CONDITION = /\b(nothing|none|skip|but|only|except|excepting|excluding|exclude|excludes|unless|without|instead|rather than|just|change|changes|changed|however|although|as long as|provided|on condition|pero|solo|sólo|mais|seulement|sauf|aber|nur|excepto|swap|replace|remove|drop|dont|do not|never|not|should|must|needs? to|limit to)\b/;
 /** Asks that carry no word from CONDITION: "can you add …", "I'd rather …", "with a 100 credit cap". */
 const REQUESTS = [
   /\b(can|could|would) (you|we|u|it|this|that)\b/,
@@ -196,6 +213,105 @@ export function addsCondition(text: string): boolean {
     const asked = words.join(" ");
     return ORDER.test(asked) || ALSO.test(asked);
   });
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// "Not yet": words that say to wait, inside an approval
+
+/** What a person says before the point: "yes but please can we hold off", "the client wants us to wait". */
+const BEFORE_HOLD = new RegExp(
+  `^((${[...ACKNOWLEDGEMENTS].filter((w) => /^[a-z]+$/.test(w) && w !== "skip").join("|")}|but|and|then|so|lets|let|us|we|id|ill|youd|youll|better|should|need|needs|want|wants|would|like|rather|prefer|must|have|has|got|can|could|just|also|maybe|actually|really|sorry|gw|client|customer|says|said|asked|they|everyone|only|build|publish|launch|run|start) )+(?=\\S)`,
+);
+const HOLDING = [
+  /^(hold|holding|wait|stop|pause|halt|hang|freeze|park|delay|postpone|defer|cancel|abort|sit tight|stand by|standby|hold fire)( (off|on|up|tight|please|it|this|that|here|now|thanks|everything|publishing|building|the (launch|publish|release|play|workflow|build|plan)))*( (until|till|til|before|for|because|while|unless|pending) .*| (a|one) (sec|second|min|minute|moment|bit|hour|day|week))?$/,
+  /^(no )?not (yet|now|until|till|til)\b/,
+  /\b(but|just|though) not (yet|now|today)$/,
+  /\b(dont|do not|never|cant|cannot|should not|shouldnt|must not|mustnt|not) (want (it |this |us |you )?to )?(be )?(publish|published|ship|shipped|launch|launched|go live|go|build|start|run|approve|release|deploy|proceed|push|turn (it|this) on|do (it|this|anything))( (it|this|that|anything|the (plan|draft|workflow|play)))?( (yet|now|today|tonight|this week|for now|until .*|till .*|before .*))?$/,
+  /^((not )?before|until|till|til|once|after|when|whenever|as soon as|pending|subject to|if) .*\b(signs?|signed|signature|sign off|signoff|approves?|approved|approval|agrees?|confirms?|confirmed|okays?|pays|paid|contract|says (yes|ok|okay|go))\b/,
+  /^(too (early|soon)|hold)$/,
+];
+
+/**
+ * Whether the words say to hold off: "wait", "not yet", "don't publish", "once the client signs". Only a clause that says
+ * so itself counts, so a ruling that uses the word ("stop on empty rows", "1: wait for enrichment") is still a ruling.
+ */
+export function saysToHold(text: string): boolean {
+  return text.split(/[.,;!?\n—–]+| - /).map(phrase).some((p) => p && (matches(HOLDING, p) || matches(HOLDING, p.replace(BEFORE_HOLD, ""))));
+}
+
+/** Everyday remarks that name a time or an "if" and ask for no wait, removed before looking for one. */
+const NO_WAIT = [
+  /\b((can|could|would|will) you |please )?(let me know|ping me|tell me|notify me|keep me (posted|updated)|message me|email me|slack me)\b(?!.*\b(before|first|until|till)\b).*$/,
+  /\b(after|since|now that) (the|your|these|those|that|this) (\w+ )?(changes?|fix(es)?|edits?|updates?|rework|replan|revision)\b/,
+  /\b(better|clearer|cheaper|simpler|nicer|same|as) (than )?before\b/,
+  /\bfirst (rate|class|pass|version|time)\b/,
+  /\b(talk|speak|see you|chat|catch up)\b.*$/,
+];
+const WAITING =
+  /\b(until|till|til|once|after|when|whenever|as soon as|before|first|later|soon|eventually|yet|tomorrow|tonight|mon|monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekend|next (week|month|sprint|quarter|year)|end of (the )?(day|week|month)|eod|eow|if|pending|subject to|assuming|contingent|depending|depends|conditional|conditionally|on hold|wait|waits|waiting|pause|paused|postpone|postponed|delay|delayed|hold (off|on|it|this|that))\b/;
+
+/**
+ * Whether an approval's comment asks for a wait gw can't keep: saysToHold, or any time or "if" the approval is tied to
+ * ("ship it monday", "lgtm once legal signs"). Approving starts the next stage at once, so none of them can be honored.
+ */
+export function asksToWait(text: string): boolean {
+  if (classifyReply(text) === "note") return false;
+  return saysToHold(text) || text.split(/[.,;:!?\n—–]+/).some((clause) => WAITING.test(NO_WAIT.reduce((s, r) => s.replace(r, " "), phrase(clause))));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// A plain yes, for the approvals that act on the outside world at once
+
+/** Every word a plain yes may use. None of them can say when, who, only, not or unless, in any order. */
+const YES_WORDS = new Set(
+  `yes yep yeah yup y sure ok okay k kk fine good great nice cool perfect excellent awesome amazing wonderful fantastic brilliant lovely beautiful solid correct right exactly absolutely definitely totally
+  agree agreed accept accepted approve approved approving confirmed lgtm sgtm go ahead proceed ship publish launch it this that thats its all alright everything workflow play look looks sound sounds seem seems is are as to me i im am ive we
+  happy pleased satisfied with very really so thanks thank thx please pls and love like a lets now just work job the reviewed checked live`.split(/\s+/),
+);
+/** A clause needs one of these: the words around them ("it", "is", "to me") agree to nothing by themselves. */
+const YES = /\b(yes|yep|yeah|yup|y|sure|ok|okay|k|kk|fine|good|great|nice|cool|perfect|excellent|awesome|amazing|wonderful|fantastic|brilliant|lovely|beautiful|solid|correct|right|exactly|absolutely|definitely|totally|agree|agreed|accept|accepted|approve|approved|approving|confirmed|lgtm|sgtm|go|proceed|ship|publish|launch|happy|pleased|satisfied|love|alright)\b/;
+/** What a yes may stand next to: "reviewed, looks good". */
+const READ_IT = /^((i|we|ive) )?(reviewed|checked)( (it|this|all|everything|the (workflow|play)))?$/;
+/** Whole phrases that mean yes and use a word YES_WORDS can't have on its own. */
+const YES_PHRASES: [RegExp, string][] = [
+  [/( |^)((with|and) )?(no|zero|without)( any)?( further| other| more)? (changes?|comments?|notes?|issues?|problems?|concerns?|reservations?|edits?)( needed| required)?( from (me|us|my side|our side))?$/, " ok"],
+  [/^nothing to (add|change)$/, "ok"],
+  [/^(the |all the )?(draft|results?|tests?|routing|copy|build|audit|numbers|output|verification|steps|client|customer|team)( and (the )?(draft|results?|tests?|routing|copy|build|audit|numbers|output|verification|steps))? (looks?|sounds?|seems?|is|are) /, "it looks "],
+  [/^(i|we) (really )?like (it|this|that|the workflow)$/, "ok"],
+  [/^(i|we) confirm$/, "ok"],
+  [/\b(fine|good|great|ok|okay) (by|with|for|from) (me|us|my side|our side)\b/, "good"],
+  [/\b(thanks|thank you|thx)( (so|very) much| a lot)?\b/, "thanks"],
+  [/\bgo for it\b/, "go"],
+  [/^((just|lets|please) )*do it( now| please)?$/, "go"],
+  [/\b(spot on|good enough|signed off|send it|turn it on|make it live|of course|well done|100 yes)\b/, "ok"],
+];
+/** A yes on its own in another language, or no comment at all. */
+const YES_ALONE = new Set(["si", "sí", "oui", "ja", "да", "はい", "是", "好", "네", "na", "none", "no comment", "no comments"]);
+const YES_EMOJI = /(👍|👌|🚀|✅|✔|🎉|💯|🙌|🙏|🔥|❤|💚|😀|😃|😄|😊|🙂|😍|👏|💪|🥳|🤝)[\u{1F3FB}-\u{1F3FF}]?\uFE0F?/gu;
+
+/**
+ * Whether a comment is only agreement. An allow-list: gw's lists of refusing words always miss some way to say "not yet",
+ * so before Publish anything not recognised as a yes counts as something else, a typo and another script included.
+ */
+export function isAgreement(text: string): boolean {
+  const said = text.trim().replace(/^note\s*:/i, "");
+  const plain = said.replace(YES_EMOJI, " ").replace(/\bwe['’]re\b/gi, "we are").replace(/\b100%/g, "100 ");
+  // Letters, digits and plain punctuation only: a stop sign, a hidden character or a question isn't a yes.
+  if (/[^\p{L}\p{M}\p{N}\s.,;:!'"’‘“”()&/*_~+–—…-]/u.test(plain) || /[:;]-?\(/.test(plain)) return false;
+  // "ok for US" names a market; "ok for us" doesn't.
+  if (MARKET.test(plain)) return false;
+  const clauses = plain.split(/[.,;:!()\n–—…]+| - /).map(phrase).filter(Boolean);
+  if (!clauses.length) return plain !== said;
+  const kinds = clauses.map((c): "yes" | "read" | null => {
+    if (YES_ALONE.has(c)) return "yes";
+    if (READ_IT.test(c)) return "read";
+    const p = YES_PHRASES.reduce((x, [r, as]) => x.replace(r, as), c).trim();
+    // Thanks alone agrees to nothing; next to a yes it's polite.
+    if (p === "thanks") return "read";
+    // "is it good to go" asks.
+    return !/^(is|are|am)\b/.test(p) && p.split(" ").every((w) => YES_WORDS.has(w)) && YES.test(p) ? "yes" : null;
+  });
+  return !kinds.includes(null) && kinds.includes("yes");
 }
 
 /** Region codes, matched as typed: "US" is a market, "tell us" isn't. */

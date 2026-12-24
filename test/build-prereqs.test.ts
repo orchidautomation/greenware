@@ -94,7 +94,7 @@ test("--ack-todo names exact pending Build to-dos, at a Gate A approval, by a pe
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["signal.news", "slack.channel"] })).toThrow("--ack-todo names slack.channel");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "replan the trigger on a schedule", ackTodos: ["signal.news"] })).toThrow("--ack-todo applies only to approving a workflow at Gate A.");
   process.env.GW_STAGE = "build";
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["signal.news"] })).toThrow("--ack-todo is the person's word");
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["signal.news"] })).toThrow("requires a person at the terminal");
   delete process.env.GW_STAGE;
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(loadResources(t.f, loadClient(t.f, "acme"))).toEqual([]);

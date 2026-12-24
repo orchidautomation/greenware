@@ -6,7 +6,7 @@ import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
-import { oneLine, rulingAnswers } from "./reasons.ts";
+import { oneLine, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
@@ -38,6 +38,25 @@ export interface ReviewLine {
 }
 
 const MAX_EVIDENCE = 160;
+
+/**
+ * A line of the review as the person may see it. Agents, Clay and client files name the steps, tables, fields and
+ * findings in it: a line break in one would forge a line of its own ("Audit (audit.json): pass"), an escape code
+ * would repaint the terminal, and a bidi control would reorder the words. Applied to whole lines, where they are put together.
+ */
+function plainLine(text: string): string {
+  const flat = visible(text);
+  // Long padding would push the words after it onto a screen line of their own. The review indents by 6 at most.
+  const indent = /^ {0,6}/.exec(flat)![0];
+  return indent + flat.slice(indent.length).trimStart().replace(/ {4,}/g, " ");
+}
+
+/** An agent's file or message printed whole, such as spec.md in the gates popup: its own lines and spacing stay, escape codes and controls go. */
+export function plainText(text: string): string {
+  return text.split(/\r\n|\n/).map((l) => visible(l.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))).join("\n");
+}
+
+const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
 
 function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -249,10 +268,10 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [target, ...cost, ...gateBLines(report)];
+  return [...plainLines([target, ...cost]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -267,7 +286,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     } catch {
       parts.push("prereqs.json is unreadable");
     }
-    return parts.join(" · ");
+    return plainLine(parts.join(" · "));
   }
   const r = gateBReport(f, play);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
@@ -278,7 +297,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
   if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
   if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
-  return parts.join(" · ");
+  return plainLine(parts.join(" · "));
 }
 
 export interface GateBAssertion {
@@ -519,5 +538,5 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
     if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
   }
-  return lines;
+  return plainLines(lines);
 }
