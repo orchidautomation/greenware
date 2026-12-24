@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { branchSlug } from "../src/core/git-branch.ts";
@@ -131,6 +131,41 @@ test("ignores that would let a Clay login into the commit are refused", () => {
   expect(r.code).toBe(1);
   expect(r.err).toContain("doesn't keep clients/acme/.clay/");
   expect(branches()).toEqual([]);
+});
+
+test("ignores that would commit the ledger are refused, so returning to main can't drop spend from it", () => {
+  factoryInGit();
+  writeFileSync(join(root, ".gitignore"), "clients/*/.clay/\n.greenware/\n");
+  git("add", ".gitignore");
+  git("commit", "-q", "-m", "own ignores");
+  const r = gw("client", "decide", "acme", "outreach.sequencer", "Outreach", "--branch");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain("doesn't keep clients/acme/ledger.jsonl");
+  expect(r.err).toContain("Nothing was changed.");
+  expect(branches()).toEqual([]);
+});
+
+test.each([
+  ["clients/acme/ledger.jsonl", "clients/acme/ledger.jsonl"],
+  ["clients/acme/.clay/config.json", "clients/acme/.clay/"],
+])("%s that git already tracks is refused, and the command it names fixes it", (file, named) => {
+  factoryInGit();
+  mkdirSync(join(root, "clients", "acme", ".clay"), { recursive: true });
+  const text = '{"spent":1}\n';
+  writeFileSync(join(root, file), text);
+  git("add", "-f", file);
+  git("commit", "-q", "-m", "tracked by mistake");
+  const r = gw("client", "decide", "acme", "outreach.sequencer", "Outreach", "--branch");
+  expect(r.code).toBe(1);
+  expect(r.err).toContain(`git already tracks ${named}`);
+  expect(branches()).toEqual([]);
+
+  const fix = r.err.match(/\(git (rm -r --cached \S+),/)?.[1] ?? "";
+  git(...fix.split(" "));
+  git("commit", "-q", "-m", "stop tracking");
+  expect(gw("client", "decide", "acme", "outreach.sequencer", "Outreach", "--branch").code).toBe(0);
+  expect(git("symbolic-ref", "--short", "HEAD")).toBe("main");
+  expect(readFileSync(join(root, file), "utf8")).toStartWith(text);
 });
 
 test("--branch on a read-only form is a usage error (standards without --accept, precedent without --forget)", () => {
