@@ -428,7 +428,7 @@ export class SecretError extends FactoryError {
 
 /**
  * Throws when `text` holds a password or key. Call it before anything is written. `what` starts the sentence: "This
- * idea". With `notASecret` only a certain finding is refused; `goOn` is the command that says so.
+ * idea". With `notASecret` only a certain finding is refused; `goOn` is the command that says so, where there is one.
  */
 export function refuseSecrets(text: string | null | undefined, what: string, opts: { notASecret?: boolean; goOn?: string } = {}): void {
   const found = text ? findSecrets(text) : [];
@@ -437,7 +437,7 @@ export function refuseSecrets(text: string | null | undefined, what: string, opt
   const told = opts.notASecret ? certain : found;
   // In one line of text its number says nothing, except where the person is asked to read it again.
   const holds = certain.length && !plain(text!).includes("\n") ? inWords([...new Set(told.map((x) => x.kind))]) : whatAndWhere(told);
-  const onward = certain.length || !opts.goOn ? "" : ` If you have read it there and it is no secret, go on with ${NOT_A_SECRET}.\nnext: ${opts.goOn}`;
+  const onward = certain.length ? "" : opts.goOn ? ` If you have read it there and it is no secret, go on with ${NOT_A_SECRET}.\nnext: ${opts.goOn}` : " If it is no secret, say it in other words.";
   throw new SecretError(`${what} looks like it holds ${holds}, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login.${onward}`);
 }
 
