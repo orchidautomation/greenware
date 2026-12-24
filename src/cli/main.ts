@@ -33,6 +33,7 @@ import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
+import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
@@ -708,8 +709,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   // comes from GW_PLAY/GW_STAGE/GW_CLIENT or --client; an ambiguous factory is refused, never guessed.
   if (cmd === "clay") {
     const r = gwClay(rest);
-    if (r.stdout) process.stdout.write(r.stdout);
-    if (r.stderr) process.stderr.write(r.stderr);
+    printRaw(r);
     return r.exitCode;
   }
   if (cmd === "clay-read") {
@@ -736,8 +736,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 77;
     }
     const result = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play: ref, mode: f.config.clay });
-    if (result.stdout) process.stdout.write(result.stdout);
-    if (result.stderr) process.stderr.write(result.stderr);
+    printRaw(result);
     return result.exitCode;
   }
 
@@ -775,8 +774,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     const r = manageTestData(f, ref, approvalId !== undefined ? { operation, approvalId, confirmed }
       : signalRows !== undefined ? { operation, rows: signalRows, trigger, confirmed, signalEvents: true }
       : { operation, rows: need(rows, "--rows or --signal-event"), trigger, confirmed });
-    if (r.stdout) process.stdout.write(r.stdout);
-    if (r.stderr) process.stderr.write(r.stderr);
+    printRaw(r);
     return r.exitCode;
   }
 
@@ -1416,8 +1414,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const { runPersonAction } = await import("../core/actions.ts");
       const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
-      if (r.stdout) process.stdout.write(r.stdout);
-      if (r.stderr) process.stderr.write(r.stderr);
+      printRaw(r);
       return r.exitCode;
     }
     case "approve":
