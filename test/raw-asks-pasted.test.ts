@@ -3,14 +3,15 @@
  * notes, the client's name in the wrong place, and factories made before gw's newer ignore lines.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCommand, UsageError } from "../src/cli/args.ts";
 import { ignoreLinesCheck, ignoreLinesFixed } from "../src/cli/ignore-lines.ts";
+import { runDoctor } from "../src/cli/doctor.ts";
 import { ideaCommand } from "../src/cli/idea-input.ts";
 import { addClient, addMissingIgnores, type Factory, FACTORY_GITIGNORE, initFactory, missingIgnores } from "../src/core/factory.ts";
-import { listPlays } from "../src/core/play.ts";
+import { createPlay, listPlays, playDir } from "../src/core/play.ts";
 import { secretKinds } from "../src/core/secrets.ts";
 
 setDefaultTimeout(60_000);
@@ -212,6 +213,60 @@ describe("invites and call notes are ideas", () => {
   });
 });
 
+describe("a login in a curl command, and the word for password in other languages", () => {
+  const value = j("Verano", "2026!");
+  test("curl -u, however it is written", () => {
+    for (const text of [
+      `curl -u ops:${j("Winter", "2026")} https://api.acme.com`,
+      `curl -sSu 'ops:${value}' https://api.acme.com`,
+      `curl https://api.acme.com \\\n  --user "ops@acme.com:${value}" \\\n  -H 'Accept: application/json'`,
+      `curl -H "Authorization: Basic ${btoa(`ops:${value}`)}" https://api.acme.com`,
+    ]) expect([text, secretKinds(text)]).toEqual([text, ["a password"]]);
+    expect(secretKinds(`curl -u ${hex(32)}: https://api.acme.com`)).toEqual(["an API key or token"]);
+    for (const text of ["curl -u $USER:$PASS https://api.acme.com", "curl -u user:password https://api.acme.com", "curl -u <user>:<password> https://api.acme.com", "curl -u ACME_USER:ACME_API_TOKEN https://api.acme.com", "curl https://api.acme.com:8443/v1 -o - | sort -u a:b2c3", "the curl example uses basic auth, user: ops"]) {
+      expect([text, secretKinds(text)]).toEqual([text, []]);
+    }
+  });
+
+  test("the word before a colon", () => {
+    for (const word of ["Contraseña", "contrasena", "CONTRASEÑA", "Contraseña".normalize("NFD"), "Mot de passe ", "Mot de passe\u00a0", "Passwort", "Passwort für HubSpot", "Kennwort", "Senha", "senha do CRM", "Wachtwoord", "Lösenord", "Adgangskode", "Hasło", "Пароль", "我们的密码", "パスワード"]) {
+      const text = `usuario ops, ${word}: ${value}`;
+      expect([text, secretKinds(text)]).toEqual([text, ["a password"]]);
+    }
+    expect(secretKinds(`**Contraseña:** ${value}`)).toEqual(["a password"]);
+    expect(secretKinds(`密码：${value}`)).toEqual(["a password"]);
+  });
+
+  test("sentences about passwords, and invites, in those languages", () => {
+    for (const text of [
+      "Contraseña: obligatoria para todos los usuarios",
+      "Mot de passe : oublié ? Les clients relancent le support",
+      "Passwort: 12-stellig, wird alle 90 Tage geändert",
+      "Senha: <senha>, wachtwoord: ********",
+      "parola chiave: B2B-SaaS-2026, palabra clave: SaaS2026",
+      "ID de reunión: 837 1928 3719\nContraseña: 482913",
+      "Entrar na reunião Zoom\nhttps://us02web.zoom.us/j/83719283719?pwd=Zk9vYmFyQmF6\n\nID da reunião: 837 1928 3719\nSenha: 482913",
+      "Zoom-Meeting beitreten\nMeeting-ID: 837 1928 3719\nPasswort: aB3xY9",
+    ]) expect([text, secretKinds(text)]).toEqual([text, []]);
+  });
+});
+
+test("a long run of any one thing is checked in time that grows with its length", () => {
+  const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let x = 7;
+  const base64 = Array.from({ length: 1000 }, () => letters[(x = (x * 48271) % 2147483647) % 64]).join("");
+  // Each after the words that switch every rule on; one that grew with the square of the length would take far longer than this allows.
+  const cues =
+    "key token secret bearer pass pw contraseña curl authorization @ :// meet.google.com/ meeting private key sk- sk-ant- akia aws ghp_ xox xapp- hooks.slack.com aiza ya29. sk_ whsec_ pat- sg. key- ak_ glpat- npm_ eyj ";
+  for (const piece of ["a", "A", "7", "-", "_", ".", "*", " ", "\n", "/", base64, "a=", "a:", "a@", "a.", "1 ", "key=", "curl -u ", "contraseña ", "https://a", "id de reunión: 12345678 "]) {
+    const text = cues + piece.repeat(200_000 / piece.length);
+    const began = process.cpuUsage();
+    secretKinds(text);
+    const { user, system } = process.cpuUsage(began);
+    expect([piece.slice(0, 20), (user + system) / 1e6 < 5]).toEqual([piece.slice(0, 20), true]);
+  }
+}, 120_000);
+
 describe("the client is in the words, not in front of them", () => {
   const next = (m: string) => m.split("\n").find((l) => l.startsWith("next: "));
 
@@ -289,6 +344,40 @@ describe("a factory made before the newer ignore lines", () => {
     expect(doctor("--fix")).toContain("✓ Added ");
     expect(readFileSync(path, "utf8")).toStartWith(`${OLD}\n`);
     expect(doctor()).not.toContain("factory .gitignore");
+  });
+
+  test("one bad file never hides the rest: a damaged play, a damaged client and an unreadable .gitignore are each named, and the healthy client still gets its play", async () => {
+    const f = factory(["acme", "Acme"], ["bravo", "Bravo"], ["globex", "Globex Corp"]);
+    createPlay(f, "bravo", "another idea", { id: "fine" });
+    writeFileSync(join(playDir(f, createPlay(f, "bravo", "a torn one", { id: "torn" })), "state.json"), "{");
+    writeFileSync(join(f.root, "clients/globex/client.yaml"), "id: globex\nname: [oops\n");
+    const ignores = join(f.root, ".gitignore");
+    rmSync(ignores);
+    mkdirSync(ignores); // a folder can't be read as a file, whoever runs the test
+
+    const home = process.env.GW_HOME;
+    process.env.GW_HOME = f.root;
+    const failed = () => runDoctor().filter((c) => c.ok === false).map((c) => c.name);
+    try {
+      expect(failed()).toEqual(expect.arrayContaining(["play bravo/torn", "client globex", "factory .gitignore"]));
+      rmSync(ignores, { recursive: true });
+      writeFileSync(ignores, OLD);
+      const checks = runDoctor();
+      expect(checks.find((c) => c.name === "factory .gitignore")).toMatchObject({ ok: null, fix: expect.stringMatching(/^gw doctor --fix   # /) });
+      expect(checks.filter((c) => c.ok === false).map((c) => c.name)).toEqual(expect.arrayContaining(["play bravo/torn", "client globex"]));
+      expect(checks.some((c) => c.name.startsWith("client acme"))).toBe(true);
+    } finally {
+      if (home === undefined) delete process.env.GW_HOME;
+      else process.env.GW_HOME = home;
+    }
+
+    // The damaged client still counts by its folder's name, and the others start plays as before.
+    const next = (m: string) => m.split("\n").find((l) => l.startsWith("next: "));
+    expect(next(await ideaError(f, ["bravo: renewals due"]))).toBe('next: gw idea bravo "renewals due"');
+    expect(next(await ideaError(f, ["globex: renewals due"]))).toBe('next: gw idea globex "renewals due"');
+    expect(await ideaError(f, ["bravo", "renewals due in 60 days"])).toBe("");
+    expect(listPlays(f, "bravo").map((p) => p.idea)).toEqual(["another idea", "renewals due in 60 days"]);
+    expect(await ideaError(f, ["globex", "renewals due"])).toContain("clients/globex/client.yaml");
   });
 
   test("the records a one-off search left are ignored afterwards", () => {
