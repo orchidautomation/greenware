@@ -1084,6 +1084,10 @@ gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
 
 Your approval comment asks for something the plan doesn't do ("yes but only US"), and approving would drop it. Nothing was approved or created. Run the `gw reject` command it prints to make the change. If the comment is only a remark, approve again with `note:` in front of it (`--comment "note: …"`): the plan is approved as it is, and Gate B quotes the note. A comment `gw` can't read (not in Latin script) is refused the same way. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
+### "Approved as planned. Your comment doesn't change the plan"
+
+The approval went through, and your comment says something `gw` didn't read as a change. The plan is built as approved: Build is shown the comment as a remark, and Gate B quotes it next to what was built. If you meant it as a change, run the two commands it prints (`gw stop`, then `gw reopen`). At Gate B the message starts "Approved as built": Publish runs next, so once it has finished use the `gw idea` command it prints instead. "Your comment goes to Build as your ruling" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+
 ### "… doesn't say what to change" or "… doesn't say what was read wrong"
 
 "not quite right" gives the next stage nothing to act on, so nothing was recorded and no run was spent. Run the command again and say what is wrong: who it targets, what starts it, where results go, or what it costs.

@@ -430,11 +430,23 @@ $ gw approve acme/lookalikes-01 --gate A --comment "yes but only US"
 gw: Nothing was approved: "yes but only US" reads as a change, and approving would build the plan without it. To make the change: gw reject acme/lookalikes-01 --gate A --to research --comment "yes but only US". If it is only a note, approve again with note: in front: --comment "note: yes but only US"
 ```
 
-Remarks such as "looks great, but watch the credits" go through. When `gw` takes a remark for a change, put `note:` in front: the plan is approved unchanged, and Build doesn't treat the note as a ruling. Gate B refuses a condition the same way.
+When `gw` takes a remark for a change, put `note:` in front: the plan is approved unchanged. Gate B refuses a condition the same way.
 
-Two comments aren't checked, because they are decisions: one that answers a [ruling the planner asked for](#when-the-planner-needs-a-ruling), and any Gate A comment on a function or routine, which answers the spec's open decisions. Build follows both.
+`gw` can't recognize every way of asking for a change, so any other comment is approved and answered, with the commands that would make it a change:
 
-Gate B quotes everything you typed at Gate A and says when no assertion tests it:
+```txt
+$ gw approve acme/lookalikes-01 --gate A --comment "looks great, but watch the credits"
+Approved as planned. Your comment doesn't change the plan: "looks great, but watch the credits". Build sees it as a remark, and Gate B shows it again. If it should: gw stop acme/lookalikes-01 --force --comment "changing the plan", then: gw reopen acme/lookalikes-01 --gate A --comment "looks great, but watch the credits"
+✓ Approved Gate A for acme/lookalikes-01
+```
+
+At Gate B, Publish runs right after the approval, so the answer also has the `gw idea` command for once it has finished. A plain "ok", "looks good" or a `note:` gets no answer. `--json` has the same answer in `comment`.
+
+The board and the gates popup approve only on the word `approve`. If you type `approve, watch the credits`, nothing is approved yet: type `approve` on its own, and the comment goes along and is answered the same way.
+
+Two comments aren't checked for a change, because they are decisions: one that answers a [ruling the planner asked for](#when-the-planner-needs-a-ruling), and any Gate A comment on a function or routine, which answers the spec's open decisions. Build follows both, and the answer to your approval says so.
+
+Gate B quotes everything you typed at Gate A, says when no assertion tests it, and lists the steps that were built, so you can see a change that was missed before it goes live:
 
 ```txt
   What you said at Gate A, word for word (check the draft does it):
@@ -442,11 +454,14 @@ Gate B quotes everything you typed at Gate A and says when no assertion tests it
   no assertion tests it
   reopened 2026-12-24: "Q1: US only, 100-2000 employees"
   A1 tests your answers in it; no assertion tests anything else in it
+  approved 2026-12-24: "looks great, but watch the credits"
+  no assertion tests it
+  What was built, to compare: Find similar companies · Suppression check · Hard ICP filters + fit >= 70 · …
 ```
 
 ### When the planner needs a ruling
 
-If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment, in words a later stage can act on: "ok", "yes" or "fine" is refused, and so is a `--waive-gold` reason like that. Every Gate A approval comment, ruling or not, goes to Build in `feedback/`, so on a function or routine plan it is where you answer the spec's open decisions. The rulings go to Build:
+If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment, in words a later stage can act on: "ok", "yes" or "fine" is refused, and so is a `--waive-gold` reason like that. On a function or routine plan, the approval comment is where you answer the spec's open decisions. Rulings go to Build in `feedback/`, and Build follows them:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; use the AE owner field, not territory"

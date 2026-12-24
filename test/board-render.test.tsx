@@ -10,6 +10,7 @@ import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { createPlay, type PlayRef, playDir, loadPlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -334,6 +335,29 @@ test("a plan changed while the board's approve prompt is open is not approved (O
   const frame = await until("changed since you reviewed it");
   expect(frame).toContain("Changed: plan.md");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+});
+
+test("words after approve on the board go along once approve is typed alone, and the board answers them (ORCHID-756)", async () => {
+  t = tempFactory({ gold: true });
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  const { s, press, until } = await liveBoard();
+  const words = "Bob in finance wants his own copy";
+  await press("a");
+  await until("Type approve to confirm");
+  await s.mockInput.typeText(`approve, ${words}`);
+  s.mockInput.pressEnter();
+  await until("Nothing is approved yet");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  await s.mockInput.typeText("approve");
+  s.mockInput.pressEnter();
+  const frame = (await until("doesn't change the plan")).replace(/\s+/g, " ");
+  expect(frame).toContain("Approved as planned.");
+  expect(frame).toContain(`gw reopen acme/a-01 --gate A --comment "${words}"`);
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: words });
 });
 
 test("d on a question someone answered since the list was read leaves their answer (ORCHID-756)", async () => {

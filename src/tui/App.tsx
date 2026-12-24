@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalConditionError, decideGate, recordGatePreview } from "../core/gates.ts";
+import { approvalWords, decideGate, recordGatePreview } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
@@ -100,7 +100,7 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** What the person typed after "approve", kept for the approval if they then type approve alone. */ comment?: string } | { kind: "idea"; client: string };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -242,14 +242,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (m.kind === "approve") {
       const [client, id] = m.ref.split("/") as [string, string];
       if (text.toLowerCase() !== "approve") {
-        const words = text.replace(/^approved?\b[\s:,]*/i, "").trim();
-        setNotice((words && approvalConditionError(loadPlay(f, { client, id }), m.gate, words)) || "");
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text);
+        setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
+        // The confirm step stays open on the same review: nothing is approved until the word stands alone.
+        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment });
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
       act((report) => {
         // Bound to the review shown when the confirm step opened, as the popup's approval is.
         if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
-        decideGate(f, { client, id }, { gate: m.gate, decision: "approved", expectedArtifactHash: m.hash, report });
+        decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment: m.comment, expectedArtifactHash: m.hash, report });
         props.actions.kick({ client, id });
       }, `Approved Gate ${m.gate} for ${m.ref}`);
     }

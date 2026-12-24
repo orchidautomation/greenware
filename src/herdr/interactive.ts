@@ -5,7 +5,7 @@ import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listC
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { approvalConditionError, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview } from "../core/gates.ts";
+import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview } from "../core/gates.ts";
 import { classifyReply, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -329,10 +329,13 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         return { d, raw, why };
       };
       let reply = await ask();
+      // "approve, watch the credits": the words after it, kept for the approval if the person then types approve alone.
+      let said: string | undefined;
       if (reply.d === "?") {
         // Say why it did nothing, then take the reply once more; anything else unreadable leaves the gate as it is.
-        const words = reply.raw.replace(/^approved?\b[\s:,]*/i, "").trim();
-        say((words && approvalConditionError(play, gate, words)) || "Type approve in full to approve. Nothing was approved.");
+        const words = approvalWords(f, play, gate, reply.raw);
+        if (words && "comment" in words) said = words.comment;
+        say(!words ? "Type approve in full to approve. Nothing was approved." : "refusal" in words ? words.refusal : words.say);
         reply = await ask();
       }
       const { d } = reply;
@@ -394,10 +397,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (hasPendingRulings(pending)) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
           const ruling = ((await r.question("your rulings (ok = take every recommendation above) › ")) ?? "").trim();
-          const comment = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
+          const rulings = ruling.toLowerCase() === "ok" ? "Took every recommendation above as written (needs-ruling.md and blocked requirements)." : ruling;
+          const comment = rulings && [said, rulings].filter(Boolean).join("\n");
           if (comment) decide({ gate, decision: "approved", comment, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
           else say("No ruling, so nothing was approved.");
-        } else decide({ gate, decision: "approved", waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+        } else decide({ gate, decision: "approved", comment: said, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
       }
       if (d === "r") {
         const comment = await whatIsWrong(r, reply.why || ((await r.question("what should change? › ")) ?? "").trim());

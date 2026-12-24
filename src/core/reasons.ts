@@ -155,10 +155,24 @@ const HARMLESS = [
   /\b(dont|do not) worry\b/g,
   /\bshould (be (good|fine|great|ok|okay|enough)|work|do)\b/g,
   /\bi must say\b/g,
+  /\balso (looks?|great|good|fine|nice|happy|agree|like|love|liked|read|checked|reviewed|thanks|thank you)\b/g,
+  /\b(can|could|would) (you|we) (please )?(let me know|ping me|tell me|keep me (posted|updated)|send me (an? )?(update|note|link)|notify me)\b/g,
+  /\b(can|could) (you|we) (please )?(go( ahead)?|start( it| now)?|proceed|ship( it)?|run it|build it|begin|kick (it|this) off)( now| today| please)?$/g,
+  /\b(happy|fine|ok|okay|good|comfortable|cool|satisfied|pleased|agree|agreed) with (the|your|this|that)\b/g,
+  /\b(would |id )?prefer(red)? (this|it|that|the plan)( (one|plan|version|design|way|approach))*( too| as well| (to|over) (the|my) (last|old|previous|first) (one|plan|version|design))?$/g,
   /\b(send|make|run|use) (it|this|that)( so)?$/g,
 ];
 
 const CONDITION = /\b(but|only|except|excepting|excluding|exclude|excludes|unless|without|instead|rather than|just|change|changes|changed|however|although|as long as|provided|on condition|pero|solo|sólo|mais|seulement|sauf|aber|nur|excepto|swap|replace|remove|drop|dont|do not|never|not|should|must|needs? to|limit to)\b/;
+/** Asks that carry no word from CONDITION: "can you add …", "I'd rather …", "with a 100 credit cap". */
+const REQUESTS = [
+  /\b(can|could|would) (you|we|u|it|this|that)\b/,
+  /\b((id|i would|we would|wed|would) (much )?rather|prefer|preferably|ideally)\b/,
+  /\bwith (an?|the|some|\d).*\b(caps?|limits?|max|maximum|min|minimum|ceiling|budget|threshold|quota)\b/,
+  /\bwith .*\b(at most|no more than|up to|or less|or fewer)\b/,
+];
+/** "also …" opening a clause adds something; so does "also" before an order further in ("and maybe also send …"). */
+const ALSO = /^also \S|\balso (use|add|include|send|route|make|cap|limit|move|set|target|put|post|sync|notify|enrich|run|cover|exclude|push|write|email|create)\b/;
 const ORDER = /^(use|add|include|send|route|make|cap|limit|move|switch|set|lower|raise|reduce|increase|target|put|post|skip) \S/;
 
 /** Letters outside the Latin script: gw's word lists can't read them, so it can't say the text changes nothing. */
@@ -173,19 +187,21 @@ export function addsCondition(text: string): boolean {
   if (kind === "note" || kind === "confirm") return false;
   if (kind === "vague" || rulingAnswers(text).answers.length) return true;
   if (OTHER_SCRIPT.test(text)) return true;
-  return text.split(/[.,;:!?\n—–]+/).some((clause) => {
+  // "a 1,000 credit cap" is one clause.
+  return text.replace(/(\d)[.,](?=\d)/g, "$1").split(/[.,;:!?\n—–]+/).some((clause) => {
     const rest = HARMLESS.reduce((s, r) => s.replace(r, " "), phrase(clause)).replace(/\s+/g, " ").trim();
-    if (CONDITION.test(rest)) return true;
+    if (CONDITION.test(rest) || matches(REQUESTS, rest)) return true;
     const words = rest.split(" ");
     while (words.length && (ACKNOWLEDGEMENTS.has(words[0]!) || words[0] === "and" || words[0] === "then")) words.shift();
-    return ORDER.test(words.join(" "));
+    const asked = words.join(" ");
+    return ORDER.test(asked) || ALSO.test(asked);
   });
 }
 
 /** Region codes, matched as typed: "US" is a market, "tell us" isn't. */
 const MARKET = /\b(US|USA|UK|EU|EEA|EMEA|APAC|LATAM|DACH|ANZ|NAMER|AMER|MEA|GCC)\b/;
 const WHO =
-  /\b(who|geo|geos|geography|region|regions|country|countries|europe|america|canada|germany|france|asia|companies|accounts|customers|contacts|people|leads|prospects|personas?|titles?|vps?|cxos?|directors?|managers?|industry|industries|segments?|audiences?|icp|employees|headcount|smbs?|mid market|enterprise|enterprises|startups?|competitors?|agencies|partners|saas)\b/;
+  /\b(who|geo|geos|geography|region|regions|country|countries|europe|america|canada|germany|france|asia|companies|accounts|customers|contacts|people|leads|prospects|personas?|titles?|vps?|c[a-z]os?|directors?|managers?|industry|industries|segments?|audiences?|icp|employees|headcount|smbs?|mid market|enterprise|enterprises|startups?|competitors?|agencies|partners|saas)\b/;
 const RESTRICTS = /\b(only|just|except|excluding|exclude|unless|without|limit to|not|no|solo|sólo|seulement|sauf|nur|excepto)\b/;
 const HOW = /\b(slack|email|emails|sequences?|sequencer|salesforce|hubspot|crm|tasks?|webhook|http|credits?|costs?|budget|cheaper|spend|hourly|daily|weekly|monthly|schedule|triggers?|runs?|per day|batch|steps?|nodes?|branch|fields?|columns?|owners?|routing|route|scor(e|es|ing)|prompt|waterfall|enrich|enrichment|caps?|per seed)\b/;
 
