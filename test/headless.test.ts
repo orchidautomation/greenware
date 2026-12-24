@@ -2,7 +2,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { advance, PlayBusyError, resetForRetry, stopPlay } from "../src/core/engine.ts";
+import { advance, PlayBusyError, recoverInterrupted, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { groupAlive, pidAlive } from "../src/core/lease.ts";
 import { createPlay, loadPlay, readEvents } from "../src/core/play.ts";
 import { filesContaining, spawnDriver, stageSettingsFiles, until } from "./run-helpers.ts";
@@ -363,6 +363,76 @@ test("gw stop --force records the attempt as interrupted even when the driver se
   expect(stage.at(-1)!.data).toMatchObject({ outcome: "interrupted" });
   expect(groupAlive(leader)).toBe(false);
   expect(resetForRetry(t.f, ref).status).toBe("ready");
+});
+
+/**
+ * A driver killed between its two writes: on SIGTERM it saves the attempt as ended (`outcome`), as it does when it sees
+ * its agent die, and never gets to the play's status. It holds the play's lease and outlives SIGTERM.
+ */
+async function tornDriver(outcome: "blocked" | "success" | "needs_clarification") {
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+  const src = join(import.meta.dir, "..", "src", "core");
+  const script = join(t.f.root, "torn-driver.ts");
+  writeFileSync(
+    script,
+    `import { loadFactory } from "${src}/factory.ts";
+import { acquireLease } from "${src}/lease.ts";
+import { loadPlay, savePlay } from "${src}/play.ts";
+import { writeFileSync } from "node:fs";
+const f = loadFactory(${JSON.stringify(t.f.root)});
+const ref = { client: "acme", id: "p1" };
+const lease = acquireLease(f, ref, "run-torn");
+if ("busy" in lease) throw new Error("busy");
+savePlay(f, { ...loadPlay(f, ref), status: "running", attemptSeq: 1, attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date().toISOString(), errors: [], runner: "headless", runId: "run-torn" }] });
+process.on("SIGTERM", () => {
+  const play = loadPlay(f, ref);
+  savePlay(f, { ...play, attempts: [{ ...play.attempts[0], endedAt: new Date().toISOString(), outcome: "${outcome}", errors: ${outcome === "blocked" ? `["claude exited with code 143"]` : "[]"} }] });
+  writeFileSync("${join(t.f.root, "torn")}", "");
+});
+writeFileSync("${join(t.f.root, "ready")}", "");
+setInterval(() => {}, 1000);
+`,
+  );
+  const proc = Bun.spawn([process.execPath, script], { env: { ...process.env, GW_HOME: t.f.root }, stdout: "ignore", stderr: "inherit" });
+  await until(() => existsSync(join(t.f.root, "ready")));
+  expect(loadPlay(t.f, ref)).toMatchObject({ status: "running", attempts: [{ runId: "run-torn" }] });
+  return { ref, proc };
+}
+
+test("gw stop --force corrects the attempt when its driver was killed after closing it and before saving the play's status", async () => {
+  t = tempFactory();
+  const { ref, proc } = await tornDriver("blocked");
+  const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam", killGraceMs: 2_000 });
+  await proc.exited;
+  expect(existsSync(join(t.f.root, "torn"))).toBe(true); // the driver did reach the state in between
+  expect(play).toMatchObject({ status: "stopped", attempts: [{ outcome: "interrupted", errors: ["stopped by sam (--force)"] }] });
+  expect(play.attempts).toHaveLength(1);
+  expect(readEvents(t.f, ref).filter((e) => e.type === "stage.ended").at(-1)!.data).toMatchObject({ outcome: "interrupted" });
+  expect(resetForRetry(t.f, ref).status).toBe("ready");
+});
+
+test("gw stop --force leaves the attempt alone when its stage had finished before the driver was killed", async () => {
+  for (const outcome of ["success", "needs_clarification"] as const) {
+    t = tempFactory();
+    const { ref, proc } = await tornDriver(outcome);
+    const play = stopPlay(t.f, ref, { comment: "enough", force: true, by: "sam", killGraceMs: 2_000 });
+    await proc.exited;
+    expect(play).toMatchObject({ status: "stopped", attempts: [{ outcome, errors: [] }] });
+    t.cleanup();
+  }
+});
+
+test("a play whose driver died between those two writes is recovered without gw stop: ready to run, the recorded outcome kept", async () => {
+  t = tempFactory();
+  const { ref, proc } = await tornDriver("blocked");
+  proc.kill("SIGTERM");
+  await until(() => existsSync(join(t.f.root, "torn")));
+  proc.kill("SIGKILL");
+  await proc.exited;
+  expect(loadPlay(t.f, ref)).toMatchObject({ status: "running", attempts: [{ outcome: "blocked" }] });
+  const play = recoverInterrupted(t.f, ref);
+  expect(play).toMatchObject({ status: "ready", attempts: [{ outcome: "blocked", errors: ["claude exited with code 143"] }] });
+  expect(play.statusMessage).toContain("gw run resumes");
 });
 
 test("agents.stageTimeoutMs kills a stage agent that runs too long and blocks the stage", async () => {

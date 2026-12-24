@@ -1461,10 +1461,12 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   try {
     let play = loadPlay(f, ref);
     if (play.status === "running") play = closeInterrupted(f, play, reason ?? staleReason(play, inspected), true);
-    else if (forced) {
-      // The driver may have seen its agent die first and closed the attempt itself (blocked, flawed …): this stop ended it, unless the stage had already succeeded.
+    if (forced) {
+      // The driver may have seen its agent die first and closed the attempt itself (blocked, flawed …): this stop ended it,
+      // unless the stage had already finished. It saves the attempt before the play's status, so killed in between it
+      // leaves the attempt closed and the play still `running`: closeInterrupted has nothing to close then.
       const i = play.attempts.findIndex((a) => a.stage === forced!.stage && a.attempt === forced!.attempt && a.runId === forced!.runId);
-      if (i >= 0 && play.attempts[i]!.outcome !== "interrupted" && play.attempts[i]!.outcome !== "success") {
+      if (i >= 0 && !["interrupted", "success", "needs_clarification"].includes(play.attempts[i]!.outcome ?? "")) {
         const attempts = [...play.attempts];
         attempts[i] = { ...attempts[i]!, outcome: "interrupted", errors: [reason!] };
         appendEvent(f, play, "stage.ended", { outcome: "interrupted", errors: [reason!] }, play.stage);
