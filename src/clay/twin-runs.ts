@@ -17,6 +17,7 @@ import { z } from "zod";
 
 export type Node = Record<string, unknown> & { id: string; name: string; nodeType: string };
 export interface Edge {
+  id?: string;
   sourceNode: string;
   ruleId?: string;
   routeId?: string;
@@ -33,7 +34,10 @@ export const Step = z.object({
   inputs: z.record(z.string(), z.unknown()).nullable(),
   output: z.unknown(),
   error: z.string().optional(),
+  /** Data credits: of every item, for a Repeat. A run costs the sum of its steps (runCost). */
   credits: z.number(),
+  /** Action executions: one for a step, one per item for a Repeat, none for a step that did not run. */
+  actions: z.number(),
   /** Edges a conditional opened, by their key; "*" is every edge. */
   route: z.string().optional(),
   /** A Repeat step's items. */
@@ -107,12 +111,15 @@ function ordered(world: World, only?: ReadonlySet<string>): { order: Node[]; loo
   return { order: [...order, ...waiting.values()], looped: new Set(waiting.keys()) };
 }
 
+/** The branch of a conditional an edge belongs to, by the id it carries, or the edge's own when it carries none. */
+const branchOf = (e: Edge) => e.ruleId ?? e.routeId ?? e.transitionId ?? e.id;
+
 /** Which edges out of a step are open: all of an ordinary one's, the taken branch's of a conditional. */
 function opens(step: Step | undefined, e: Edge): boolean {
   if (step?.status !== "completed") return false;
   if (step.route === undefined || step.route === OPEN) return true;
   if (step.route === DEFAULT) return e.isDefaultRoute === true;
-  return step.route !== NONE && !e.isDefaultRoute && [e.ruleId, e.routeId, e.transitionId].includes(step.route);
+  return step.route !== NONE && !e.isDefaultRoute && branchOf(e) === step.route;
 }
 
 /** What one step did, before it is recorded. */
@@ -134,6 +141,9 @@ interface Call {
   unsupplied: string[];
 }
 
+/** What a run costs: the sum of its steps. */
+export const runCost = (steps: Step[]) => ({ data: steps.reduce((n, s) => n + s.credits, 0), action: steps.reduce((n, s) => n + s.actions, 0) });
+
 /** The runs move through the graph together, so a code node starts one interpreter for all of them. */
 export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, depth = 0): Ran[] {
   const { order, looped } = ordered(world, only);
@@ -147,7 +157,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
 
   for (const n of order) {
     const skip = (run: Run, detail: string) =>
-      run.steps.set(n.id, { nodeId: n.id, name: n.name, nodeType: n.nodeType, status: "skipped", detail, inputs: null, output: null, credits: 0 });
+      run.steps.set(n.id, { nodeId: n.id, name: n.name, nodeType: n.nodeType, status: "skipped", detail, inputs: null, output: null, credits: 0, actions: 0 });
     const ready: { run: Run; calls: Call[]; items?: unknown[] }[] = [];
     for (const run of runs) {
       if (run.error !== undefined) {
@@ -246,7 +256,7 @@ function single(world: World, n: Node, call: Call, o: Outcome): Step {
   return {
     nodeId: n.id, name: n.name, nodeType: n.nodeType, status: o.error === undefined ? "completed" : "failed",
     ...(notes.length ? { detail: notes.join("; ") } : {}), inputs: call.inputs, output: o.output ?? null, ...(o.error === undefined ? {} : { error: o.error }),
-    credits: world.creditsOf(n), ...(o.route === undefined ? {} : { route: o.route }),
+    ...(call.refused === undefined ? { credits: world.creditsOf(n), actions: 1 } : { credits: 0, actions: 0 }), ...(o.route === undefined ? {} : { route: o.route }),
   };
 }
 
@@ -266,7 +276,7 @@ function repeated(world: World, n: Node, calls: Call[], outcomes: Outcome[], ite
     // ASSUMED: the shape of a Repeat's whole output. Its items keep their order; failed ones are left out.
     output: fails ? null : { results: entries.filter((e) => e.status === "complete").map((e) => e.output) },
     ...(fails ? { error: `${failed.length} of ${entries.length} items failed; the first: ${failed[0]!.error}` } : {}),
-    credits: credits * entries.length, entries,
+    credits: credits * entries.length, actions: entries.length, entries,
   };
 }
 
@@ -332,8 +342,15 @@ function conditional(world: World, n: Node, calls: Call[]): Outcome[] {
   if (n.conditionalMode === "code" && typeof n.code === "string") {
     return handlers(world, n.code, calls).map((r) => {
       if (!r.ok) return { error: r.error ?? "the code failed", notes: printed(r) };
-      const id = r.transition ? (r.transition.branch ?? world.nodes.find((m) => m.name === r.transition!.node && world.edges(m).some((e) => e.sourceNode === n.id))?.id) : undefined;
-      return id === undefined ? took(DEFAULT, "default", printed(r)) : took(id, r.transition!.node, printed(r));
+      if (!r.transition) return took(DEFAULT, "default", printed(r));
+      const { node, branch } = r.transition;
+      const branches = world.nodes.flatMap((m) => world.edges(m).filter((e) => e.sourceNode === n.id).map((e) => ({ to: m.name, route: e.isDefaultRoute ? DEFAULT : String(branchOf(e)), given: e.ruleId ?? e.routeId ?? e.transitionId })));
+      const hits = branches.filter((b) => b.to === node && (branch === null || b.given === branch));
+      if (hits.length === 1) return took(hits[0]!.route, node, printed(r));
+      // Following no edge would end the run with every later step skipped, as if that had been decided.
+      const asked = `transition_to(${[node, ...(branch === null ? [] : [branch])].map((x) => JSON.stringify(x)).join(", ")})`;
+      const there = branches.map((b) => `${JSON.stringify(b.to)} (${b.route === DEFAULT ? DEFAULT : b.given === undefined ? "no branch id" : JSON.stringify(b.given)})`).join(", ");
+      return { error: `${asked} matches ${hits.length ? `${hits.length} branches` : "no branch"} of this step. Its branches: ${there || "none, no edge leaves it"}`, notes: printed(r) };
     });
   }
   if (n.conditionalMode === "agentic" && routes?.length) {

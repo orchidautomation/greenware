@@ -15,8 +15,11 @@ import { loadFactory } from "../core/factory.ts";
  * - always: an audit hook that refuses files, sockets, processes and threads, the modules Clay's help lists as
  *   unavailable, limits on CPU, memory and file size, Clay's 1 second for each handler call, a kill from outside,
  *   and a cap on what it returns and prints
- * The audit hook is a second fence, not a boundary: a bug in Python itself could get past it. The boundary is the
- * system's own sandbox, and a machine with none has only the hook and the limits.
+ * The audit hook is a fence, not a boundary: a bug in Python itself could get past it. What stands behind it differs:
+ * - bubblewrap hides the home folder and blocks the network, so there the hook is a second fence for both
+ * - a network namespace and sandbox-exec block the network but leave the user's files readable, so there the hook is
+ *   also what stops file reads (the file-size limit still stops writing data, and sandbox-exec refuses any write)
+ * - with none of the three, only the hook and the limits stand
  * Clay runs Python only (`workflows code test --help`), so there is no JavaScript equivalent.
  */
 

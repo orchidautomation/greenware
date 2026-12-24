@@ -195,6 +195,71 @@ test("a conditional's code mode takes the branch its Python names", () => {
   expect(statuses(one)).toMatchObject({ Big: "skipped", Small: "completed" });
 });
 
+/** A conditional whose Python makes one call, with a branch to each named step, run on one row. */
+function transition(python: string, branches: [name: string, edge: object][]) {
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ n: { type: "number" } }) });
+  const gate = d.node({ nodeType: "conditional", name: "Gate", conditionalMode: "code", code: `def handler(context):\n    ${python}\n`, inputSchema: inputs({ n: pin(d.start, "$.n", "number") }), incomingEdges: [{ sourceNode: d.start }] });
+  for (const [name, edge] of branches) d.node({ nodeType: "code", name, code: "def handler(context):\n    return {}\n", incomingEdges: [{ sourceNode: gate, ...edge }] });
+  const [id] = run(d.wf, [{ inputs: { n: 1 } }]) as [string];
+  return { status: clay("workflows", "runs", "get", id).status as string, steps: statuses(id), gate: steps(d.wf, id, "--node-id", gate)[0]! };
+}
+const BIG_SMALL: [string, object][] = [["Big", { transitionId: "big" }], ["Small", { isDefaultRoute: true }]];
+
+test("transition_to finds the branch by the step's name alone, the default one included", () => {
+  expect(transition('context.transition_to("Big")', BIG_SMALL)).toMatchObject({ status: "completed", steps: { Big: "completed", Small: "skipped" }, gate: { stepOutputs: { branchId: "big", nextNodes: ["Big"] } } });
+  expect(transition('context.transition_to("Small")', BIG_SMALL)).toMatchObject({ status: "completed", steps: { Big: "skipped", Small: "completed" }, gate: { stepOutputs: { branchId: "default", nextNodes: ["Small"] } } });
+  // An edge that carries no branch id is still the edge to that step, and opens no other.
+  expect(transition('context.transition_to("Big")', [["Big", {}], ["Other", {}], ["Small", { isDefaultRoute: true }]])).toMatchObject({ status: "completed", steps: { Big: "completed", Other: "skipped", Small: "skipped" } });
+});
+
+test("transition_to that matches no branch, or two, fails the step and names the branches there are", () => {
+  const TWO: [string, object][] = [["Big", { transitionId: "big" }], ["Big", { transitionId: "huge" }], ["Small", { isDefaultRoute: true }]];
+  for (const [python, branches, why, listed] of [
+    ['context.transition_to("Big", "bgi")', BIG_SMALL, 'transition_to("Big", "bgi") matches no branch', '"Big" ("big"), "Small" (default)'],
+    ['context.transition_to("Bgi")', BIG_SMALL, 'transition_to("Bgi") matches no branch', '"Big" ("big"), "Small" (default)'],
+    ['context.transition_to("Small", "big")', BIG_SMALL, 'transition_to("Small", "big") matches no branch', '"Big" ("big"), "Small" (default)'],
+    ['context.transition_to("Big")', TWO, 'transition_to("Big") matches 2 branches', '"Big" ("big"), "Big" ("huge"), "Small" (default)'],
+  ] as const) {
+    const got = transition(python, branches as [string, object][]);
+    expect([python, got.status, got.gate.status]).toEqual([python, "failed", "failed"]);
+    expect(got.gate.errors[0]).toContain(why);
+    expect(got.gate.errors[0]).toContain(listed);
+    expect(got.steps).toMatchObject({ Small: "skipped" });
+  }
+  expect(transition('context.transition_to("Big", "huge")', TWO).gate.stepOutputs.branchId).toBe("huge");
+});
+
+test("a run costs what its recorded steps cost: a skipped branch is free, and a Repeat is charged for each item", () => {
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, many: { type: "string" }, list: { type: "array" } }) });
+  const gate = d.node({ nodeType: "conditional", name: "Gate", conditionalMode: "rules", inputSchema: inputs({ many: pin(d.start, "$.many") }), rulesConditionalConfig: { rules: [rule("some", "many", "Equal", "yes")] }, incomingEdges: [{ sourceNode: d.start }] });
+  const each = d.node({ nodeType: "tool", name: "Each", listMode: true, listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, tools: action("enrich-company", { domain: ref("{{__item}}") }), incomingEdges: [{ sourceNode: gate, ruleId: "some" }] });
+  const one = d.node({ nodeType: "tool", name: "One", tools: action("enrich-company", { domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: gate, isDefaultRoute: true }] });
+  const price = clay("workflows", "estimate-credits", d.wf, "--node", one).estimatedCredits.data as number;
+  expect(price).toBeGreaterThan(0);
+
+  const [three, none] = run(d.wf, [{ inputs: { domain: "a.example", many: "yes", list: ["a.example", "b.example", "c.example"] } }, { inputs: { domain: "a.example", many: "no", list: [] } }]) as [string, string];
+  const cost = (id: string) => { const r = clay("workflows", "runs", "get", id); return [r.dataCreditsUsed, r.actionCreditsUsed]; };
+  expect(statuses(three)).toEqual({ Gate: "completed", Each: "completed", One: "skipped" });
+  expect(cost(three)).toEqual([3 * price, 4]);
+  expect(statuses(none)).toEqual({ Gate: "completed", Each: "skipped", One: "completed" });
+  expect(cost(none)).toEqual([price, 2]);
+  // The step, its items and the run agree, and so does every other place a run's credits are read.
+  expect(steps(d.wf, three, "--node-id", each, "--parent-only")[0]!.mapReduceStats.creditsUsed).toBe(3 * price);
+  expect(clay("workflows", "runs", "entries", d.wf, three, "--node-id", each).data.reduce((n: number, e: Json) => n + e.creditsUsed, 0)).toBe(3 * price);
+  const queried = clay("workflows", "runs", "query", "run", "--query", "select from runs").data as Json[];
+  expect(Object.fromEntries(queried.map((r) => [r.id, [r.dataCreditsUsed, r.actionCreditsUsed]]))).toEqual({ [three]: [3 * price, 4], [none]: [price, 2] });
+  // One step tested alone costs what it alone did.
+  expect(cost(clay("workflows", "nodes", "test", d.wf, each, "--source-run", three).runId)).toEqual([3 * price, 3]);
+});
+
+test("a run that fails is charged for the steps before the failure and the failed one, not for the rest", () => {
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const bad = d.node({ nodeType: "code", name: "Bad", code: "def handler(context):\n    raise ValueError('no')\n", incomingEdges: [{ sourceNode: d.start }] });
+  d.node({ nodeType: "tool", name: "Paid", tools: action("enrich-company", { domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: bad }] });
+  const [id] = run(d.wf, [{ inputs: { domain: "a.example" } }]) as [string];
+  expect(clay("workflows", "runs", "get", id)).toMatchObject({ status: "failed", dataCreditsUsed: 0, actionCreditsUsed: 1 });
+});
+
 test("steps the twin can't compute answer the same marked value for the same input; a record lookup answers the stored record", () => {
   const d = draft({ triggerType: "audience_segment", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" } }) });
   const add = (name: string, key: string, mapping: object) => d.node({ nodeType: "tool", name, tools: action(key, mapping), incomingEdges: [{ sourceNode: d.start }] });

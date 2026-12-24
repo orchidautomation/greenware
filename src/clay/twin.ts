@@ -16,7 +16,7 @@ import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAc
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { assertFilter, DEAL_FIELDS, deals, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
-import { type Job, type Node, type Ran, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
+import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
 
 /**
@@ -1053,6 +1053,12 @@ export class ClayTwin {
     return existsSync(this.runRecordPath(runId)) ? readJson(this.runRecordPath(runId), RunRecord) : undefined;
   }
 
+  /** The steps a read of the run shows: none until it has finished, so a run stopped on the way shows no step it isn't charged for. */
+  private stepsShown(s: State, run: z.infer<typeof Run>): z.infer<typeof Step>[] {
+    const { settled, status } = this.runView(s, run);
+    return settled && (status === "completed" || status === "failed") ? (this.runRecord(run.id)?.steps ?? []) : [];
+  }
+
   /** The graph and workspace a run executes in (twin-runs.ts). */
   private world(s: State, w: Wf, budget: CodeBudget): World {
     const cat = twinCatalog();
@@ -1073,9 +1079,16 @@ export class ClayTwin {
     };
   }
 
-  /** Records what a run did, and whether it failed on the way. */
-  private recordRun(run: z.infer<typeof Run>, input: Record<string, unknown>, ran: Ran): void {
+  /**
+   * Records what a run did, whether it failed on the way, and what it cost: the sum of its steps, in place of the
+   * draft's estimate it was created with. A run given another cost than that estimate keeps it.
+   */
+  private recordRun(run: z.infer<typeof Run>, input: Record<string, unknown>, ran: Ran, estimated: { data: number; action: number }): void {
     writeJson(this.runRecordPath(run.id), { input, steps: ran.steps });
+    if (run.dataCreditsUsed === estimated.data && run.actionCreditsUsed === estimated.action) {
+      const cost = runCost(ran.steps);
+      Object.assign(run, { dataCreditsUsed: cost.data, actionCreditsUsed: cost.action });
+    }
     if (ran.error !== undefined) Object.assign(run, { status: "failed", error: ran.error });
   }
 
@@ -1096,7 +1109,7 @@ export class ClayTwin {
     const failed = status === "failed";
     const detail = parsed.flags.has("--nodes") || parsed.flags.has("--verbose");
     const only = parsed.flags.get("--node-id");
-    const steps = view.settled ? (this.runRecord(run.id)?.steps ?? []) : [];
+    const steps = this.stepsShown(s, run);
     const nodes = steps.length ? nodeViews(run, steps, { detail, verbose: parsed.flags.has("--verbose"), ...(typeof only === "string" ? { only } : {}) }) : w.nodes
       .filter((n) => (typeof only === "string" ? n.id === only : detail || ["map", "reduce", "waterfall"].includes(n.nodeType)))
       .map((n) => ({ stepId: `wfrs_${run.id}_${n.id}`, nodeId: n.id, nodeName: n.name, nodeType: n.nodeType, status: status === "completed" ? "completed" : view.settled ? "skipped" : "pending", startedAt: run.startedAt ?? null, completedAt: run.startedAt ?? null }));
@@ -1116,7 +1129,7 @@ export class ClayTwin {
   }
 
   /** Runs the draft's graph for each new run of a trigger's rows and records what every step did. One that can't start keeps its failure. */
-  private followGraph(s: State, w: Wf, trigger: z.infer<typeof Trigger>, runs: z.infer<typeof Run>[]): void {
+  private followGraph(s: State, w: Wf, trigger: z.infer<typeof Trigger>, runs: z.infer<typeof Run>[], estimated: { data: number; action: number }): void {
     if (!this.followsGraph()) return;
     // ASSUMED: a test-data run's batch id. Its form is recorded only for a CSV upload ("csv_upload:job_1").
     const batchId = `test_data:${runs[0]?.id ?? ""}`;
@@ -1124,7 +1137,7 @@ export class ClayTwin {
     for (const run of runs) Object.assign(run, { triggerId: trigger.id, batchId });
     const started = runs.filter((run) => run.status !== "failed");
     const ran = runGraph(this.world(s, w, { spent: 0 }), started.map((run) => ({ outputs: { [trigger.nodeId]: input(run) } })));
-    for (const run of runs) this.recordRun(run, input(run), ran[started.indexOf(run)] ?? { steps: [] });
+    for (const run of runs) this.recordRun(run, input(run), ran[started.indexOf(run)] ?? { steps: [] }, estimated);
   }
 
   /** `workflows code test`: one call of a Python handler, with exit 0 whether or not it worked. */
@@ -1836,7 +1849,7 @@ export class ClayTwin {
           row.lastRun = { id: run.id };
           data.push({ row: { id: row.id }, run: { id: run.id } });
         }
-        this.followGraph(s, w, trigger, data.map(({ run }) => s.runs[run.id]!));
+        this.followGraph(s, w, trigger, data.map(({ run }) => s.runs[run.id]!), est);
         // --wait: the wait is shared by every row. A twin run finishes at its readyAt tick (each tick a second here);
         // a run still unfinished when the wait runs out is timed_out, with the result last read.
         const waited: Record<string, { waitStatus: string; result: unknown }> = {};
@@ -1911,10 +1924,9 @@ export class ClayTwin {
           if (stepIds && stepIds.length > 50) return bad("--step-ids accepts at most 50 ids");
         }
         if (!run || run.workflowId !== workflowId) return fail(6, "not_found", `No run ${runId} on workflow ${workflowId}`);
-        const record = this.runRecord(run.id);
-        if (!record) return fail(80, "twin_unsupported", `Simulated Clay does not model the steps of ${run.id}: it was made before runs recorded them. Run the row again`);
+        if (!this.runRecord(run.id)) return fail(80, "twin_unsupported", `Simulated Clay does not model the steps of ${run.id}: it was made before runs recorded them. Run the row again`);
         // A run still in progress (twin-faults.ts) has started no step yet.
-        const steps = this.runView(s, run).settled ? record.steps : [];
+        const steps = this.stepsShown(s, run);
         if (key === "workflows runs entries") {
           const step = listStep(run, steps, nodeId, text("--data-list-id"));
           if (!step) return fail(6, "not_found", nodeId === undefined ? `No list ${text("--data-list-id")} in run ${run.id}` : `Node ${nodeId} has no per-item list in run ${run.id}`);
@@ -1951,12 +1963,12 @@ export class ClayTwin {
           data: page.map((x) => {
             const view = this.runView(s, x);
             const record = this.runRecord(x.id);
-            const last = record?.steps.filter((step) => step.status === "completed").at(-1)?.output;
+            const last = this.stepsShown(s, x).filter((step) => step.status === "completed").at(-1)?.output;
             return {
               id: x.id, workflow: { id: x.workflowId }, workflowSnapshot: { id: x.snapshotId }, ...(x.triggerId ? { trigger: { id: x.triggerId } } : {}), ...(x.batchId ? { runBatch: { id: x.batchId } } : {}),
               status: view.status, startedAt: x.startedAt, endedAt: view.settled ? (x.startedAt ?? null) : null, createdAt: x.startedAt, dataCreditsUsed: view.data, actionCreditsUsed: view.action,
               // ASSUMED: what the two counts count. Here, the trigger's fields and those of the last step that ran.
-              inputFieldCount: Object.keys(record?.input ?? {}).length, outputFieldCount: view.settled && isObject(last) ? Object.keys(last).length : 0,
+              inputFieldCount: Object.keys(record?.input ?? {}).length, outputFieldCount: isObject(last) ? Object.keys(last).length : 0,
             };
           }),
           ...(from + page.length < runs.length ? { cursor: String(from + page.length) } : {}),
@@ -1999,7 +2011,7 @@ export class ClayTwin {
         const job: Job = { outputs: source && sourceTrigger ? { [sourceTrigger.nodeId]: source.input } : {}, start: { nodeId: n.id, ...(given ? { given } : {}) }, saved: source?.steps ?? [] };
         if (this.followsGraph()) {
           const [ran] = runGraph(this.world(s, w, { spent: 0 }), [job], new Set(fromHere ? downstreamOf(w, n.id).map((x) => x.id) : [n.id]));
-          this.recordRun(s.runs[runId]!, source?.input ?? given ?? {}, ran!);
+          this.recordRun(s.runs[runId]!, source?.input ?? given ?? {}, ran!, est);
         }
         return done(ok({ runId, workflow: { id: w.id, name: w.name }, status: s.runs[runId]!.status, createdAt: now, updatedAt: now, workflowSnapshot: { id: snapshotId } }));
       }
