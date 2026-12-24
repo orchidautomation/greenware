@@ -34,6 +34,9 @@ export const DEAL_FIELDS: { id: string; name: string; dataType: DealType }[] = [
   { id: "is_won", name: "Is Won", dataType: "boolean" },
 ];
 
+/** The Salesforce User Id of the rep who owns the won deals: twin-crm.ts looks their name, email and status up by it. */
+export const OWNER_ID = "005SIM000000001AAA";
+
 interface Deal extends TwinRecord {
   companyId: number;
 }
@@ -51,8 +54,8 @@ const midnight = (now: number) => Math.floor(now / DAY) * DAY;
 export function deals(now = Date.now()): Deal[] {
   const ago = (days: number) => new Date(midnight(now) - days * DAY).toISOString().slice(0, 10);
   return [
-    { id: 301, companyId: 101, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: "owner_demo", close_date: ago(26), amount: 48000, is_closed: true, is_won: true } },
-    { id: 302, companyId: 102, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: "owner_demo", close_date: ago(26), amount: 12000, is_closed: true, is_won: true } },
+    { id: 301, companyId: 101, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: OWNER_ID, close_date: ago(26), amount: 48000, is_closed: true, is_won: true } },
+    { id: 302, companyId: 102, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: OWNER_ID, close_date: ago(26), amount: 12000, is_closed: true, is_won: true } },
     { id: 303, companyId: 101, fields: { stage: "Rejected", opportunity_type: "rt_expansion", owner_id: null, close_date: ago(25), amount: 9000, is_closed: true, is_won: false } },
   ];
 }

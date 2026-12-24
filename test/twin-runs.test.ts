@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { OWNER_ID } from "../src/clay/twin-records.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** A run on the twin follows the graph and records each step (ORCHID-768). */
@@ -103,9 +104,9 @@ test("a lookalike draft on three records: duplicates go, each row takes its own 
   expect(new Set(entries.data.map((e: Json) => e.output.result.name)).size).toBe(3);
 
   // The account agent answers with the stored deal's owner; Initech has no deal, so there is none to report.
-  expect(steps(g.wf, northwind, "--node-id", g.agent)[0]).toMatchObject({ stepInputs: { accountId: 101 }, stepOutputs: { deal_owner: "owner_demo", summary: expect.stringContaining("simulated") } });
+  expect(steps(g.wf, northwind, "--node-id", g.agent)[0]).toMatchObject({ stepInputs: { accountId: 101 }, stepOutputs: { deal_owner: OWNER_ID, summary: expect.stringContaining("simulated") } });
   expect(steps(g.wf, initech, "--node-id", g.agent)[0]!.stepOutputs.deal_owner).toBeNull();
-  expect(steps(g.wf, northwind, "--node-id", g.result)[0]!.stepOutputs).toEqual({ owner: "owner_demo", enriched: 3 });
+  expect(steps(g.wf, northwind, "--node-id", g.result)[0]!.stepOutputs).toEqual({ owner: OWNER_ID, enriched: 3 });
   expect(steps(g.wf, initech, "--node-id", g.result)[0]!.stepOutputs).toEqual({ owner: "unassigned", enriched: 3 });
 
   // The write never ran in a test run, and no record changed.
@@ -129,7 +130,7 @@ test("runs steps lists and filters steps, and runs get --verbose carries their p
 
   const verbose = clay("workflows", "runs", "get", id, "--verbose");
   const at = (nodeId: string) => verbose.nodes.find((n: Json) => n.nodeId === nodeId);
-  expect(at(g.result)).toMatchObject({ inputs: { owner: "owner_demo" }, outputs: { owner: "owner_demo", enriched: 3 } });
+  expect(at(g.result)).toMatchObject({ inputs: { owner: OWNER_ID }, outputs: { owner: OWNER_ID, enriched: 3 } });
   expect(at(g.enrich).entrySteps).toHaveLength(3);
   expect(at(g.write)).toMatchObject({ status: "skipped", startedAt: null });
   expect(verbose.progress).toMatchObject({ completed: 8, failed: 0, total: 8, percentage: 100 });
@@ -296,7 +297,7 @@ test("nodes test records its step: --inputs replace, --source-run reuses, --from
   expect(steps(g.wf, reused)).toMatchObject([{ stepOutputs: { owner: "someone", enriched: 3 } }]);
   const onward = start(g.agent, "--from-here", "--source-run", source);
   expect(statuses(onward)).toEqual({ "Read the deal": "completed", "Live run?": "completed", "Write owner": "skipped", "Run output": "completed" });
-  expect(steps(g.wf, onward, "--node-id", g.result)[0]!.stepOutputs).toEqual({ owner: "owner_demo", enriched: 3 });
+  expect(steps(g.wf, onward, "--node-id", g.result)[0]!.stepOutputs).toEqual({ owner: OWNER_ID, enriched: 3 });
   expect(call("workflows", "nodes", "test", g.wf, g.write, "--source-run", source, "--inputs", '{"domain":"x.example"}').error?.message).toContain("no finished inputs");
 });
 

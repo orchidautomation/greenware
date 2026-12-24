@@ -100,7 +100,7 @@ flowchart LR
 
 Check, in this order:
 
-1. **Suppression before the first paid step**, on the union of every account that shares the new company's domain **or** company LinkedIn URL. Hold when the matches disagree. Matching uses the registrable domain with a multi-part public suffix list, so `eu.lumenforge.example` matches `lumenforge.example` and `othercompany.co.uk` doesn't match `acme.co.uk`.
+1. **Suppression before the first paid step**, on the union of every account that shares the new company's domain **or** company LinkedIn URL. Hold when the matches disagree. Matching compares whole hosts without `www`, so `eu.lumenforge.example` is held as a possible match for `lumenforge.example`, and `othercompany.co.uk` doesn't match `acme.co.uk`.
 2. **"Same company" compares the most recent current role by start date**, not any current role.
 3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** with `field:[GREENWARE] champions-01: Status=held:kill_switch_off`, on the play's own status field (exact equality; not all holds; another play can't overwrite it). The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
 4. **No release trigger in this publish.** Releasing held rows is a second trigger on the HELD LIST, added as a follow-up change when you turn the switch ON.

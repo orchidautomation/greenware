@@ -10,6 +10,7 @@ import { validateOnboarding } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import { BUN_PLANT_FILES } from "../src/runner/stage-policy.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { OWNER_ID } from "../src/clay/twin-records.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -75,7 +76,7 @@ test("onboarding a template client installs CLAUDE.md and the brief, with the Cl
   expect(JSON.parse(readFileSync(join(installedFacts, "deals-profile.json"), "utf8")).fields).toEqual([
     { id: "stage", name: "Stage", categories: ["stage"], distribution: { data: [{ value: "Closed Won", count: 2 }, { value: "Rejected", count: 1 }], truncated: false } },
     { id: "opportunity_type", name: "Opportunity Type", categories: ["type"], distribution: { data: [{ value: "rt_new_business", count: 2 }, { value: "rt_expansion", count: 1 }], truncated: false } },
-    { id: "owner_id", name: "Owner ID", categories: ["owner"], distribution: { data: [{ value: "owner_demo", count: 2 }, { value: null, count: 1 }], truncated: false } },
+    { id: "owner_id", name: "Owner ID", categories: ["owner"], distribution: { data: [{ value: OWNER_ID, count: 2 }, { value: null, count: 1 }], truncated: false } },
   ]);
   expect(JSON.parse(readFileSync(join(installedFacts, "activities-summary.json"), "utf8")).activity).toContainEqual({
     entityType: "companies", sampledRecords: 3, groups: [{ activityType: "call", activityTypeId: "at_twin_call", source: "GONG", activityCount: 4, matchedEntityCount: 2 }],
