@@ -31,7 +31,7 @@ export const BUILD_REASONS = {
 export type BuildReason = keyof typeof BUILD_REASONS;
 
 /** The apps a missing connection can name: Clay's connection types a play writes to or reads from. */
-const CONNECTIONS = [
+export const CONNECTIONS = [
   "salesforce", "hubspot", "pipedrive", "attio", "dynamics", "outreach", "salesloft", "apollo", "instantly", "smartlead", "lemlist",
   "heyreach", "amplemarket", "gong", "marketo", "pardot", "customerio", "intercom", "zendesk", "slack", "snowflake-key-pair", "bigquery",
   "zoominfo", "linkedin-ads", "google-ads", "meta-ads",
@@ -54,7 +54,13 @@ export interface OpenTodo {
   /** Go-live waits for it. True unless the plan says otherwise. */
   required: boolean;
   setting?: { name: string; where: string; kind: SettingKind };
+  /** What the play does with its rows until this is done, in the plan's words. */
+  without?: { rows: RowsWithout; what: string };
 }
+
+/** How many of a play's rows get nowhere while a to-do is open. */
+export const ROWS_WITHOUT = ["all", "some", "none"] as const;
+export type RowsWithout = (typeof ROWS_WITHOUT)[number];
 
 type Raw = Record<string, unknown>;
 const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
@@ -92,8 +98,41 @@ export function openTodos(raw: Raw | null): OpenTodo[] {
       // A planner may write it on either; only an explicit false makes it optional.
       required: x.required !== false && s?.required !== false,
       ...(name && SETTING_NAME.test(name) ? { setting: { name, where: str(s?.where) ?? "", kind: kind ?? "text" } } : {}),
+      ...withoutOf(x.without),
     }];
   });
+}
+
+function withoutOf(v: unknown): Pick<OpenTodo, "without"> {
+  const rows = isRecord(v) ? ROWS_WITHOUT.find((r) => r === v.rows) : undefined;
+  return rows ? { without: { rows, what: str((v as Raw).what) ?? "" } } : {};
+}
+
+const ROW = "(?:rows?|records?|hand-?offs?|leads?|requests?|accounts?|contacts?|companies|company|people|person|events?|moves?|submissions?|tasks?|messages?|deals?|prospects?|champions?|customers?|lookalikes?|drafts?|emails?)";
+const STOPS = "(?:holds?|held|drops?|dropped|skips?|skipped|stops?|stopped|waits?|parks?|parked|blocks?|blocked|rejects?|rejected|discards?|discarded)";
+/** Ways a plan says that nothing gets through. Read clause by clause, so "every row that has no owner" and "some" stay apart. */
+const EVERY_ROW = [
+  new RegExp(`\\b(?:every|each|all)(?: of)?(?: the)?(?: [\\w'-]+){0,2} ${ROW}\\b(?! (?:with|without|that|whose|who|which|where|from|in|at)\\b).{0,40}\\b${STOPS}\\b`, "i"),
+  new RegExp(`\\b${STOPS} (?:every|each|all)(?: of)?(?: the)? (?:[\\w'-]+ )?${ROW}\\b(?! (?:with|without|that|whose|who|which|where|from|in|at)\\b)`, "i"),
+  new RegExp(`\\b(?:nothing|nobody|no one|no ${ROW})\\b(?: (?:is|are|gets?|will|can|be|ever))* (?:sent|routed|created|handed|written|posted|assigned|qualif\\w+|runs?|works?|happens?|goes|passes|reach\\w*|through|watched|delivered|processed)\\b`, "i"),
+  /\b(?:list|audience|cut|segment|watchlist|play|workflow|export|sequence)s? (?:ships?|stays?|is|are|runs?|starts?|goes live)(?: [\w-]+)? (?:empty|idle)\b/i,
+];
+
+/**
+ * What the plan says happens, when a to-do left open holds or drops every row: the sentence that says so, or null.
+ * The plan's `without.rows` says so; its own words say so too, because a planner that writes "every handoff holds" has
+ * said it whatever it put in the field, and an older plan has only the words.
+ */
+export function holdsEveryRow(todo: Pick<OpenTodo, "key" | "what" | "without" | "neededBy">): string | null {
+  // Turning the finished play on is the person's last step, not something missing from it.
+  if (/(^|[._-])(resume|go-?live|switch|launch|turn-?on)$/.test(todo.key)) return null;
+  const said = [todo.without?.what ?? "", todo.what];
+  if (todo.without?.rows === "all") return oneLineOf(said[0] || said[1]!);
+  for (const text of said) {
+    const clause = text.split(/(?<=[.;])\s+/).find((c) => EVERY_ROW.some((r) => r.test(c)));
+    if (clause) return oneLineOf(clause).replace(/;$/, "");
+  }
+  return null;
 }
 
 const engineSignals = (raw: Raw | null) => new Set(list(raw?.signals).map((s) => str(s.key)));

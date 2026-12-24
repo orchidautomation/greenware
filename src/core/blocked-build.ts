@@ -5,10 +5,11 @@ import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, decisions, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
+import { CHECKED_BY, connectionIn, noteChecks } from "./owed.ts";
 import { playDir, refString } from "./play.ts";
 import { blockedRequirements } from "./requirements.ts";
 import { BuildBlocked, type PlayState } from "./schemas.ts";
-import { type PersonTodo, personTodos } from "./setup.ts";
+import { type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
 
 /**
  * What may stop a play between Gate A and Gate B (ORCHID-739): a Build only for a reason the engine can read in Clay,
@@ -33,10 +34,8 @@ export function reasonHolds(f: Factory, play: PlayState, r: Reason, stage: "plan
   const call = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
   if (r.reason === "clay_login") return call(["whoami"]).exitCode !== 0;
   if (r.reason !== "connection_missing" || !r.connection) return null;
-  const answer = call(["app-accounts", "list", "--filter", `type=${r.connection}`]);
-  const rows = (answer.json as { data?: { type?: unknown; app?: unknown }[] } | undefined)?.data;
-  if (answer.exitCode !== 0 || !Array.isArray(rows)) return null;
-  return !rows.some((x) => [x.type, x.app].some((v) => typeof v === "string" && v.toLowerCase() === r.connection));
+  const there = connectionIn(call, r.connection);
+  return typeof there === "string" ? null : !there;
 }
 
 const reasonText = (r: Reason) => (r.reason === "connection_missing" ? `Clay has no ${r.connection} connection` : BUILD_REASONS[r.reason as BuildReason]);
@@ -78,7 +77,11 @@ export function buildStopBeforeAgent(f: Factory, play: PlayState): { message: st
   for (const todo of personTodos(f, play)) {
     if (todo.neededBy !== "build" || todo.done || todo.engine) continue;
     if (todo.reason) {
-      if (reasonHolds(f, play, todo, "build") !== true) continue;
+      const holds = reasonHolds(f, play, todo, "build");
+      // Build goes on either way. What Clay couldn't say stays open, and Gate B lists it with that.
+      if (holds === null) noteChecks(f, play, [{ key: todo.key, done: false, said: `Greenware couldn't check Clay for ${todo.connection ? `a ${todo.connection} connection` : "its login"} before Build` }]);
+      if (holds === false && !todo.setting) recordTodoDone(f, play, todo.key, { by: CHECKED_BY });
+      if (holds !== true) continue;
       return { message: stopMessage(play, todo, todo.what, `still missing: ${reasonText(todo)}`), key: todo.key };
     }
     return { message: stopMessage(play, todo, todo.what, `still missing: setup.json doesn't record ${todo.key} done, and the workflow can't listen to a signal without its id`), key: todo.key };
@@ -151,7 +154,7 @@ export interface Settled {
   id: string;
   what: string;
   by: string;
-  /** The person ruled on this very point. Only such a ruling can settle a safety finding or a blocker. */
+  /** The person ruled on this very finding, having seen it. Only such a ruling can settle a safety finding or a blocker: accepting a recommendation at Gate A came before there was a draft to find it in. */
   specific: boolean;
 }
 
@@ -163,7 +166,7 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
   if (a) {
     for (const d of decisions(rawPrereqs(dir))) {
       const pick = d.options.find((o) => o.id === d.recommended);
-      if (pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${clause(pick.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`, by: a.by, specific: true });
+      if (pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${clause(pick.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`, by: a.by, specific: false });
     }
     for (const r of blockedRequirements(dir)) out.push({ id: `requirement.${r.key}`, what: `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by, specific: false });
     if (a.waiveGold) out.push({ id: "gold-waived", what: `no gold data: ${clause(a.waiveGold)}`, by: a.by, specific: false });
@@ -230,7 +233,7 @@ export function underRuling(f: Factory, play: PlayState): Map<string, { ruling: 
   return new Map(raisedBy(f, play).flatMap((x) => {
     const ruling = items.find((i) => i.id === x.ruling);
     if (!ruling) return [];
-    // A general yes at Gate A never waves through a safety problem or something Build can fix.
+    // Nothing said at Gate A waves through a safety problem or something Build can fix.
     if (!x.changed && !ruling.specific && (x.safety || !x.human)) return [];
     return [[x.id, { ruling, text: x.text, ...(x.changed ? { changed: x.changed } : {}) }] as const];
   }));
