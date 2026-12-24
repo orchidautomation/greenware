@@ -12,6 +12,7 @@ import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
+import { confirmSaved, parseClientJson, withClientLock } from "./standards.ts";
 
 const Ack = z.object({
   /** The item's facts when it was acknowledged; the ack lapses when they change. */
@@ -30,11 +31,16 @@ const ackPath = (f: Factory, client: string) => join(clientDir(f, client), "inbo
 /** What an item's acknowledgement is tied to: its own facts, or its title when it has none. */
 export const itemFacts = (item: InboxItem): string => item.facts ?? item.title;
 
-export function loadAcks(f: Factory, client: string): Record<string, Ack> {
+/** The client's acknowledgements. A file that can't be read throws, so a new one never replaces the others in it. */
+function readAcks(f: Factory, client: string): Record<string, Ack> {
   const path = ackPath(f, client);
-  if (!existsSync(path)) return {};
+  return existsSync(path) ? parseClientJson(readFileSync(path, "utf8"), AckFile, client, "inbox-acks.json") : {};
+}
+
+/** What the inbox hides. With a file nobody can read it hides nothing, so every item still shows. */
+export function loadAcks(f: Factory, client: string): Record<string, Ack> {
   try {
-    return AckFile.parse(JSON.parse(readFileSync(path, "utf8")));
+    return readAcks(f, client);
   } catch {
     return {};
   }
@@ -66,7 +72,9 @@ export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: {
     at: opts.now ? now.toISOString() : nowIso(),
     ...(opts.untilMs ? { until: new Date(now.getTime() + opts.untilMs).toISOString() } : {}),
   };
-  const acks = loadAcks(f, item.client);
-  writeJson(ackPath(f, item.client), { ...acks, [item.key]: ack });
-  return ack;
+  return withClientLock(f, item.client, () => {
+    writeJson(ackPath(f, item.client), { ...readAcks(f, item.client), [item.key]: ack });
+    confirmSaved(item.client, "inbox-acks.json", item.key, ack, readAcks(f, item.client)[item.key]);
+    return ack;
+  });
 }

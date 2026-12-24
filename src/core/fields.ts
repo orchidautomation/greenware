@@ -7,6 +7,7 @@ import { isSharedLedgerField } from "./field-budget.ts";
 import { nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { FieldConcept, type Prereqs } from "./schemas.ts";
+import { conflictLine, confirmSaved, withClientLock } from "./standards.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 
 /**
@@ -63,6 +64,8 @@ export function parseFieldMap(text: string): { map: FieldMap; problem: string | 
   try {
     raw = parse(text);
   } catch (e) {
+    const conflict = conflictLine(text);
+    if (conflict !== null) return { map: {}, problem: `line ${conflict} has an unresolved git merge conflict` };
     return { map: {}, problem: `it isn't valid YAML (${(e as Error).message.split("\n")[0]})` };
   }
   const file = z.object({ fields: z.record(z.string(), z.unknown()).nullish() }).strict().safeParse(raw ?? {});
@@ -124,6 +127,10 @@ const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
 /** `gw client decide <id> fields.<concept> <value>`: a person's decision, resolved against the workspace's own field list. */
 export function decideField(f: Factory, clientId: string, d: FieldDecision): { concept: string; entry: FieldEntry } {
   loadClient(f, clientId);
+  return withClientLock(f, clientId, () => decideFieldLocked(f, clientId, d));
+}
+
+function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { concept: string; entry: FieldEntry } {
   const key = `fields.${d.concept}`;
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError(`${key} needs a person at the terminal, outside a play stage.`);
   if (!FieldConcept.safeParse(d.concept).success) throw new FactoryError(`${key} must be fields.<concept>, like fields.icp_score`);
@@ -133,6 +140,7 @@ export function decideField(f: Factory, clientId: string, d: FieldDecision): { c
   const stamp = { ...(d.note?.trim() ? { note: d.note.trim() } : {}), by: d.by ?? process.env.USER ?? "human", at: nowIso() };
   const save = (entry: FieldEntry) => {
     saveFieldMap(f, clientId, { ...map, [d.concept]: entry });
+    confirmSaved(clientId, "fields.yaml", key, entry, loadFieldMap(f, clientId)[d.concept]);
     return { concept: d.concept, entry };
   };
   if (value.toLowerCase() === "none") {
@@ -265,6 +273,10 @@ export function proposeFieldMap(f: Factory, clientId: string, agentFile: string,
 
 /** Adopt or discard fields.proposed.yaml. What a person already decided stands. */
 export function resolveFieldProposal(f: Factory, clientId: string, action: "accept" | "discard"): string {
+  return withClientLock(f, clientId, () => resolveFieldProposalLocked(f, clientId, action));
+}
+
+function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accept" | "discard"): string {
   const path = proposalPath(f, clientId);
   if (!existsSync(path)) throw new FactoryError(`No fields.proposed.yaml to ${action}: run \`gw client research ${clientId}\` first.`);
   if (action === "discard") {
@@ -282,7 +294,10 @@ export function resolveFieldProposal(f: Factory, clientId: string, action: "acce
     map[concept] = { ...e, by: process.env.USER ?? "human", at: nowIso() };
     adopted.push(isMapped(e) ? describeProposed(concept, e) : `${concept} → no field`);
   }
-  if (adopted.length) saveFieldMap(f, clientId, map);
+  if (adopted.length) {
+    saveFieldMap(f, clientId, map);
+    confirmSaved(clientId, "fields.yaml", "the accepted proposal", map, loadFieldMap(f, clientId));
+  }
   rmSync(path);
   return adopted.length ? `accepted fields.proposed.yaml into fields.yaml: ${adopted.join("; ")}` : "fields.yaml already decides everything proposed; removed fields.proposed.yaml";
 }

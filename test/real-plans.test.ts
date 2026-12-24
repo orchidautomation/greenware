@@ -99,34 +99,34 @@ describe("the verdict check", () => {
   test("accept rewrites expected.json, and refuses a verdict change without a reason", () => {
     const root = temp();
     // The folder name is the play id the contract names, so the copy keeps it.
-    cpSync(join(CORPUS_DIR, "baseline-lookalikes"), join(root, "baseline-lookalikes"), { recursive: true });
-    const path = join(root, "baseline-lookalikes", "expected.json");
+    cpSync(join(CORPUS_DIR, "lookalikes-planned-paths"), join(root, "lookalikes-planned-paths"), { recursive: true });
+    const path = join(root, "lookalikes-planned-paths", "expected.json");
     const e = JSON.parse(readFileSync(path, "utf8")) as Expected;
     writeFileSync(path, JSON.stringify({ ...e, captured: { plan: "fail", gateA: "fail" }, plan: ["stale"], gateA: ["stale"] }));
-    expect(() => accept("baseline-lookalikes", undefined, root)).toThrow("the verdict changes (Plan fail, Gate A fail -> Plan pass, Gate A pass); give --reason");
-    const next = accept("baseline-lookalikes", "the stale errors came from a check that was wrong", root);
+    expect(() => accept("lookalikes-planned-paths", undefined, root)).toThrow("the verdict changes (Plan fail, Gate A fail -> Plan pass, Gate A pass); give --reason");
+    const next = accept("lookalikes-planned-paths", "the stale errors came from a check that was wrong", root);
     expect(next.plan).toEqual([]);
     expect(next.verdictChanges.at(-1)).toEqual({ from: { plan: "fail", gateA: "fail" }, to: { plan: "pass", gateA: "pass" }, reason: "the stale errors came from a check that was wrong" });
-    expect(expectedProblems(loadExpected("baseline-lookalikes", root))).toEqual([]);
+    expect(expectedProblems(loadExpected("lookalikes-planned-paths", root))).toEqual([]);
   });
 });
 
 /**
- * A play folder as a person would export it, with a real-shaped client: the baseline entry put back in play-folder
+ * A play folder as a person would export it, with a real-shaped client: the entry every check accepts put back in play-folder
  * form, renamed to client "globex", with real-looking ids, a contact's address and name, and the client's name in prose.
  */
 function realishPlay(opts: { answer?: string } = {}): string {
   const dir = join(temp(), "tam-01");
-  cpSync(join(CORPUS_DIR, "baseline-lookalikes", "play"), dir, { recursive: true });
-  cpSync(join(CORPUS_DIR, "baseline-lookalikes", "context"), join(dir, ".greenware", "context", "client"), { recursive: true });
+  cpSync(join(CORPUS_DIR, "lookalikes-planned-paths", "play"), dir, { recursive: true });
+  cpSync(join(CORPUS_DIR, "lookalikes-planned-paths", "context"), join(dir, ".greenware", "context", "client"), { recursive: true });
   const swaps: Array<[string, string]> = [
-    ["client-x/baseline-lookalikes", "globex/tam-01"],
-    ["baseline-lookalikes", "tam-01"],
+    ["client-x/lookalikes-planned-paths", "globex/tam-01"],
+    ["lookalikes-planned-paths", "tam-01"],
     ["audseg_synth0001", "audseg_Q9wE8rT7yU"],
     ["t_synth0001", "t_0AbCdEf123GhIj"],
     ["ws_synth0001", "ws_88812"],
     ["audf_synth0001", "audf_k2J9xQ"],
-    // The baseline's answers are placeholders already; a real play has the person's words.
+    // The entry's answers are placeholders already; a real play has the person's words.
     ["{{Q1}}", "US + Canada, 50-1000 employees, B2B software"],
     ["{{Q2}}", "No (similar companies only)"],
     ["{{Q3}}", "Opportunity stage = Closed Won"],
@@ -212,7 +212,7 @@ describe("adding an entry from a play folder", () => {
     expect(draftEntry(dir, { entry: "taken", summary: "s", root }).refusals.join("\n")).toContain("already exists");
     // A name is a path segment: it is refused before anything is written, even to a temp folder.
     for (const entry of ["Bad Name", "../escape", "a/b"]) expect(() => draftEntry(dir, { entry, summary: "s", root })).toThrow("lowercase letters, digits and dashes");
-    expect(() => evaluateEntry("../baseline-lookalikes")).toThrow("lowercase letters, digits and dashes");
+    expect(() => evaluateEntry("../lookalikes-planned-paths")).toThrow("lowercase letters, digits and dashes");
     writeFileSync(join(dir, "state.json"), JSON.stringify({ id: "tam-01", client: "globex", deliverable: "segment" }));
     rmSync(join(dir, "plan.md"));
     const refusals = draftEntry(dir, { entry: "tam", summary: "s", root }).refusals.join("\n");

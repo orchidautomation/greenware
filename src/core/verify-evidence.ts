@@ -3,13 +3,14 @@ import { join } from "node:path";
 import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { readJson, sha256 } from "./fsutil.ts";
+import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { type LedgerCall, readLedger, signalEventRowIds } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
-import { type Assertion, Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
+import { Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
+import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
 
@@ -72,14 +73,26 @@ export function readTriggerType(f: Factory, play: PlayState, trigger: string): s
 }
 
 export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
+  return new Map([...readDataset(f, play).rows].map(([id, row]) => [id, row.origin]));
+}
+
+interface Dataset {
+  /** Each test row's origin, and the trigger whose dataset holds it. */
+  rows: Map<string, { origin: string; trigger: string }>;
+  triggers: Array<{ id: string; nodeId?: string; type: string }>;
+}
+
+function readDataset(f: Factory, play: PlayState): Dataset {
   const snap = snapshotOf(f, play);
   if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
-  const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; triggerType?: string }[] } } | undefined;
+  const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; nodeId?: string; triggerType?: string }[] } } | undefined;
   if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");
-  const rows = new Map<string, string>();
-  for (const { id: trigger, triggerType: named } of graph.summary.triggers) {
+  const rows: Dataset["rows"] = new Map();
+  const triggers: Dataset["triggers"] = [];
+  for (const { id: trigger, nodeId, triggerType: named } of graph.summary.triggers) {
     if (!trigger) throw new FactoryError("Missing trigger id while recording the test dataset");
     const triggerType = named ?? readTriggerType(f, play, trigger);
+    triggers.push({ id: trigger, ...(nodeId ? { nodeId } : {}), type: triggerType ?? "" });
     // Clay holds no test dataset for a scheduled trigger, a Clay table, a lead form, a Reps sequence or a manual
     // audience, and refuses the whole read for one: skip those and keep reading the triggers that hold samples
     // (ORCHID-410). A type the engine doesn't know is still read, never silently dropped.
@@ -89,10 +102,10 @@ export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
     if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read ${what}`);
     for (const r of result.data) {
       if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
-      rows.set(r.id, r.origin);
+      rows.set(r.id, { origin: r.origin, trigger });
     }
   }
-  return rows;
+  return { rows, triggers };
 }
 
 /**
@@ -155,9 +168,12 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const covered = new Set<string>();
   const real = new Set<string>();
   const byNode = new Map<string, Set<string>>();
-  const nodeNames = new Map<string, string>();
+  /** Real rows by the trigger they entered through: a finished run on a trigger's row started at that trigger. */
+  const byTrigger = new Map<string, Set<string>>();
+  const nodeNames = new Map(Object.entries(snap.draftNodes ?? {}).filter(([id]) => !id.startsWith("(")).map(([id, n]) => [id, n.name]));
   const dataset = new Map(play.attempts.at(-1)?.testDataRows?.map(({ id, origin }) => [id, origin]));
-  for (const [id, origin] of verifyRows(f, play)) dataset.set(id, origin);
+  const held = readDataset(f, play);
+  for (const [id, { origin }] of held.rows) dataset.set(id, origin);
   const signalRows = signalEventRowIds(f, play.client, refString(play), f.config.clay);
   const draft = readClay(f, play, ["workflows", "snapshots", "list", snap.workflowId]) as { data?: { id?: string }[] } | undefined;
   if (draft?.data?.[0]?.id !== snap.snapshotId) return [`The draft changed during Verify (snapshot.json records ${snap.snapshotId}, latest is ${draft?.data?.[0]?.id ?? "unknown"}). Verify never edits the draft: send the change back to Build in your fix list, or retry Verify on the recorded snapshot`];
@@ -195,6 +211,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     covered.add(rowId);
     if (!isRealOrigin(dataset.get(rowId)!) && !signalRows.has(rowId)) continue;
     real.add(rowId);
+    const entered = held.rows.get(rowId)?.trigger;
+    if (entered) byTrigger.set(entered, (byTrigger.get(entered) ?? new Set<string>()).add(rowId));
     for (const n of result.nodes ?? []) {
       if (!n.nodeId || !n.nodeName || n.status !== "completed") continue;
       nodeNames.set(n.nodeId, n.nodeName);
@@ -204,32 +222,82 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     }
   }
   for (const id of feedback?.rowIds ?? []) if (!covered.has(id)) errors.push(`Gate feedback requires a fresh test run on row ${id}`);
-  if (v.realRecordsTested !== real.size) errors.push(`verification.json: realRecordsTested must equal the ${real.size} distinct real rows tested`);
   const contract = readJson(join(playDir(f, play), "contract.json"), Contract);
   // A play no trigger of which can supply real rows proves its node-test, code-test and graph-check assertions by the
   // check itself; every other assertion, and every other play, still needs its real rows.
   const prereqs = loadPrereqs(playDir(f, play));
   const rowless = !!prereqs && rowlessPlay(draftTriggerTypes(snap), prereqs.triggers);
-  const calls = rowless ? verifyCalls(f, play, latest) : [];
-  const withoutRows = new Set<string>();
+  const calls = verifyCalls(f, play, latest);
+  const minRows = f.config.minRealRowsPerAssertion;
+  const scope = {
+    // A run's steps include its trigger, under whatever name the canvas gives it: that is the trigger, not another node.
+    nodes: [...nodeNames].filter(([id]) => !held.triggers.some((t) => t.nodeId === id || t.id === id)).map(([id, name]) => ({ name, type: snap.draftNodes?.[id]?.nodeType ?? null })),
+    ...pathTriggers(playDir(f, play), prereqs?.triggers ?? []),
+  };
+  const recordedTriggers = new Map(Object.entries(snap.planTriggers ?? {}).map(([id, name]) => [name, id]));
   for (const assertion of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === assertion.id);
     if (verdict?.status !== "passed") continue;
     errors.push(...holdoutGoldGaps(clientDir(f, play.client), [assertion]));
-    const check = rowless ? rowlessCheck(assertion) : null;
-    if (!check) {
-      if (!assertion.pathNode || nodeNames.get(verdict.nodeId ?? "") !== assertion.pathNode) errors.push(`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`);
+    const target: PathTarget = assertion.pathNode ? resolvePathNode(assertion.pathNode, scope) : { kind: "none" };
+    // Clay's node ids for the path: every node it names must be reached, or the trigger itself.
+    const pathIds = target.kind === "nodes" ? target.names.map((name) => [...nodeNames].filter(([, n]) => n === name).map(([id]) => id)) : [];
+    const triggerId = target.kind === "trigger" ? draftTriggerId(target.trigger, held.triggers, recordedTriggers) : null;
+    const triggerNode = held.triggers.find((t) => t.id === triggerId)?.nodeId;
+    const onPath = triggerId ? [undefined, triggerId, triggerNode].includes(verdict.nodeId) : pathIds.flat().includes(verdict.nodeId ?? "");
+    const byRows = (): string[] => {
+      const nodeId = verdict.nodeId ?? triggerId ?? "";
+      const reached = triggerId ? (byTrigger.get(triggerId) ?? new Set<string>()) : rowsThroughAll(nodeId, pathIds, byNode);
+      return [
+        ...(onPath ? [] : [`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
+        ...passingRowErrors([{ ...verdict, nodeId }], new Map([[nodeId, reached]]), minRows),
+      ];
+    };
+    const check = rowlessCheck(assertion);
+    // A deterministic graph read is proven by the graph in any play (ORCHID-733); a node or code test only in a play no
+    // trigger of which can supply real rows (ORCHID-604).
+    if (!check || (!rowless && check !== "graph")) {
+      errors.push(...byRows());
       continue;
     }
-    withoutRows.add(assertion.id);
-    errors.push(...pathNodeErrors(assertion, verdict.nodeId, snap), ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls));
+    const graphErrors = [
+      ...(onPath ? [] : [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
+      ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls),
+    ];
+    if (!graphErrors.length) continue;
+    // Where the play has real rows, the rows a verdict cites still prove it when the graph read is missing.
+    const rowErrors = rowless ? [] : byRows();
+    if (rowless || rowErrors.length) errors.push(...new Set([...graphErrors, ...rowErrors]));
   }
-  errors.push(...passingRowErrors(v.verdicts.filter((x) => !withoutRows.has(x.id)), byNode, f.config.minRealRowsPerAssertion));
+  if (!errors.length) recordRealRows(playDir(f, play), real.size);
   return errors;
 }
 
-/** A verdict without rows still names the contract's pathNode, by the signed snapshot's own node names. */
-function pathNodeErrors(assertion: Assertion, nodeId: string | undefined, snap: SnapshotRecord): string[] {
-  if (assertion.pathNode && snap.draftNodes?.[nodeId ?? ""]?.name === assertion.pathNode) return [];
-  return [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`];
+/** The real rows that completed every node of a path: a row that stopped at the first of two nodes didn't take it. */
+function rowsThroughAll(nodeId: string, path: readonly string[][], byNode: ReadonlyMap<string, ReadonlySet<string>>): Set<string> {
+  const rows = [...(byNode.get(nodeId) ?? [])];
+  return new Set(rows.filter((row) => path.every((ids) => ids.some((id) => byNode.get(id)?.has(row)))));
+}
+
+const REAL_ROWS_HEADING = "## Real records tested";
+
+/**
+ * Write the engine's own count of distinct real rows over Verify's (ORCHID-733): the engine reads the runs, so a wrong or
+ * missing `realRecordsTested` is never a reason to fail, and Gate B must show the counted number. verification.md
+ * gets a line saying so, since its prose may still give the other one.
+ */
+export function recordRealRows(dir: string, counted: number): void {
+  const file = join(dir, "verification.json");
+  const report = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+  if (report.realRecordsTested === counted) return;
+  const said = typeof report.realRecordsTested === "number" ? `verification.json said ${report.realRecordsTested}` : "verification.json gave no number";
+  writeJson(file, { ...report, realRecordsTested: counted });
+  const prose = join(dir, "verification.md");
+  if (!existsSync(prose)) return;
+  const note = `Greenware counted ${counted} distinct real record${counted === 1 ? "" : "s"} in the cited runs (${said}).`;
+  const lines = readFileSync(prose, "utf8").split("\n").filter((l) => !/^Greenware counted \d+ distinct real records? /.test(l));
+  const at = lines.findIndex((l) => l.trim() === REAL_ROWS_HEADING);
+  if (at < 0) return;
+  lines.splice(at + 1, 0, note);
+  writeAtomic(prose, lines.join("\n"));
 }

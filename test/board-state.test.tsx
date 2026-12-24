@@ -21,7 +21,7 @@ import { App } from "../src/tui/App.tsx";
 import { DETAIL_TABS, detailLines, inboxItems, initialSelection, loadBoard, runningRefs, tabWindow } from "../src/tui/model.ts";
 import { clientLines, nowLines } from "../src/tui/now.ts";
 import { localClock, localDay, zoneName } from "../src/tui/time.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { type TempFactory, tempFactory, metered } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -141,7 +141,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(lines[0]).toEqual({ text: "◐ Verify is running. Nothing needed from you.", tone: "work" });
     expect(text(lines)).toMatch(/^Checks \d+ of \d+ decided$/m);
     expect(text(lines)).toMatch(/^[✓✗?·] A1 /m);
-    expect(text(lines)).toContain(`Credits spent in tests: ${running.spend.actualCredits} of ${t.f.config.maxCreditsPerPlay}`);
+    expect(text(lines)).toContain(`Credits spent in tests: ${metered(t.f, ref).credits} of ${t.f.config.maxCreditsPerPlay}`);
     expect(text(lines)).toContain("Recent activity");
     expect(text(lines)).not.toContain("next:"); // nothing to run while it works
   });

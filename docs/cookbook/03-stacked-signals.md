@@ -4,7 +4,6 @@ description: Act only when an account crosses a heat threshold of correlated buy
 ---
 
 **Blueprint:** `signal-outbound`, stacked shape ([blueprint catalog](/reference/blueprints)). No-Audiences variant: a signal-provider webhook, or a daily schedule with a provider action that returns the day's events; the stack needs the earlier events, so carry them in the payload or re-fetch the 30-day window each run.
-**Verification:** illustrative. The commands were run on the twin; the plan and contract below come from the blueprint card (details at the bottom).
 
 One signal is weak evidence. Three correlated signals justify outreach. This play turns hiring, funding, new-exec and intent events into a heat score per account and acts only past a threshold. What it produces is a drafted touch assigned to an owner, not a raw alert. The target practitioners quote is "5–10 good leads, not 50 raw interactions."
 
@@ -14,7 +13,7 @@ One signal is weak evidence. Three correlated signals justify outreach. This pla
 gw idea acme "only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner" --id heat-01
 ```
 
-A real Decompose (the headless runner) matched `signal-outbound`:
+The graph, cost and contract on this page come from that blueprint: they are what to expect, not a recorded run. With real agents, Decompose reads the idea like this:
 
 ```text
 makes:    workflow (blueprint signal-outbound)
@@ -22,20 +21,20 @@ does:     When a target account shows all 3 buying signals (hiring SDRs, a new s
 starts:   Daily audience_scheduled run with batchProcessing over a companies segment of accounts with signal events in the last 30 days. …
 ```
 
-On the twin with the scripted runner, the reading says `blueprint lookalikes`: that runner replays the lookalikes recording whatever you type.
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first) the reading says `blueprint lookalikes` instead, because the practice agents replay the lookalikes recording whatever you type.
 
 ## Client setup this play needs
 
 | What | How |
 |---|---|
-| `icp.company.default` and `persona.default` standards | `examples/client/standards.sh` |
-| `reach.company.cooldown` standard | "Skip accounts this play or any rep touched in the last 30 days" |
-| `alerts.slack.connection` decision | `gw client decide acme alerts.slack.connection "<connection id>, client tenant confirmed"`. Check the tenant first: `gw clay app-accounts list --filter type=slack` (field lesson 16) |
+| `icp.company.default` and `persona.default` standards | Copy `~/.greenware/app/examples/client/standards.sh`, change the rules to match your client, then `bash standards.sh acme` |
+| `reach.company.cooldown` standard | "Skip accounts this play or any rep touched in the last 30 days" (it's in the same script) |
+| `alerts.slack.connection` decision | `gw client decide acme alerts.slack.connection "<connection id>, client tenant confirmed"`. First check that the connection sits on the client's Slack, not your agency's: `gw clay --client acme app-accounts list --filter type=slack` |
 | Two holdouts | Closed-won accounts with their opp-created dates, and a random ICP control set |
 
 ```bash
-gw client gold acme won_with_opp_dates --audience <closed-won-with-opp-created-audience-id>
-gw client gold acme icp_control --audience <random-icp-sample-audience-id> --limit 200
+gw client gold acme won_with_opp_dates --audience "<id of the closed-won segment with opp-created dates>"
+gw client gold acme icp_control --audience "<id of a random ICP sample segment>" --limit 200
 ```
 
 ## What Clarify asks, and good answers
@@ -78,7 +77,7 @@ flowchart LR
 
 Check:
 
-- **Signals are proposed, never silently created.** Any new signal starts paused and spends only after `resume`. Expect the plan to list each signal it needs and leave turning it on to you.
+- **Every new signal is listed, and starts paused.** Gate A names each signal the plan needs. Your approval lets Greenware create them in Clay just before Build, paused, so they spend nothing. You turn one on yourself after Gate B: `gw show acme/heat-01` prints the command. Clay shows a signal's price only once it exists, so read it there first.
 - **No duplicate signals on the same records.** Two plays watching the same segment for the same signal pay twice.
 - **Contact finding and the Claygent are past the threshold.** Everything before the threshold is a lookup or a code node.
 - **The writeback stamps `last_play_at` on every path except hard disqualifications**, so the cooldown works next time.
@@ -105,8 +104,8 @@ Verify replays the holdouts through the scoring logic: for each closed-won accou
 ## The commands, in order
 
 ```bash
-gw client gold acme won_with_opp_dates --audience <audience-id>
-gw client gold acme icp_control --audience <audience-id> --limit 200
+gw client gold acme won_with_opp_dates --audience "<audience-id>"
+gw client gold acme icp_control --audience "<audience-id>" --limit 200
 gw idea acme "only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner" --id heat-01
 gw questions acme/heat-01
 gw answer acme/heat-01 Q1 "Tier 1 and 2 ICP accounts, about 4,000"        # the watched-accounts question
@@ -114,13 +113,22 @@ gw answer acme/heat-01 Q6 "SDR job post 2, new sales leader 3, funding 3, intent
 gw answer acme/heat-01 --defaults
 gw show acme/heat-01
 gw approve acme/heat-01 --gate A --comment "note: watch tier 1-2 only (about 4,000). Signals start paused; I resume them after Gate B."
-gw approve acme/heat-01 --gate B
+gw approve acme/heat-01 --gate B          # no client standards yet: add --ack-no-standards
+```
+
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the two `gw client gold` lines and the `Q6` line (the recorded play asks only `Q1` and `Q2`), and approve the gates with these two lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
+
+<!-- walkthrough: practice-gates -->
+
+```bash
+gw approve acme/heat-01 --gate A --comment "note: watch tier 1-2 only (about 4,000). Signals start paused; I resume them after Gate B." --waive-gold "practice run"
+gw approve acme/heat-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
 ## Cost levers
 
 - **Narrow the watched segment first, slow the cadence second.**
-- **One signal per type per segment.** Check `gw clay` reads for existing signals before the plan adds one.
+- **One signal per type per segment.** Check what already exists with `gw clay --client acme signals list` before the plan adds one.
 - **Intent at weight 1, or off.** If the backtest says intent doesn't move the score, drop it and its bill.
 - **Everything expensive is past the threshold.**
 
@@ -132,12 +140,4 @@ gw approve acme/heat-01 --gate B
 | Backtest recall under 30% | The signals you weighted aren't the ones that preceded your wins | Re-answer the first question from data, not memory, and replan |
 | The same account every week | No cooldown, or the writeback misses a path | Assert `last_play_at` on every terminal path |
 | Funding drafts cite last year's round | The Claygent returned a stale fact | Require a date in the evidence, and empty fields when it's missing |
-| Slack alerts land in the wrong Slack | The connection is on the agency's tenant (lesson 16) | Confirm the tenant before recording `alerts.slack.connection` |
-
-## Verification
-
-**Illustrative.** On an isolated twin factory with the scripted runner (v0.12.0), `gw idea`, `gw questions`, `gw answer` and `gw answer … --defaults` ran and stopped at Gate A. The scripted runner replays the lookalikes recording for any idea, so its plan and contract are the lookalikes ones: the bare `gw approve --gate A` above was refused for that recording's `closed_won` holdout, and the play finished only with `--waive-gold "<reason>"` at Gate A and `--accept-unverified "<reason>"` at Gate B. Those flags are a twin artifact, not part of this recipe: a real plan names the `won_with_opp_dates` and `icp_control` holdouts you imported. The graph and contract above come from the `signal-outbound` blueprint, not from twin output.
-
-**Checked with real stage agents:** Decompose and Clarify, run headless (`claude -p`) on a twin factory with no standards, matched `signal-outbound`, gave the reading above and asked the four questions described. The question numbers in the commands follow that run (`Q1` watched accounts, `Q6` the threshold); yours may differ. The scripted twin asks the lookalikes questions, so there `gw answer acme/heat-01 Q6 …` prints `gw: No question Q6`: skip it.
-
-**Not run:** live signals and their billing, `gw client gold --audience`, `gw clay app-accounts list`, Research through Document with real agents.
+| Slack alerts land in the wrong Slack | The connection is on the agency's tenant | Confirm the tenant before recording `alerts.slack.connection` |

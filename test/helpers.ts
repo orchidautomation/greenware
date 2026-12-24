@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
+import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
+import { loadPlay, type PlayRef } from "../src/core/play.ts";
 
 /** First line of a fake clay: answers `--version` like the pinned CLI, which clayx requires before any non-read call. */
 export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.version}; exit 0; }`;
@@ -79,4 +81,18 @@ export function callRecord(line: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** What the ledger says a play's own runs and seeds cost, and what Build's tests used, in one mode ("twin" unless given). */
+export function metered(f: Factory, ref: PlayRef, mode = "twin") {
+  const meter = readMeter(f, ref, mode);
+  const play = loadPlay(f, ref);
+  const { total, assumed } = creditsSpent(meter, play.spend, f.config.maxCreditsPerPlay);
+  const { credits, pending } = buildTestSpend(meter, play);
+  return {
+    credits: total - assumed,
+    runs: [...meter.runs.values()].filter((r) => r.kind && SETTLED_RUN.includes(r.status) && costOf(r.cost) > 0).map((r) => r.runId),
+    buildTestCredits: credits,
+    buildTestPending: pending,
+  };
 }

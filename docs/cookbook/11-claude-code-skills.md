@@ -3,8 +3,6 @@ title: Driving Greenware from Claude Code
 description: Run the whole factory by talking. The eight skills, what each one runs without asking, why only you can approve a gate, and how to add your own skill on top of gw.
 ---
 
-**Verification:** illustrative. The skills' permissions and steps are quoted from `claude-plugin/skills/`; no Claude Code conversation was run for this page (details at the bottom).
-
 The installer adds the `greenware` plugin to Claude Code. From then on you can run the factory by talking: "what's waiting on me?", "onboard kestrel-hr.example", "lookalikes for acme off last quarter's wins", "walk me through Gate A". The skills call `gw` for you. You click the Clay sign-in link and make the decisions.
 
 Without the installer:
@@ -23,8 +21,8 @@ The skills call `gw`, so install the CLI too.
 | Skill | Say | Runs without asking |
 |---|---|---|
 | `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client` `add`, `list`, `status`, `research`, `refresh`, `standard`, `standards`, `decide`, `decisions` and `functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus `git -C`, `gh auth status` and `gh repo create` for a private factory repo |
-| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold`, `gw clay *`, `gw doctor`, Read, Edit, Write |
-| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw version`, `gw blueprints`, `gw blueprint show`, Read |
+| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold` and `callers`, `gw clay *`, `gw doctor`, Read, Edit, Write |
+| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw client standards`, `gw client decisions`, `gw client precedent`, `gw doctor`, `gw recheck`, `gw version`, `gw blueprints`, `gw blueprint show`, `gw brief`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
 | `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
 | `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait`, `gw clay *` |
@@ -48,6 +46,8 @@ The skills call `gw`, so install the CLI too.
 - **The engine owns play files.** The status skill never edits them.
 
 ## A day, by talking
+
+A made-up conversation, to show how the skills behave:
 
 ```text
 You:    what's waiting on me?
@@ -79,7 +79,14 @@ Blueprints, and what a team shares across clients versus keeps per client, are i
 
 Because everything is a `gw` command, your own skills compose with Greenware. Keep each one's `allowed-tools` as narrow as its job: it's the list of commands that run without asking, so leave out anything you want to confirm each time. Tell the skill to call `gw` plainly (no env prefix, `cd`, pipe or redirect), or the patterns won't match and every call prompts.
 
-[`examples/claude-code/after-call/SKILL.md`](https://github.com/orchidautomation/greenware/blob/main/examples/claude-code/after-call/SKILL.md) is a skill for the minutes after a client call. Paste the notes and it:
+The `after-call` example ([see it on GitHub](https://github.com/orchidautomation/greenware/blob/main/examples/claude-code/after-call/SKILL.md)) is a skill for the minutes after a client call. Add it to your own Claude Code:
+
+```bash
+mkdir -p ~/.claude/skills
+cp -r ~/.greenware/app/examples/claude-code/after-call ~/.claude/skills/
+```
+
+Paste the notes and it:
 
 1. reads the client's status and the decisions already in force;
 2. splits the notes into **asks** (one play each, in the client's words) and **decisions** (dotted keys like `outreach.handoff` or `budget.credits`);
@@ -111,9 +118,3 @@ For Greenware clients, route workflows, segments, searches, signals, routines, a
 | "--accept needs a terminal" from `gw blueprint promote` | Working as intended: a person reads a blueprint draft before it is saved | Run the command it prints in your own terminal |
 | A twin play goes `manual` at Plan ("contract.json needs an assertion tagged std:…") | A standard has golden records, and the scripted sample contract has no `std:` assertion to run them | On the scripted twin, leave out `--golden`; the sample plan maps standards without golden records |
 | The sign-in link never appears | `gw client login` is waiting in the background | Ask Claude to read its output again; it re-runs the login if it failed |
-
-## Verification
-
-**Illustrative.** Each skill's triggers, `allowed-tools` and rules are taken from its `SKILL.md` in `claude-plugin/skills/`. The `--disable-slash-commands` fact is from `src/runner/headless.ts`. The commands the example `after-call` skill uses (`gw client decide … --note`, `gw idea … --no-run`, `gw client decisions`, `gw status <client>`) were run on the twin. On 2026-12-01 (v0.12.0), every step in `greenware-guide` was run on the twin as a user who only asks questions: onboarding, an idea, answers, both gates with `--detach` and `gw wait`, `gw blueprints`, `gw blueprint show`, `gw blueprint promote` (its `--accept` refused without a terminal) and `gw retry` on a play that went manual. The blueprint exchange above quotes that run. The conversation above is a sketch of how the skills behave, not a recorded session.
-
-**Not run:** any Claude Code conversation with the plugin, `/greenware-gates`, the `after-call` skill itself.

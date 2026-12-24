@@ -136,7 +136,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
   1. Record a decision for each rung of the escalation order.
   2. Draw the graph in one workflow, per Clay's default.
   3. Pick a node type for each node. Prefer `code`, `conditional` in rules mode and `merge` over LLM nodes wherever the logic is deterministic (`clay/workflows-simplify/SKILL.md`). Use Classify for fixed categories.
-  4. For each trigger, define how test data is seeded. A Find leads trigger uses `test-data seed`, because `--trigger` runs only the published version. An audience trigger uses `--audience-segment` or `test-data add --rows '[{"recordId":…}]'`. A webhook trigger uses `test-data add --rows` built from real payloads (`clay/workflows/testing.md`).
+  4. For each trigger, define how test data is seeded. A Find leads trigger uses `test-data seed`, because `--trigger` runs only the published version. An audience trigger uses `test-data seed` (the first members of its segment) or `test-data add --rows '[{"recordId":…}]'`; Greenware refuses `runs test --audience-segment` there, because Clay never names its runs. A webhook trigger uses `test-data add --rows` built from real payloads (`clay/workflows/testing.md`).
   5. Choose a shadow strategy for every outside write (section 5.3).
   6. List the paid steps and what drives how often each runs; give the monthly volume when it is known. No arithmetic and no estimate lookups: Verify measures the cost, one row first.
   7. The verifier reviews `contract.json` against `plan.md` for testability and objects to any assertion it cannot check. Allow at most two rounds.
@@ -186,7 +186,7 @@ Each block lists: role and model tier, inputs, outputs, done criteria, tools, fa
 - **Method.**
   1. Confirm that the current draft matches the target snapshot hash.
   2. Run structural assertions from `graph get --mode full`.
-  3. Load holdout rows with `test-data add --rows` (at most 50 per trigger) and run them in chunks with `test-data run --rows`. Use 2 or 3 rows first, as the CLI advises.
+  3. Load holdout rows with `test-data add --rows` (at most 50 per trigger) and run them in chunks with `test-data run --rows`. Run one row first; Greenware refuses more until it has finished.
   4. Read outputs with `runs get --verbose`.
   5. Score them (section 5.2).
   6. Meter cost from run-level `dataCreditsUsed` and `actionCreditsUsed` after each chunk reaches a terminal status.
@@ -684,7 +684,7 @@ Any test run that would reach a real production write needs recorded consent (`a
 
 - **At most 3 Build to Verify loops.** Audit failures count as loops.
 - **No-progress detector:** if the same set of failing assertions appears in two consecutive loops, escalate immediately.
-- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier test run is unfinished. A run whose cost Clay never shows (paused, no figure) counts as an assumed cost.
+- **Test spend:** one hard limit per play on what Clay metered. The first run of a draft is one row; later calls are sized from the costliest run measured. Nothing new starts once the limit is reached, or while an earlier test run is unfinished. A run whose cost Clay never shows (paused, no figure) counts as an assumed cost. Runs no test call of the play started don't count.
 - **Wall clock:** 4 hours per stage by default.
 - **Every stop** writes `state.json`, posts a Linear comment (summary plus links, never logs) and applies a label: `factory:blocked`, `factory:flawed` or `factory:needs-input`.
 

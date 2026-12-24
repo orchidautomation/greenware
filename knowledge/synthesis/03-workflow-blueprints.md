@@ -128,7 +128,7 @@ flowchart LR
 
 **Node graph**
 1. Trigger: audience_scheduled over "Closed-won last 45d".
-2. Tool: similarity search. Use Clay Search lookalikes (up to 15k seed companies, UI/Sculptor) or the catalog's find-similar-companies action. Optionally add a Claygent "name this company's top 5 direct competitors" for the competitor variant. Verify both in the catalog.
+2. Tool: similarity search. Use Clay Search lookalikes (up to 15k seed companies, UI/Sculptor) or the catalog's `find-company-lookalikes-v2` action. Optionally add a Claygent "name this company's top 5 direct competitors" for the competitor variant. Verify both in the catalog.
 3. Code: union, dedupe on domain, drop the seed and companies already surfaced (prior run receipts or approved CRM tasks).
 4. Repeat over candidates → F01 `resolve_company` → F02 `crm_account_match` → F03 `suppression_check` (customers, open opps, other reps' owned accounts, partners).
 5. Repeat → F04 `icp_fit_score`, with the client's hard filters (geography, headcount band, B2B software, etc.) done first in rules.

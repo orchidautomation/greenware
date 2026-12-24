@@ -6,7 +6,7 @@ import { readJson } from "../core/fsutil.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { creditEstimate, creditsShort, spentLine } from "../core/credits.ts";
+import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
@@ -64,7 +64,7 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
       done: by("done"),
     },
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
-    creditsSpent: Math.round(rows.reduce((n, r) => n + r.play.spend.actualCredits, 0) * 10) / 10,
+    creditsSpent: Math.round(rows.reduce((n, r) => n + spentCredits(f, r.play).total, 0) * 10) / 10,
     creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
     creditsAtLeast: estimates.some((e) => e?.atLeast),
   };
@@ -259,7 +259,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
         { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
-        { text: `Spent in tests:    ${spentLine(f, play)}  (${play.spend.countedRuns.length} metered runs)` },
+        { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
       const snap = read(dir, "snapshot.json");

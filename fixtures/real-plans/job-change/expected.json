@@ -1,0 +1,12 @@
+{
+  "summary": "A plan a real model wrote on simulated Clay: a champion changes jobs and the old AE gets a task. Assertion A1 names the trigger Job change event, as the plan's trigger step and picture do, while the Graph table's row uses the type audience_signal. Plan must accept it, and Build and Verify must resolve the name the same way. The scrub replaced the word champion with the entry's name.",
+  "origin": "real",
+  "issue": "ORCHID 733",
+  "captured": {
+    "plan": "pass",
+    "gateA": "pass"
+  },
+  "verdictChanges": [],
+  "plan": [],
+  "gateA": []
+}

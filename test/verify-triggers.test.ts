@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { isRealOrigin } from "../src/core/coverage.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
@@ -81,7 +82,7 @@ test("the dataset list is exactly the seven trigger types Clay names", () => {
  * A play at the end of Verify on a one-node draft with one trigger: A1 passed on a graph check and cites no run,
  * A2 and A3 unverified. `read` is how Verify read the draft, or null when it never did.
  */
-async function graphPass(triggerType: string, read: string[] | null, nodeId?: string) {
+async function graphPass(triggerType: string, read: string[] | null, nodeId?: string, a1: Record<string, unknown> = {}) {
   const { f, ref } = draft(triggerType);
   const o = { factory: f, client: loadClient(f, "acme"), play: ref, mode: "twin" as const };
   const wf = snapshotOf(f, loadPlay(f, ref))!.workflowId;
@@ -94,7 +95,7 @@ async function graphPass(triggerType: string, read: string[] | null, nodeId?: st
   })));
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ triggers: [{ name: "entry", need: triggerType === "manual" ? "manual-run" : "sweep", type: triggerType, recordOrigin: "manual" }], fields: [], audiences: [], records: [], external: [] }));
   writeFileSync(join(dir, "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: refString(ref), assertions: [1, 2, 3].map((i) => (
-    { id: `A${i}`, statement: "Routes by owner", kind: "deterministic", evidence: "graph read-back", tool: "gw clay workflows graph get <wf> --mode full", pathNode: "Route" }
+    { id: `A${i}`, statement: "Routes by owner", kind: "deterministic", evidence: "graph read-back", tool: "gw clay workflows graph get <wf> --mode full", pathNode: "Route", ...(i === 1 ? a1 : {}) }
   )) }));
   writeFileSync(join(dir, "verification.json"), JSON.stringify({ snapshotId, realRecordsTested: 0, runs: [], verdicts: [
     { id: "A1", status: "passed", nodeId: nodeId ?? node, evidence: "read the handler" },
@@ -109,9 +110,79 @@ test("a play with no real source passes a graph-check assertion once Verify has 
   expect(await graphPass("manual", ["--mode", "full"])).toBe("");
 });
 
-test("without that read, on another node, or with a dataset-backed trigger, the same pass is refused", async () => {
+test("without that read, or on another node, the same pass is refused", async () => {
   expect(await graphPass("manual", null)).toContain("A1 passes without rows, but Verify ran no successful");
   expect(await graphPass("manual", [])).toContain("ran no successful");
   expect(await graphPass("manual", ["--mode", "full"], "nd_other")).toContain("nodeId must be the contract's pathNode");
-  expect(await graphPass("audience_scheduled", ["--mode", "full"])).toContain("A1 cites 0 distinct verified real rows");
 });
+
+test("the graph alone proves a deterministic graph check in a play with real rows; any other assertion needs its rows (ORCHID-733)", async () => {
+  const full = ["--mode", "full"];
+  expect(await graphPass("audience_scheduled", full)).toBe("");
+  expect(await graphPass("audience_scheduled", null)).toContain("ran no successful");
+  expect(await graphPass("audience_scheduled", full, "nd_other")).toContain("nodeId must be the contract's pathNode");
+  const rows = "A1 cites 0 distinct verified real rows";
+  expect(await graphPass("audience_scheduled", full, undefined, { tool: "gw clay workflows runs entries" })).toContain(rows);
+  expect(await graphPass("audience_scheduled", full, undefined, { tool: "gw clay workflows nodes test" })).toContain(rows);
+  expect(await graphPass("audience_scheduled", full, undefined, { kind: "judgment" })).toContain(rows);
+  expect(await graphPass("audience_scheduled", full, undefined, { kind: "holdout", threshold: "x >= 1" })).toContain(rows);
+}, 60_000);
+
+/** A1's path is the plan's trigger `won-companies`: real rows run through it, then Verify cites `cite` of them. */
+async function triggerPass(pathNode: string, cite: "through" | "none" | "other trigger", nodeId?: string) {
+  const { f, ref } = draft("audience_scheduled", "audience_segment");
+  const o = { factory: f, client: loadClient(f, "acme"), play: ref, mode: "twin" as const };
+  const wf = snapshotOf(f, loadPlay(f, ref))!.workflowId;
+  const triggers = (clayx(["workflows", "graph", "get", wf], { ...o, stage: "build" }).json as { summary: { triggers: Array<{ id: string; nodeId: string; triggerType: string }> } }).summary.triggers;
+  const entry = { name: "Score", nodeType: "code", incomingEdges: triggers.map((x) => ({ sourceNode: x.nodeId })) };
+  expect(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify(entry)], { ...o, stage: "build" }).exitCode).toBe(0);
+  const id = (type: string) => triggers.find((x) => x.triggerType === type)!.id;
+  const snapshotId = (clayx(["workflows", "snapshots", "list", wf], { ...o, stage: "build" }).json as { data: Array<{ id: string }> }).data[0]!.id;
+  const dir = playDir(f, ref);
+  writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(f.root, {
+    play: refString(ref), workflowId: wf, snapshotId, takenAt: new Date().toISOString(), estimatedCredits: null,
+    triggerSettings: Object.fromEntries(triggers.map((x) => [x.id, { triggerType: x.triggerType }])), draftNodes: {},
+  })));
+  const from = id(cite === "other trigger" ? "audience_segment" : "audience_scheduled");
+  const list = (clayx(["workflows", "test-data", "list", wf, "--trigger", from], { ...o, stage: "verify" }).json as { data: Array<{ id: string; origin: string }> }).data;
+  const real = list.filter((r) => isRealOrigin(r.origin)).map((r) => r.id);
+  expect(real.length).toBeGreaterThanOrEqual(f.config.minRealRowsPerAssertion);
+  // One row first: how many more may start depends on what it cost.
+  const runs = [real.slice(0, 1), real.slice(1)].flatMap((rows) => {
+    const run = clayx(["workflows", "test-data", "run", wf, "--trigger", from, "--rows", rows.join(",")], { ...o, stage: "verify" });
+    expect({ exit: run.exitCode, error: run.stderr }).toMatchObject({ exit: 0 });
+    const answered = run.json as { runs?: Array<{ rowId: string; workflowRunId: string }>; data?: Array<{ row: { id: string }; run: { id: string } }> };
+    return answered.runs?.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId })) ?? answered.data!.map((r) => ({ runId: r.run.id, rowId: r.row.id }));
+  });
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ triggers: [
+    { name: "won-companies", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }, { name: "new-members", need: "on-membership", type: "audience_segment", recordOrigin: "record" },
+  ], fields: [], audiences: [], records: [], external: [] }));
+  writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Primitives\n1. Trigger (audience_scheduled): Weekly closed-won seeds. Mondays 08:00.\n2. Trigger (audience_segment): New members.\n3. Code: `Score`.\n\n## Graph\n| Node | Type | Goes to |\n|---|---|---|\n| audience_scheduled | trigger | Score |\n| audience_segment | trigger | Score |\n| Score | code | — |\n");
+  const assertion = { statement: "Every won company enters", kind: "deterministic", evidence: "runs", tool: "gw clay workflows runs entries", pathNode };
+  writeFileSync(join(dir, "contract.json"), JSON.stringify({ schema: "greenware.contract/v1", play: refString(ref), assertions: ["A1", "A2", "A3"].map((x) => ({ id: x, ...assertion })) }));
+  writeFileSync(join(dir, "verification.json"), JSON.stringify({ snapshotId, realRecordsTested: 99, runs, verdicts: [
+    { id: "A1", status: "passed", ...(nodeId ? { nodeId } : {}), rowIds: cite === "none" ? [] : real, evidence: "each run started" },
+    { id: "A2", status: "unverified", evidence: "x" },
+    { id: "A3", status: "unverified", evidence: "x" },
+  ] }));
+  return { errors: (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n"), counted: JSON.parse(readFileSync(join(dir, "verification.json"), "utf8")).realRecordsTested as number, real: real.length };
+}
+
+test("rows that entered through the trigger a pathNode names reached it, and the engine's count replaces Verify's (ORCHID-733)", async () => {
+  // The second is the name only the plan's trigger step gives it.
+  for (const name of ["Won companies trigger", "Weekly closed-won seeds"]) {
+    const passed = await triggerPass(name, "through");
+    expect({ name, errors: passed.errors }).toEqual({ name, errors: "" });
+    expect(passed.counted).toBe(passed.real);
+  }
+}, 60_000);
+
+test("no rows, rows through another trigger, another node or a trigger the plan doesn't have still fail (ORCHID-733)", async () => {
+  const none = await triggerPass("Won companies trigger", "none");
+  expect(none.errors).toContain("A1 cites 0 distinct verified real rows");
+  expect(none.counted).toBe(99); // a failed Verify's file is left as it was written
+  expect((await triggerPass("Won companies trigger", "other trigger")).errors).toContain("A1 cites 0 distinct verified real rows");
+  expect((await triggerPass("Won companies trigger", "through", "nd_other")).errors).toContain("rows must reach the contract's pathNode");
+  expect((await triggerPass("New members", "through")).errors).toContain("A1 cites 0 distinct verified real rows");
+  expect((await triggerPass("Lost companies trigger", "through")).errors).toContain("rows must reach the contract's pathNode");
+}, 60_000);

@@ -167,6 +167,14 @@ export function flowBlock(text: string): string | null {
   return m ? m[1]! : null;
 }
 
+/** The words a reader reads as prose: the stamp, the headings and the flow picture every brief must carry don't count. */
+function proseWords(text: string): number {
+  const body = text.replace(STAMP, "");
+  const head = body.split(/^## /m)[0] ?? "";
+  const prose = body.slice(head.length);
+  return `${head.replace(/^```[^\n]*\n[\s\S]*?^```[^\n]*$/m, "")}${prose}`.replace(/^#{1,6}\s.*$/gm, "").split(/\s+/).filter(Boolean).length;
+}
+
 /** A flow fits an 80-column terminal. */
 export const FLOW_WIDTH = 80;
 const ARROW = /[▶▼◀▲→↓←↑]|-->|──>|->/;
@@ -203,8 +211,8 @@ export function validateBriefs(dir: string): string[] {
       if (wide >= 0) errors.push(`${file}: flow line ${wide + 1} is ${[...flow.split("\n")[wide]!].length} characters; keep the flow within ${FLOW_WIDTH} columns so it fits a terminal`);
     }
     const cap = BRIEF_MAX_WORDS[role];
-    const words = text.replace(STAMP, "").split(/\s+/).filter(Boolean).length;
-    if (cap && words > cap) errors.push(`${file} is ${words} words; keep it to about one page (${cap} words at most)`);
+    const words = proseWords(text);
+    if (cap && words > cap) errors.push(`${file} is ${words} words, headings and flow picture not counted; keep it to about one page (${cap} words at most)`);
     if (role === "crm-admin") {
       for (const f of plannedFields(dir)) if (!text.includes(f.name)) errors.push(`${file} must name every field the plan writes, exactly: "${f.name}" (${f.entityType}, ${f.dataType}) is missing`);
     }

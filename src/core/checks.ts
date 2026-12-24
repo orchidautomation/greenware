@@ -22,12 +22,12 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
-import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, graphDifferences, planGraph, uncoveredDifferences } from "./plan-graph.ts";
+import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
+import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
@@ -189,6 +189,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // ORCHID-425: a workflow's draft must be the graph Gate A approved, or Build records every difference with a reason.
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
   let planDiff: { source: "table"; differences: string[] } | undefined;
+  /** Assertions whose pathNode is a trigger, checked against the draft's triggers once their types are read. */
+  const triggerPaths: Array<{ id: string; pathNode: string; trigger: PathTrigger }> = [];
   if (play.deliverable === "workflow") {
     const plan = planGraph(dir);
     if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
@@ -207,10 +209,16 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
         contract = null;
       }
       if (!contract) return ["contract.json is unreadable, so Build cannot check that each assertion's pathNode exists in the built graph"];
-      const normName = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
-      const nodeNames = new Set(built.nodes.map((n) => normName(n.name)));
-      const missing = contract.assertions.filter((a) => a.pathNode && !nodeNames.has(normName(a.pathNode)));
-      if (missing.length) return missing.map((a) => `contract.json ${a.id} names pathNode "${a.pathNode}", but the built graph has no node by that name; build the node the contract names, or replan so ${a.id} names a node that exists (a plan delta cannot waive this)`);
+      const scope = { nodes: built.nodes, ...pathTriggers(dir, loadPrereqs(dir)?.triggers ?? []) };
+      const missing: string[] = [];
+      for (const a of contract.assertions) {
+        if (!a.pathNode) continue;
+        const target = resolvePathNode(a.pathNode, scope);
+        if (target.kind === "trigger") triggerPaths.push({ id: a.id, pathNode: a.pathNode, trigger: target.trigger });
+        else if (target.kind === "none") missing.push(`contract.json ${a.id} names pathNode "${a.pathNode}", but the built graph has no node by that name (it has ${pathNodeChoices(scope)}); build the node the contract names, or replan so ${a.id} names a node that exists (a plan delta cannot waive this)`);
+        else if (target.kind === "ambiguous") missing.push(`contract.json ${a.id} names pathNode "${a.pathNode}", which fits more than one name in the built graph and its triggers (${target.matches.join(", ")}); keep the contract's name on the one that proves ${a.id} and rename the others`);
+      }
+      if (missing.length) return missing;
     }
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
@@ -281,6 +289,12 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     );
     if (checked.errors.length) return checked.errors;
     planTriggers = checked.planTriggers;
+    const draftTriggers = Object.entries(freeze.triggerSettings).map(([id, settings]) => ({ id, type: String(settings.triggerType ?? "") }));
+    const recorded = new Map(Object.entries(planTriggers).map(([id, name]) => [name, id]));
+    const unbound = triggerPaths.filter((p) => !draftTriggerId(p.trigger, draftTriggers, recorded));
+    if (unbound.length) {
+      return unbound.map((p) => `contract.json ${p.id} names pathNode "${p.pathNode}", the plan's trigger "${p.trigger.name}" (${p.trigger.type}), but the draft ${draftTriggers.some((t) => t.type === p.trigger.type) ? "has several triggers of that type and build.json doesn't say which it is" : "has no trigger of that type; create it"}. Record it in build.json as "triggers": [${JSON.stringify({ name: p.trigger.name, id: "<the draft trigger's id>" })}]`);
+    }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     if (goLive.length) return goLive;
   }
@@ -366,8 +380,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   // A routine or function started by hand (ORCHID-604) has no source of real rows: its group must still run, on any
   // rows, and its graph-check assertions are proven by the check. A dataset-backed trigger keeps the real-row rule.
   const rowless = rowlessPlay(draftTriggerTypes(snap), []);
-  const checked = rowless ? verifyCalls(f, play, Date.parse(snap.takenAt)) : [];
-  const nodeTests = checked.filter((e) => isCommand(e, "workflows", "nodes", "test") && e.args.includes(wf));
+  const checked = verifyCalls(f, play, Date.parse(snap.takenAt));
+  const nodeTests = rowless ? checked.filter((e) => isCommand(e, "workflows", "nodes", "test") && e.args.includes(wf)) : [];
   if (!receipts.length && !nodeTests.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
   const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
@@ -404,23 +418,30 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       ? "No completed test run or node test covers every function group member on the reviewed snapshot"
       : "No completed real-source test coverage for every function group member on the reviewed snapshot"];
   }
-  if (report.realRecordsTested !== realRows.size) return [`verification.json: realRecordsTested must match the ${realRows.size} successfully tested source rows`];
   // The same evidence a workflow's pass needs: enough distinct real rows through the node, and a holdout's gold data on file.
   const contract = readJson(join(dir, "contract.json"), Contract);
   const passed = contract.assertions.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status === "passed");
   const withoutRows = new Set<string>();
   const rowlessErrors = passed.flatMap((a) => {
-    const check = rowless ? rowlessCheck(a) : null;
-    if (!check) return [];
-    withoutRows.add(a.id);
-    const nodeId = report.verdicts.find((v) => v.id === a.id)!.nodeId ?? "";
-    if (!target.nodeIds.includes(nodeId)) return [`verification.json: ${a.id} passes without rows, so its nodeId must name the function group member it checked`];
-    return rowlessPassErrors(a.id, check, nodeId, wf, checked);
+    const check = rowlessCheck(a);
+    // The graph alone proves a deterministic graph check, whatever rows the function has (ORCHID-733).
+    if (!check || (!rowless && check !== "graph")) return [];
+    const verdict = report.verdicts.find((v) => v.id === a.id)!;
+    const nodeId = verdict.nodeId ?? "";
+    const problems = target.nodeIds.includes(nodeId)
+      ? rowlessPassErrors(a.id, check, nodeId, wf, checked)
+      : [`verification.json: ${a.id} passes without rows, so its nodeId must name the function group member it checked`];
+    // With a dataset, the rows it cites still prove it when the graph read is missing.
+    if (problems.length && !rowless && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (!problems.length || rowless) withoutRows.add(a.id); // otherwise the row rule below says what the rows lack too
+    return problems;
   });
   const evidence = [...rowlessErrors, ...passingRowErrors(report.verdicts.filter((v) => !withoutRows.has(v.id)), byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
   if (evidence.length) return evidence;
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
+  // Before the evidence is hashed: the count a person sees is the engine's own.
+  recordRealRows(dir, realRows.size);
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));

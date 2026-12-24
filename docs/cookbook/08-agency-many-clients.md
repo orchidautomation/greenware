@@ -3,8 +3,6 @@ title: One factory, many clients
 description: An agency setup. One factory folder, one isolated Clay login and pinned workspace per client, per-client standards and decisions, and shared playbooks. When to split into several factories instead.
 ---
 
-**Verification:** verified on the twin for client setup, pinning, listing and per-client boards. Live Clay sign-in was not run (details at the bottom).
-
 An agency's risk isn't a bad workflow. It's a good workflow built in the wrong client's workspace. Greenware is built so that can't happen quietly: one client, one Clay login, one pinned workspace, asserted on every Clay call.
 
 ## The shape
@@ -52,9 +50,40 @@ Each client's Clay login lives in `clients/<id>/.clay/` by default (the CLI's `C
 
 ```text
 $ gw idea kestrel "route inbound demo requests to the right AE" --id inbound-01 --no-run
-gw: Client kestrel has no Clay workspace pinned, so a play would stop at Build. Sign in to its Clay login
-    and run gw client pin kestrel (or set it with gw client add kestrel --workspace-id <id>). Checklist: gw client status kestrel
+gw: Client kestrel has no Clay workspace pinned, so a play would stop at Build. Run gw client login kestrel (checklist: gw client status kestrel)
 ```
+
+**One workspace belongs to one client.** Greenware refuses to pin a workspace another client already has, so two clients can never share one by mistake.
+
+### Practice it on simulated Clay
+
+The same setup with two made-up clients, no Clay account and no cost. `--runner scripted --clay twin` is what keeps this factory simulated:
+
+<!-- walkthrough: two-clients -->
+
+```bash
+gw init ~/agency-practice --runner scripted --clay twin
+cd ~/agency-practice
+gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example
+gw client login kestrel                 # simulated: pins a workspace without a sign-in
+gw client research kestrel
+gw client standards kestrel --accept
+gw client add orbitly --name "Orbitly" --domain orbitly.example
+gw client login orbitly
+gw client list
+```
+
+`gw client list` shows each client with its own workspace:
+
+```text
+2 clients: 1 ready for plays, 1 still onboarding
+
+CLIENT   NAME                             CLAY WORKSPACE               STATUS      PLAYS
+kestrel  Kestrel HR (kestrel-hr.example)  Kestrel HR (twin) · ws_demo  ready       none
+orbitly  Orbitly (orbitly.example)        Orbitly (twin) · ws_demo2    onboarding  none
+```
+
+If this is your first factory, `gw` now uses it from every folder. Once you make your real one, run `gw init ~/factory --remember` so `gw` uses that instead.
 
 ## Working across clients
 
@@ -69,8 +98,8 @@ gw board --client kestrel         # full-screen, one client: its plays, what nee
 Inside a play's stages, `gw clay …` already knows the client (stages run with the play's client). From your own terminal, name the client with `--client` (or set `GW_CLIENT`). With more than one client and neither set, `gw clay` refuses to guess and lists the client ids (`client_ambiguous`):
 
 ```bash
-gw clay --client orbitly audiences list
-GW_CLIENT=orbitly gw clay audiences list     # the same
+gw clay --client orbitly audiences list --entity-type companies
+GW_CLIENT=orbitly gw clay audiences list --entity-type companies     # the same
 ```
 
 In Herdr every client is its own workspace, `gw:<client>`, whose first tab, `board`, runs that client's board (`gw board --client <client>`), so switching clients is switching workspaces.
@@ -85,7 +114,7 @@ gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
 gw client decide kestrel budget.credits "2,000 credits per month across factory plays"
 ```
 
-Check the Slack tenant before you record it: a connection in the client's workspace can sit on the agency's Slack, not the client's (field lesson 16). `gw clay app-accounts list --filter type=slack` shows what's connected.
+Check the Slack tenant before you record it: a connection in the client's workspace can sit on the agency's Slack, not the client's. `gw clay --client kestrel app-accounts list --filter type=slack` shows what's connected.
 
 Write `CLAUDE.md`'s "Existing work in this workspace" section for every client: the workflows agents must not touch, and the naming conventions. Greenware only edits what it created (`resources.json`), always named `[GREENWARE] …`, but the planner still needs to know what's already there.
 
@@ -94,14 +123,18 @@ Write `CLAUDE.md`'s "Existing work in this workspace" section for every client: 
 `factory.yaml` is per factory, so every client in one factory shares one credit ceiling per play (`maxCreditsPerPlay`), one set of models and effort, one clarify budget and one Herdr session. Split into several factories when clients need different values for those, or when different people should see different clients (a factory is one git repo).
 
 ```bash
-gw init ~/factories/enterprise    # careful profile: examples/factory/careful.yaml
-gw init ~/factories/smb           # cheap profile: examples/factory/cheap.yaml
+gw init ~/factories/enterprise
+cp ~/.greenware/app/examples/factory/careful.yaml ~/factories/enterprise/factory.yaml
+gw init ~/factories/smb
+cp ~/.greenware/app/examples/factory/cheap.yaml ~/factories/smb/factory.yaml
 GW_HOME=~/factories/smb gw status # GW_HOME picks the factory for one command
 ```
 
-Without `GW_HOME`, `gw` uses the nearest folder above you with a `factory.yaml`, then the factory `gw init` remembered last. `cd` into a factory and its commands use it.
+**Both of these are live factories:** real agents on real Clay workspaces, as any `gw init` without `--clay twin` makes. Creating one spends nothing. Agents run, and Clay is read or changed, only once you add a client, sign it in and start something.
 
-A starting `factory.yaml` for an agency is in [`examples/factory/agency.yaml`](https://github.com/orchidautomation/greenware/blob/main/examples/factory/agency.yaml).
+Without `GW_HOME`, `gw` uses the factory folder you're in, then the one it remembers. It remembers the first factory you made, and a later `gw init` doesn't change that. To switch, run `gw init <folder> --remember`.
+
+A starting `factory.yaml` for an agency is in `~/.greenware/app/examples/factory/agency.yaml` ([see it on GitHub](https://github.com/orchidautomation/greenware/blob/main/examples/factory/agency.yaml)). It runs plays in Herdr on live Clay.
 
 ## Git for an agency factory
 
@@ -119,13 +152,5 @@ When a play works for one client, make it the starting point for every client: k
 | `… is signed in to 3 workspaces … Choose one` | A shared Clay login | `gw client login <id> --workspace <id>`, or better, a login per client |
 | A play for one client reads another client's data | It can't. Every Clay call asserts the pinned workspace | If you see a workspace error mid-play, someone changed the login. Re-pin with `gw client pin <id>` |
 | Two clients need different budgets | `maxCreditsPerPlay` is per factory | Two factories |
-| Gate B names another client's workflow that `would stay live next to this one` | On the twin, every client pins the same workspace (`ws_demo`) | Twin only: `--ack-live <wf_ID>` for each id it names |
+| `Clay workspace … is already pinned to client …` | Two clients were given the same workspace id | Add the client without `--workspace-id`, then `gw client login <id>` to sign it in to its own |
 | `gw clay` refuses with `client_ambiguous` | Several clients, and no `--client` or `GW_CLIENT` | `gw clay --client <id> …` |
-
-## Verification
-
-**Verified on the twin** (isolated factory): `gw client add` for three clients (one with `--clay-config-home`, which stores the path as given), `gw client login orbitly` (on the twin it pins without a sign-in, as the source says), `gw client list` showing pinned and unpinned clients, `gw idea` refused for the unpinned client with the message above, and `gw status <client>` showing one client's board. The folder layout is from `src/core/factory.ts` and the README's "What lives where" table.
-
-Re-walked on 2026-11-30 (twin, scripted runner, a factory in git with three clients): a factory blueprint used by plays for two clients through Gate B, `gw blueprint show` and `gw blueprint promote`, a teammate's clone without the secret flagged by `gw doctor` and runnable once the secret was copied, and plays pushed and pulled between the two clones. Twin clients all pin `ws_demo`, so the second client's Gate B needed `--ack-live`.
-
-**Not run:** a real Clay sign-in, the several-workspaces prompt and the name-mismatch prompt (the twin has one workspace), `gw client research`, `gw clay app-accounts list`, Herdr workspaces.

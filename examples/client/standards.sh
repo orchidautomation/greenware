@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Sample client standards: always-on rules every plan for this client must map to a node (or mark n/a).
-# Usage: bash examples/client/standards.sh <client-id>
-# Edit every rule to match your client before running. The company names here are made up.
+# Copy this file somewhere of your own, edit every rule to match your client, then run it:
+#   bash standards.sh <client-id>
+# The company names here are made up.
 # Each run of a key bumps its version; history is kept in clients/<id>/standards-history.jsonl.
 set -euo pipefail
 c="${1:?usage: standards.sh <client-id>}"

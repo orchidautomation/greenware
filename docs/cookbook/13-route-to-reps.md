@@ -1,0 +1,352 @@
+---
+title: Hand each account to its rep
+description: A Salesforce task for the account's active owner, a lead when the CRM has no account, and a message to the team when anything is unclear. The workflow looks the rep up when it runs, so nobody keeps a list.
+---
+
+Works with any play that ends at a person: lookalikes, signals, inbound, renewals. The steps below are the ones to look for in the plan at Gate A.
+
+**Verification:** a test builds the graph from the queries and code on this page, runs it on simulated Clay, and holds the results block to that run. No live Salesforce or Slack was used.
+
+## The raw idea
+
+```bash
+gw idea acme "lookalikes off last 45 days of closed-won; give each one to the account's owner as a Salesforce task" --id reps-01
+```
+
+You don't need to give Greenware your reps' emails or user ids. The workflow finds the owner, their name and email, and whether they still work there, each time it runs.
+
+## What only you can answer
+
+| Question | Good answer |
+|---|---|
+| Who gets a company the CRM doesn't know? | "Our routing rule: new companies go to Riley." Or, if you want it: "the seed deal's owner." |
+| May a play create a record for it? | "A lead, never an account." |
+| Where do unclear ones go, such as an owner who has left? | "Post them in #routing. Don't reassign the account." |
+| Is one open task per company enough? | "Yes. Skip it if the last one is still open." |
+
+If the plan swaps your task for something else, such as a CSV someone forwards, it has to say so as its own ruling at Gate A, with the reason. Reject it if the reason is "we don't have the owner's email": that is a lookup.
+
+## The actions Clay has
+
+Clay has no "create Salesforce task" action. It creates any Salesforce object, and a task is one. Search the catalog to see for yourself (`jq` is a small tool that reads JSON):
+
+```bash
+gw clay --client acme workflows actions search "salesforce lookup" --limit 6 | jq -r '.data[] | "\(.actionKey)  \(.name)"'
+```
+
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first) it prints:
+
+```text
+salesforce-lookup-via-soql  Look up records with SOQL
+salesforce-lookup-record-v2  Look up record
+salesforce-lookup-by-id  Look up record by ID (batch-enabled)
+create-object  Create record
+update-object  Update record
+upsert-object  Create or update record
+```
+
+Simulated Clay serves these with the definitions real Clay gave, word for word.
+
+## The graph
+
+```mermaid
+flowchart TD
+  A[Clean the domain] --> B{Safe to search?}
+  B -- yes --> C[Find accounts] --> D[Pick the account] --> E{Who gets it?}
+  E -- active owner --> F[Find open account task] --> G{New account task?}
+  G -- none open --> H[Create account task]
+  G -- default --> Z[Already handed over]
+  E -- no account --> I[Find open leads] --> J[Pick the lead] --> K{Lead already?}
+  K -- open lead --> L[Find open lead task] --> M{New lead task?}
+  M -- none open --> N[Create lead task]
+  M -- default --> Z
+  K -- no lead --> K1[Find contacts there] --> K2[Find leads by email] --> K3[Who is known there] --> K4{New to the CRM?}
+  K4 -- nobody known --> O[Find the rep] --> P{Rep active?}
+  P -- active --> Q[Create lead] --> R[Lead created?] --> S[Create task for the new lead]
+  B -- default --> T[Why it is held]
+  E -- default --> T
+  K -- default --> T
+  K4 -- default --> T
+  P -- default --> T
+  T --> U{Told already?}
+  U -- yes --> Z
+  U -- default --> V[Tell the team] --> W[Message sent?] --> X[Mark as told]
+```
+
+Each row brings `domain`, `company`, `new_owner` (the User Id your routing rule gives a company the CRM doesn't know), `record` (its Audiences id) and `told` (the marker the last step writes).
+
+### Five queries that select what the next step checks
+
+A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares whole hosts:
+
+```sql
+SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50
+```
+
+**Find open leads** does the same and selects the lead's own owner:
+
+```sql
+SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false LIMIT 50
+```
+
+An account with no website looks new. So before a lead is made, **Find contacts there** and **Find leads by email** look for people at that domain. Anyone found means hold, never a choice of owner: the contact may be a partner's.
+
+```sql
+SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50
+```
+
+```sql
+SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50
+```
+
+**Find the rep** reads whether your rule's rep still works there:
+
+```sql
+SELECT Id, IsActive FROM User WHERE Id = '{{new_owner}}'
+```
+
+### Two queries that stop a second task
+
+**Find open account task** and **Find open lead task** look for the task an earlier run made. A lead's task hangs on `WhoId`, an account's on `WhatId`:
+
+```sql
+SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+```
+
+```sql
+SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+```
+
+`{{domain}}` here is what **Clean the domain** returned, never the raw input. No name goes into a query, so an apostrophe can't break one.
+
+### The code
+
+Every input that holds a step's answer (`found`, `contacts`, `leads`, `tasks`, `rep`, `made`, `sent`) is pinned to that step's whole output, `$`. That way a failed lookup, or an answer in a shape nobody expected, stops the run. Read through a longer path, both would look like "no account".
+
+```python
+# Shared: put this at the top of every code step below
+import re
+
+LIMIT = 50  # the same number as in the queries
+# Second parts of country endings, as in co.uk. A company on an ending missing here is held, so add your client's.
+SECOND = {"ac", "co", "com", "edu", "go", "gob", "gov", "gouv", "ltd", "me", "ne", "net", "nom", "or", "org", "plc", "sch"}
+# Personal email, and sites many companies share: no one company's own domain.
+MAIL = {"aol", "gmail", "gmx", "googlemail", "hotmail", "icloud", "live", "msn", "outlook", "proton", "protonmail", "yahoo", "yandex"}
+SITES = {"163.com", "blogspot.com", "br.com", "co.com", "de.com", "eu.com", "facebook.com", "github.io", "herokuapp.com", "instagram.com",
+         "linkedin.com", "mail.com", "me.com", "myshopify.com", "netlify.app", "notion.site", "pages.dev", "qq.com", "squarespace.com", "uk.com",
+         "us.com", "vercel.app", "web.app", "web.de", "webflow.io", "weebly.com", "wixsite.com", "wordpress.com", "x.com", "youtube.com"}
+
+def host(text):
+    """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
+    m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
+    return m[1] if m else None
+
+def home(text):
+    """Is this a site's front page, such as acme.com or acme.com/en, not a page on it, such as etsy.com/shop/acme?"""
+    path = re.sub(r"^https?://|[?#].*$", "", str(text or "").strip().lower()).partition("/")[2].strip("/")
+    return bool(re.fullmatch(r"(?:home|index\.[a-z]+|[a-z]{2}(?:[-_][a-z]{2})?)?", path))
+
+def own(text):
+    """The company's own domain, or None. Nothing is shortened: a sub-domain, a path or a shared site is held."""
+    bare = re.sub(r"^https?://|/$", "", str(text or "").strip().lower())
+    name = host(bare)
+    if not name or re.search(r"[/?#:]", bare):
+        return None
+    parts = name.split(".")
+    ending = 2 if len(parts[-1]) == 2 and parts[-2] in SECOND else 1
+    plain = all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", p) for p in parts) and re.fullmatch(r"[a-z]{2,}|xn--[a-z0-9-]+", parts[-1])
+    return name if plain and len(parts) == ending + 1 and parts[0] not in MAIL and name not in SITES else None
+
+def rows(out):
+    """The records a lookup found. Anything but records, or a plain "nothing found", stops the run."""
+    if not isinstance(out, dict) or out.get("success") is not True or "result" not in out:
+        raise ValueError("the lookup gave no answer, which is not the same as nothing found")
+    if out["result"] is None:
+        return []
+    found = out["result"].get("records") if isinstance(out["result"], dict) else None
+    if not isinstance(found, list) or any(not isinstance(r, dict) or not r.get("Id") for r in found):
+        raise ValueError("the lookup answered in another shape: read the real path from runs steps and change it here")
+    return found
+
+def few(names):
+    names = list(dict.fromkeys(names))
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
+def match(out, domain, name):
+    """The one record whose website is the front page of this very host. Or why a person has to look, and at which records."""
+    found = rows(out)
+    if len(found) >= LIMIT:
+        return None, "too many records contain this domain to be sure", few(f"{r[name]} ({r['Id']})" for r in found)
+    hosts = [(r, host(r["Website"])) for r in found]
+    same = [r for r, h in hosts if h == domain and home(r["Website"])]
+    close = [r for r, h in hosts if h is None or h.endswith("." + domain) or h == domain and not home(r["Website"])]
+    if close or len(same) > 1:
+        reason = "a record's website is close to this domain, but not the same" if close else "more than one record has this website"
+        return None, reason, few(f"{r[name]} ({r['Id']})" for r in same + close)
+    return (same[0] if same else None), "", ""
+
+def owned(record, name):
+    """The active owner's Id. Or why there is none, and on which record."""
+    owner = record["Owner"] or {}
+    if not owner.get("Id"):
+        return "", "its record has no owner", f"{record[name]} ({record['Id']})"
+    if owner["IsActive"] is not True:
+        return "", "its owner has left", f"{record[name]} ({record['Id']}), {owner['Name']}"
+    return owner["Id"], "", ""
+```
+
+```python
+# Clean the domain
+def handler(context):
+    domain = own(context.get_input("domain"))
+    return {"ok": bool(domain), "domain": domain or "", "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
+```
+
+```python
+# Pick the account
+def handler(context):
+    account, reason, check = match(context.get_input("found"), context.get_input("domain"), "Name")
+    owner = ""
+    if account:
+        owner, reason, check = owned(account, "Name")
+    return {"route": "hold" if reason else "owner" if account else "none", "account": account["Id"] if account else "", "owner": owner, "reason": reason, "check": check}
+```
+
+```python
+# Pick the lead
+def handler(context):
+    lead, reason, check = match(context.get_input("found"), context.get_input("domain"), "Company")
+    owner = ""
+    if lead:
+        owner, reason, check = owned(lead, "Company")
+    return {"route": "hold" if reason else "lead" if lead else "none", "lead": lead["Id"] if lead else "", "owner": owner, "reason": reason, "check": check}
+```
+
+```python
+# Who is known there
+def handler(context):
+    known = []
+    for c in rows(context.get_input("contacts")):
+        account = c.get("Account") or {}
+        known.append(f"account {account.get('Name')} ({c['AccountId']})" if c.get("AccountId") else f"contact {c.get('Email')} ({c['Id']}), on no account")
+    known += [f"open lead {l.get('Company')} ({l['Id']})" for l in rows(context.get_input("leads"))]
+    reason = ""
+    if known:
+        reason = "the CRM knows people there, but no record has this website"
+    elif not re.fullmatch(r"005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?", str(context.get_input("new_owner") or "")):
+        reason = "it is new, and the routing rule gives it no rep"
+    return {"route": "hold" if reason else "new", "reason": reason, "check": few(known)}
+```
+
+```python
+# New account task?
+def handler(context):
+    if not rows(context.get_input("tasks")):
+        context.transition_to("Create account task", "new")
+```
+
+```python
+# New lead task?
+def handler(context):
+    if not rows(context.get_input("tasks")):
+        context.transition_to("Create lead task", "new")
+```
+
+```python
+# Rep active?
+def handler(context):
+    rep = rows(context.get_input("rep"))
+    if rep and rep[0]["IsActive"] is True:
+        context.transition_to("Create lead", "active")
+```
+
+```python
+# Lead created?
+def handler(context):
+    made = context.get_input("made") or {}
+    lead = str((made.get("result") or {}).get("id") or "")
+    if made.get("success") is not True or not lead.startswith("00Q"):
+        raise ValueError("no lead Id came back: read the real path from runs steps and change it here")
+    return {"lead": lead}
+```
+
+```python
+# Message sent?
+def handler(context):
+    sent = context.get_input("sent") or {}
+    if sent.get("success") is not True or (sent.get("result") or {}).get("wasSent") is not True:
+        raise ValueError("the message was not sent, so nothing is marked")
+    return {"sent": True}
+```
+
+### The writes
+
+**Create account task** is a `create-object` step. Each field is bound under `object_fields|`; a plain `OwnerId` is dropped without an error:
+
+```json
+{
+  "object_type": { "type": "static", "value": "Task" },
+  "object_fields|OwnerId": { "type": "reference", "expression": "{{owner}}" },
+  "object_fields|WhatId": { "type": "reference", "expression": "{{account}}" },
+  "object_fields|Subject": { "type": "reference", "expression": "Lookalike review: {{domain}}" }
+}
+```
+
+- **Create lead task** and **Create task for the new lead** bind `WhoId` to the lead instead of `WhatId`. The first goes to the lead's own owner, the second to your rule's rep.
+- **Create lead** binds `Company`, `LastName` ("Unknown" until someone finds the buyer), `Website` and `OwnerId`. The website is what lets the next run find the lead.
+- **Why it is held** is a merge step. `reason` is the first that isn't empty from the four code steps, else "the rep your routing rule gives it is not active". `check` is the records to look at, else "nothing to open in the CRM".
+- **Tell the team** posts `{{company}} ({{domain}}): {{reason}}. Check: {{check}}`, with the domain as the row gave it.
+- **Mark as told** writes the reason to the company's own field in Audiences, so held companies can be counted by reason. Clear the field to be told again.
+
+Leave the workflow's `onNodeFailure` unset. A failed step then fails the run where you can see it, nothing after it is written, and a rerun picks up what is missing.
+
+## What a test run shows
+
+Simulated companies, one or more for each case:
+
+```text
+northwind.example      → Create account task                         account with an active owner
+larkspur.example       → Already handed over                         open task on the account
+kite.example           → Create account task                         account with an active owner
+bolt.example           → Create lead, Create task for the new lead   nobody there in the CRM
+fernwood.example       → Create lead task                            open lead with an active owner
+tidewater.example      → Already handed over                         open task on the lead
+globex.example         → Tell the team                               its owner has left. Check: Globex (001SIM000000002AAA), Sam Idris
+harbor.example         → Tell the team                               its record has no owner. Check: Harbor Goods (001SIM000000009AAA)
+marsh.example          → Tell the team                               more than one record has this website. Check: Marsh (00QSIM000000004AAA), Marsh Group (00QSIM000000005AAA)
+pinecrest.example      → Tell the team                               a record's website is close to this domain, but not the same. Check: Pinecrest (001SIM000000007AAA), Pinecrest Europe (001SIM000000008AAA)
+cobalt.example         → Tell the team                               the CRM knows people there, but no record has this website. Check: account Cobalt (001SIM000000013AAA)
+delta.example          → Tell the team                               the CRM knows people there, but no record has this website. Check: account Cobalt (001SIM000000013AAA), account Harbor Goods (001SIM000000009AAA)
+shop.northwind.example → Tell the team                               the domain is blank, a sub-domain, or not one company's own. Check: nothing to open in the CRM
+```
+
+Hosts are compared whole, so the input `shop.northwind.example` is held for someone to give the company's own domain. A record whose website is a page, such as `etsy.com/shop/acme`, is held too: it may be a shop on Etsy, not Etsy. If the page is on the company's own site, change the website to its front page. If it's on a platform, enter the company's real website, never the platform's. What the graph still can't see: an account with neither a website nor contacts, and contacts whose address is on a sub-domain. Those become leads.
+
+A held company costs a person time, so report how many were held for each reason. Often one fix in the CRM, such as filling in missing websites, clears a whole group.
+
+The writes change nothing on simulated Clay, and each says so (`simulated: nothing was sent or changed`). On real Clay a test run writes for real, so the plan must keep the five writes outside Clay behind its live-run check.
+
+Clay doesn't publish what the Salesforce steps return. Where simulated Clay had to choose a shape, the step's output carries a `simulatorAssumption` line. **Before go-live, run one account you know is in Salesforce through the client's workspace and check that it reaches Create account task.** If the real shape differs, the code above stops the run and says so.
+
+## Check at Gate A
+
+- **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
+- **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.
+- **Every lookup has a not-found route**, and a failed lookup never takes it.
+- **The owner's active flag is checked before the task.** Salesforce refuses a task for someone who has left.
+- **The contract names one account known to be in the CRM** and says it must reach the task step before go-live.
+- **Salesforce is connected with a user who may create tasks and leads**, and the Clay app is in the Slack channel. `gw clay --client acme app-accounts list --filter type=salesforce` lists the connection.
+
+## Failure modes
+
+| What you see | What it means | What to do |
+|---|---|---|
+| Every task belongs to one person | The task had no `OwnerId`, so Salesforce gave it to whoever connected Clay | Bind `object_fields\|OwnerId` |
+| Tasks land on the wrong company | The first search result was taken as the match: `box.com` found `dropbox.com` | Select `Website` and compare whole hosts |
+| Two companies share one match | Their hosts were shortened to an ending they share, such as `asso.fr` or `weebly.com` | Compare the whole host; hold sub-domains |
+| A customer became a new lead | Its account has no website, so the search missed it | Look for contacts at that email domain before creating a lead |
+| A known account comes back as "no account" | The match was exact and the CRM stores `https://www.…`, or a failed lookup was read as "not found" | Search with `LIKE '%domain%'`, and leave `onNodeFailure` unset |
+| Every company matches the same account | The domain was empty, and `LIKE '%%'` matches everything | Clean the domain before the lookup |
+| The same rep gets the same company each week | Nothing looked for the earlier task | Add the open task check, on `WhoId` for a lead |
+| The step fails for some companies | Their owner is inactive, or a name with an apostrophe broke the query | Check `IsActive` first; search by domain or Id, not by name |
+| Someone was marked as told but got no message | The marker was written without reading the send's answer | Check `wasSent` before the marker |

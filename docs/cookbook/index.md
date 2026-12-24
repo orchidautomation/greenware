@@ -19,6 +19,8 @@ Each play recipe builds on one of the shipped blueprints. Decompose picks the bl
 | [Inbound demo routing via webhook](04-inbound-demo-routing.md) | `inbound-routing` | "route inbound demo requests to the right AE in under 5 minutes" | Idempotency keys, a route for every lead, and routing scored against historical outcomes |
 | [A workspace without Audiences](05-no-audiences.md) | `lookalikes` (no Audiences) | "lookalikes off a CSV of closed-won; we don't have Audiences" | CSV trigger, suppression lists compiled into code nodes, results from the run export |
 
+Most plays end by giving something to a rep. [Hand each account to its rep](13-route-to-reps.md) is that last part on its own, for any blueprint: the owner lookup, what happens when they have left, and companies the CRM doesn't know.
+
 ## Keeping plays honest
 
 | Recipe | What it gives you |

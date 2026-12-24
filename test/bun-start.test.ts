@@ -403,6 +403,8 @@ const STARTS_IN: Record<string, string> = {
   // Maintainers' scripts.
   "scripts/setup.ts: spawnSync(\"bun\")": "root",
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
+  // The factory folder, or the throwaway checkout or temp folder it made.
+  "scripts/upgrade-check.ts: spawn(argv[0]!)": "o.cwd",
 };
 
 /** Starts of Bun or Clay in the current folder, each with what makes that safe. */
@@ -419,6 +421,7 @@ const OTHER_PROGRAMS: Record<string, string> = {
   "src/cli/doctor.ts: spawnSync(h.bin)": "herdr",
   "src/cli/skills.ts: spawnSync(bin)": "claude",
   "src/cli/start.ts: spawnSync(bin)": "claude, herdr",
+  "src/clay/twin-code.ts: spawnSync(box.command)": "python3, in an empty folder of its own, for a simulated code node",
   "src/herdr/cli.ts: spawnSync(this.bin)": "herdr",
   "src/herdr/cli.ts: Bun.spawn([this.bin, ...args])": "herdr",
   "src/herdr/cli.ts: Bun.spawn(args)": "herdr",

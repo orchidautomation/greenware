@@ -6,7 +6,7 @@ import { addResource } from "../src/clay/resources.ts";
 import { injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, refString } from "../src/core/play.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
 // ORCHID 575: Clay CLI 1.32's `nodes test <wf> <node> --source-run <run> --from-here` runs the node and its downstream
 // path from the source run's saved upstream results, so a fix to one node is re-tested without re-paying for the nodes
@@ -41,7 +41,7 @@ function chain(count = 3) {
   }
   const node = (n: string) => { const c = json(clayx(["workflows", "estimate-credits", wf, "--node", n], build)).estimatedCredits; return c.data + (c.action ?? 0); };
   const row: string = json(clayx(["workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"a.example"}}]'], verify)).data[0].id;
-  const spent = () => loadPlay(t.f, play).spend.actualCredits;
+  const spent = () => metered(t.f, play).credits;
   /** Settle a run so metering counts it (the twin finishes runs as time passes). */
   const settle = (runId: string, o: typeof build | typeof verify = verify) => { for (let i = 0; i < 10; i++) if (json(clayx(["workflows", "runs", "get", runId], o)).status !== "running") return; };
   return { t, build, verify, wf, nodes, node, row, spent, settle, play };
@@ -63,7 +63,7 @@ test("re-testing a fixed node from a Verify run pays for that node's path, not t
   const oneNode = d.spent() - fullCost;
   expect(oneNode).toBe(d.node(last));
   expect(oneNode).toBeLessThan(fullCost);
-  expect(loadPlay(d.t.f, d.play).spend.buildTestCredits).toBe(oneNode);
+  expect(metered(d.t.f, d.play).buildTestCredits).toBe(oneNode);
 });
 
 test("a downstream path isn't priced ahead: what it metered uses up Build's allowance, and the play's limit stops the next one", () => {
@@ -76,7 +76,7 @@ test("a downstream path isn't priced ahead: what it metered uses up Build's allo
   // Six nodes at the twin's 2 credits each: one run over Build's 10-credit allowance, and then Build is done testing.
   expect(path).toBe(12);
   expect(clayx(fromFirst, d.build).exitCode).toBe(0);
-  expect([d.spent() - before, loadPlay(d.t.f, d.play).spend.buildTestCredits]).toEqual([path, path]);
+  expect([d.spent() - before, metered(d.t.f, d.play).buildTestCredits]).toEqual([path, path]);
   const after = clayx(["workflows", "nodes", "test", d.wf, d.nodes[5]!, "--source-run", source], d.build);
   expect([after.exitCode, errorOf(after).code]).toEqual([EXIT_BUDGET, "build_test_allowance"]);
   // Verify is held to the play's limit on the same metered figure.

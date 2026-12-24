@@ -176,6 +176,10 @@ describe("Document describes the audience the published workflow runs on (ORCHID
     expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), 1234 records.\n${canonical(filter)}\n`)).toEqual([]);
     expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), version 1234.\n${canonical(filter)}\n`).join(" ")).toContain("its member count (1234,");
     expect(liveAudienceDocErrors(dir, `Closed-won 45d (audseg_1), 1234 records.\n${JSON.stringify(filter).replace("Equal", "NotEqual")}\n`).join(" ")).toContain("its filter");
+    // ORCHID-733: the audience's own kind of record, or the plain number beside its name, also says what is counted.
+    const counted = (text: string) => !liveAudienceDocErrors(dir, `${text}\n${canonical(filter)}\naudseg_1 Closed-won 45d\n`).join(" ").includes("its member count");
+    for (const text of ["Runs on 1,234 companies.", "Closed-won 45d (audseg_1): 1,234", "| Closed-won 45d | audseg_1 | 1234 |", "**Closed-won 45d** has 1,234 today."]) expect({ text, ok: counted(text) }).toEqual({ text, ok: true });
+    for (const text of ["Closed-won 45d (audseg_1): 1,235 companies", "1,234 people", "Closed-won 45d runs 1,234 per week", "Closed-won 45d: 1,234%", "Closed-won 45d: 1,234,567", "Version 1234 of Closed-won 45d"]) expect({ text, ok: counted(text) }).toEqual({ text, ok: false });
     // A Gate B read is not what Document is held to.
     writeFileSync(join(dir, LIVE_AUDIENCE_FILE), readFileSync(join(dir, LIVE_AUDIENCE_FILE), "utf8").replace('"at":"document"', '"at":"gate_b"'));
     expect(liveAudienceDocErrors(dir, "nothing")).toEqual([]);

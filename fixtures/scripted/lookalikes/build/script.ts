@@ -82,7 +82,7 @@ for (const [key, outcome, edge] of [
   }
   const name = "Run output: " + outcome;
   const id = node(key + "-output", { name, nodeType: "code", inputSchema: inputs, outputSchema: { status: "string", receipt: "string" },
-    code: `def handler(context):\n    return {"status": ${JSON.stringify(status)}, "receipt": context.get_input("run_id")}\n`, incomingEdges: outputEdges });
+    code: `def handler(context):\n    return {"status": ${JSON.stringify(status)}, "receipt": context.get_input("run_id") or ""}\n`, incomingEdges: outputEdges });
   terminals.push({ id, name, nodeType: "code" });
 }
 // Rename one node, then read it back, as the build prompt requires.
@@ -122,6 +122,7 @@ writeFileSync(
         { kind: "node-added", node: "Live ledger? held:pending_ae_review", reason: "same live-run guard on the approval route" },
         { kind: "node-added", node: "Write to Audiences: held:pending_ae_review", reason: "writes the held status only on a live run" },
         { kind: "node-added", node: "Run output: held:pending_ae_review", reason: "every route ends in a run output so test rows complete a contract path node" },
+        ...(fieldIds.size ? [] : [{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Run output: held:pending_ae_review", reason: "this play writes no ledger fields, so the contacts go straight to the run output" }]),
       ],
     },
     null,
