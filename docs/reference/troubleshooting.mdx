@@ -498,7 +498,7 @@ Verify retries once with the error and runs the missing check (or marks the asse
 plan.md: the trigger (webhook) can't hold record test samples, so Verify can't load the golden records of std:customer.definition (companies 101); Clay refuses them ("Only audience triggers hold record test samples"; only audience_segment and audience_scheduled take them). Add an audience_segment or audience_scheduled entry point Verify can run them on, or test the gate logic instead: make the std:customer.definition assertion a node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", with each golden record's fields as inputs)
 ```
 
-The client has a standard with golden records (`gw client standard … --golden`), and the plan's only trigger is one whose test dataset can't take record rows: a `webhook`, a `csv_upload`, a schedule. (An `audience_signal` plan passes: [you add the golden records as signal events](#verify-stops-verify-needs-real-signal-events) after Build.) Verify loads golden records as record rows (`test-data add --rows '[{"recordId":101}]'`), which Clay accepts only on `audience_segment` and `audience_scheduled` triggers, so without this check Gate A would approve a test Verify can't run and Verify would end with no real rows. Plan gets one retry with the error and usually fixes it in one of two ways:
+The client has a standard with golden records (`gw client standard … --golden`), and the plan's only trigger is one whose test dataset can't take record rows: a `webhook`, a `csv_upload`, a schedule. (An `audience_signal` plan passes: [Greenware gives each golden record a test event](/guides/running-plays#real-events-for-a-signal-trigger) after Build.) Verify loads golden records as record rows (`test-data add --rows '[{"recordId":101}]'`), which Clay accepts only on `audience_segment` and `audience_scheduled` triggers, so without this check Gate A would approve a test Verify can't run and Verify would end with no real rows. Plan gets one retry with the error and usually fixes it in one of two ways:
 
 - Add a segment entry point (an `audience_segment` or `audience_scheduled` trigger) that Verify can load the golden records on.
 - Change the `std:<key>` assertion in `contract.json` to a node test of the gate logic: tool `gw clay workflows nodes test <wf> <node> --inputs <file>`, with each golden record's fields as the inputs.
@@ -539,7 +539,7 @@ The plan must state its triggers as facts, not leave them in `## Primitives` pro
 prereqs.json: none of the declared triggers can produce real test rows (inbound-demo (webhook, ai)); a passing verdict needs 3 distinct rows whose origin is search, csv, record, run, and A1, A2 would have none. Declare a trigger whose test dataset holds real records, or make each of those assertions a named node test (tool "gw clay workflows nodes test <wf> <node> --inputs <file>", or "gw clay workflows code test …")
 ```
 
-A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. An `audience_signal` trigger is the exception: [a person adds its events](#verify-stops-verify-needs-real-signal-events), and those count. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere. A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger holds no test dataset at all, so it can't claim a real origin either.
+A passing verdict needs `minRealRowsPerAssertion` rows whose origin is `search`, `csv`, `record` or `run` (see Coverage). An `ai` or `manual` row is generated or typed, so a plan whose triggers only produce those can never pass a row assertion. An `audience_signal` trigger is the exception: [Greenware makes its events, or you add them](/guides/running-plays#real-events-for-a-signal-trigger), and those can pass an assertion. Add a trigger whose dataset holds real records, or change those assertions to a named node or code test. A trigger may claim `recordOrigin: "record"` only when its type is `audience_segment` or `audience_scheduled`; Plan refuses the claim elsewhere. A `scheduled`, `clay_table`, `reps_sequence`, `ad_lead_form` or `audience_manual` trigger holds no test dataset at all, so it can't claim a real origin either.
 
 Build records each plan trigger's name and draft id in `build.json`, and the engine checks the type and signs that mapping into `snapshot.json`. Gate B and Publish resolve a named `golive.md` edit only through the signed snapshot: an edit whose name has no signed record stops Gate B, and editing `build.json` after Build does not retarget it.
 
@@ -555,15 +555,31 @@ When the plan declares more than one trigger of a type, a `golive.md` trigger ed
 
 Verify reads the draft's test dataset (`workflows test-data list`) for each trigger before its agent runs. Clay holds no test dataset for a `scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence` or `audience_manual` trigger and refuses the whole read for one, so Greenware skips those and keeps the rows of every trigger that holds one: `audience_segment`, `audience_scheduled`, `audience_signal`, `csv_upload`, `manual`, `webhook`, `action_source_scheduled`. A workflow with a weekly `scheduled` trigger and one `audience_segment` entry point verifies normally. A design whose only trigger holds no dataset leaves Verify with no rows to test, so Plan refuses it before Build (see [Plan fails: no trigger can hold a test dataset](#plan-fails-no-trigger-can-hold-a-test-dataset)). A trigger type Greenware doesn't know is still read, so a new Clay type shows up as an error naming the trigger and its type instead of being dropped silently.
 
-### Verify stops: "Verify needs real signal events"
+### Verify stops: "Verify couldn't add its test events"
 
 ```txt
-Verify needs real signal events: the draft listens to a signal, which has no test rows of its own, and its dataset holds 0 of the 3 a pass needs. A person adds them with gw test-data acme/signal-01 add --signal-event <file>, then gw retry acme/signal-01
+Verify couldn't add its test events: Clay is holding the add of 9 rows for a person. It starts nothing and spends nothing: gw test-data acme/signal-01 add --approve aar_1, then gw retry acme/signal-01
 ```
 
-The plan's only source of real rows is an `audience_signal` trigger, it has no `testCases` Greenware could write events from (an older plan, usually), and you haven't added enough events yet. The play is `blocked`, no agent ran and no credits were spent. Put events that really happened in a file, add them, and retry ([the file's shape](/guides/running-plays#real-events-for-a-signal-trigger)). `gw retry` alone stops the same way. The count is `minRealRowsPerAssertion` (3), and only rows added with `--signal-event` count towards it: rows added with `--rows` or in the Clay UI stay `manual`. If Clay held your add for approval, approve it with `gw test-data <client>/<play> add --approve <aar_id>`, so the ledger records the rows.
+The plan's only source of test rows is an `audience_signal` trigger, so Greenware makes its events after Build ([how](/guides/running-plays#real-events-for-a-signal-trigger)). Clay didn't take them, or the audience the signal watches couldn't be read. The play is `blocked`, no agent ran and no credits were spent. The message names the command to run:
 
-A golden record is checked only if one of your events carries its record: Gate A lists the ids to include.
+| What it says | What to do |
+|---|---|
+| `Clay is holding the add of <n> rows for a person` | Approve it with the printed `gw test-data … add --approve <aar_id>`, then `gw retry`. The held events are found again, not added twice |
+| `Clay refused <n> rows (<code>)` | `gw retry`. If Clay refuses again, add your own with `gw test-data <client>/<play> add --signal-event <file>` |
+| `Clay gave no answer to the add of <n> rows` | `gw retry`. If Clay had taken them, they are found again, not added twice |
+| `the audience the signal watches (<id>) can't be read` | Check the audience still exists in Clay, then `gw retry` |
+| `the draft's test data is full (50 rows)` | Delete rows you no longer need with the printed command, then `gw retry` |
+
+Before this version Verify stopped with "Verify needs real signal events" and waited for a person. `gw retry` on such a play now goes on.
+
+### Document fails: "must say the workflow was …"
+
+```txt
+deliverables/README.md must say the workflow was "tested on 3 events Greenware made from real records": those events were made, not observed
+```
+
+The docs a client reads must say what the workflow was tested on. Document gets one retry with the error; if it fails twice, add the sentence yourself and run `gw retry`.
 
 ### "A recordId row goes only on an audience_segment or audience_scheduled trigger"
 

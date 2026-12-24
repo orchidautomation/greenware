@@ -5,11 +5,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { clayx } from "../src/clay/clayx.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { readLedger, signalEventRowIds } from "../src/core/ledger.ts";
-import { nextStep } from "../src/core/next.ts";
+import { madeEventRows } from "../src/core/made-events.ts";
 import { createPlay, loadPlay, type PlayRef, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBReport, gateReviewLines } from "../src/core/review.ts";
@@ -49,23 +49,18 @@ async function built(id: string) {
   return { ref, runner };
 }
 
-test("Gate A shows the event shape and the command; Verify waits for a person's events, then verifies every assertion on them", async () => {
+test("Gate A says Greenware makes the events and how to add real ones; with a person's own, Verify checks every assertion on those", async () => {
   const { ref, runner } = await built("signal-happy");
   const gateA = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text);
-  const at = gateA.indexOf("This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until you add 3 or more real signal events:");
-  expect(at).toBeGreaterThan(-1);
-  expect(gateA.slice(at + 1, at + 4)).toEqual([
-    "  gw test-data acme/signal-happy add --signal-event <file>   then: gw retry acme/signal-happy",
+  const at = gateA.findIndex((l) => l.startsWith("This plan listens to a signal"));
+  expect(gateA.slice(at, at + 3)).toEqual([
+    "This plan listens to a signal, which has no test rows of its own. After Build, Greenware makes test events from real records in the audience it watches, your golden records included (companies 101). Nothing waits for you, and making them starts and spends nothing.",
+    "  To test on 3 or more events that really happened instead, add them after Build: gw test-data acme/signal-happy add --signal-event <file>",
     '  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "News", "…": "…"}}]',
-    "  include an event for each golden record: companies 101 (std:customer.definition)",
   ]);
 
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  const stopped = await advance(t.f, ref, { runner });
-  expect(stopped).toMatchObject({ stage: "verify", status: "blocked" });
-  expect(stopped.statusMessage).toContain("holds 0 of the 3 a pass needs");
-  expect(stopped.statusMessage).toContain("gw test-data acme/signal-happy add --signal-event <file>");
-  expect(nextStep(t.f, stopped)).toMatchObject({ action: "retry", command: "gw retry acme/signal-happy", needsHuman: true });
+  expect(await advance(t.f, ref, { runner, maxSteps: 1 })).toMatchObject({ stage: "verify", status: "ready" });
 
   // A recordId row is still refused, and the refusal says what to do instead.
   const refused = manageTestData(t.f, ref, { operation: "add", rows: '[{"recordId":101}]', confirmed: false });
@@ -79,7 +74,6 @@ test("Gate A shows the event shape and the command; Verify waits for a person's 
   expect([...signalEventRowIds(t.f, "acme", refString(ref), "twin")]).toEqual(rows.map((r) => r.id));
   expect(renderStagePrompt(t.f, loadPlay(t.f, ref), "verify", [])).toContain(`## Signal events a person added`);
 
-  resetForRetry(t.f, ref);
   const reviewed = await advance(t.f, ref, { runner });
   expect(reviewed).toMatchObject({ stage: "gate_b", status: "gate" });
   const report = gateBReport(t.f, reviewed);
@@ -94,10 +88,10 @@ test("Gate A shows the event shape and the command; Verify waits for a person's 
   decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Signal-event test rows do not overlap closed-won gold" });
 }, 120_000);
 
-test("rows typed in by any other path never count: Verify still waits for the person's events", async () => {
+test("rows typed in by any other path never count as real, and Greenware still makes its events", async () => {
   const { ref, runner } = await built("signal-typed");
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  await advance(t.f, ref, { runner });
+  await advance(t.f, ref, { runner, maxSteps: 1 });
   const rows = JSON.stringify(EVENTS.map((e) => ({ inputs: e })));
   // The same rows added by value, as a person or as a stage agent, carry no record of being signal events.
   expect(manageTestData(t.f, ref, { operation: "add", rows, confirmed: false }).exitCode).toBe(0);
@@ -105,16 +99,17 @@ test("rows typed in by any other path never count: Verify still waits for the pe
   const wf = snapshotOf(t.f, play)!.workflowId;
   expect(clayx(["workflows", "test-data", "add", wf, "--rows", rows], { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "verify", mode: "twin" }).exitCode).toBe(0);
   expect(signalEventRowIds(t.f, "acme", refString(ref), "twin").size).toBe(0);
-  resetForRetry(t.f, ref);
+  // The scripted Verify cites the first three rows, the typed ones: they support no pass.
   const stopped = await advance(t.f, ref, { runner });
-  expect(stopped).toMatchObject({ stage: "verify", status: "blocked" });
-  expect(stopped.statusMessage).toContain("holds 0 of the 3");
+  expect(stopped.stage).toBe("verify");
+  expect(stopped.attempts.at(-1)!.errors.join()).toContain("A3");
+  expect(madeEventRows(t.f, stopped).size).toBeGreaterThanOrEqual(3);
 });
 
 test("an add Clay holds for approval records the rows when the person approves it", async () => {
   const { ref, runner } = await built("signal-held");
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  await advance(t.f, ref, { runner });
+  await advance(t.f, ref, { runner, maxSteps: 1 });
   injectFault(t.f.root, { command: "workflows test-data add", kind: "approval_required" });
   const held = add(ref, EVENTS);
   expect(held.exitCode).toBe(1);
@@ -129,7 +124,7 @@ test("an add Clay holds for approval records the rows when the person approves i
 test("an add response that lists the whole dataset counts only the events that were sent", async () => {
   const { ref, runner } = await built("signal-echo");
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  await advance(t.f, ref, { runner });
+  await advance(t.f, ref, { runner, maxSteps: 1 });
   const sent = (JSON.parse(signalEventRows(JSON.stringify(EVENTS))) as Array<{ inputs: unknown }>).map((r, i) => ({ id: `wfts_new${i + 1}`, inputs: r.inputs }));
   const data = [{ id: "wfts_typed", inputs: { fields: { recordId: 7 }, signal: { type: "News" } } }, ...sent];
   // Clay's help doesn't say whether `add` returns only the new rows, so a fake live Clay returns an older one too.
@@ -154,7 +149,7 @@ test("--signal-event is refused before Build, and for a trigger that isn't a sig
   const { ref, runner } = await built("signal-early");
   expect(() => add(ref, EVENTS)).toThrow("has no draft workflow yet");
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
-  await advance(t.f, ref, { runner });
+  await advance(t.f, ref, { runner, maxSteps: 1 });
   expect(() => add(ref, EVENTS, "trg_other")).toThrow("--trigger trg_other is not an audience_signal trigger");
 });
 
