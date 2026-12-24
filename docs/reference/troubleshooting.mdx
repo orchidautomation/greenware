@@ -1215,7 +1215,7 @@ To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go
 
 ### "Nothing was approved: --… could mean a wait, a limit or a no"
 
-The reason you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month" or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+The reason you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month" or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
 
 ### "Nothing was approved or sent back: --approve covers the Plan limit line only"
 
