@@ -1118,7 +1118,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   // Not a Clay command (a typo, or a group without a real subcommand): refused for every stage and mode,
   // help included, so nothing runs. Unlike a permission denial, fixing the words is the right next step.
   if (classified.unknown) {
-    const lead = args.findIndex((a) => !/^[a-z][a-z-]*$/.test(a));
+    const lead = args.findIndex((a) => a.startsWith("-"));
     const typed = `clay ${(lead === -1 ? args : args.slice(0, lead)).slice(0, classified.path.length + (args[0] === "help" ? 2 : 1)).join(" ")}`;
     const suggestions = suggestCommands(args);
     const subs = isKnownCommand(classified.path) ? subcommandsOf(classified.path) : [];

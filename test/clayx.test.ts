@@ -563,6 +563,9 @@ describe("unknown commands", () => {
     const lst = errorOf(clayx(["workflows", "lst"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
     expect(lst.code).toBe("unknown_command");
     expect(lst.details!.suggestions[0]).toBe("clay workflows list");
+    // The refusal names the word that isn't a command, whatever its spelling, not the group before it.
+    const odd = errorOf(clayx(["workflows", "List_2"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
+    expect(odd.message).toStartWith("`clay workflows List_2` is not a Clay command.");
     const bare = errorOf(clayx(["workflows"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "research", mode: "twin" }));
     expect(bare.code).toBe("unknown_command");
     expect(bare.details!.subcommands).toContain("list");
