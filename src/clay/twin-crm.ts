@@ -34,14 +34,17 @@ const GLOBEX = id("001", 2);
 const LARKSPUR = id("001", 3);
 
 const lead = (n: number, Company: string, site: string, OwnerId: string): Row => ({ Id: id("00Q", n), FirstName: null, LastName: "Unknown", Name: "Unknown", Company, Website: `https://www.${site}.example`, Email: null, Status: "Open", IsConverted: false, OwnerId });
+const contact = (n: number, Email: string, AccountId: string | null): Row => ({ Id: id("003", n), FirstName: null, LastName: "Unknown", Name: "Unknown", Email, Title: null, AccountId, OwnerId: REP.Id });
 /** More accounts whose website holds "arc.example" than a lookup's LIMIT 50, all listed before the one that is arc.example. */
 const CROWD = 60;
-const account = (n: number, Name: string, Website: string, OwnerId: string | null): Row => ({ Id: id("001", n), Name, Website, OwnerId });
+const account = (n: number, Name: string, Website: string | null, OwnerId: string | null): Row => ({ Id: id("001", n), Name, Website, OwnerId });
 
 /**
  * What a duplicate or ownership check has to find. Initech has no account. Fernwood has no account but an open lead, and
  * Larkspur an open task. Websites are written as CRMs hold them: an exact match on a bare domain finds none.
  * - A longer domain that contains another: bolt.example finds only Thunderbolt; kite.example finds Redkite first, then itself.
+ * - Bakery and Other Association share only an ending, or a site builder, with acme.asso.fr and acme.weebly.com.
+ * - Cobalt has no website. Its contact, and the others below, are all that says the CRM knows a company.
  * - Pinecrest has two accounts, Harbor no owner, and arc.example more near matches than a query should trust.
  */
 const TABLES: Record<string, () => Row[]> = {
@@ -56,15 +59,20 @@ const TABLES: Record<string, () => Row[]> = {
     account(7, "Pinecrest", "https://www.pinecrest.example", REP.Id),
     account(8, "Pinecrest Europe", "eu.pinecrest.example", LEFT.Id),
     account(9, "Harbor Goods", "https://harbor.example", null),
+    account(11, "Bakery", "https://bakery.weebly.com", REP.Id),
+    account(12, "Other Association", "https://www.other.asso.fr", REP.Id),
+    account(13, "Cobalt", null, REP.Id),
     ...Array.from({ length: CROWD }, (_, i) => account(100 + i, `Branch ${i + 1}`, `https://www.branch${i + 1}arc.example`, REP.Id)),
     account(10, "Arc", "https://www.arc.example", REP.Id),
   ],
-  Contact: () => RECORDS.people.filter((p) => p.fields.company_domain !== "initech.example").map((p, i) => ({
+  Contact: () => [...RECORDS.people.filter((p) => p.fields.company_domain !== "initech.example").map((p, i) => ({
     Id: id("003", i + 1), FirstName: p.fields.first_name!, LastName: p.fields.last_name!, Name: `${p.fields.first_name} ${p.fields.last_name}`, Email: p.fields.email!, Title: p.fields.job_title!,
     AccountId: p.fields.company_domain === "northwind.example" ? NORTHWIND : GLOBEX, OwnerId: p.fields.company_domain === "northwind.example" ? REP.Id : LEFT.Id,
   })),
-  // Leads: one a rep still works, one with a task already, a near match of fern.example, two for one company, and one whose owner left.
-  Lead: () => [lead(1, "Fernwood Capital Tools", "fernwood", REP.Id), lead(2, "Tidewater", "tidewater", REP.Id), lead(3, "Glowfern", "glowfern", LEFT.Id), lead(4, "Marsh", "marsh", REP.Id), lead(5, "Marsh Group", "marsh", REP.Id), lead(6, "Quill", "quill", LEFT.Id)],
+  // One account, two accounts, a partner's address on Northwind's account, and a contact on none.
+  contact(11, "jo@cobalt.example", id("001", 13)), contact(12, "kim@delta.example", id("001", 13)), contact(13, "lee@delta.example", id("001", 9)), contact(14, "max@partner.example", NORTHWIND), contact(15, "noa@solo.example", null)],
+  // Leads: one a rep still works, one with a task already, a near match of fern.example, two for one company, one whose owner left, and one with an email but no website.
+  Lead: () => [lead(1, "Fernwood Capital Tools", "fernwood", REP.Id), lead(2, "Tidewater", "tidewater", REP.Id), lead(3, "Glowfern", "glowfern", LEFT.Id), lead(4, "Marsh", "marsh", REP.Id), lead(5, "Marsh Group", "marsh", REP.Id), lead(6, "Quill", "quill", LEFT.Id), { ...lead(7, "Slate", "", REP.Id), Website: null, Email: "pat@slate.example" }],
   Task: () => [
     { Id: id("00T", 1), Subject: "Lookalike review: larkspur.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: LARKSPUR, WhoId: null, OwnerId: REP.Id },
     { Id: id("00T", 2), Subject: "Lookalike review: tidewater.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: null, WhoId: id("00Q", 2), OwnerId: REP.Id },
@@ -87,6 +95,26 @@ const notSimulated = (what: string) => new Refused(`Simulated Clay does not mode
 const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
 const lower = (v: unknown) => String(v ?? "").toLowerCase();
 const named = <T>(all: Record<string, T>, name: string): string | undefined => Object.keys(all).find((k) => k.toLowerCase() === name.toLowerCase());
+/** SOQL's LIKE: `%` is any text, `_` one character. It goes back only to the last `%`, so no pattern is slow. */
+function like(text: string, pattern: string): boolean {
+  let at = 0;
+  let p = 0;
+  let star = -1;
+  let from = 0;
+  while (at < text.length) {
+    if (pattern[p] === "%") {
+      star = p++;
+      from = at;
+    } else if (p < pattern.length && (pattern[p] === "_" || pattern[p] === text[at])) {
+      p++;
+      at++;
+    } else if (star >= 0) {
+      p = star + 1;
+      at = ++from;
+    } else return false;
+  }
+  return !pattern.slice(p).replace(/%/g, "");
+}
 const RECORD_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const isIdField = (field: string) => /^(?:Id|\w+Id)$/.test(field);
 /** A Salesforce Id is 15 characters, or the same 15 and a 3-character checksum. */
@@ -190,8 +218,7 @@ function soql(query: string): Record<string, unknown>[] {
         const v = literal("");
         if (typeof v !== "string") throw new Refused("LIKE in a SOQL query needs quoted text");
         if (!v.replace(/[%_]/g, "").trim()) throw new Refused(`the SOQL query asks for ${name} LIKE '${v}', which matches every record: the value it was built from is empty`);
-        const pattern = new RegExp(`^${v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, "[\\s\\S]*").replace(/_/g, "[\\s\\S]")}$`, "i");
-        tests.push((row) => pattern.test(String(get(row) ?? "")));
+        tests.push((row) => like(lower(get(row)), lower(v)));
       } else if (op === "in") {
         expect("(");
         const values = list(() => typed(literal(field)));
@@ -246,6 +273,8 @@ function writtenFields(inputs: Inputs, object: string): Map<string, unknown> {
   const known = [...(Object.hasOwn(TABLES, object) ? Object.keys(TABLES[object]!()[0]!) : []), "OwnerId", "AccountId", "WhatId", "WhoId"];
   const out = new Map<string, unknown>();
   for (const [given, value] of fieldsOf(inputs, "object_fields")) {
+    const relation = PREFIX.has(object) ? /^(owner|account|what|who)(?:\.\w+)?$/i.exec(given)?.[1] : undefined;
+    if (relation) throw new Refused(`object_fields|${given} is not a field a write can set, so its value would be lost. Bind the Id as object_fields|${relation[0]!.toUpperCase()}${relation.slice(1).toLowerCase()}Id`);
     const name = known.find((k) => k.toLowerCase() === given.toLowerCase()) ?? given;
     if (out.has(name)) throw new Refused(`${name} is bound twice, in different letter case. Keep object_fields|${name} and remove the other`);
     out.set(name, value);
@@ -295,15 +324,17 @@ const HUBSPOT_COMPANIES = [
 
 /** ASSUMED: tasks are read and written by these two actions like any other object, under HubSpot's own property names. */
 const HUBSPOT_TASKS = [{ id: "8101", properties: { hs_task_subject: "Lookalike review: larkspur.example", hs_task_status: "NOT_STARTED", hs_timestamp: "2026-12-01T09:00:00Z", hubspot_owner_id: "9001" } }];
+const HUBSPOT_CONTACTS = [{ id: "8201", properties: { email: "jo@cobalt.example", hs_email_domain: "cobalt.example", associatedcompanyid: "8003", hubspot_owner_id: "9001" } }];
 /** HubSpot's number for an object type; the names Clay's own list gives them are not recorded. */
 const HUBSPOT: { type: RegExp; one: string; rows: { id: string; properties: Record<string, string | null> }[] }[] = [
+  { type: /^(?:0-1|contacts?)$/i, one: "contact", rows: HUBSPOT_CONTACTS },
   { type: /^(?:0-2|compan(?:y|ies))$/i, one: "company", rows: HUBSPOT_COMPANIES },
   { type: /^(?:0-27|tasks?)$/i, one: "task", rows: HUBSPOT_TASKS },
 ];
 
 function hubspotLookup(inputs: Inputs): Answer {
   const held = HUBSPOT.find((o) => o.type.test(String(inputs.objectTypeId)));
-  if (!held) throw notSimulated(`the HubSpot object type ${JSON.stringify(inputs.objectTypeId)} (it holds companies, 0-2, and tasks, 0-27)`);
+  if (!held) throw notSimulated(`the HubSpot object type ${JSON.stringify(inputs.objectTypeId)} (it holds contacts, 0-1, companies, 0-2, and tasks, 0-27)`);
   const known = Object.keys(held.rows[0]!.properties);
   const wanted = searchBy(inputs, "fields").map(([name, value]) => {
     if (!known.includes(name)) throw notSimulated(`the HubSpot ${held.one} property ${name} (it holds ${known.join(", ")})`);

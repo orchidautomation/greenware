@@ -11,10 +11,12 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 | Case | The graph must |
 |---|---|
 | Blank or unsafe domain | hold it before any lookup |
-| Near match only | treat it as no account |
+| Near match only (`dropbox.com` for `box.com`) | treat it as no account |
+| A record on a sub-domain of it, or an unreadable website | hold it |
 | One exact match | go on with that record, not the first row |
 | Several exact matches, or the query's limit reached | hold it, listing the candidates |
-| No account | look for an open lead, then create one for the rep the client's rule names |
+| No account | look for an open lead, then for people at that email domain, then create a lead for the rep the client's rule names |
+| No account or lead, but contacts or leads with that email domain | hold it, naming their accounts; never take an owner from them |
 | Open lead | give the task to the lead's own owner, on `WhoId` |
 | Open task already | stop: it is handed over |
 | No owner | hold it, never guess |
@@ -22,14 +24,14 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 | Failed lookup | fail the run; never read it as "not found" |
 | Failed send | fail the run; write no "sent" marker |
 
-"Hold" means a person is told, with the reason.
+"Hold" means a person is told, with the company, the reason and the records to check. Report held counts by reason, so a person can fix the CRM once instead of row by row.
 
 ## Rules for every handoff
 1. **Look up, don't ask.** An owner's name, email and whether they are active are lookups. Ask only for what no lookup holds: the routing rule for new companies, where held ones go, and whether plays may create records.
 2. **A search finds candidates; code decides.** `Website LIKE '%box.com%'` returns only `dropbox.com` when box.com isn't in the CRM.
-   - Before: a code step reduces the domain to a plain registrable one (05 lesson 13) and holds anything else: blank, a space, an apostrophe, a path, personal email (gmail.com), a shared host (myshopify.com).
+   - Before: a code step takes off `https://` and `www`, and holds anything but a company's own domain: blank, a sub-domain, a space, an apostrophe, a path, personal email (gmail.com), a shared site (weebly.com).
    - Query: select `Website`, `LIMIT 50`. Fifty rows back means the right one may be cut off: hold.
-   - After: a code step compares registrable domains exactly over all rows.
+   - After: a code step compares whole hosts over all rows (05 lesson 13). Never shorten one: `acme.asso.fr` and `other.asso.fr` are two companies.
 3. **Names never go into a query as text.** Search by domain or Id. An apostrophe breaks the query, and two companies share a name.
 4. **A failed lookup is not "not found".** Pin the lookup's whole output (`$`) to the code step. Only `success` true with `result` null, or no records, means nothing was found; anything else raises an error. A null result is [recorded] for `actions test`; that a workflow step completes the same way is [assumed].
 5. **Leave `onNodeFailure` unset** for lookups and writes. `continue_empty` fits only a step whose empty answer is harmless, such as optional enrichment. Even then missing inputs, credits, account problems, misconfigured steps and Clay errors fail the run [recorded].
@@ -53,14 +55,15 @@ There is no "create task" action. Tasks, leads and accounts are all objects.
 | Update | `update-object` | `recordId`, `object_type`, `object_fields\|<field>` |
 | Create or update | `upsert-object` | needs an external ID field (01 §9.3) |
 
-- **Account** [CRM]: `SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50`. An account with no website isn't found this way: say so in the spec.
+- **Account** [CRM]: `SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50`. An account with no website isn't found this way, hence the next two.
 - **Open lead** [CRM]: the same on `Lead`, with `Company` for `Name` and `AND IsConverted = false`.
+- **People there** [CRM], before a new lead: `SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50`, and `SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50`. Any row means hold. Only the client's own rule can send a single open lead to its owner. Say in the spec what this still misses: an account with neither a website nor contacts, and contacts on a sub-domain address.
 - **New lead** [CRM]: `Company`, `LastName` (required: the buyer found, else "Unknown"), `Website` (the next run finds it by this), `OwnerId`. Create an Account only when the client allows it.
 - **Task** [CRM]: `OwnerId`, `Subject`, and `WhatId` for an account or `WhoId` for a lead, never both for a lead. With no `OwnerId` it goes to whoever connected Salesforce. An inactive owner is refused.
 - **Open task**: a stable subject, then `WhatId = … AND Subject = … AND IsClosed = false`; for a lead, `WhoId = …`.
 
 ## HubSpot
-- `hubspot-lookup-object`: `objectTypeId`, `fields|<property>`, `limit` (10 by default). `fields|domain` is reduced to the root domain. Blank properties are left out, so an unowned company has no `hubspot_owner_id` [recorded]. Compare and hold as above.
+- `hubspot-lookup-object`: `objectTypeId`, `fields|<property>`, `limit` (10 by default). `fields|domain` is reduced to the root domain. Blank properties are left out, so an unowned company has no `hubspot_owner_id` [recorded]. Compare and hold as above. Before creating a company or lead, look for contacts there: type `0-1`, `fields|hs_email_domain` [CRM]. Anyone found means hold.
 - `hubspot-find-owner`: `ownerId`, `email`, or both [recorded]. An owner who left is `archived`, or isn't found [CRM].
 - **Task** [assumed: a task is like any other object]: `hubspot-create-object`, type `0-27`, with `fields|hs_task_subject` and `fields|hubspot_owner_id` (a number, not an email). It may need `fields|hs_timestamp`, its due time: confirm live. Look for the earlier one first by `fields|hs_task_subject`. Link it with `associationFields|…` or `hubspot-create-association`.
 

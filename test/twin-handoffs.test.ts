@@ -83,7 +83,7 @@ test("a search finds the real Salesforce actions and never an action Clay doesn'
 /** The graph of docs/cookbook/13-route-to-reps.md, built from the queries and the code printed on that page. */
 const page = readFileSync(join(PACKAGE_ROOT, "docs", "cookbook", "13-route-to-reps.md"), "utf8");
 const blocks = (lang: string) => [...page.matchAll(new RegExp(`\\n\`\`\`${lang}\\n([\\s\\S]*?)\\n\`\`\``, "g"))].map((m) => m[1]!);
-const [ACCOUNTS, LEADS, FIND_REP, ACCOUNT_TASK, LEAD_TASK] = blocks("sql") as [string, string, string, string, string];
+const [ACCOUNTS, LEADS, CONTACTS, EMAIL_LEADS, FIND_REP, ACCOUNT_TASK, LEAD_TASK] = blocks("sql") as [string, string, string, string, string, string, string];
 const [SHARED, ...STEPS] = blocks("python") as [string, ...string[]];
 const codeOf = (name: string) => `${SHARED}\n${STEPS.find((b) => b.startsWith(`# ${name}\n`))!}\n`;
 const LEFT_ID = "005SIM000000002AAA";
@@ -91,7 +91,7 @@ const rule = (id: string, ...items: object[]) => ({ id, name: id, condition: { t
 const is = (field: string, value: string) => ({ dataPath: [field], operator: "Equal", value });
 const task = (link: string, id: string) => ({ object_type: lit("Task"), "object_fields|OwnerId": ref("{{owner}}"), [`object_fields|${link}`]: ref(`{{${id}}}`), "object_fields|Subject": ref("Lookalike review: {{domain}}") });
 
-function routing(settings: { onNodeFailure?: string; accounts?: string; tell?: object } = {}) {
+function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object } = {}) {
   const d = draft(settings);
   const ids: Record<string, string> = {};
   const made = (name: string, spec: object) => (ids[name] = d.node({ name, ...spec }));
@@ -115,25 +115,30 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; tell?: o
   const fresh = choose("New account task?", { tasks: whole(open) }, from(open));
   create("Create account task", task("WhatId", "account"), accountPins, from(fresh, { transitionId: "new" }));
   const leads = find("Find open leads", LEADS, { domain }, from(who, { ruleId: "none" }));
-  const lead = code("Pick the lead", { found: whole(leads), domain, new_owner: row("new_owner") }, from(leads));
+  const lead = code("Pick the lead", { found: whole(leads), domain }, from(leads));
   const known = rules("Lead already?", { route: pin(lead, "$.route") }, [rule("lead", is("route", "lead")), rule("none", is("route", "none"))], from(lead));
   const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain };
   const openLead = find("Find open lead task", LEAD_TASK, leadPins, from(known, { ruleId: "lead" }));
   const freshLead = choose("New lead task?", { tasks: whole(openLead) }, from(openLead));
   create("Create lead task", task("WhoId", "lead"), leadPins, from(freshLead, { transitionId: "new" }));
-  const rep = find("Find the rep", FIND_REP, { new_owner: row("new_owner") }, from(known, { ruleId: "none" }));
+  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain }, from(known, { ruleId: "none" }));
+  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain }, from(contacts));
+  const people = code("Who is known there", { contacts: whole(contacts), leads: whole(emailLeads), new_owner: row("new_owner") }, from(emailLeads));
+  const unknown = rules("New to the CRM?", { route: pin(people, "$.route") }, [rule("new", is("route", "new"))], from(people));
+  const rep = find("Find the rep", FIND_REP, { new_owner: row("new_owner") }, from(unknown, { ruleId: "new" }));
   const active = choose("Rep active?", { rep: whole(rep) }, from(rep));
   const newLead = create("Create lead", { object_type: lit("Lead"), "object_fields|Company": ref("{{company}}"), "object_fields|LastName": lit("Unknown"), "object_fields|Website": ref("https://{{domain}}"), "object_fields|OwnerId": ref("{{new_owner}}") }, { company: row("company"), domain, new_owner: row("new_owner") }, from(active, { transitionId: "active" }));
   const created = code("Lead created?", { made: whole(newLead) }, from(newLead));
   create("Create task for the new lead", task("WhoId", "lead"), { lead: pin(created, "$.lead"), owner: row("new_owner"), domain }, from(created));
-  const note = (n: string) => ({ type: "reference", expression: "{{note}}", sourceBindings: { note: { sourceNodeId: n, sourcePath: "$.note" } } });
-  const held = made("Why it is held", { nodeType: "merge", inputSchema: inputs({ note: { type: "string" } }), mergeInputMappingConfig: { note: { type: "coalesce", candidates: [note(clean), note(account), note(lead), lit("the rep your routing rule gives it is not active")] } },
-    incomingEdges: [safe, who, known, active].map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
+  const first = (field: string, steps: string[], last: string) => ({ type: "coalesce", candidates: [...steps.map((n) => ({ type: "reference", expression: `{{${field}}}`, sourceBindings: { [field]: { sourceNodeId: n, sourcePath: `$.${field}` } } })), lit(last)] });
+  const held = made("Why it is held", { nodeType: "merge", inputSchema: inputs({ reason: { type: "string" }, check: { type: "string" } }),
+    mergeInputMappingConfig: { reason: first("reason", [clean, account, lead, people], "the rep your routing rule gives it is not active"), check: first("check", [account, lead, people], "nothing to open in the CRM") },
+    incomingEdges: [safe, who, known, unknown, active].map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
   const told = rules("Told already?", { told: row("told") }, [rule("told", { dataPath: ["told"], operator: "NotEmpty" })], from(held));
   made("Already handed over", { nodeType: "code", code: 'def handler(context):\n    return {"status": "skipped"}\n', incomingEdges: [{ sourceNode: fresh, isDefaultRoute: true }, { sourceNode: freshLead, isDefaultRoute: true }, { sourceNode: told, ruleId: "told" }] });
-  const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ domain: row("domain"), note: pin(held, "$.note") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{domain}}: {{note}}") }), ...from(told, { isDefaultRoute: true }) });
+  const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ company: row("company"), domain: row("domain"), reason: pin(held, "$.reason"), check: pin(held, "$.check") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{company}} ({{domain}}): {{reason}}. Check: {{check}}") }), ...from(told, { isDefaultRoute: true }) });
   const sent = code("Message sent?", { sent: whole(tell) }, from(tell));
-  made("Mark as told", { nodeType: "tool", inputSchema: inputs({ record: row("record"), note: pin(held, "$.note") }), tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{record}}"), "recordFields|selectedRecordFields": lit(["handoff_told"]), "recordFields|handoff_told": ref("{{note}}") } }], ...from(sent) });
+  made("Mark as told", { nodeType: "tool", inputSchema: inputs({ record: row("record"), reason: pin(held, "$.reason") }), tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{record}}"), "recordFields|selectedRecordFields": lit(["handoff_told"]), "recordFields|handoff_told": ref("{{reason}}") } }], ...from(sent) });
 
   const run = (...given: (string | Json)[]) => {
     const all = given.map((g) => ({ company: "New Company", new_owner: OWNER_ID, record: "9001", told: "", ...(typeof g === "string" ? { domain: g } : g) }));
@@ -160,45 +165,50 @@ test("the cookbook graph takes each case where the handoff guide says, and holds
   for (const name of Object.keys(d.ids)) expect(page).toContain(name);
   expect(STEPS.map((b) => b.split("\n")[0]!.slice(2)).sort()).toEqual(Object.keys(d.ids).filter((n) => STEPS.some((b) => b.startsWith(`# ${n}\n`))).sort());
 
-  const crowd = "50 or more records contain arc.example, so the right one may be missing";
+  const unsafe = "the domain is blank, a sub-domain, or not one company's own. Check: nothing to open in the CRM";
+  const people = "the CRM knows people there, but no record has this website. Check: ";
   const cases: [Json, string[], string][] = [
     [{ domain: "northwind.example" }, ["Create account task"], "account with an active owner"],
-    [{ domain: "https://www.shop.northwind.example/" }, ["Create account task"], "account with an active owner"],
+    [{ domain: "https://www.northwind.example/" }, ["Create account task"], "account with an active owner"],
     [{ domain: "larkspur.example" }, ["Already handed over"], "open task on the account"],
     // Redkite is the first row of this search, and its owner has left.
     [{ domain: "kite.example" }, ["Create account task"], "account with an active owner"],
-    [{ domain: "bolt.example" }, NEW_LEAD, "no account, no lead"],
-    [{ domain: "initech.example" }, NEW_LEAD, "no account, no lead"],
+    [{ domain: "bolt.example" }, NEW_LEAD, "nobody there in the CRM"],
+    [{ domain: "initech.example" }, NEW_LEAD, "nobody there in the CRM"],
     [{ domain: "fernwood.example" }, ["Create lead task"], "open lead with an active owner"],
-    [{ domain: "fern.example" }, NEW_LEAD, "no account, no lead"],
+    [{ domain: "fern.example" }, NEW_LEAD, "nobody there in the CRM"],
     [{ domain: "tidewater.example" }, ["Already handed over"], "open task on the lead"],
-    [{ domain: "globex.example" }, TOLD, "Globex belongs to Sam Idris, who has left"],
-    [{ domain: "harbor.example" }, TOLD, "Harbor Goods has no owner"],
-    [{ domain: "pinecrest.example" }, TOLD, "it could be any of Pinecrest (001SIM000000007AAA), Pinecrest Europe (001SIM000000008AAA)"],
-    [{ domain: "arc.example" }, TOLD, crowd],
-    [{ domain: "marsh.example" }, TOLD, "it could be any of Marsh (00QSIM000000004AAA), Marsh Group (00QSIM000000005AAA)"],
-    [{ domain: "quill.example" }, TOLD, "Quill belongs to Sam Idris, who has left"],
-    [{ domain: "gmail.com" }, TOLD, "the domain is blank, or not one company's own"],
-    [{ domain: "" }, TOLD, "the domain is blank, or not one company's own"],
-    [{ domain: "o'brien.example" }, TOLD, "the domain is blank, or not one company's own"],
-    [{ domain: "northwind example" }, TOLD, "the domain is blank, or not one company's own"],
-    [{ domain: "northwind.example/pricing" }, TOLD, "the domain is blank, or not one company's own"],
-    [{ domain: "initech.example", new_owner: "" }, TOLD, "the CRM doesn't know it, and the routing rule gives it no rep"],
-    [{ domain: "initech.example", new_owner: LEFT_ID }, TOLD, "the rep your routing rule gives it is not active"],
-    [{ domain: "globex.example", told: "Globex belongs to Sam Idris, who has left" }, ["Already handed over"], "the team was told"],
+    [{ domain: "globex.example" }, TOLD, "its owner has left. Check: Globex (001SIM000000002AAA), Sam Idris"],
+    [{ domain: "harbor.example" }, TOLD, "its record has no owner. Check: Harbor Goods (001SIM000000009AAA)"],
+    [{ domain: "pinecrest.example" }, TOLD, "a record's website is close to this domain, but not the same. Check: Pinecrest (001SIM000000007AAA), Pinecrest Europe (001SIM000000008AAA)"],
+    [{ domain: "arc.example" }, TOLD, "too many records contain this domain to be sure. Check: Branch 1 (001SIM000000100AAA), Branch 2 (001SIM000000101AAA), Branch 3 (001SIM000000102AAA), Branch 4 (001SIM000000103AAA), Branch 5 (001SIM000000104AAA) and 45 more"],
+    [{ domain: "marsh.example" }, TOLD, "more than one record has this website. Check: Marsh (00QSIM000000004AAA), Marsh Group (00QSIM000000005AAA)"],
+    [{ domain: "quill.example" }, TOLD, "its owner has left. Check: Quill (00QSIM000000006AAA), Sam Idris"],
+    // Nobody has these websites, but the CRM knows people there.
+    [{ domain: "cobalt.example" }, TOLD, `${people}account Cobalt (001SIM000000013AAA)`],
+    [{ domain: "delta.example" }, TOLD, `${people}account Cobalt (001SIM000000013AAA), account Harbor Goods (001SIM000000009AAA)`],
+    [{ domain: "partner.example" }, TOLD, `${people}account Northwind (001SIM000000001AAA)`],
+    [{ domain: "solo.example" }, TOLD, `${people}contact noa@solo.example (003SIM000000015AAA), on no account`],
+    [{ domain: "slate.example" }, TOLD, `${people}open lead Slate (00QSIM000000007AAA)`],
+    // Bakery and Other Association are strangers to these two, and a sub-domain is somebody's to look at.
+    [{ domain: "acme.weebly.com" }, TOLD, unsafe], [{ domain: "acme.asso.fr" }, TOLD, unsafe], [{ domain: "shop.northwind.example" }, TOLD, unsafe], [{ domain: "pages.dev" }, TOLD, unsafe],
+    [{ domain: "gmail.com" }, TOLD, unsafe], [{ domain: "" }, TOLD, unsafe], [{ domain: "o'brien.example" }, TOLD, unsafe], [{ domain: "northwind example" }, TOLD, unsafe], [{ domain: "northwind.example/pricing" }, TOLD, unsafe],
+    [{ domain: "initech.example", new_owner: "" }, TOLD, "it is new, and the routing rule gives it no rep. Check: nothing to open in the CRM"],
+    [{ domain: "initech.example", new_owner: LEFT_ID }, TOLD, "the rep your routing rule gives it is not active. Check: nothing to open in the CRM"],
+    [{ domain: "globex.example", told: "its owner has left" }, ["Already handed over"], "the team was told"],
   ];
   const runs = d.run(...cases.map(([given]) => given));
   expect(runs.map((r, i) => [cases[i]![0], r.status, r.done])).toEqual(cases.map(([given, ends]) => [given, "completed", ends]));
-  for (const [i, [given, ends, why]] of cases.entries()) if (ends === TOLD) expect(runs[i]!.at("Tell the team").inputs.summary).toBe(`${given.domain}: ${why}`);
+  for (const [i, [given, ends, why]] of cases.entries()) if (ends === TOLD) expect(runs[i]!.at("Tell the team").inputs.summary).toBe(`New Company (${given.domain}): ${why}`);
   const input = (i: number, name: string) => runs[i]!.at(name).inputs as Json;
   // The task names the account that matched, not the first one found, and a lead's task goes to the lead's owner.
   expect(input(3, "Create account task")).toMatchObject({ "object_fields|WhatId": "001SIM000000006AAA", "object_fields|OwnerId": OWNER_ID });
   expect(input(6, "Create lead task")).toMatchObject({ "object_fields|WhoId": "00QSIM000000001AAA", "object_fields|OwnerId": OWNER_ID });
   expect(input(5, "Create task for the new lead")["object_fields|WhoId"]).toBe(runs[5]!.at("Create lead").outputs.result.id);
-  expect(input(9, "Mark as told")["recordFields|handoff_told"]).toBe("Globex belongs to Sam Idris, who has left");
+  expect(input(9, "Mark as told")["recordFields|handoff_told"]).toBe("its owner has left");
 
   // The page's results block is this run.
-  const shown = [0, 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 15].map((i) => `${String(cases[i]![0].domain).padEnd(18)} → ${cases[i]![1].filter((e) => e !== "Mark as told").join(", ").padEnd(43)} ${cases[i]![2]}`);
+  const shown = [0, 2, 3, 4, 6, 8, 9, 10, 13, 11, 15, 16, 22].map((i) => `${String(cases[i]![0].domain).padEnd(22)} → ${cases[i]![1].filter((e) => e !== "Mark as told").join(", ").padEnd(43)} ${cases[i]![2]}`);
   expect(page).toContain(`\`\`\`text\n${shown.join("\n")}\n\`\`\``);
 });
 
@@ -210,9 +220,10 @@ test("stage agents get the same graph: the page's section is in the knowledge fo
 
 test("a failed lookup stops the run, whatever onNodeFailure says: it never reads as a company the CRM doesn't know", () => {
   // Without its quotes the query is one Salesforce can't read: a step set up wrong, which Clay's help says still fails the run.
-  for (const onNodeFailure of [undefined, "continue_empty"]) {
-    const [run] = routing({ ...(onNodeFailure ? { onNodeFailure } : {}), accounts: ACCOUNTS.replace("'%{{domain}}%'", "{{domain}}") }).run("northwind.example");
-    expect([run!.status, run!.done, run!.at("Find accounts").status, run!.at("Pick the account").status]).toEqual(["failed", [], "failed", "skipped"]);
+  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain\}\}%?)'/, "{{domain}}");
+  for (const onNodeFailure of [undefined, "continue_empty"]) for (const [setting, soql, name, next] of [["accounts", ACCOUNTS, "Find accounts", "Pick the account"], ["contacts", CONTACTS, "Find contacts there", "Find leads by email"], ["emailLeads", EMAIL_LEADS, "Find leads by email", "Who is known there"]] as const) {
+    const [run] = routing({ ...(onNodeFailure ? { onNodeFailure } : {}), [setting]: broken(soql) }).run("initech.example");
+    expect([name, run!.status, run!.done, run!.at(name).status, run!.at(next).status]).toEqual([name, "failed", [], "failed", "skipped"]);
   }
 });
 
@@ -226,25 +237,34 @@ test("the page's code stops on an empty answer or another shape, and says no acc
   const pick = (found: unknown) => step("Pick the account", { found, domain: "acme.com" });
   const one = (Website: unknown, more: Json = {}) => ({ Id: "001000000000001AAA", Name: "Acme", Website, Owner: { Id: OWNER_ID, Name: "Riley Novak", IsActive: true }, ...more });
   const list = (...records: Json[]) => ({ success: true, result: { records } });
-  expect(pick({ success: true, result: null }).output).toMatchObject({ route: "none", note: "" });
+  expect(pick({ success: true, result: null }).output).toMatchObject({ route: "none", reason: "" });
   expect(pick(list()).output.route).toBe("none");
   for (const [found, why] of [[{}, "gave no answer"], [{ success: false, result: null }, "gave no answer"], [{ success: true, result: { rows: [one("acme.com")] } }, "another shape"], [{ success: true, result: [one("acme.com")] }, "another shape"]] as const) expect([found, pick(found)]).toEqual([found, expect.objectContaining({ status: "failed", error: expect.stringContaining(why) })]);
   // A record without the field the check reads is a wrong query, not a wrong company.
   expect(pick(list({ Id: "001000000000001AAA", Name: "Acme" })).status).toBe("failed");
-  // Whole registrable domains (field lesson 13), in whatever form the CRM holds them.
-  for (const [website, route] of [["https://www.acme.com/en?x=1", "owner"], ["shop.acme.com", "owner"], ["notacme.com", "none"], ["acme.com.br", "none"], ["https://acme.com.evil.org", "none"], ["Acme (acme.com)", "hold"], ["https://www.facebook.com/acme.com", "hold"]] as const) expect([website, pick(list(one(website))).output.route]).toEqual([website, route]);
+  // Whole hosts (field lesson 13), in whatever form the CRM holds them.
+  for (const [website, route] of [["https://www.acme.com/en?x=1", "owner"], ["ACME.com:443", "owner"], ["shop.acme.com", "hold"], ["Acme (acme.com)", "hold"], ["notacme.com", "none"], ["acme.com.br", "none"], ["https://acme.com.evil.org", "none"], ["https://www.facebook.com/acme.com", "none"]] as const) expect([website, pick(list(one(website))).output.route]).toEqual([website, route]);
   // Two records, one of them unreadable: a person looks.
-  expect(pick(list(one("acme.com"), one("see acme.com", { Id: "001000000000002AAA", Name: "Acme Two" }))).output).toMatchObject({ route: "hold", note: expect.stringContaining("Acme Two (001000000000002AAA)") });
+  expect(pick(list(one("acme.com"), one("see acme.com", { Id: "001000000000002AAA", Name: "Acme Two" }))).output).toMatchObject({ route: "hold", check: "Acme (001000000000001AAA), Acme Two (001000000000002AAA)" });
+  expect(pick(list(...Array.from({ length: 7 }, (_, i) => one("acme.com", { Id: `00100000000000${i}AAA` })))).output.check).toMatch(/004AAA\) and 2 more$/);
+  // firm.in is an ending many Indian companies share, and no list here says so: their records are held, never merged.
+  expect(step("Pick the account", { found: list(one("https://www.patel.firm.in")), domain: "firm.in" }).output).toMatchObject({ route: "hold", reason: expect.stringContaining("close to this domain") });
+  const known = (contacts: unknown, leads: unknown) => step("Who is known there", { contacts, leads, new_owner: OWNER_ID });
+  expect(known({}, list()).error).toContain("gave no answer");
+  expect(known(list(), {}).error).toContain("gave no answer");
+  // A contact is held even when Clay leaves its blank fields out.
+  expect(known(list({ Id: "003000000000001AAA", Email: "a@acme.com" }), list()).output).toMatchObject({ route: "hold", check: "contact a@acme.com (003000000000001AAA), on no account" });
 
   const clean = (domain: string) => step("Clean the domain", { domain }).output.domain;
-  expect(["about.gitlab.com", "HTTPS://WWW.Acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io"].map(clean)).toEqual(["gitlab.com", "acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io"]);
-  expect(["co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.k12.tr", "50%.com", "a_c.com"].map(clean)).toEqual(Array(10).fill(""));
+  expect(["HTTPS://WWW.Acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"].map(clean)).toEqual(["acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"]);
+  const held = ["about.gitlab.com", "co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.asso.fr", "acme.firm.in", "acme.pages.dev", "web.app", "squarespace.com", "acme.com?x=1", "50%.com", "a_c.com"];
+  expect(held.map((domain) => [domain, clean(domain)])).toEqual(held.map((domain) => [domain, ""]));
   expect(step("Lead created?", { made: { success: true, result: { recordId: "00QSIM000000001AAA" } } })).toMatchObject({ status: "failed", error: expect.stringContaining("no lead Id came back") });
 });
 
 test("a message that was not sent leaves no marker, even in a workflow that continues past a failed step", () => {
   // Sam's Slack account is deactivated: Slack turns this one message down.
-  const tell = tool("slack-send-message-to-dm", { recipientType: lit("email"), recipient: lit("sam.idris@demo.example"), summary: ref("{{note}}") });
+  const tell = tool("slack-send-message-to-dm", { recipientType: lit("email"), recipient: lit("sam.idris@demo.example"), summary: ref("{{reason}}") });
   const [stopped] = routing({ tell }).run("globex.example");
   expect([stopped!.status, stopped!.done, stopped!.at("Message sent?").status]).toEqual(["failed", [], "skipped"]);
   const [went] = routing({ tell, onNodeFailure: "continue_empty" }).run("globex.example");
@@ -293,6 +313,7 @@ test("each lookup answers from the simulated records, and null when nothing matc
     ["salesforce-lookup-by-id", { object_type: "User", "dynamicFields|recordId": OWNER_ID }, user, { "dynamicFields|recordId": "005SIM000000009AAA" }],
     ["salesforce-lookup-via-soql", { soql_query: `SELECT Id, Email, IsActive FROM User WHERE Id = '${OWNER_ID}'` }, { records: [user] }, { soql_query: "SELECT Id FROM Account WHERE Website LIKE '%initech.example%'" }],
     ["hubspot-lookup-object", { objectTypeId: "0-2", "fields|domain": "shop.northwind.example" }, { results: [{ properties: { hubspot_owner_id: "9001" } }] }, { includeSubdomains: true }],
+    ["hubspot-lookup-object", { objectTypeId: "0-1", "fields|hs_email_domain": "cobalt.example" }, { results: [{ id: "8201", properties: { email: "jo@cobalt.example" } }] }, { "fields|hs_email_domain": "initech.example" }],
     ["hubspot-lookup-object", { objectTypeId: "0-27", "fields|hs_task_subject": "Lookalike review: larkspur.example" }, { results: [{ id: "8101", properties: { hubspot_owner_id: "9001" } }] }, { "fields|hs_task_subject": "Lookalike review: northwind.example" }],
     ["hubspot-find-owner", { ownerId: "9002" }, { email: "sam.idris@demo.example", archived: true }, { email: "riley.novak@demo.example" }],
     ["slack-lookup-user-by-email", { email: "sam.idris@demo.example" }, { deleted: true, profile: { email: "sam.idris@demo.example" } }, { email: "nobody@demo.example" }],
@@ -334,6 +355,8 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
     ["select id, name from account where website like '%NORTHWIND.example' limit 1", 1],
     ["SELECT Id FROM Account WHERE OwnerId IN ('005SIM000000001', '005SIM000000002AAA') AND Name IN ('Northwind', 'Globex', 'Harbor Goods')", 2],
     ["SELECT Id FROM Contact WHERE Email = 'ada@northwind.example' AND Account.Name != 'Globex'", 1],
+    // `_` is one character, and repeated `%` are one: this pattern once took 19 seconds.
+    ["SELECT Id FROM Account WHERE Name LIKE 'N_rthw_nd'", 1], ["SELECT Id FROM Account WHERE Name LIKE 'Gl%ob%x'", 1],
     [`SELECT Id, Owner.Name FROM Opportunity WHERE IsWon = true AND Amount = 48000`, 1],
     ["SELECT Id FROM Lead WHERE Company LIKE 'Fernwood%' AND IsConverted = false AND Email = null", 1],
   ];
@@ -341,6 +364,9 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
     const got = query(soql);
     expect([soql, got.error, got.result?.totalSize]).toEqual([soql, "", count]);
   }
+  const began = performance.now();
+  for (const slow of [`${"%".repeat(40)}!`, `${"%a".repeat(40)}!`, `${"%_".repeat(40)}!`]) expect(query(`SELECT Id FROM Account WHERE Website LIKE '${slow}'`)).toMatchObject({ status: "completed", result: null });
+  expect(performance.now() - began).toBeLessThan(10_000);
   for (const [soql, why] of [
     ["SELECT Id FROM Account WHERE Name = 'a' OR Name = 'b'", "does not model \"OR\""], ["SELECT Id FROM Account ORDER BY Name", "does not model \"ORDER\""], ["SELECT COUNT() FROM Account", "does not model COUNT"],
     ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "does not model the value"],
@@ -368,6 +394,7 @@ test("a write that would go wrong in the real tool fails here, by name", () => {
     ["create-object", { ...task, "object_fields|OwnerId": "001SIM000000001AAA" }, "is not a user"], ["create-object", { ...task, "object_fields|OwnerId": "005SIM000000009AAA" }, "no user in simulated Salesforce"],
     ["create-object", { ...unowned, "object_fields|ownerId": LEFT_ID }, "Sam Idris, who is not active"], ["create-object", { ...unowned, "object_fields|OWNERID": LEFT_ID }, "Sam Idris, who is not active"], ["update-object", { ...unowned, recordId: "00TSIM000000001AAA", "object_fields|ownerid": LEFT_ID }, "Sam Idris, who is not active"],
     ["create-object", { ...task, "object_fields|ownerid": LEFT_ID }, "OwnerId is bound twice"],
+    ["create-object", { ...unowned, "object_fields|Owner": OWNER_ID }, "Bind the Id as object_fields|OwnerId"], ["create-object", { ...task, "object_fields|who.Id": "00QSIM000000001AAA" }, "Bind the Id as object_fields|WhoId"],
     ["create-object", { ...task, "object_fields|WhatId": "00QSIM000000001AAA" }, "Bind a lead or a contact as WhoId"], ["create-object", { ...task, "object_fields|WhoId": "001SIM000000001AAA" }, "Bind an account or an opportunity as WhatId"],
     ["create-object", { object_type: "Lead", "object_fields|Company": "Initech" }, "no Lead without LastName. Bind object_fields|LastName"], ["upsert-object", { object_type: "lead", "object_fields|lastname": "Unknown" }, "without Company"], ["update-object", { object_type: "Lead", recordId: "00QSIM000000001AAA", "object_fields|LastName": "", "object_fields|Company": "x" }, "without LastName"],
     ["hubspot-create-object", { ...hubspot, "fields|hubspot_owner_id": "9002" }, "Sam Idris, who is archived"], ["hubspot-create-object", { ...hubspot, "fields|hubspot_owner_id": "riley.novak@demo.example" }, "is not an owner id"], ["hubspot-create-object", { ...hubspot, "fields|hubspot_owner_id": "9009" }, "no owner in simulated HubSpot"],

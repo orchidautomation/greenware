@@ -60,11 +60,13 @@ flowchart TD
   K -- open lead --> L[Find open lead task] --> M{New lead task?}
   M -- none open --> N[Create lead task]
   M -- default --> Z
-  K -- no lead --> O[Find the rep] --> P{Rep active?}
+  K -- no lead --> K1[Find contacts there] --> K2[Find leads by email] --> K3[Who is known there] --> K4{New to the CRM?}
+  K4 -- nobody known --> O[Find the rep] --> P{Rep active?}
   P -- active --> Q[Create lead] --> R[Lead created?] --> S[Create task for the new lead]
   B -- default --> T[Why it is held]
   E -- default --> T
   K -- default --> T
+  K4 -- default --> T
   P -- default --> T
   T --> U{Told already?}
   U -- yes --> Z
@@ -73,9 +75,9 @@ flowchart TD
 
 Each row brings `domain`, `company`, `new_owner` (the User Id your routing rule gives a company the CRM doesn't know), `record` (its Audiences id) and `told` (the marker the last step writes).
 
-### Three queries that select what the next step checks
+### Five queries that select what the next step checks
 
-A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares:
+A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares whole hosts:
 
 ```sql
 SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50
@@ -85,6 +87,16 @@ SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHER
 
 ```sql
 SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false LIMIT 50
+```
+
+An account with no website looks new. So before a lead is made, **Find contacts there** and **Find leads by email** look for people at that domain. Anyone found means hold, never a choice of owner: the contact may be a partner's.
+
+```sql
+SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50
+```
+
+```sql
+SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50
 ```
 
 **Find the rep** reads whether your rule's rep still works there:
@@ -109,40 +121,35 @@ SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{
 
 ### The code
 
-Every input that holds a step's answer (`found`, `tasks`, `rep`, `made`, `sent`) is pinned to that step's whole output, `$`. That way a failed lookup, or an answer in a shape nobody expected, stops the run. Read through a longer path, both would look like "no account".
+Every input that holds a step's answer (`found`, `contacts`, `leads`, `tasks`, `rep`, `made`, `sent`) is pinned to that step's whole output, `$`. That way a failed lookup, or an answer in a shape nobody expected, stops the run. Read through a longer path, both would look like "no account".
 
 ```python
 # Shared: put this at the top of every code step below
 import re
 
 LIMIT = 50  # the same number as in the queries
-# Second parts of country domains, as in co.uk. Add the ones your client's countries use.
+# Second parts of country endings, as in co.uk. A company on an ending missing here is held, so add your client's.
 SECOND = {"ac", "co", "com", "edu", "go", "gob", "gov", "gouv", "ltd", "me", "ne", "net", "nom", "or", "org", "plc", "sch"}
-# Personal email, and sites that many companies share.
+# Personal email, and sites many companies share: no one company's own domain.
 MAIL = {"aol", "gmail", "gmx", "googlemail", "hotmail", "icloud", "live", "msn", "outlook", "proton", "protonmail", "yahoo", "yandex"}
-SHARED = {"163.com", "blogspot.com", "br.com", "co.com", "de.com", "eu.com", "facebook.com", "github.io", "herokuapp.com", "instagram.com",
-          "linkedin.com", "mail.com", "me.com", "myshopify.com", "netlify.app", "notion.site", "qq.com", "uk.com", "us.com", "vercel.app",
-          "web.de", "webflow.io", "wixsite.com", "wordpress.com"}
+SITES = {"163.com", "blogspot.com", "facebook.com", "github.io", "instagram.com", "linkedin.com", "mail.com", "me.com", "myshopify.com", "notion.site",
+         "pages.dev", "qq.com", "squarespace.com", "web.app", "web.de", "weebly.com", "wixsite.com", "wordpress.com", "x.com", "youtube.com"}
 
-def site(text, path=False):
-    """acme.com for https://www.shop.acme.com, or None when it isn't plainly one company's own domain."""
-    m = re.fullmatch(r"(?:https?://)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?([/?#].*)?", str(text or "").strip().lower())
-    if not m or (m[2] not in (None, "/") and not path):
+def host(text):
+    """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
+    m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
+    return m[1] if m else None
+
+def own(text):
+    """The company's own domain, or None. Nothing is shortened: a sub-domain, a path or a shared site is held."""
+    bare = re.sub(r"^https?://|/$", "", str(text or "").strip().lower())
+    name = host(bare)
+    if not name or re.search(r"[/?#:]", bare):
         return None
-    parts = m[1].split(".")
-    if parts[0] == "www":
-        parts = parts[1:]
-    if len(parts) < 2 or not re.fullmatch(r"[a-z]{2,}|xn--[a-z0-9-]+", parts[-1]) or any(p.startswith("-") or p.endswith("-") or not p for p in parts):
-        return None
-    keep = 2
-    if len(parts[-1]) == 2 and parts[-2] in SECOND:
-        keep = 3
-    elif len(parts[-1]) == 2 and len(parts) > 2 and len(parts[-2]) <= 3:
-        return None  # it may be a country ending missing from SECOND
-    if len(parts) < keep:
-        return None
-    parts = parts[-keep:]
-    return None if parts[0] in MAIL or ".".join(parts) in SHARED else ".".join(parts)
+    parts = name.split(".")
+    ending = 2 if len(parts[-1]) == 2 and parts[-2] in SECOND else 1
+    plain = all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?", p) for p in parts) and re.fullmatch(r"[a-z]{2,}|xn--[a-z0-9-]+", parts[-1])
+    return name if plain and len(parts) == ending + 1 and parts[0] not in MAIL and name not in SITES else None
 
 def rows(out):
     """The records a lookup found. Anything but records, or a plain "nothing found", stops the run."""
@@ -155,54 +162,74 @@ def rows(out):
         raise ValueError("the lookup answered in another shape: read the real path from runs steps and change it here")
     return found
 
+def few(names):
+    names = list(dict.fromkeys(names))
+    return ", ".join(names[:5]) + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+
 def match(out, domain, name):
-    """The one record whose website is this domain, or why a person has to look."""
+    """The one record whose website is this very host. Or why a person has to look, and at which records."""
     found = rows(out)
     if len(found) >= LIMIT:
-        return None, f"{LIMIT} or more records contain {domain}, so the right one may be missing"
-    sites = [(r, site(r["Website"], path=True)) for r in found]
-    maybe = [r for r, s in sites if s in (domain, None)]
-    if len(maybe) > 1 or any(s is None for r, s in sites):
-        return None, "it could be any of " + ", ".join(f"{r[name]} ({r['Id']})" for r in maybe)
-    return (maybe[0] if maybe else None), ""
+        return None, "too many records contain this domain to be sure", few(f"{r[name]} ({r['Id']})" for r in found)
+    hosts = [(r, host(r["Website"])) for r in found]
+    same = [r for r, h in hosts if h == domain]
+    close = [r for r, h in hosts if h is None or h.endswith("." + domain)]
+    if close or len(same) > 1:
+        reason = "a record's website is close to this domain, but not the same" if close else "more than one record has this website"
+        return None, reason, few(f"{r[name]} ({r['Id']})" for r in same + close)
+    return (same[0] if same else None), "", ""
 
 def owned(record, name):
-    """The active owner's Id, or why there is none."""
+    """The active owner's Id. Or why there is none, and on which record."""
     owner = record["Owner"] or {}
     if not owner.get("Id"):
-        return "", f"{record[name]} has no owner"
+        return "", "its record has no owner", f"{record[name]} ({record['Id']})"
     if owner["IsActive"] is not True:
-        return "", f"{record[name]} belongs to {owner['Name']}, who has left"
-    return owner["Id"], ""
+        return "", "its owner has left", f"{record[name]} ({record['Id']}), {owner['Name']}"
+    return owner["Id"], "", ""
 ```
 
 ```python
 # Clean the domain
 def handler(context):
-    domain = site(context.get_input("domain"))
-    return {"ok": bool(domain), "domain": domain or "", "note": "" if domain else "the domain is blank, or not one company's own"}
+    domain = own(context.get_input("domain"))
+    return {"ok": bool(domain), "domain": domain or "", "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
 ```
 
 ```python
 # Pick the account
 def handler(context):
-    account, note = match(context.get_input("found"), context.get_input("domain"), "Name")
-    if not account:
-        return {"route": "hold" if note else "none", "account": "", "owner": "", "note": note}
-    owner, note = owned(account, "Name")
-    return {"route": "hold" if note else "owner", "account": account["Id"], "owner": owner, "note": note}
+    account, reason, check = match(context.get_input("found"), context.get_input("domain"), "Name")
+    owner = ""
+    if account:
+        owner, reason, check = owned(account, "Name")
+    return {"route": "hold" if reason else "owner" if account else "none", "account": account["Id"] if account else "", "owner": owner, "reason": reason, "check": check}
 ```
 
 ```python
 # Pick the lead
 def handler(context):
-    lead, note = match(context.get_input("found"), context.get_input("domain"), "Company")
+    lead, reason, check = match(context.get_input("found"), context.get_input("domain"), "Company")
     owner = ""
     if lead:
-        owner, note = owned(lead, "Company")
-    elif not note and not re.fullmatch(r"005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?", str(context.get_input("new_owner") or "")):
-        note = "the CRM doesn't know it, and the routing rule gives it no rep"
-    return {"route": "hold" if note else "lead" if lead else "none", "lead": lead["Id"] if lead else "", "owner": owner, "note": note}
+        owner, reason, check = owned(lead, "Company")
+    return {"route": "hold" if reason else "lead" if lead else "none", "lead": lead["Id"] if lead else "", "owner": owner, "reason": reason, "check": check}
+```
+
+```python
+# Who is known there
+def handler(context):
+    known = []
+    for c in rows(context.get_input("contacts")):
+        account = c.get("Account") or {}
+        known.append(f"account {account.get('Name')} ({c['AccountId']})" if c.get("AccountId") else f"contact {c.get('Email')} ({c['Id']}), on no account")
+    known += [f"open lead {l.get('Company')} ({l['Id']})" for l in rows(context.get_input("leads"))]
+    reason = ""
+    if known:
+        reason = "the CRM knows people there, but no record has this website"
+    elif not re.fullmatch(r"005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?", str(context.get_input("new_owner") or "")):
+        reason = "it is new, and the routing rule gives it no rep"
+    return {"route": "hold" if reason else "new", "reason": reason, "check": few(known)}
 ```
 
 ```python
@@ -261,8 +288,9 @@ def handler(context):
 
 - **Create lead task** and **Create task for the new lead** bind `WhoId` to the lead instead of `WhatId`. The first goes to the lead's own owner, the second to your rule's rep.
 - **Create lead** binds `Company`, `LastName` ("Unknown" until someone finds the buyer), `Website` and `OwnerId`. The website is what lets the next run find the lead.
-- **Why it is held** is a merge step: the first `note` that isn't empty, from the three code steps, else "the rep your routing rule gives it is not active".
-- **Mark as told** writes that note to the company's own field in Audiences. Clear the field to be told again.
+- **Why it is held** is a merge step. `reason` is the first that isn't empty from the four code steps, else "the rep your routing rule gives it is not active". `check` is the records to look at, else "nothing to open in the CRM".
+- **Tell the team** posts `{{company}} ({{domain}}): {{reason}}. Check: {{check}}`, with the domain as the row gave it.
+- **Mark as told** writes the reason to the company's own field in Audiences, so held companies can be counted by reason. Clear the field to be told again.
 
 Leave the workflow's `onNodeFailure` unset. A failed step then fails the run where you can see it, nothing after it is written, and a rerun picks up what is missing.
 
@@ -271,19 +299,24 @@ Leave the workflow's `onNodeFailure` unset. A failed step then fails the run whe
 Simulated companies, one or more for each case:
 
 ```text
-northwind.example  → Create account task                         account with an active owner
-larkspur.example   → Already handed over                         open task on the account
-kite.example       → Create account task                         account with an active owner
-bolt.example       → Create lead, Create task for the new lead   no account, no lead
-initech.example    → Create lead, Create task for the new lead   no account, no lead
-fernwood.example   → Create lead task                            open lead with an active owner
-tidewater.example  → Already handed over                         open task on the lead
-globex.example     → Tell the team                               Globex belongs to Sam Idris, who has left
-harbor.example     → Tell the team                               Harbor Goods has no owner
-pinecrest.example  → Tell the team                               it could be any of Pinecrest (001SIM000000007AAA), Pinecrest Europe (001SIM000000008AAA)
-arc.example        → Tell the team                               50 or more records contain arc.example, so the right one may be missing
-gmail.com          → Tell the team                               the domain is blank, or not one company's own
+northwind.example      → Create account task                         account with an active owner
+larkspur.example       → Already handed over                         open task on the account
+kite.example           → Create account task                         account with an active owner
+bolt.example           → Create lead, Create task for the new lead   nobody there in the CRM
+fernwood.example       → Create lead task                            open lead with an active owner
+tidewater.example      → Already handed over                         open task on the lead
+globex.example         → Tell the team                               its owner has left. Check: Globex (001SIM000000002AAA), Sam Idris
+harbor.example         → Tell the team                               its record has no owner. Check: Harbor Goods (001SIM000000009AAA)
+marsh.example          → Tell the team                               more than one record has this website. Check: Marsh (00QSIM000000004AAA), Marsh Group (00QSIM000000005AAA)
+pinecrest.example      → Tell the team                               a record's website is close to this domain, but not the same. Check: Pinecrest (001SIM000000007AAA), Pinecrest Europe (001SIM000000008AAA)
+cobalt.example         → Tell the team                               the CRM knows people there, but no record has this website. Check: account Cobalt (001SIM000000013AAA)
+delta.example          → Tell the team                               the CRM knows people there, but no record has this website. Check: account Cobalt (001SIM000000013AAA), account Harbor Goods (001SIM000000009AAA)
+shop.northwind.example → Tell the team                               the domain is blank, a sub-domain, or not one company's own. Check: nothing to open in the CRM
 ```
+
+Hosts are compared whole, so the input `shop.northwind.example` is held for someone to give the company's own domain. What the graph still can't see: an account with neither a website nor contacts, and contacts whose address is on a sub-domain. Those become leads.
+
+A held company costs a person time, so report how many were held for each reason. Often one fix in the CRM, such as filling in missing websites, clears a whole group.
 
 The writes change nothing on simulated Clay, and each says so (`simulated: nothing was sent or changed`). On real Clay a test run writes for real, so the plan must keep the five writes outside Clay behind its live-run check.
 
@@ -291,7 +324,8 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 
 ## Check at Gate A
 
-- **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole domains, and two matches go to a person.
+- **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
+- **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.
 - **Every lookup has a not-found route**, and a failed lookup never takes it.
 - **The owner's active flag is checked before the task.** Salesforce refuses a task for someone who has left.
 - **The contract names one account known to be in the CRM** and says it must reach the task step before go-live.
@@ -302,8 +336,10 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 | What you see | What it means | What to do |
 |---|---|---|
 | Every task belongs to one person | The task had no `OwnerId`, so Salesforce gave it to whoever connected Clay | Bind `object_fields\|OwnerId` |
-| Tasks land on the wrong company | The first search result was taken as the match: `box.com` found `dropbox.com` | Select `Website` and compare whole domains |
-| A known account comes back as "no account" | The match was exact and the CRM stores `https://www.…`, its `Website` is empty, or a failed lookup was read as "not found" | Search with `LIKE '%domain%'`, fill in the website, and leave `onNodeFailure` unset |
+| Tasks land on the wrong company | The first search result was taken as the match: `box.com` found `dropbox.com` | Select `Website` and compare whole hosts |
+| Two companies share one match | Their hosts were shortened to an ending they share, such as `asso.fr` or `weebly.com` | Compare the whole host; hold sub-domains |
+| A customer became a new lead | Its account has no website, so the search missed it | Look for contacts at that email domain before creating a lead |
+| A known account comes back as "no account" | The match was exact and the CRM stores `https://www.…`, or a failed lookup was read as "not found" | Search with `LIKE '%domain%'`, and leave `onNodeFailure` unset |
 | Every company matches the same account | The domain was empty, and `LIKE '%%'` matches everything | Clean the domain before the lookup |
 | The same rep gets the same company each week | Nothing looked for the earlier task | Add the open task check, on `WhoId` for a lead |
 | The step fails for some companies | Their owner is inactive, or a name with an apostrophe broke the query | Check `IsActive` first; search by domain or Id, not by name |
