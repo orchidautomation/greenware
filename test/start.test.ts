@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,8 @@ import type { Asker } from "../src/herdr/interactive.ts";
 import { tempFactory, wsFacts } from "./helpers.ts";
 
 let dirs: string[] = [];
+// Another file in the same process may have run `gw init`: gw start would say that factory is gone.
+beforeEach(() => rmSync(join(stateDir(), "factory"), { force: true }));
 afterEach(() => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
   dirs = [];
