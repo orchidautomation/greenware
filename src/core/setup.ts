@@ -113,7 +113,7 @@ export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, afte
     missing.length && `${missing.length === 1 ? "one thing only you can supply is" : `${missing.length} things only you can supply are`} still missing: ${missing.map((x) => `${x.setting?.name ?? x.key} (${oneLineOf(x.what)}${x.setting?.where ? `; find it in ${oneLineOf(x.setting.where)}` : ""}): gw todo done ${where} ${x.key}${x.setting ? ' --value "<value>"' : ' --value "<its value, if it has one>"'}`).join("; ")}`,
     late.length && `${late.map((x) => x.setting?.name ?? x.key).join(", ")} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the draft doesn't hold ${late.length === 1 ? "it" : "them"}`,
   ].filter(Boolean);
-  return `${parts.join(". Also, ")}. ${missing.length ? "Then " : ""}${after}`;
+  return `${parts.join(". Also, ")}. ${missing.length ? `Then ${after}` : `${after[0]!.toUpperCase()}${after.slice(1)}`}`;
 }
 
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */

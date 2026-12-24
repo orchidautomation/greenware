@@ -587,7 +587,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
     const under = settledIds(f, moved).size;
     const owed = moved.deliverable === "workflow" ? personTodos(f, moved).filter((x) => (x.setting || x.readAsLaunch) && x.required && !x.done && !x.engine) : [];
-    const waits = owed.length ? ` · only you can supply ${owed.map((x) => x.setting?.name ?? x.key).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"} (gw todo done ${refString(moved)} <key> --value "<value>", then reject to Build with --to build so the draft holds ${owed.length === 1 ? "it" : "them"}): ${owed.map((x) => x.key).join(", ")}` : "";
+    const waits = owed.length ? ` · only you can supply ${owed.map((x) => (x.setting ? `${x.setting.name} (${x.key})` : x.key)).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"}: gw todo done ${refString(moved)} ${owed.length === 1 ? owed[0]!.key : "<key>"} --value "<value>", then gw reject ${refString(moved)} --gate B --to build --comment "use the values I supplied"` : "";
     return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
