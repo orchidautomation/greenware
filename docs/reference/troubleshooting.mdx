@@ -184,7 +184,7 @@ The client id you typed can't name a client: ids are lowercase letters, digits a
 
 ### "Unknown client …. Did you mean …?"
 
-No client has that name. The error names the closest one or lists the ones you have, and `next:` is your command with it filled in. After `gw idea` it usually means the client was left out: `gw idea "lookalikes off closed won"` has no client in it. The client goes first, then the idea in quotes: `gw idea acme "lookalikes off closed won"`. If the client is new, add it first with `gw client add`.
+No client has that name. The error names the closest one or lists the ones you have, and `next:` is your command with it filled in. After `gw idea` it usually means the client was left out: `gw idea "lookalikes off closed won"` has no client in it. When the words do name one of your clients (`gw idea "acme: lookalikes off closed won"`), `next:` has it filled in; gw never runs it for you. The client goes first, then the idea in quotes: `gw idea acme "lookalikes off closed won"`. If the client is new, add it first with `gw client add`.
 
 ### `gw client add` says an id still has an earlier client's files
 
@@ -193,6 +193,8 @@ No client has that name. The error names the closest one or lists the ones you h
 ### "This idea looks like it holds …, so nothing was saved"
 
 The text has something shaped like a password, an API key, a token, a private key or a link with a login in it. Ideas, answers and comments are saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and never prints it. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
+
+A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
 If it's a false alarm, put the value in words ("the reset link", "their account id") and send it again.
 

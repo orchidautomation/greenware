@@ -274,6 +274,23 @@ describe("a factory made before the newer ignore lines", () => {
     expect(readFileSync(path, "utf8")).toBe(FACTORY_GITIGNORE);
   });
 
+  test("gw doctor says so and gw doctor --fix does it", () => {
+    const { root } = factory(["acme"]);
+    const path = join(root, ".gitignore");
+    writeFileSync(path, OLD);
+    const home = tmp();
+    const doctor = (...args: string[]) => {
+      const env = { PATH: process.env.PATH, HOME: home, CLAUDE_CONFIG_DIR: home, GREENWARE_STATE_DIR: join(home, "state"), GW_HOME: root, GW_NO_UPDATE_CHECK: "1", GW_CLAY_BIN: "/nonexistent/clay", GW_CLAUDE_BIN: "/nonexistent/claude", HERDR_BIN_PATH: "/nonexistent/herdr" };
+      const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "doctor", ...args], { cwd: root, env });
+      return r.stdout.toString().replace(/\s+/g, " ");
+    };
+    expect(doctor()).toContain("plays/*/*/deliverables/results.json");
+    expect(readFileSync(path, "utf8")).toBe(OLD); // looking changes nothing
+    expect(doctor("--fix")).toContain("✓ Added ");
+    expect(readFileSync(path, "utf8")).toStartWith(`${OLD}\n`);
+    expect(doctor()).not.toContain("factory .gitignore");
+  });
+
   test("the records a one-off search left are ignored afterwards", () => {
     const { root } = factory(["acme"]);
     writeFileSync(join(root, ".gitignore"), OLD);

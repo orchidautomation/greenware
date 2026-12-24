@@ -20,6 +20,7 @@ import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditional
 import { CLAY_KNOWLEDGE } from "../clay/official.ts";
 import { clayBin, CLAY_VERSION, clayVersion, runClay } from "./claycli.ts";
 import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-maintenance.ts";
+import { ignoreLinesCheck } from "./ignore-lines.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -501,6 +502,8 @@ export function runDoctor(): Check[] {
   const leftovers = stageSettingsCheck(f);
   if (leftovers) checks.push(leftovers);
   checks.push(factoryGitCheck(f));
+  const ignores = ignoreLinesCheck(f);
+  if (ignores) checks.push(ignores);
   checks.push(...sharedStatusFilterChecks(f));
   checks.push(...gateReplanChecks(f));
   checks.push(...playScopedPrecedentChecks(f));

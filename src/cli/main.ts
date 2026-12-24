@@ -833,6 +833,13 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           console.log(`✗ Couldn't remove retired agents.mcpStages: ${e instanceof Error ? e.message : String(e)}`);
         }
+        const { ignoreLinesFixed } = await import("./ignore-lines.ts");
+        try {
+          const added = ignoreLinesFixed(root);
+          if (added) console.log(added);
+        } catch (e) {
+          console.log(`✗ Couldn't add to .gitignore: ${e instanceof Error ? e.message : String(e)}`);
+        }
       }
     }
     if (p.bool("fix")) {

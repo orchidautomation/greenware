@@ -26,7 +26,15 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
 
-In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made before one of these lines existed doesn't get it by itself: copy the line in.
+In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made by an older gw may lack some of these lines. `gw doctor` names each one, and `gw doctor --fix` adds them at the end of the file and changes nothing else in it:
+
+```text
+  · factory .gitignore         git would commit files that hold client data or logins, because 2 lines are
+                               missing: clients/*/clay-login/, plays/*/*/deliverables/results.json
+                               → gw doctor --fix adds the missing lines at the end and changes nothing else
+```
+
+An ignore line doesn't take out a file git already tracks. To stop tracking one, run `git rm --cached <file>` and commit; it stays in the history until you rewrite that.
 
 Commit everything else. In a factory with a few clients and plays, that's:
 
