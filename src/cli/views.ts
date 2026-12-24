@@ -10,7 +10,7 @@ import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
-import { draftEstimate, measuredCredits, planEstimate } from "../core/credits.ts";
+import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
@@ -77,6 +77,7 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
 function credits(f: Factory, play: PlayState) {
   const m = measuredCredits(f, play);
   const e = draftEstimate(f, play);
+  const s = spentCredits(f, play);
   return {
     /** The mean of the completed whole test runs of the draft; null when none has completed. */
     measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: m.perMonth },
@@ -88,7 +89,9 @@ function credits(f: Factory, play: PlayState) {
     atLeast: e?.atLeast ?? false,
     planned: planEstimate(f, play)?.perRun ?? null,
     perMonth: planEstimate(f, play)?.perMonth ?? null,
-    spent: Math.round(play.spend.actualCredits * 10) / 10,
+    /** Against the cap. `assumed` is the part of it Clay has not shown: a paused run, or one with no usable cost. */
+    spent: s.total,
+    assumed: s.assumed,
     cap: f.config.maxCreditsPerPlay,
   };
 }

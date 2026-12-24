@@ -103,7 +103,7 @@ test("calls whose run count is unbounded are refused, and a bounded one is limit
   expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "2"], verify)).code).toBe("budget_would_exceed");
 });
 
-test("nothing starts while a run is unfinished; pausing it settles what it cost (GREE-16 failure r1)", () => {
+test("nothing starts while a run is unfinished; a paused one counts as an assumed cost (GREE-16 failure r1)", () => {
   const d = twinDraft();
   setRunTicks(t.f.root, 1000);
   const started = d.run([d.rows[0]!]);
@@ -113,9 +113,11 @@ test("nothing starts while a run is unfinished; pausing it settles what it cost 
   expect(second.exitCode).toBe(EXIT_BUDGET);
   expect(errorOf(second)).toMatchObject({ code: "budget_unverifiable", details: { retryable: true, unfinishedRuns: [id] } });
   expect(errorOf(second).message).toContain("unfinished");
-  expect(String(errorOf(second).details?.hint)).toContain(`workflows runs pause ${d.wf} ${id}`);
+  // The hint waits for it: pausing a run is never offered as the way on.
+  expect(String(errorOf(second).details?.hint)).toContain(`workflows runs get ${id} --wait 90`);
+  expect(errorOf(second).message + String(errorOf(second).details?.hint)).not.toContain("pause");
   expect(d.runCount()).toBe(1);
-  // The hint's own command works, also with the budget gone, and frees the next run.
+  // Pausing works all the same, also with the budget gone.
   t.f.config.maxCreditsPerPlay = 0.001;
   expect(clayx(["workflows", "runs", "pause", d.wf, id], d.verify).exitCode).toBe(0);
   t.f.config.maxCreditsPerPlay = 500;
