@@ -251,24 +251,26 @@ export function isNewer(a: string, b: string): boolean {
   return false;
 }
 
+/** `p` as one word of a sh command line. */
+export const shellQuote = (p: string) => `'${p.replaceAll("'", "'\\''")}'`;
+
 /**
  * Install exactly `version` of the Clay CLI into `dir` and write a launcher for it that runs Bun the way
  * Greenware's pinned launcher does: an empty `--config`, `--no-env-file`, `--bun`. Lifecycle scripts are off.
- * Returns the launcher path.
+ * `env` is the environment the install runs in. Returns the launcher path.
  */
-export function installClay(version: string, dir: string, bun = process.execPath): string {
+export function installClay(version: string, dir: string, bun = process.execPath, env: NodeJS.ProcessEnv = process.env): string {
   if (!SEMVER.test(version)) throw new Error(`Not an exact release version: ${version}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "package.json"), '{ "private": true }\n');
-  const r = spawnSync(bun, ["add", "--exact", "--ignore-scripts", `${CLAY_PACKAGE}@${version}`], { cwd: dir, encoding: "utf8", timeout: 300_000, env: process.env });
+  const r = spawnSync(bun, ["add", "--exact", "--ignore-scripts", `${CLAY_PACKAGE}@${version}`], { cwd: dir, encoding: "utf8", timeout: 300_000, env });
   if (r.status !== 0) throw new Error(`bun add ${CLAY_PACKAGE}@${version} failed: ${(r.stderr || r.stdout || "").trim().split("\n").pop() || r.error?.message || r.status}`);
   const config = join(dir, "runtime.bunfig.toml");
   writeFileSync(config, "# Empty on purpose: no bunfig.toml from the folder clay runs in ever loads.\n");
   const entry = join(dir, "node_modules", CLAY_PACKAGE, "dist", "index.js");
   if (!existsSync(entry)) throw new Error(`${CLAY_PACKAGE}@${version} has no ${entry}`);
-  const q = (p: string) => `'${p.replaceAll("'", "'\\''")}'`;
   const launcher = join(dir, "clay");
-  writeFileSync(launcher, `#!/bin/sh\nexec ${q(bun)} ${q(`--config=${config}`)} --no-env-file --bun ${q(entry)} "$@"\n`);
+  writeFileSync(launcher, `#!/bin/sh\nexec ${shellQuote(bun)} ${shellQuote(`--config=${config}`)} --no-env-file --bun ${shellQuote(entry)} "$@"\n`);
   chmodSync(launcher, 0o755);
   return launcher;
 }
@@ -300,7 +302,12 @@ export async function fetchLatestPluginRelease(
   if (!relRes.ok) throw new Error(`GitHub latest release for ${repo} answered ${relRes.status}`);
   const tag = String(((await relRes.json()) as { tag_name?: unknown }).tag_name ?? "").trim();
   if (!tag) throw new Error(`GitHub latest release for ${repo} had no tag_name`);
+  return { tag, commit: await fetchPluginTagCommit(tag, repo, download) };
+}
 
+/** The commit a `clay-run/agent-plugins` release tag points at (an annotated tag is followed to its commit). */
+export async function fetchPluginTagCommit(tag: string, repo = PLUGIN_REPO, download: typeof fetch = fetch): Promise<string> {
+  const headers = githubHeaders();
   const refRes = await download(`https://api.github.com/repos/${repo}/git/ref/tags/${encodeURIComponent(tag)}`, { headers, signal: AbortSignal.timeout(30_000) });
   if (!refRes.ok) throw new Error(`GitHub tag ref ${tag} for ${repo} answered ${refRes.status}`);
   let obj = ((await refRes.json()) as { object?: { type?: string; sha?: string; url?: string } }).object;
@@ -311,7 +318,14 @@ export async function fetchLatestPluginRelease(
   }
   const commit = String(obj?.sha ?? "").trim();
   if (!/^[0-9a-f]{40}$/i.test(commit)) throw new Error(`GitHub tag ${tag} for ${repo} did not resolve to a commit SHA (${JSON.stringify(commit)})`);
-  return { tag, commit };
+  return commit;
+}
+
+/** Download a `clay-run/agent-plugins` commit's tarball. Nothing in it is read or checked here. */
+export async function downloadPluginArchive(commit: string, repo = PLUGIN_REPO, download: typeof fetch = fetch): Promise<Uint8Array> {
+  const res = await download(`https://codeload.github.com/${repo}/tar.gz/${commit}`, { signal: AbortSignal.timeout(60_000) });
+  if (!res.ok) throw new Error(`Download of ${repo}@${commit} answered ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 /** Download and inspect a `clay-run/agent-plugins` release tarball. */
@@ -321,9 +335,7 @@ export async function fetchPluginSnapshot(
   repo = PLUGIN_REPO,
   download: typeof fetch = fetch,
 ): Promise<PluginSnapshot> {
-  const res = await download(`https://codeload.github.com/${repo}/tar.gz/${commit}`, { signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) throw new Error(`Download of ${repo}@${commit} answered ${res.status}`);
-  return inspectPluginArchive(await res.arrayBuffer(), tag, commit, repo);
+  return inspectPluginArchive(await downloadPluginArchive(commit, repo, download), tag, commit, repo);
 }
 
 /** Read local extracted pinned skills if present, else fetch the pinned tarball to get the baseline snapshot. */
@@ -336,6 +348,17 @@ async function pinnedPluginSnapshot(root: string): Promise<PluginSnapshot> {
     return { tag: PLUGIN_TAG, commit: PLUGIN_COMMIT, sha256: PLUGIN_SHA, cliMinVersion: PLUGIN_CLI, skills };
   }
   return fetchPluginSnapshot(PLUGIN_TAG, PLUGIN_COMMIT, PLUGIN_REPO);
+}
+
+/**
+ * The `clay --help` reference for a pinned version. The reference is gitignored (scripts/gen-clay-commands.ts writes it
+ * locally), so the local one is used only when it is that version's; otherwise it is built from that version's own help.
+ */
+export async function pinnedReference(root: string, version: string, install: () => string): Promise<string> {
+  const local = join(root, "knowledge/clay-official/cli-reference.md");
+  const reference = existsSync(local) ? readFileSync(local, "utf8") : "";
+  if (reference.startsWith(`# Clay CLI reference (clay --version: ${version})`)) return reference;
+  return (await generateClayCatalog(install())).reference;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -375,13 +398,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       const next = await generateClayCatalog(installClay(latest, join(tmp, latest)));
       if (next.catalog.version !== latest) throw new Error(`The installed CLI reports ${next.catalog.version}, not ${latest}`);
-      // The reference is gitignored (scripts/gen-clay-commands.ts writes it locally), so use it only when it is the
-      // pinned version's; otherwise build it from the pinned version's own help.
-      const local = join(root, "knowledge/clay-official/cli-reference.md");
-      let reference = existsSync(local) ? readFileSync(local, "utf8") : "";
-      if (!reference.startsWith(`# Clay CLI reference (clay --version: ${pinned.version})`)) {
-        reference = (await generateClayCatalog(installClay(pinned.version, join(tmp, pinned.version)))).reference;
-      }
+      const reference = await pinnedReference(root, pinned.version, () => installClay(pinned.version, join(tmp, pinned.version)));
       const diff = diffCatalogs({ ...pinned, reference }, { ...next.catalog, reference: next.reference });
       report = renderReport(diff, pluginDiff);
       console.log(`Wrote ${out}: ${diff.added.length} added, ${diff.removed.length} removed, ${diff.flags.length} with changed flags.`);

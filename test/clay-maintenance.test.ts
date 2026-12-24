@@ -2,11 +2,14 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pinProblems } from "../scripts/bump-clay.ts";
 import { classify } from "../src/clay/classes.ts";
 import reviewed from "../src/clay/commands.json" with { type: "json" };
-import { compareSemver, isCompatibleCliVersion, PLUGIN_CLI, refreshOfficialClaySkills } from "../src/clay/official.ts";
+import { compareSemver, isCompatibleCliVersion, PLUGIN_CLI, PLUGIN_COMMIT, PLUGIN_SHA, PLUGIN_TAG, refreshOfficialClaySkills } from "../src/clay/official.ts";
+import pin from "../src/clay/pin.json" with { type: "json" };
 import { clayCatalogKey, refreshClayCatalog } from "../src/cli/clay-maintenance.ts";
 import { clayVersion, ensureClayCli, installClayCli } from "../src/cli/claycli.ts";
+import { PACKAGE_ROOT } from "../src/core/factory.ts";
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(join(tmpdir(), "gw-clay-maintenance-")); });
@@ -290,6 +293,21 @@ test("the pinned Clay plugin archive accepts the pinned Clay CLI, so setup doesn
   expect(isCompatibleCliVersion(reviewed.version, PLUGIN_CLI)).toBe(true);
   // The plugin moves with the CLI: clay-cli-v1.39.0 declares 1.33.0 for CLI 1.39.0 (ORCHID-685).
   expect(compareSemver(PLUGIN_CLI, "1.33.0")).toBeGreaterThanOrEqual(0);
+});
+
+test("the pin agrees with the command catalog, the twin recording and the Clay skills' minimum CLI (ORCHID-706)", () => {
+  // Move them together with scripts/bump-clay.ts; test/bump-clay.test.ts holds each way this check fails.
+  expect(pinProblems(PACKAGE_ROOT)).toEqual([]);
+});
+
+test("src/clay/pin.json is the only source file that holds the pinned versions and the skills checksum (ORCHID-706)", () => {
+  expect([PLUGIN_TAG, PLUGIN_COMMIT, PLUGIN_SHA, PLUGIN_CLI]).toEqual([pin.skills.tag, pin.skills.commit, pin.skills.sha256, pin.skills.cliMinVersion]);
+  // The versions count only as a whole quoted value: comments may say what a release added.
+  const values = [pin.skills.tag, pin.skills.commit, pin.skills.sha256, ...[pin.cli, pin.skills.cliMinVersion].flatMap((v) => [`"${v}"`, `'${v}'`, `\`${v}\``])];
+  const holders = ["src", "scripts"].flatMap((dir) =>
+    (readdirSync(join(PACKAGE_ROOT, dir), { recursive: true }) as string[]).filter((f) => /\.(?:[cm]?[jt]sx?|json|sh)$/.test(f)).map((f) => join(dir, f)))
+    .filter((f) => { const text = readFileSync(join(PACKAGE_ROOT, f), "utf8"); return values.some((v) => text.includes(v)); });
+  expect(holders.sort()).toEqual(["src/clay/commands.json", "src/clay/pin.json"]); // the generated catalog names its own version
 });
 
 test("refresh downloads only a pinned official archive and rejects different bytes before writing", async () => {
