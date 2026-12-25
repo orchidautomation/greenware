@@ -878,6 +878,16 @@ const required = (c: SoqlCondition | undefined): SoqlTest[] => (!c ? [] : "test"
 /** A query and every query inside it. */
 export const withSubqueries = (q: SoqlQuery): SoqlQuery[] => [q, ...[...q.children, ...soqlTests(q.where).flatMap((t) => (t.subquery ? [t.subquery] : []))].flatMap(withSubqueries)];
 
+/** The queries inside a query whose records it leaves out: `Id NOT IN (SELECT …)`, one under a NOT, and any query inside those. */
+export function soqlLeftOut(q: SoqlQuery): Set<SoqlQuery> {
+  const out = new Set<SoqlQuery>();
+  for (const one of withSubqueries(q)) {
+    const wanted = soqlWanted(one.where);
+    for (const t of soqlTests(one.where)) if (t.subquery && (out.has(one) || t.op !== "IN" || !wanted.includes(t))) out.add(t.subquery);
+  }
+  return out;
+}
+
 export const RECORD_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 
 export interface SoqlField {
