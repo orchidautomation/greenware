@@ -1635,7 +1635,7 @@ A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a c
 
 Nothing is wrong. Those clauses are marked `?` in the list above: the research agent understood words gw doesn't know. Check that each line says what the client means. Your yes approves them with the rest, and the deals then decide what is recommended. If one is wrong, correct the part it sets with `--set`, or state the profile in plainer words with `gw client standard <id> icp.company.default --rule "…"`.
 
-### `gw client icp`: "gw and the onboarding agent don't agree on …"
+### `gw client icp`: "The onboarding agent and gw read … differently"
 
 The line is marked `!`. The agent read the clause as something its words can't mean, and the line says why: `it says no, so it can't be a target`, `it names Canada, which the reading leaves out`, `other words of the profile say the opposite`. gw recommends nothing until you say what the clause means: `gw client icp <id> --set countries="United States"`, or whichever part it is about.
 

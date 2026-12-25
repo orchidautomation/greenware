@@ -190,6 +190,7 @@ test("a yes covers the reading it was shown, and a later correction can't target
   expect(d.checks.join("\n")).toContain("Retail isn't added: 60 wins there, but the profile rules it out.");
   // Another reading of the same words is another page.
   c.agent([...clauses.slice(0, 2), { quote: "We gave up on Retail", means: "target", industries: ["Retail"] }]);
+  expect([d.accept !== null, icpDecision(c.f, "acme")!.accept]).toEqual([true, null]);
   const turned = await c.page();
   expect(turned.hash).not.toBe(d.hash);
   expect(() => icpPart.accept(c.f, "acme", { expect: d.hash }, "dana")).toThrow("Not saved");

@@ -778,7 +778,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   }
   // Quoted and asked, never guessed.
   if (asked.length) notes.push(`The onboarding agent read ${asked.length === 1 ? "one clause" : `${num(asked.length)} clauses`} that gw can't confirm from the words alone (marked ?): ${quoted(asked)}. ${asked.length === 1 ? "Is it" : "Are they"} right? ${lost.length ? "Nothing is saved until the rest is said too" : `Your yes approves ${asked.length === 1 ? "it" : "them"} with the rest`}.`);
-  for (const c of stuck) notes.push(c.is === "nameless" ? `No company in Clay has ${c.about.length ? orList(c.about.map((p) => WHAT[p].named)) : "anything"} by the name in "${c.quote}", so gw recommends nothing. What does Clay call it?` : `gw and the onboarding agent don't agree on "${c.quote}": ${clauseWords(c, labels)}. gw recommends nothing until you say what it means.`);
+  for (const c of stuck) notes.push(c.is === "nameless" ? `No company in Clay has ${c.about.length ? orList(c.about.map((p) => WHAT[p].named)) : "anything"} by the name in "${c.quote}", so gw recommends nothing. What does Clay call it?` : `The onboarding agent and gw read "${c.quote}" differently: ${clauseWords(c, labels)}. gw recommends nothing until you say what it means.`);
   const unsaid = unclear.filter((x) => !stuck.some((c) => c.quote === x));
   if (unsaid.length) {
     const names = andList(unsaid.map((x) => (parsed && PARTS.some((p) => parsed.unread[p] === x) ? x : `"${x}"`)));
@@ -1209,7 +1209,7 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const ask = recommended ? { question: d.title, options: v.options.map(optionText), recommended: optionText(recommended) } : undefined;
   const reach = `${v.options.length ? "" : `${rule ? "Plays target" : "Read so far"}: ${d.targets}. `}Never: ${d.never}.`;
   fact("rule", rule ? ruleSentence(rule, labels) : v.options.length ? d.title : "There is no profile to approve yet.", [...d.evidence, reach].join(" "), state, ask);
-  d.clauses.forEach((x, i) => fact(`clause_${i + 1}`, `"${x.quote}": ${x.says}`, x.is === "sure" ? "gw reads the same in the words alone." : x.is === "asked" ? "Read by the onboarding agent: gw can't confirm it from the words alone." : "", x.is === "sure" || x.is === "asked" ? state : "gap"));
+  d.clauses.forEach((x, i) => fact(`clause_${i + 1}`, `"${x.quote}": ${x.says}`, x.is === "sure" ? "The words alone say the same." : x.is === "asked" ? "Read by the onboarding agent: gw can't confirm it from the words alone." : "", x.is === "sure" || x.is === "asked" ? state : "gap"));
   d.checks.forEach((x, i) => fact(`check_${i + 1}`, x, "", "gap"));
 
   for (const p of PARTS) {
