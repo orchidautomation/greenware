@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
 import { FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
 import { verifyRecord } from "../core/integrity.ts";
-import { acquireLease, clearingHint, newRunId } from "../core/lease.ts";
+import { acquireLease, clearingHint, holderName, newRunId } from "../core/lease.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 
@@ -69,7 +69,7 @@ function withRegistryLock<T>(f: Factory, clientId: string, fn: () => T): T {
   const deadline = Date.now() + LOCK_WAIT_MS;
   let lease = acquireLease(f, ref, newRunId());
   while ("busy" in lease) {
-    if (Date.now() > deadline) throw new FactoryError(`The resource registry of client ${clientId} is locked by pid ${lease.busy.pid} on ${lease.busy.host}. ${clearingHint(lease.busy) ?? "Try again in a moment"}.`);
+    if (Date.now() > deadline) throw new FactoryError(`The resource registry of client ${clientId} is locked by ${holderName(lease.busy)}. ${clearingHint(lease.busy) ?? "Try again in a moment"}.`);
     Atomics.wait(sleeper, 0, 0, 20);
     lease = acquireLease(f, ref, newRunId());
   }

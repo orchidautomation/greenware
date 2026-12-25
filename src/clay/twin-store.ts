@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { clearerOf, clearingHint, createExclusive, hostName, mayStillRun, pidAlive, procStartTime, removeExactly } from "../core/lease.ts";
+import { clearerOf, clearingHint, createExclusive, holderName, hostName, mayStillRun, pidAlive, procStartTime, removeExactly } from "../core/lease.ts";
 
 /**
  * The twin's cross-process lock. Every twin call is one read-modify-write of `.greenware/twin/state.json`,
@@ -57,7 +57,7 @@ export function withTwinLock<T>(lockPath: string, fn: () => T): T {
     if (seen !== null && !held(lockPath, seen) && remove(seen)) continue;
     if (Date.now() > deadline) {
       const stuck = seen === null ? null : clearerOf(lockPath, seen);
-      throw new Error(stuck ? `The twin store can't be used yet: pid ${stuck.pid} on ${stuck.host} began to clear an earlier call's lock and hasn't finished. ${clearingHint(stuck)}.` : `The twin store is locked by another process (${lockPath})`);
+      throw new Error(stuck ? `The twin store can't be used yet: ${holderName(stuck)} began to clear an earlier call's lock and hasn't finished. ${clearingHint(stuck)}.` : `The twin store is locked by another process (${lockPath})`);
     }
     sleepSync(5);
   }
