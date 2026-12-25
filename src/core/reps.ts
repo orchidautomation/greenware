@@ -380,6 +380,9 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 // ---------------------------------------------------------------------------------------------------------------------
 // The review sheet's part
 
+/** The answer that settles nothing: what the owner has stays held, and they are asked about again. Never "left", which a yes to everything would put on record for people who still work there. */
+export const HOLD_FOR_NOW = "hold for now";
+
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const dealsOf = (o: Pick<FoundOwner, "won" | "open"> | undefined): string => (o ? `${o.won} won and ${plural(o.open, "open deal")}` : "no won or open deals");
 
@@ -399,11 +402,11 @@ function section(f: Factory, clientId: string): SheetSection | null {
   const facts: SheetFact[] = [
     ...r.reps.map((rep): SheetFact => ({
       key: rep.ownerId, says: `${rep.ownerId} is ${repLine(r.reps, rep)}`, evidence: `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`, state: "confirmed", asOf: rep.at,
-      ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: ["left"], recommended: "left" } } : {}),
+      ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW } } : {}),
     })),
     ...unknownOwners(r).map((o): SheetFact => o.name && o.email
       ? { key: o.ownerId, says: `${o.ownerId} is ${o.name}, ${o.email}, active`, evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at }
-      : { key: o.ownerId, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `Clay doesn't say who it is; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: ["left"], recommended: "left" } }),
+      : { key: o.ownerId, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `Clay doesn't say who it is; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW } }),
   ];
   // Counts and dates move on their own; what a person approves is who each owner is.
   return { id: "reps", title: "Sales reps", facts, hash: sha256([canonical(facts.map((x) => [x.key, x.says, x.state]))]) };
@@ -414,7 +417,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   const keys = new Set([...r.reps.map((x) => x.ownerId), ...unknownOwners(r).map((x) => x.ownerId)]);
   const stray = Object.keys(corrections).filter((k) => !keys.has(k));
   if (stray.length) throw new FactoryError(`The rep list has no owner ${stray.join(", ")}. It has ${[...keys].join(", ") || "none"}.`);
-  const said = Object.entries(corrections).map(([k, v]) => readRep(k, v));
+  const said = Object.entries(corrections).filter(([, v]) => v.trim().toLowerCase() !== HOLD_FOR_NOW).map(([k, v]) => readRep(k, v));
   saveReps(f, clientId, [...proposedReps(r).filter((p) => !(p.ownerId in corrections)), ...said], by);
 }
 
