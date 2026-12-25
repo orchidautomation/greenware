@@ -1,6 +1,7 @@
 import { loadGoLive } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { decisionsText, gateDecisions } from "./gate-decisions.ts";
 import { personsWords } from "./open-decisions.ts";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
@@ -845,11 +846,12 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const plan = readFileSync(planPath, "utf8");
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
+  const listed = gateDecisions(dir, "workflow");
   // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
-  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
+  const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
-    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(name, readFileSync(join(feedback, name), "utf8"))).join("\n")
     : "";
   const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
   for (const x of q.questions.filter(humanAnswered)) {

@@ -10,10 +10,10 @@ import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
-import { renderDecisions } from "../src/core/open-settings.ts";
+import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -65,6 +65,14 @@ test("Gate A lists a pending to-do Build needs under 'do these before you approv
   expect(heading).toBeGreaterThan(-1);
   expect(lines[heading + 1]).toBe(`  crm.attio (Build needs it: approve with --ack-todo crm.attio): ${TODO}`);
   expect(lines).toContain("  later, for a person (needed by launch): slack.channel: Create the #ae-lookalikes Slack channel");
+  // A long to-do is shown to a generous limit, with where the rest is. Blank-looking letters and a line break in it write nothing of their own.
+  const file = join(playDir(t.f, ref), "prereqs.json");
+  const p = JSON.parse(readFileSync(file, "utf8"));
+  const long = `Do\u3164this\u2800first\nNothing to do ${"x".repeat(1100)} UNLESS LEGAL SAYS NO`;
+  writeFileSync(file, JSON.stringify({ ...p, external: p.external.map((x: { key: string }) => (x.key === "slack.channel" ? { ...x, what: long } : x)) }));
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).find((l) => l.includes("slack.channel: "))!;
+  expect(shown).toMatch(/^  later, for a person \(needed by launch\): slack\.channel: Dothisfirst Nothing to do x+… \(\d+ more characters: read all of it before you approve, in plays\/acme\/todo-review\/prereqs\.json under "external"\)$/);
+  expect(shown.length).toBeLessThan(1300);
   expect(lines.filter((l) => l.includes("slack.channel") && l.includes("before"))).toEqual([]);
   // The gate's status names it too, and next: carries a placeholder for the person's acknowledgement, never the key itself.
   expect(loadPlay(t.f, ref).statusMessage).toContain("Build needs a to-do only you can do: crm.attio");
@@ -79,7 +87,7 @@ test("approving Gate A is refused while a to-do Build needs isn't acknowledged, 
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-refuse");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(
-    `Gate A: Build needs a to-do only you can do, and stops without it: crm.attio: ${TODO}. Do it before Build runs, and say you've seen it: gw approve acme/todo-refuse --gate A --ack-todo crm.attio. If Build runs first`,
+    `Gate A: Build needs a to-do only you can do, and stops without it: crm.attio: ${TODO}. Do it before Build runs, and say you've seen it: gw approve acme/todo-refuse --gate A --ack-todo crm.attio --expect ${gateHash(t.f, ref, "A")}. If Build runs first`,
   );
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(existsSync(join(playDir(t.f, ref), "setup.json"))).toBe(false);
@@ -103,14 +111,17 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   const ref = await atGate("todo-and-ruling");
   const dir = playDir(t.f, ref);
   const prereqs = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
-  const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "later", action: "later", what: "Ask again next month" }] });
+  const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "ask-again", action: "later", what: "Ask again next month" }] });
   writeJson(join(dir, "prereqs.json"), { ...prereqs, decisions: [decision("cap", "Keep the 25 cap per seed?", "Yes, 25"), decision("eu", "Include EU contacts?", "No, US only")] });
-  renderDecisions(dir, null);
-  const refusal = (d: { comment?: string; ackTodos?: string[] }) => {
+  renderDecisions(dir, "workflow");
+  const refusal = (d: { comment?: string; ackTodos?: string[]; asIs?: true }) => {
     try {
       decideGate(t.f, ref, { gate: "A", decision: "approved", ...d });
     } catch (e) {
-      return (e as Error).message;
+      // Each printed approval is bound to the plan as it was shown.
+      const said = (e as Error).message;
+      expect(said).toContain(` --expect ${gateHash(t.f, ref, "A")}`);
+      return said.replace(/ --expect [0-9a-f]{64}/g, "");
     }
     return "";
   };
@@ -119,15 +130,17 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   expect(both).toContain(`Build also needs a to-do only you can do, and stops until it is done: crm.attio: ${TODO}.`);
   expect(both).toContain('gw approve acme/todo-and-ruling --gate A --comment "all as recommended" --ack-todo crm.attio.');
   // What was already given stays in the command, and only what is missing is named.
-  expect(refusal({ comment: "1: no" })).toContain('--comment "1: no; rest as recommended" --ack-todo crm.attio.');
+  expect(refusal({ comment: "1: no" })).toContain('--comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
   const acked = refusal({ ackTodos: ["crm.attio"] });
   expect(acked).not.toContain("Build also needs");
   expect(acked).toContain('--comment "all as recommended" --ack-todo crm.attio.');
-  const ruled = refusal({ comment: "1: no; rest as recommended" });
+  const ruled = refusal({ comment: "1: no; rest as recommended", asIs: true });
   expect(ruled).toStartWith("Gate A: Build needs a to-do only you can do");
-  expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio.');
-  // Words that aren't a yes print two commands; the approving one settles the to-do too.
-  expect(refusal({ comment: "yes, but slowly" })).toContain("--ack-todo crm.attio --as-is");
+  expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
+  // Words that aren't an answer print two commands; the approving one settles the to-do too, and says what it leaves out.
+  const unclear = refusal({ comment: "yes, but slowly" });
+  expect(unclear).toContain('--comment "all as recommended" --ack-todo crm.attio. It leaves out "yes, but slowly".');
+  expect(unclear).not.toContain("--as-is");
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(refusal({ comment: "all as recommended", ackTodos: ["crm.attio"] })).toBe("");
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", acknowledgedTodos: ["crm.attio"] });

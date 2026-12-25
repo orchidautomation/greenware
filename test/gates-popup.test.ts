@@ -24,11 +24,12 @@ async function atGateA() {
 }
 
 /** The person reads the review, walks away; meanwhile `meanwhile` happens; they come back and press keys. */
-function popupWithWalkAway(keys: string[], meanwhile: () => void) {
+function popupWithWalkAway(keys: string[], meanwhile: () => void, asked: string[] = []) {
   let first = true;
   return gatesPopup(t.f, {
     asker: {
-      question: async () => {
+      question: async (q: string) => {
+        asked.push(q);
         if (first) {
           first = false;
           meanwhile();
@@ -122,4 +123,16 @@ test("the popup and gw show print all the planner wrote itself, however long, wi
     for (let i = 1; i <= 80; i++) expect(out).toContain(`> Line ${i} of the note`);
   }
   expect(loadPlay(t.f, ref).status).toBe("gate");
+}, 30_000);
+
+test("the popup shows an answer about the planner's text back before it counts, and never sets it aside", async () => {
+  const ref = await atGateA();
+  savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside: "People who opted out are in the list." } });
+  // approve alone, or a yes, isn't a choice here: nothing else answers the planner's text.
+  const asked: string[] = [];
+  await popupWithWalkAway(["1: none of it", "approve", "yes", "c"], () => {}, asked);
+  expect(asked.slice(1)).toEqual(Array(3).fill("type as is to approve with exactly these words · [r]eject with your words · [c]ancel › "));
+  expect(loadPlay(t.f, ref).status).toBe("gate");
+  await popupWithWalkAway(["1: leave them out", "as is"], () => {});
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: "1: leave them out" });
 }, 30_000);

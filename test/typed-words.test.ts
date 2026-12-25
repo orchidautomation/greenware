@@ -6,12 +6,12 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
-import { askedIn, openInSpec } from "../src/core/open-decisions.ts";
+import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
 import { changesWho, classifyReply, isBareAcknowledgement, isYes, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
@@ -63,7 +63,8 @@ function refusal(fn: () => unknown): string {
   }
   expect(message).not.toBe("");
   expect(onDisk()).toBe(before);
-  return message;
+  // The hash each printed approval is bound to; gate-answers.test.tsx runs one after the plan changed.
+  return message.replace(/ --expect [0-9a-f]{64}/g, "");
 }
 
 /** Run a popup on typed replies; returns what it printed and the questions it asked. */
@@ -224,7 +225,7 @@ test("as-is: it waives nothing else, and goes only with an approval", async () =
   writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), "# Needs a ruling\n\n1. Which AE field routes the lead?\n");
   const said = refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: REMARK }));
   // The words answer nothing that is open, so the command to approve with them asks for the ruling as well.
-  expect(said).toContain(`gw approve acme/p-01 --gate A --comment "${REMARK}; 1: <your ruling>" --as-is.`);
+  expect(said).toContain(`gw approve acme/p-01 --gate A --comment "1: <your ruling>". It leaves out "${REMARK}".`);
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: `${REMARK}; 1: <your ruling>`, asIs: true }))).toContain("question 1 still needs your decision");
   for (const comment of [REMARK, undefined]) expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, asIs: true }))).toContain("Gate A has decisions only you can make");
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment: "only US", asIs: true }))).toContain("--as-is approves what the gate shows");
@@ -287,7 +288,7 @@ test("as-is: a short ruling that decides is still a ruling", async () => {
   ask(ASKED);
   decideGate(t.f, REF, { gate: "A", decision: "approved", comment: "1. EMEA only\n10) as recommended\nconsent.eu: no" });
   expect(loadPlay(t.f, REF).stage).toBe("build");
-  expect(feedback()).toEndWith("\n\n1. EMEA only\n10) as recommended\nconsent.eu: no\n");
+  expect(ruledOnly()).toEndWith("\n\n1. EMEA only\n10) as recommended\nconsent.eu: no\n");
 });
 
 // Every open decision is answered, however many there are ------------------------------------------------------------
@@ -323,10 +324,10 @@ test("rulings: an approval that leaves one open is refused, lists it, and prints
   sayA("1: no; rest as recommended", { report: (l) => said.push(l), commented: (c) => (data = c) });
   expect(said).toEqual(expect.arrayContaining(["  1. Cap per seed. Keep 25? → no", "  2. Mail EU contacts? → as recommended: no: consent is missing", "  3. Post to Slack? → as recommended: yes"]));
   expect(data!.rulings).toMatchObject([{ name: "1", ruling: "no" }, { name: "2", ruling: "as recommended: no: consent is missing" }, { name: "3" }]);
-  expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  expect(ruledOnly()).toEndWith("\n\n1: no\nrest as recommended\n");
 });
 
-test("rulings: every short way to finish works, a later ruling replaces an earlier one, and Q1 isn't question 1", async () => {
+test("rulings: every short way to finish works, one ruling for each question, and Q1 isn't question 1", async () => {
   for (const [comment, written] of [
     ["all as recommended", "all as recommended"],
     ["All as recommended.", "All as recommended."],
@@ -336,27 +337,43 @@ test("rulings: every short way to finish works, a later ruling replaces an earli
     ["1) yes 2) no 3) weekly", "1) yes\n2) no\n3) weekly"],
     ["1 & 3 as recommended, 2: no", "1 & 3 as recommended\n2: no"],
     ["1. yes, 2) no, 3: weekly", "1. yes\n2) no\n3: weekly"],
+    ["1. yes 2. no 3. weekly", "1. yes\n2. no\n3. weekly"],
+    ["1 yes, 2 no, 3 weekly", "1: yes\n2: no\n3: weekly"],
     ["1: seed AE. 2: 65. 3: no", "1: seed AE.\n2: 65.\n3: no"],
-    ["1: yes; 2: no; 3: no; 1: only US", "2: no\n3: no\n1: only US"],
+    // The same answer twice is one, and so is a yes to a recommendation that is a yes.
+    ["1: no; 1: No.; rest as recommended", "1: No.\nrest as recommended"],
     // A group that only partly holds is written out, so Build can't read it as covering the one ruled on alone.
-    ["1-3 as recommended; 2: yes", "1 as recommended\n3 as recommended\n2: yes"],
-    ["1: no; all as recommended", "1: no\n2 as recommended\n3 as recommended"],
+    ["1-3 as recommended; 2: no: consent is missing", "1 as recommended\n3 as recommended\n2: no: consent is missing"],
+    ["1: yes; all as recommended", "1: yes\n2 as recommended\n3 as recommended"],
   ] as const) {
     await atGateA();
     ask(THREE);
     sayA(comment);
-    expect([comment, feedback()]).toEqual([comment, expect.stringMatching(new RegExp(`\n\n${written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n$`))]);
+    expect([comment, ruledOnly()]).toEqual([comment, expect.stringMatching(new RegExp(`\n\n${written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n$`))]);
     t.cleanup();
   }
   await atGateA();
   ask(THREE);
-  expect(refusal(() => sayA("Q1: yes; 2: no; 3: no"))).toContain('"Q1: yes" isn\'t a plain yes or a ruling');
+  expect(refusal(() => sayA("Q1: yes; 2: no; 3: no"))).toContain('"Q1: yes" starts with a number that no open decision has (they are 1, 2, 3)');
   // Undecided anywhere on the line.
   for (const comment of ["1: ?, 2: yes, 3: no", "1: 🛑, 2: yes, 3: no", "1: -, 2: yes, 3: no", "1: ? 2: yes, 3: no", "1: ?, 7: yes; 2: yes; 3: no"]) expect([comment, refusal(() => sayA(comment))]).toEqual([comment, expect.stringContaining("question 1 still needs your decision")]);
   expect(refusal(() => sayA("1: yes, 2: 👎, 3: no"))).toContain("question 2 still needs your decision");
   // Either could be meant, so neither is guessed.
-  for (const comment of ["1. yes 2. no 3. no", "1. cap at 2. Then weekly"]) expect(refusal(() => sayA(comment))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
+  expect(refusal(() => sayA("1. cap at 2. Then weekly"))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
   expect(refusal(() => sayA("1: cap at 2. Then weekly"))).toContain('--comment "1: cap at 2. Then weekly; rest as recommended"');
+  // Two answers to one question: neither is taken, and "all" answers each of them.
+  for (const [comment, first, second, command] of [
+    ["1: yes; 2: no; 3: no; 1: only US", "1: yes", "1: only US", "2: no; 3: no; 1: <your ruling>"],
+    ["1: no; all as recommended", "1: no", "all as recommended", "2 as recommended; 3 as recommended; 1: <your ruling>"],
+    ["1-3 as recommended; 2: yes", "1-3 as recommended", "2: yes", "1 as recommended; 3 as recommended; 2: <your ruling>"],
+    ["1-2: weekly; 2: no; 3: no", "1-2: weekly", "2: no", "1: weekly; 3: no; 2: <your ruling>"],
+  ] as const) {
+    for (const asIs of [undefined, true] as const) {
+      const said = refusal(() => sayA(comment, { asIs }));
+      expect([comment, said]).toEqual([comment, expect.stringContaining(`"${first}" and "${second}" are different answers to question`)]);
+      expect([comment, said]).toEqual([comment, expect.stringContaining(`--comment "${command}"`)]);
+    }
+  }
   // Taking back an answer opens it again, and nothing printed brings the old one back.
   expect(refusal(() => sayA("1-3 as recommended; 2: not sure"))).toContain('--comment "1 as recommended; 3 as recommended; 2: <your ruling>"');
 });
@@ -418,12 +435,10 @@ test("rulings: a function's or routine's open decisions are answered too; one th
     t = tempFactory({ gold: true });
     const fn = new ScriptedRunner(kind);
     const ref = createPlay(t.f, "acme", `Normalize incoming domains as a reusable ${kind}`, { id: "p-01" });
-    const asking = { name: "asking", runStage: async (ctx: Parameters<typeof fn.runStage>[0]) => {
-      const r = await fn.runStage(ctx);
-      if (ctx.stage === "spec") writeFileSync(join(ctx.dir, "spec.md"), readFileSync(join(ctx.dir, "spec.md"), "utf8").replace("## Acceptance criteria", "## Open decisions\n1. What to return when nothing matches? Recommendation: null.\n2. Cap the test at 5 credits? Recommendation: yes.\n## Acceptance criteria"));
-      return r;
-    } };
-    expect(await advance(t.f, ref, { runner: asking })).toMatchObject({ stage: "gate_a", status: "gate" });
+    expect(await advance(t.f, ref, { runner: fn })).toMatchObject({ stage: "gate_a", status: "gate" });
+    // A spec written before a new one had to put its decisions in contract.json.
+    const at = join(playDir(t.f, ref), "spec.md");
+    writeFileSync(at, readFileSync(at, "utf8").replace("## Acceptance criteria", "## Open decisions\n1. What to return when nothing matches? Recommendation: null.\n2. Cap the test at 5 credits? Recommendation: yes.\n## Acceptance criteria"));
     expect(refusal(() => sayA())).toContain("Gate A has decisions only you can make: the spec's open decisions (1, 2)");
     expect(refusal(() => sayA("1: an empty string"))).toContain('--comment "1: an empty string; rest as recommended"');
     sayA("all as recommended");
@@ -439,14 +454,15 @@ test("rulings: the popup keeps what is settled and asks only for the rest", asyn
   expect(out).toContain('Your rulings so far: "1: no"');
   expect(asked[1]).toContain("type your ruling on 2");
   expect(out).toContain("1. Cap per seed. Keep 25? → no");
-  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: no\n2: yes\n3: weekly");
+  // The words that decided nothing stay on record, as on the board, and Build never gets them.
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe(`1: no\n2: yes\n3: weekly\n${setAside("2: ask the client")}`);
   expect(feedback()).toEndWith("\n\n1: no\n2: yes\n3: weekly\n");
   t.cleanup();
   // At the rulings prompt too, and a partial answer there is finished rather than dropped.
   await atGateA();
   ask(THREE);
   await popup(gatesPopup, ["approve", "1: no", "rest as recommended"]);
-  expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  expect(ruledOnly()).toEndWith("\n\n1: no\nrest as recommended\n");
   t.cleanup();
   // Approving past words that aren't rulings sets only those aside.
   await atGateA();
@@ -481,7 +497,7 @@ test("as-is: a ruling names what it answers; the other lines are refused, or sta
   // Only the line that isn't a ruling is named, and the command keeps the rest.
   const mixed = refusal(() => approve("1: owner\nBob wants a copy"));
   expect(mixed).toStartWith(`Nothing was approved: "Bob wants a copy" isn't a plain yes or a ruling that starts with the number or key of an open decision`);
-  expect(mixed).toContain(`gw approve ${NAME} --gate A --comment "1: owner; Bob wants a copy; rest as recommended" --as-is`);
+  expect(mixed).toContain(`gw approve ${NAME} --gate A --comment "1: owner; rest as recommended". It leaves out "Bob wants a copy".`);
   expect(refusal(() => approve("1: wait for enrichment before routing"))).toContain("asks for a wait, which an approval can't keep");
   const said: string[] = [];
   approve("1: wait for enrichment before routing; 2: no; Q1 = US\nconsent.eu: eGift only\nBob wants a copy", true, said);
@@ -694,6 +710,8 @@ function liveCount(records: 0 | 3): void {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, JSON.stringify({ ...state, audiences: records ? others : [...others, { id: SOURCE, name: "Closed-won last 45d", description: null, entityType: "companies", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", filter: none }] }));
 }
+/** The rulings alone, without the list of what each came to that follows them. */
+const ruledOnly = () => personsWords("gate-A-rulings-1.md", feedback());
 const feedback = () => {
   const dir = join(playDir(t.f, REF), "feedback");
   return existsSync(dir) ? readdirSync(dir).map((n) => readFileSync(join(dir, n), "utf8")).join("\n") : "";

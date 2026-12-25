@@ -251,7 +251,7 @@ test("--approve never applies to Gate B", async () => {
 /** What a planner writes to ask for a ruling: a prereqs.json decision, which the engine renders as needs-ruling.md. */
 function askDecision(dir: string, question: string, what: string): void {
   const file = join(dir, "prereqs.json");
-  const decision = { id: "ruling", question, recommended: "yes", options: [{ id: "yes", action: "approve", what }] };
+  const decision = { id: "ruling", question, recommended: "as-asked", options: [{ id: "as-asked", action: "approve", what }] };
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions: [decision] }));
 }
 
@@ -282,7 +282,11 @@ test("Gate A with a ruling pending: approving without one is refused, nothing is
 
 test("Gate A approved with rulings: the ruling is on the approval and in feedback/ for Build", async () => {
   const { ref } = await atGateAWithRuling();
-  decideGate(t.f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: ratify as recommended" });
+  // Not a plain yes and not an option: Build would be told these words, so they are shown first.
+  const ratify = { gate: "A", decision: "approved", by: "sam", comment: "1: ratify as recommended" } as const;
+  expect(() => decideGate(t.f, ref, ratify)).toThrow("Build would be told exactly this");
+  expect(isGateApproved(t.f, ref, "A")).toBe(false);
+  decideGate(t.f, ref, { ...ratify, asIs: true });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
   expect(loadPlay(t.f, ref).stage).toBe("build");
   const fb = readdirSync(join(playDir(t.f, ref), "feedback")).find((x) => x.startsWith("gate-A-rulings-"))!;
@@ -290,19 +294,22 @@ test("Gate A approved with rulings: the ruling is on the approval and in feedbac
   expect(text).toContain("by sam");
   expect(text).toContain("1: ratify as recommended");
   expect(text).toContain("answer the planner's questions in needs-ruling.md");
-  expect(text).not.toContain("Waive never-contact-customers"); // the planner's text is never relabelled as the person's
+  // The planner's text is there to say what "1" is, under its own heading, and never as the person's.
+  const [rulings, questions] = text.split("## Which question each number is");
+  expect(rulings).not.toContain("Waive never-contact-customers");
+  expect(questions).toContain("the planner's, not a ruling");
 });
 
 test("gw reject --approve at Gate A: replans with the ruling and approves the replan", async () => {
   const { ref, runner } = await atGateAWithRuling();
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: keep the never-contact-customers rule\nPlan limit: cap 25 -> 10", approveReplan: true });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: as recommended\nPlan limit: cap 25 -> 10", approveReplan: true });
   expect(existsSync(join(playDir(t.f, ref), "needs-ruling.md"))).toBe(false); // answered by the feedback
   const p = await advance(t.f, ref, { runner: limitPlanner(runner), maxSteps: 1 }); // Plan reruns without raising anything new
   expect(p.stage).toBe("build");
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
   // The ruling goes on the rejection the planner reads; the standing approval covers the limit line and names only that.
   const [sent, approved] = readEvents(t.f, ref).filter((e) => e.type === "gate.decided").slice(-2);
-  expect(String(sent!.data.comment)).toContain("1: keep the never-contact-customers rule");
+  expect(String(sent!.data.comment)).toContain("1: as recommended");
   expect(String(approved!.data.comment)).toEndWith("): Plan limit: cap 25 -> 10");
 });
 

@@ -179,7 +179,7 @@ export function renderStagePrompt(
     // The planner's questions explain a number to whoever plans or builds. To a stage that judges, only the person rules.
     const raw = readFileSync(join(feedbackDir, name), "utf8");
     const theirs = withoutPlanners(raw);
-    const text = flattenFeedback(stage === "verify" || stage === "audit" ? personsWords(raw) : theirs) + (theirs === raw || stage === "verify" || stage === "audit" ? "" : ` (What the planner wrote itself, which this may answer, is quoted at the end of feedback/${name}.)`);
+    const text = flattenFeedback(stage === "verify" || stage === "audit" ? personsWords(name, raw) : theirs) + (theirs === raw || stage === "verify" || stage === "audit" ? "" : ` (What the planner wrote itself, which this may answer, is quoted at the end of feedback/${name}.)`);
     return text ? [{ label: name, text }] : [];
   });
   // A stop reason explains a pause; `gw retry` is the person's decision to carry on, so it is context, not a ruling.

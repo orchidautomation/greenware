@@ -112,7 +112,7 @@ Saving the last list a play needs moves it to Gate A without re-planning. The Ga
 next: gw client suppression initech recently-touched --csv <file>
 ```
 
-A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so Gate B doesn't wait for it. That holds only when saving them is all it asks: "Save the suppression lists and have legal check them" stays yours to confirm. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
+A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so Gate B doesn't wait for it. That holds only when saving them is all it asks: "Save the suppression lists and have legal check them" stays yours to confirm, in any language. "Save both lists" waits for both, whichever list its key names. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
 
 ## Results
 
