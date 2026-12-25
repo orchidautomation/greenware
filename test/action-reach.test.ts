@@ -212,7 +212,9 @@ describe("what a test run would reach outside Clay, for the guard", () => {
 
   test("what can't be read is never empty", () => {
     expect(outsideSteps(undefined, [])).toHaveLength(1);
-    expect(outsideSteps(nodes, undefined)![0]).toMatchObject({ id: "", kind: "unread" });
+    const [unread] = outsideSteps(nodes, undefined)!;
+    expect(unread).toMatchObject({ kind: "unread" });
+    expect(unread!.id).toBeUndefined();
     expect(outsideSteps([null], [])).toHaveLength(1);
     // From a step on, a graph that can't be read in full has no answer at all.
     expect(outsideSteps(nodes, [{ sourceNodeId: "n_score" }], [], "n_score")).toBeNull();

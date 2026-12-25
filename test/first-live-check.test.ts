@@ -75,7 +75,7 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
   const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
     const r = await scripted.runStage(ctx);
     if (ctx.stage !== "build") return r;
-    // Behind a live-run check, so the rest of the draft still tests whole.
+    // Behind a switch that is off, so the rest of the draft still tests whole. (Build refuses a run_mode check here: nothing opens it.)
     const file = join(ctx.dir, "build.json");
     const b = JSON.parse(readFileSync(file, "utf8"));
     const add = (name: string, spec: object, from: string, edge: object = {}) => {
@@ -86,8 +86,8 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
       b.planDeltas.push({ kind: "node-added", node: name, reason: "the test adds it" });
       return id;
     };
-    const mode = add("Partner settings", { nodeType: "merge", mergeInputMappingConfig: { run_mode: { type: "static", value: "test" } } }, b.nodes[0].id);
-    const check = add("Partner live run?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: { type: "string", sourceNodeId: mode, sourcePath: "$.run_mode" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" } }] } }, mode);
+    const mode = add("Partner settings", { nodeType: "merge", mergeInputMappingConfig: { partners: { type: "static", value: "off" } } }, b.nodes[0].id);
+    const check = add("Check partners?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { partners: { type: "string", sourceNodeId: mode, sourcePath: "$.partners" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", dataPath: ["partners"], operator: "Equal", value: "on" } }] } }, mode);
     add("Partner check", { nodeType: "agent", agentClaygentId: "c_partner", agentPrompt: "Is this company a partner?" }, check, { ruleId: "live" });
     add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
     writeFileSync(file, JSON.stringify(b));
@@ -102,7 +102,7 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
   const why = "is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play late";
   expect(report(ref).neverRun).toEqual([{ id: expect.any(String), name: "Partner check", why }]);
-  // The gate Build put it behind isn't one golive.md opens.
+  // The switch isn't one golive.md turns.
   expect(lines(ref)).toContain(`  "Partner check": ${why}. Nothing turns it on at go-live, so it won't act on real people`);
 });
 
@@ -118,11 +118,13 @@ test("Gate B lists each step no test ran for real, one line each in the order th
     { id: "nd_task", name: "Create account task", why: "calls create-object, which can reach outside Clay" },
     { id: "nd_tell", name: "Tell the team", why: "calls send-message-to-channel-botname, which can reach outside Clay" },
   ]);
+  // They stand in Build's record only, not in the simulated draft, so what becomes of them once live can't be read.
+  const unread = ". Greenware couldn't read whether it runs once live, so count on it acting on real people";
   const at = lines(ref).findIndex((l) => l.startsWith("Not proven by a test"));
   expect(lines(ref).slice(at, at + 3)).toEqual([
     "Not proven by a test: 2 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try what never ran on a few records first:",
-    '  "Create account task": calls create-object, which can reach outside Clay',
-    '  "Tell the team": calls send-message-to-channel-botname, which can reach outside Clay',
+    `  "Create account task": calls create-object, which can reach outside Clay${unread}`,
+    `  "Tell the team": calls send-message-to-channel-botname, which can reach outside Clay${unread}`,
   ]);
   const ops = firstLiveCheck(t.f, ref, "https://clay.example/wf_1", "gw clay --client acme workflows runs list wf_1");
   expect(ops).toContain("## First live check");
