@@ -423,6 +423,7 @@ const OTHER_PROGRAMS: Record<string, string> = {
   "src/cli/start.ts: spawnSync(bin)": "claude, herdr",
   "src/clay/twin-code.ts: spawnSync(box.command)": "python3, in an empty folder of its own, for a simulated code node",
   "src/herdr/cli.ts: spawnSync(this.bin)": "herdr",
+  'src/cli/tty.ts: spawnSync("stty")': "stty, on the terminal gw asks its questions at; it reads no file",
   "src/herdr/cli.ts: Bun.spawn([this.bin, ...args])": "herdr",
   "src/herdr/cli.ts: Bun.spawn(args)": "herdr",
   "src/herdr/herdr-config.ts: spawnSync(bin)": "herdr",

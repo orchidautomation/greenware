@@ -15,6 +15,7 @@ import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { inspectRun } from "./lease.ts";
+import { heldFor, heldPlay, isHeld, waysOn } from "./hold.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, refString } from "./play.ts";
@@ -81,6 +82,10 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
   const title = stageDef(play.stage).title;
   switch (play.status) {
     case "waiting_human": {
+      if (isHeld(play)) {
+        const held = heldPlay(f, play);
+        return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: held.cutShort ? heldFor(held, play) : (play.statusMessage ?? "which client is it for?"), next: `gw show ${ref}`, detail: waysOn(held) }];
+      }
       const open = openQuestions(loadQuestions(f, play)).length;
       const what = play.stage === "plan" ? (play.statusMessage ?? "a suppression list is needed") : `${open} question${open === 1 ? "" : "s"} waiting`;
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `${title}: ${what}`, next }];

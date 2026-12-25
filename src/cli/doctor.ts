@@ -1,4 +1,5 @@
 import { damageFrom, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
+import { commented } from "../core/comments.ts";
 import { damagedPlays } from "../core/inbox.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { repositoryAround } from "./update.ts";
@@ -13,6 +14,8 @@ import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
+import { workspaceDoubt } from "../core/onboard.ts";
+import { printable } from "../core/printable.ts";
 import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
@@ -23,6 +26,7 @@ import { MIN_CLAUDE_CODE_VERSION, claudeVersionBelowMinimum, inheritedAdditional
 import { CLAY_KNOWLEDGE } from "../clay/official.ts";
 import { clayBin, CLAY_VERSION, clayVersion, runClay } from "./claycli.ts";
 import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-maintenance.ts";
+import { ignoreLinesCheck } from "./ignore-lines.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -207,7 +211,7 @@ export function factoryTrustCheck(f: Factory): Check {
   const panes = f.config.runner === "herdr";
   if (folderTrusted(f.root)) return { name, ok: true, detail: `${f.root} is trusted (stage panes start without the trust prompt)` };
   if (!panes) return { name, ok: null, detail: "not trusted (only Herdr stage panes need it; this factory runs headless)" };
-  return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt`, fix: "gw doctor --fix   # marks the factory folder trusted in ~/.claude.json, after a backup" };
+  return { name, ok: false, detail: `${f.root} is not trusted: each new stage pane waits on Claude Code's trust prompt (the fix adds it to ~/.claude.json, after a backup)`, fix: commented("gw doctor --fix", "marks the factory folder trusted") };
 }
 
 /**
@@ -427,7 +431,7 @@ export function interruptedCallsCheck(f: Factory, id: string): Check | null {
 /** A client's workspace.json that gw didn't write (hand-written keys, wrong shape): `gw doctor --fix` re-collects it. Null when fine or not collected yet. */
 export function workspaceFactsCheck(f: Factory, id: string): Check | null {
   const problem = workspaceFileProblem(join(clientDir(f, id), "workspace.json"));
-  return problem ? { name: `client ${id} workspace facts`, ok: false, detail: `workspace.json can't be used: ${problem}. gw is its only writer.`, fix: `gw doctor --fix   # collects it again from Clay, like gw client refresh ${id}` } : null;
+  return problem ? { name: `client ${id} workspace facts`, ok: false, detail: `workspace.json can't be used: ${problem}. gw is its only writer.`, fix: commented("gw doctor --fix", "collects it again from Clay") } : null;
 }
 
 /**
@@ -441,7 +445,7 @@ export function stageSettingsCheck(f: Factory): Check | null {
     name: "factory stage settings",
     ok: false,
     detail: `${n} leftover stage settings file${n === 1 ? "" : "s"} in .greenware/stages/ (a run was killed before it could clean up; may hold your Claude Code key)`,
-    fix: "gw doctor --fix   # the next stage run also removes them",
+    fix: commented("gw doctor --fix", "the next stage run also removes them"),
   };
 }
 
@@ -529,7 +533,7 @@ export function runDoctor(bun = bunCheck()): Check[] {
     detail: clay === CLAY_VERSION ? `${clay} (matches commands.json)` : `${clay ?? "not found"}; commands.json requires exactly ${CLAY_VERSION}`,
     fix: process.env.GW_CLAY_BIN !== undefined
       ? `unset GW_CLAY_BIN, then gw doctor --fix (or point GW_CLAY_BIN at Clay ${CLAY_VERSION})`
-      : "gw doctor --fix   # installs the pinned Clay CLI",
+      : commented("gw doctor --fix", "installs the pinned Clay CLI"),
   };
   checks.push(clayCheck);
   const catalogCheck = clayCatalogCheck(CLAY_KNOWLEDGE, clayCheck.ok === true);
@@ -547,7 +551,7 @@ export function runDoctor(bun = bunCheck()): Check[] {
 
   const root = findFactoryRoot();
   if (!root) {
-    checks.push({ name: "factory", ok: false, detail: "no factory.yaml here or above", fix: "gw init   # in the folder that will hold your clients and plays" });
+    checks.push({ name: "factory", ok: false, detail: "no factory.yaml here or above", fix: commented("gw init", "in the folder that will hold your clients and plays") });
     return checks;
   }
   let f: Factory;
@@ -590,11 +594,13 @@ export function runDoctor(bun = bunCheck()): Check[] {
   const leftovers = stageSettingsCheck(f);
   if (leftovers) checks.push(leftovers);
   checks.push(factoryGitCheck(f));
+  const ignores = ignoreLinesCheck(f);
+  if (ignores) checks.push(ignores);
   checks.push(...sharedStatusFilterChecks(f));
   checks.push(...gateReplanChecks(f));
   checks.push(...playScopedPrecedentChecks(f));
   const clients = listClients(f);
-  if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: "gw client add <id> --domain <company.com>   # then gw client login <id>" });
+  if (!clients.length) checks.push({ name: "clients", ok: false, detail: "none yet", fix: commented("gw client add <id> --domain <company.com>", "then gw client login") });
   const checkClient = (id: string): void => {
     const identity = clientIdentityCheck(f, id);
     if (identity) {
@@ -606,6 +612,9 @@ export function runDoctor(bun = bunCheck()): Check[] {
     const home = clayConfigHome(f, c);
     const shared = sharedWorkspaceCheck(f, id);
     if (shared) checks.push(shared);
+    // The same check stops its next play from starting; here it is found before someone tries.
+    const doubt = workspaceDoubt(c);
+    if (doubt) checks.push({ name: `client ${id} workspace`, ok: false, detail: `${c.clayWorkspaceId} may not be ${printable(c.name)}'s, and nobody has confirmed it: ${printable(doubt)}`, fix: `gw client login ${id}` });
     const interrupted = interruptedCallsCheck(f, id);
     if (interrupted) checks.push(interrupted);
     const facts = workspaceFactsCheck(f, id);
@@ -615,7 +624,7 @@ export function runDoctor(bun = bunCheck()): Check[] {
       return;
     }
     if (!c.clayWorkspaceId) {
-      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: `gw client login ${id}   # checklist: gw client status ${id}` });
+      checks.push({ name: `client ${id}`, ok: false, detail: "no clayWorkspaceId pinned", fix: commented(`gw client login ${id}`, "the checklist is in gw client status") });
       return;
     }
     if (clayCheck.ok !== true) {

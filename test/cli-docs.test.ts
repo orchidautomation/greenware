@@ -280,6 +280,8 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
     expect(anchors.has(url.slice(DOCS_BASE.length + 1))).toBe(true);
   }
   expect(docsFor("unknown flag --x", "usage")).toBe(`${DOCS_BASE}#a-mistyped-command-or-flag`);
+  expect(docsFor(`Everything after the # would be lost, so nothing was done: "x".`, "usage")).toBe(`${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`);
+  expect(anchors.has("everything-after-the--would-be-lost-so-nothing-was-done")).toBe(true);
   expect(anchors.has("a-mistyped-command-or-flag")).toBe(true);
   expect(docsFor("something with no entry")).toBe(DOCS_BASE);
 });

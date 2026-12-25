@@ -36,6 +36,7 @@ import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -381,6 +382,8 @@ export interface GateDecision {
   commented?: (c: ApprovalComment) => void;
   /** Called once a rejection is recorded: what became of each answer (`Q1: …`) in its comment, for `--json`. The same sentences go to `report`. */
   answered?: (a: AnswerRuling[]) => void;
+  /** `--not-a-secret`: the words kept with this decision were read, and hold no password or key. Never covers a known key. */
+  vouched?: Vouched;
   /** The gate hash the reviewer was shown (`gw show`, the Herdr popup): refuse if the artifacts moved since. */
   expectedArtifactHash?: string;
 }
@@ -1045,6 +1048,7 @@ export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typ
   // The start of the word, one key included, is a person typing it, not something to say.
   if (!words || isYes(words) || isYes(typed) || "approve".startsWith(words.toLowerCase())) return null;
   try {
+    refuseSecrets(joinWords(earlier, words), "This comment");
     const { live, ...read } = readApproval(f, state, gate, joinWords(earlier, words), {});
     // Only a preview: the approval reads the counts again.
     live.forget();
@@ -1136,9 +1140,21 @@ function fieldMapConsent(f: Factory, ref: PlayRef, artifactHash: string, token: 
   return { token: expected, fields };
 }
 
+/** Everything a gate decision keeps in the person's words. They reach approvals/, feedback/, questions.*, plan.md and events.jsonl. */
+const KEPT_WORDS = [
+  ["comment", "--comment"],
+  ["waiveGold", "--waive-gold"],
+  ["acceptUnverified", "--accept-unverified"],
+  ["acceptFailed", "--accept-failed"],
+  ["waiveFieldBudget", "--waive-field-budget"],
+  ["waiveFieldMap", "--waive-field-map"],
+] as const;
+
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // A standing --approve is the person's own earlier decision, applied by the engine.
   if (!d.byRuling) refuseInStage(d.decision === "approved" ? "Approving a gate" : "Rejecting a gate");
+  // Before anything reads them: a refusal further on may show the words back in a command. A standing ruling was read when it was given.
+  if (!d.byRuling) for (const [key, flag] of KEPT_WORDS) refuseSecrets(d[key], flag, d.vouched);
   if (d.decision === "approved") return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
   return withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment ?? "").answers.length > 0 }, () => decideGateLocked(f, ref, d));
 }
@@ -1537,6 +1553,7 @@ export interface ReopenDecision {
   comment: string;
   by?: string;
   approve?: boolean;
+  vouched?: Vouched;
   /** With `approve`: the words that aren't the ruling it covers go on record and change nothing. */
   asIs?: boolean;
   /** Lines the person should see: which of their answers changed and which didn't. */
@@ -1547,6 +1564,7 @@ export interface ReopenDecision {
 
 export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   refuseInStage("Reopening a gate");
+  refuseSecrets(d.comment, "--comment", d.vouched);
   withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0 }, () => reopenGateLocked(f, ref, d));
 }
 
@@ -1658,8 +1676,9 @@ export class ReadingConfirmed extends FactoryError {}
  * to Decompose, on every route); once Gate A is approved, `gw reopen` is the way back. A reply that confirms the
  * reading throws ReadingConfirmed, and one that doesn't say what is wrong is refused; neither writes anything.
  */
-export function correctReading(f: Factory, ref: PlayRef, correction: string): void {
+export function correctReading(f: Factory, ref: PlayRef, correction: string, vouched?: Vouched): void {
   refuseInStage("Correcting the reading");
+  refuseSecrets(correction, "This correction", vouched);
   withLeaseToChange(f, ref, correction.trim() || undefined, {}, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
