@@ -16,12 +16,12 @@ import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.t
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { goesOnByItself } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
-import { Changes, seeBoard } from "../core/changes.ts";
+import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines, detailLines, readBoard, readInbox, reviewOnDisk } from "./panel.ts";
+import { clientLines, detailLines, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -176,7 +176,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     for (const { ref, play } of model().rows) {
       if (play.status !== "running" && !play.wait) continue;
       const key = `${ref} ${play.updatedAt}`;
-      if (carriedOn.has(key) || !goesOnByItself(f, play)) continue;
+      if (carriedOn.has(key)) continue;
+      let goes = false;
+      try {
+        goes = goesOnByItself(f, play);
+      } catch {
+        // A file went bad just now: the next look finds the play damaged and says so.
+      }
+      if (!goes) continue;
       carriedOn.add(key);
       try {
         props.actions.kick(play, true);
@@ -185,24 +192,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       }
     }
   };
-  /** Why some play's row may be out of date, or "". */
-  let unread = "";
   const refresh = () => {
-    const read = readBoard(f, props.client, model());
-    setModel((was) => keepModel(was, read.model));
+    setModel((was) => keepModel(was, loadBoard(f, Date.now(), props.client)));
     setTick((n) => n + 1);
     startCursors();
-    // Named once, where it stays until the next key; `a` names it again.
-    if (read.unread === unread) return;
-    if (notice() === unread) setNotice("");
-    unread = read.unread;
-    if (!notice()) setNotice(unread);
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
   // The client panel names runs whose process died, which moves no file.
   const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
-  const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => (view() === "client" ? runs() : inPanel() ? shownRef() : ""));
+  // All of a damaged play too, so that it comes back once its file reads again.
+  const seeAll = (see: See) => {
+    seeBoard(see, f, props.client, inPanel());
+    for (const d of model().damaged) seePlay(see, f, d);
+  };
+  const changes = new Changes(seeAll, () => `${view() === "client" ? runs() : inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
   const look = () => {
     carryOn();
     if (changes.due()) refresh();
@@ -211,7 +215,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, readInbox(f, props.client))));
+  const inbox = createMemo((was: InboxItem[] | undefined) => {
+    tick();
+    try {
+      return keepItems(was, inboxItems(f, props.client));
+    } catch {
+      return was ?? []; // a file went bad just now: the next look finds the play damaged. A throw here would freeze the panel.
+    }
+  });
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -229,9 +240,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const r = view() === "gates" ? gates()[plays.index()] : current();
     return r?.play ?? null;
   };
+  /** The damaged play the cursor is on, or was before the play left the list. */
+  const damagedHere = () => {
+    const ref = view() === "inbox" ? questions.key()?.split(" ")[0] : plays.key();
+    return model().damaged.find((d) => d.ref === ref) ?? (rows().length ? undefined : model().damaged[0]);
+  };
+  /** Why a key has no row to act on, or "". */
+  const gone = (left: number) => (damagedHere() ? `✗ ${damagedHere()!.ref} is damaged. next: gw doctor` : left ? GONE : "");
   const shownLines = (): DetailLine[] => {
     if (view() === "client" && props.client) return clientLines(f, props.client);
     const play = shown();
+    const damage = play ? undefined : damagedHere();
+    if (damage) return [{ text: `${damage.ref} can't be read: ${damage.problem}`, tone: "bad" }, { text: "next: gw doctor", tone: "id" }];
     return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: !rows().length ? "No plays yet. Press n to drop in a raw idea." : (view() === "inbox" ? inbox() : view() === "gates" ? gates() : rows()).length ? GONE : "Nothing here needs you.", tone: "dim" as const }];
   };
   const detail = createMemo((): DetailLine[] => {
@@ -259,7 +279,6 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** `a`: read everything again, with the play's review in the panel. False, with the reason, when that can't be read. */
   const readAgain = (): boolean => {
     refresh();
-    setNotice(unread);
     if (shown()?.status !== "gate") return true;
     if (view() === "client") setView("board");
     setTab("Review");
@@ -456,7 +475,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (view() === "inbox") {
       const acts = k === "return" || k === "enter" || k === "d";
       const item = inbox()[questions.index()];
-      if (!item) return acts && inbox().length ? say(GONE) : undefined;
+      if (!item) return acts ? say(gone(inbox().length)) : undefined;
       if (k === "d") return answer(item.ref, item.question.id, null, `Accepted the default for ${item.question.id}`);
       if (acts) return ask({ kind: "answer", ref: item.ref, qid: item.question.id });
       return;
@@ -464,7 +483,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     // What a person is about to approve is read now, not when a file was last seen to move.
     if (k === "a" && !readAgain()) return;
     const row = view() === "gates" ? gates()[plays.index()] : current();
-    if (!row) return ["a", "x", "r"].includes(k) && (view() === "gates" ? gates() : rows()).length ? say(GONE) : undefined;
+    if (!row) return ["a", "x", "r"].includes(k) ? say(gone((view() === "gates" ? gates() : rows()).length)) : undefined;
     const gate = gateOf(row.play);
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
@@ -649,7 +668,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
                 }}
               </For>
               <Show when={!rows().length}>
-                <text fg={C.dim}> No plays yet. Press n and type a raw idea.</text>
+                <text fg={C.dim}>{model().damaged.length ? "" : " No plays yet. Press n and type a raw idea."}</text>
               </Show>
             </scrollbox>
           </Show>
