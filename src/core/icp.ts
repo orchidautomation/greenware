@@ -5,7 +5,7 @@ import { type ClayCallOptions, type ClayCallResult, clayx, clayxReads } from "..
 import {
   add, type Band, clear, type Company, extend, ICP_LIMITS, judge, type Judged, type Measure, measures, type Part, PARTS, placed, QUARTERS, shareRange, sum, suspects, type Tally, tallyOf, without, zero,
 } from "./icp-evidence.ts";
-import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
+import { type ClientPart, MADE_FROM, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
 import { gateBStandardsProblem } from "./gates.ts";
@@ -905,6 +905,8 @@ interface View {
   how: string;
   /** The profile stated now, when it isn't the one that was read. */
   restated: StatedText | null;
+  /** Why an approved profile is no longer followed. */
+  ended: string | null;
 }
 
 /** An approved profile holds clearly less of the wins than when it was approved. A person who chose a narrow one isn't asked to widen it every time. */
@@ -968,22 +970,22 @@ function viewOf(f: Factory, clientId: string): View | null {
   const here = statedHere(f, clientId);
   // Clay's business context is asked again only by a yes: showing a reading makes no call.
   const restated = !approved && here && (here.text !== stated?.text || here.how !== stated.how) ? here : null;
-  return { reading, approved, rule, options, open: !settled, how: approved?.how ?? stated?.how ?? "", restated };
+  return { reading, approved, rule, options, open: !settled, how: approved?.how ?? stated?.how ?? "", restated, ended: approvalEnded(f, clientId) };
 }
 
 /** Characters of a hash a person can compare and paste. At 12, two readings of one client never share one by chance. */
 const HASH = 12;
+const filterOf = (c: CheckedCut | { problem: string } | undefined) => (c && runs(c) ? [c.filter, c.query] : null);
 const hashOf = (x: unknown): string => sha256([canonical(x)]).slice(0, HASH);
 
 /** Everything a person is shown, as one hash: what would be saved, each count, warning and filter behind it, and how it is applied. Days are left out, so reading the same deals again tomorrow changes nothing. */
 function viewHash(f: Factory, clientId: string, v: View): string {
   const undated = (x: unknown) => JSON.parse(JSON.stringify(x).replace(/\d{4}-\d\d-\d\d/g, "")) as unknown;
-  const filter = (c: CheckedCut | { problem: string } | undefined) => (c && runs(c) ? [c.filter, c.query, c.count] : null);
   const { reading: r, approved } = v;
   return hashOf({
     shown: undated([shownOf(f, loadClient(f, clientId), v), factsOf(f, clientId, v).map(({ asOf: _, ...x }) => x), r.problems]),
     rule: v.rule, how: v.how, sentences: v.options.map((o) => ruleSentence(o.rule, r.labels)), groups: r.groups,
-    filters: [r.change?.cut, r.cut, approved?.cut].map(filter),
+    filters: [r.change?.cut, r.cut, approved?.cut].map((c) => c && [filterOf(c), "count" in c ? c.count : null]),
     stated: approved ? approved.sentence : [v.restated?.text ?? r.stated?.text ?? null, v.restated?.how ?? null],
   });
 }
@@ -1092,7 +1094,7 @@ const industriesOf = (r: Reading): string[] => (r.fields.industries?.values ?? [
 
 function shownOf(f: Factory, client: ClientConfig, v: View): Omit<IcpDecision, "hash" | "accept"> {
   const { reading: r } = v;
-  const ended = approvalEnded(f, client.id);
+  const { ended } = v;
   const t = r.dealTypes;
   const types = [...t.other, ...t.unknown].flatMap((x) => crmLabel(x) ?? []);
   const restated = v.restated ? `The stated profile changed since this reading: ${v.restated.source} now says something else. Read again before you approve: gw client icp ${client.id} --refresh.` : null;
@@ -1121,7 +1123,7 @@ const optionText = (o: Option) => `${o.label}. Plays target: ${o.targets}. ${o.c
 
 function section(f: Factory, clientId: string): SheetSection | null {
   const v = viewOf(f, clientId);
-  return v && { id: "icp", title: "Ideal customer profile", facts: factsOf(f, clientId, v), hash: viewHash(f, clientId, v) };
+  return v && { id: "icp", title: "Ideal customer profile", facts: factsOf(f, clientId, v), hash: viewHash(f, clientId, v), [MADE_FROM]: v };
 }
 
 function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
@@ -1134,7 +1136,7 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const window = r.windowDays ? "in the last 12 months" : "over all time";
 
   const recommended = v.options.find((o) => o.recommended);
-  const ask = recommended ? { question: d.title, options: v.options.map(optionText), recommended: optionText(recommended) } : undefined;
+  const ask = recommended ? { question: d.title, options: v.options.map(optionText), recommended: optionText(recommended), words: hashOf(v.options.map((o) => [ruleSentence(o.rule, labels), filterOf(o.choice === "stated" ? r.cut : r.change?.cut)])) } : undefined;
   const reach = `${v.options.length ? "" : `${rule ? "Plays target" : "Read so far"}: ${d.targets}. `}Never: ${d.never}.`;
   fact("rule", rule ? ruleSentence(rule, labels) : v.options.length ? d.title : "There is no profile to approve yet.", [...d.evidence, reach].join(" "), state, ask);
   d.checks.forEach((x, i) => fact(`check_${i + 1}`, x, "", "gap"));
@@ -1385,11 +1387,12 @@ export function previewCorrections(f: Factory, clientId: string, corrections: Re
   });
 }
 
-function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string): void {
+function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection): void {
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("Approving a customer profile needs a person at the terminal, outside a play stage.");
   const client = loadClient(f, clientId);
   withClientLock(f, clientId, () => {
-    const v = viewOf(f, clientId);
+    // What the page was made from, not what the files hold by now.
+    const v = shown ? (shown[MADE_FROM] as View) : viewOf(f, clientId);
     if (!v) throw new FactoryError(`Nothing has been read for ${clientId} yet. Run gw client icp ${clientId} first.`);
     const r = v.reading;
     const { expect, given } = givenOf(corrections);
@@ -1406,8 +1409,10 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     const sentence = ruleSentence(rule, r.labels);
     // A new version makes every play in flight answer to it, so the same rule with the same filter writes none.
     const before = v.approved;
-    const unchanged = before && before.sentence === sentence && before.how === how && canonical(before.cut.filter) === canonical(cut.filter);
-    const saved = unchanged ? before.cut : cut;
+    // Only what is still in force can stay as it is: the standard may have been changed since the page was made.
+    const inPlace = approvedProfile(f, clientId);
+    const unchanged = inPlace && inPlace.sentence === sentence && inPlace.how === how && canonical(inPlace.cut.filter) === canonical(cut.filter);
+    const saved = unchanged ? inPlace.cut : cut;
     if (!unchanged) refuseSecrets(`${sentence}\n${how}`, "This profile");
     if (!unchanged) setStandard(f, clientId, { key: ICP_STANDARD, rule: sentence, implementation: filterWords(saved, how), by });
     const approved: ApprovedProfile = {
@@ -1474,7 +1479,7 @@ export function playsOnOldProfile(f: Factory, clientId: string): OldProfilePlay[
   });
 }
 
-export const icpPart: ClientPart = { id: "icp", collect, section, accept };
+export const icpPart: ClientPart = { id: "icp", collect, section, accept, rereads: ["deal_type"], standards: [ICP_STANDARD], expects: true };
 
 // Gate A.
 

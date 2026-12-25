@@ -723,3 +723,35 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
   expect(lines.length).toBe(before_ + 1);
   expect(lines.filter((l) => l.includes("damaged"))).toEqual(["Nobody can say whether this play departs from acme's approved customer profile, because its copy is damaged: acme/p-01/.greenware/context/client/icp.json. A replan writes it again"]);
 });
+
+test("a yes saves the data its page was made from, whatever the files hold by then", async () => {
+  const { f } = client("smaller", "Field services, 200-2,000 employees, United States");
+  await collect(f);
+  const page = icpPart.section(f, "acme")!;
+  expect(page.facts.find((x) => x.ask)!.ask!.words).toMatch(/^[0-9a-f]{12}$/);
+  // Printed or stored, a section holds only what it shows.
+  expect(Object.keys(JSON.parse(JSON.stringify(page)) as object).sort()).toEqual(["facts", "hash", "id", "title"]);
+  // While the page is open, somebody restates the profile and the deals are read again.
+  setStandard(f, "acme", { key: ICP_STANDARD, rule: "Construction, 11-50 employees" });
+  crmIsNow(f, { name: "poorOutside" });
+  await collect(f);
+  expect(icpPart.section(f, "acme")!.hash).not.toBe(page.hash);
+  expect(() => icpPart.accept(f, "acme", { expect: page.hash }, "dana")).toThrow("Not saved");
+  icpPart.accept(f, "acme", { expect: page.hash }, "dana", page);
+  expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 51, max: 2000 }, countries: ["United States"], industries: ["field services"] });
+  expect(standard(f)!.rule).toStartWith("Companies with 51–2,000 employees");
+  // Another page's code is still refused.
+  expect(() => icpPart.accept(f, "acme", { expect: "0".repeat(12) }, "dana", page)).toThrow("this isn't the profile you read");
+});
+
+test("a yes to the approved profile puts it back in force when the standard was changed behind the page", async () => {
+  const { f } = client("agrees", "Field services, 200-2,000 employees, United States");
+  await collect(f);
+  yes(f);
+  const page = icpPart.section(f, "acme")!;
+  const { rule } = standard(f)!;
+  setStandard(f, "acme", { key: ICP_STANDARD, rule: "Construction, 11-50 employees" });
+  expect(approvedProfile(f, "acme")).toBeNull();
+  icpPart.accept(f, "acme", { expect: page.hash }, "dana", page);
+  expect([standard(f)!.rule, approvedProfile(f, "acme")!.sentence]).toEqual([rule, rule]);
+});
