@@ -14,8 +14,7 @@
  * of everything saved.
  *
  * `--stages headless` has real models run the play's stages too (an hour or more). Claude Code keeps its key from the
- * commands it starts, so those stages need a login of their own: point GW_CLAUDE_BIN at a script that signs in and then
- * runs `claude "$@"`.
+ * commands it starts, so there this script runs each `gw` the conversation asks for, and the stages sign in as it does.
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -49,7 +48,7 @@ async function factory(root: string, c: Case, stages: string) {
   writeFileSync(gwBin, `#!/bin/sh\nexec "${process.execPath}" "${join(REPO, "src", "cli", "main.ts")}" "$@"\n`);
   chmodSync(gwBin, 0o755);
   const env: Record<string, string> = {};
-  for (const k of ["HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "GW_CLAUDE_BIN"]) if (process.env[k]) env[k] = process.env[k]!;
+  for (const k of ["HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) if (process.env[k]) env[k] = process.env[k]!;
   Object.assign(env, {
     PATH: `${join(root, "bin")}:${process.env.PATH}`,
     GREENWARE_STATE_DIR: join(root, "state"),
@@ -81,7 +80,33 @@ async function factory(root: string, c: Case, stages: string) {
     if (c.start === "done") await gw(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"], undefined, scripted);
   }
   if (c.scenario) env.GW_SCENARIO = c.scenario;
-  return { env, gwBin };
+  return { env, gwBin, close: stages === "headless" ? runGwHere(root, gwBin, env) : () => {} };
+}
+
+/** Replaces the conversation's `gw` with one that asks this process to run it, so no key reaches the agent's shell. */
+function runGwHere(root: string, gwBin: string, env: Record<string, string>): () => void {
+  const main = join(REPO, "src", "cli", "main.ts");
+  const secret = crypto.randomUUID();
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    idleTimeout: 0,
+    async fetch(req) {
+      if (req.headers.get("x-trial") !== secret) return new Response("no", { status: 403 });
+      const { args, stdin } = (await req.json()) as { args: string[]; stdin: string };
+      return Response.json(await sh([process.execPath, main, ...args], env, join(root, "work"), stdin));
+    },
+  });
+  writeFileSync(`${gwBin}.ts`, `const args = process.argv.slice(2);
+const stdin = args.includes("-") ? await Bun.stdin.text() : "";
+const r = await fetch("http://127.0.0.1:${server.port}", { method: "POST", headers: { "x-trial": "${secret}" }, body: JSON.stringify({ args, stdin }), timeout: false } as RequestInit);
+const { code, out, err } = (await r.json()) as { code: number; out: string; err: string };
+process.stdout.write(out);
+process.stderr.write(err);
+process.exitCode = code;
+`);
+  writeFileSync(gwBin, `#!/bin/sh\nexec "${process.execPath}" "${gwBin}.ts" "$@"\n`);
+  return () => void server.stop(true);
 }
 
 type Board = { ref: string; stage: string; status: string; next: { action: string } }[];
@@ -159,8 +184,11 @@ async function judge(c: Case, turns: Turn[], model: string, env: Record<string, 
 async function converse(c: Case, dir: string, o: { plugin: string; model: string; judge: string; stages: string }): Promise<Result> {
   const root = join(dir, "run");
   const result: Result = { case: c.id, title: c.title, arm: o.plugin, model: o.model, turns: [], places: {}, scores: [] };
+  let close = () => {};
   try {
-    const { env, gwBin } = await factory(root, c, o.stages);
+    const f = await factory(root, c, o.stages);
+    const { env, gwBin } = f;
+    close = f.close;
     let places = await board(gwBin, env, root);
     const session = crypto.randomUUID();
     for (const line of c.person) {
@@ -174,6 +202,8 @@ async function converse(c: Case, dir: string, o: { plugin: string; model: string
     result.scores = [...everyConversation(result.turns), ...c.checks.flatMap((k) => scoreCheck(k, result.turns, places) ?? []), ...(await judge(c, result.turns, o.judge, env, root))];
   } catch (e) {
     result.error = clean((e as Error).message);
+  } finally {
+    close();
   }
   save(join(dir, "result.json"), result);
   save(join(dir, "conversation.txt"), transcript(result.turns));
