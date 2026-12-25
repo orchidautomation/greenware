@@ -36,7 +36,7 @@ beforeEach(() => {
   addClient(f, { id: "kestrel", name: "Kestrel", domain: "kestrel.example", clayWorkspaceId: WS });
   mkdirSync(join(f.root, "clients", "kestrel", ".clay"), { recursive: true });
   state = join(f.root, "clients", "kestrel", ".clay", "fake.json");
-  process.env.GW_CLAY_BIN = join(import.meta.dir, "fake-clay-release.ts");
+  process.env.GW_CLAY_BIN = join(import.meta.dir, "./fake-clay-release.ts");
   // Clay's side of a webhook: a post starts a run when the trigger is live, or when this Clay ignores that.
   server = Bun.serve({
     port: 0,
