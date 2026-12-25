@@ -28,7 +28,7 @@ $ gw show acme/rule-01
 the planner needs your ruling (needs-ruling.md):
   # Decisions at Gate A
 
-  Answer each by its number, with an option's name or your own words, like `1: seed-ae`. `1: as recommended` takes the recommendation. Greenware shows your own words back before they count, and a plain yes when the plan doesn't say what it means. The questions and options are the planner's words.
+  Answer each by its number, with an option's name or your own words, like `1: seed-ae`. `1: as recommended` takes the recommendation. Greenware shows you some answers once more before they count: your own words, a plain yes the plan doesn't tie to its recommendation, and an option whose text could mean a no or a wait. The questions and options are the planner's words.
 
   1. Who approves a candidate? (`approver`)
      - Recommended (builds this version): `seed-ae` The AE of the seed account
@@ -41,10 +41,10 @@ A plain approval is refused, because approving past an open question would drop 
 
 ```text
 $ gw approve acme/rule-01 --gate A
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. Who approves a candidate? (recommended: The AE of the seed account). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. Who approves a candidate? (recommended: The AE of the seed account). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended" --expect 4bdb7d13…. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
 ```
 
-Every question needs an answer: an option's name, `as recommended`, or your own words, which `gw` shows back and takes only with `--as-is`. It does the same with a plain `yes` when the plan doesn't say which option that means. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
+Every question needs an answer: an option's name, `as recommended`, or your own words, which `gw` shows back and takes only with `--as-is`. It does the same with a plain `yes` unless the plan says that means its recommendation, and with an option whose text could mean a no or a wait. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
 
 ```bash
 # The plan is right once your rulings are applied: approve with them. Build follows the rulings where they differ from plan.md.
@@ -134,7 +134,7 @@ The limit is on what Clay metered, checked before each spend-class call, so the 
 | `… hasn't passed Gate A yet: …` | Nothing to void, also when you stopped the play at Gate A | Answer the questions, or `gw retry <play>`, then rule at the gate |
 | `Reopening a gate needs a comment` | Rulings are the point | `--comment "<rulings>"` |
 | `Nothing was approved: … isn't a plain yes` | The comment is neither a yes nor a ruling that starts with a number or key | Start each ruling with what it answers (`1: …`), or pick one of the two commands it prints |
-| `Nothing was approved yet: Build would be told exactly this …` | Your answer isn't an option's name or `as recommended` | Run the command it prints, with `--as-is`, if that says what you mean |
+| `Nothing was approved yet: Build would be told exactly this …` | Your answer is your own words, a yes that isn't plainly the recommendation, or an option whose text could mean a no or a wait | Run the command it prints, with `--as-is`, if that says what you mean |
 | `… names … which this version can't give` | That option sends the plan back, stops the play or waits | Run the command the message gives for it, or pick another option |
 | `--approve can't apply: …` | The ruling has no `Plan limit:` line, Gate A's approval no longer covers the current artifacts, or the plan needs a decision of its own from you (an open question, gold data, a blocked requirement, a new signal and the rest listed in [section 1](#1-rulings-at-gate-a)) | Reopen without `--approve`, then approve the replan at the gate |
 

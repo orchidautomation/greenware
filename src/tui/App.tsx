@@ -242,14 +242,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
-  const keepWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused) => {
-    const held = holdWords(e, m.held);
-    const { settled, canStand, open } = held;
+  const keepWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused, before = m.held) => {
+    const held = holdWords(e, before);
+    const { settled, means, replaced, canStand, open } = held;
     const words = held.waiting.join("; ");
     setMode({ ...m, held });
     setNotice([
       e.why,
       settled.length ? `Your rulings so far: "${settled.join("; ")}"` : "",
+      means.length ? `That is: ${means.join("; ")}` : "",
+      replaced.length ? `Replaced, and only on record: "${oneLine(replaced.join("; "))}"` : "",
       words ? `Your words: "${oneLine(words)}"` : "",
       `${canStand && held.needed ? "Type as is to approve with exactly these words, or another answer to replace them; " : canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
     ].filter(Boolean).join("\n"));
@@ -281,12 +283,12 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
           setMode(m);
           return setNotice("That looks like it holds a password or key, so nothing was saved. Take it out and type the rest again.");
         }
-        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, held?.answers);
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, held);
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
-        if (words && "refused" in words) return keepWords(m, words.refused);
+        if (words && "refused" in words) return keepWords(m, words.refused, words.before);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
         // Rulings typed in several goes add up. Words before them that aren't rulings stay on record as set aside.
-        if (words && "comment" in words) return void setMode({ ...m, held: holdRulings(words, held) });
+        if (words && "comment" in words) return void setMode({ ...m, held: holdRulings(words, words.before) });
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
