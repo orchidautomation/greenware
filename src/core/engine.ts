@@ -1656,7 +1656,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     const doubt = leaseDoubt(lease);
     forceEnd(f, before, lease, d.killGraceMs ?? KILL_GRACE_MS);
     // Said, not hidden: nothing was signalled, so "stopped" alone would read as if the process had been ended.
-    if (doubt) unsignalled = `gw did not signal pid ${lease.pid}: ${doubt}. If that is the run, it stops at its next heartbeat, within ${HEARTBEAT_MS / 1000} s; look at it with: ps -p ${lease.pid}`;
+    if (doubt) unsignalled = `pid ${lease.pid} was not signalled: ${doubt}. If that is the run, it stops at its next heartbeat, within ${HEARTBEAT_MS / 1000} s; look at it with: ps -p ${lease.pid}`;
     reason = `stopped by ${by} (--force)`;
     forced = openAttempt(before);
   }

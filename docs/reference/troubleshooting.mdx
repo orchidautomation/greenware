@@ -1256,7 +1256,7 @@ A lease is only live while the process it names is: one recorded before a reboot
 When gw can't tell whether the process with that pid is the run (`ps` is refused, as in some sandboxes, or an older gw recorded it), the play counts as running and the message adds "as far as gw can tell". If you know nothing runs it, `gw stop <client>/<play> --comment "…" --force` frees the play. It then signals nothing, and says so:
 
 ```text
-gw did not signal pid 4242: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p 4242
+pid 4242 was not signalled: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p 4242
 ```
 
 ### "the factory's signing secret (.greenware/secret) is missing"

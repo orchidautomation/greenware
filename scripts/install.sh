@@ -58,7 +58,13 @@ can_write() {
     [ "$up" != "$at" ] || break
     at="$up"
   done
-  if [ -d "$at" ] && probe="$(mktemp "$at/.greenware-check.XXXXXX" 2>/dev/null)"; then rm -f "$probe"; return 0; fi
+  # An install killed right here leaves its file; the next one takes it away.
+  for f in "$at"/.greenware-check.*; do
+    [ -e "$f" ] || continue
+    probe="${f##*/.greenware-check.}"
+    kill -0 "${probe%%.*}" 2>/dev/null || rm -f "$f"
+  done
+  if [ -d "$at" ] && probe="$(mktemp "$at/.greenware-check.$$.XXXXXX" 2>/dev/null)"; then rm -f "$probe"; return 0; fi
   stop "can't write in $at. Make it a folder your user can write in (don't run this with sudo)${2:+, or choose another one with $2=<folder>}, then run this again."
 }
 tidy() {

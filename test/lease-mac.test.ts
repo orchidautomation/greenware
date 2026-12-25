@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { hostname, uptime } from "node:os";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { stopPlay } from "../src/core/engine.ts";
 import { type Factory } from "../src/core/factory.ts";
@@ -15,6 +15,8 @@ import { tempFactory } from "./helpers.ts";
  */
 const real = { ...machine };
 const HOST = "studio.local";
+/** Long before every lease here was written. The machine the tests run on may have booted a minute ago. */
+const UP = 5 * 3600;
 const SESSION = "7C1D0C4E-1111-2222-3333-444455556666";
 /** What ps answers for this test's own live process. */
 let ps: { utc: string | null; local: string | null; state: string };
@@ -24,6 +26,7 @@ beforeEach(() => {
   Object.assign(machine, {
     proc: "/nonexistent/proc",
     hostname: () => HOST,
+    uptime: () => UP,
     bootSession: () => SESSION,
     ps: (_pid: number, fixed: boolean) => (fixed ? ps.utc : ps.local) && `${ps.state}   ${fixed ? ps.utc : ps.local}`,
   });
@@ -43,7 +46,7 @@ describe("a live run is never called dead", () => {
   test("when the clock is set while it runs: the boot id is the system's, not worked out from the clock", () => {
     const l = lease();
     expect(l.bootId).toBe(`session-${SESSION}`);
-    machine.uptime = () => real.uptime() + 3600;
+    machine.uptime = () => UP + 3600;
     rereadBoot();
     expect(leaseExpiry(l)).toBeNull();
     expect(sameProcess(asRef(l))).toBe(true);
@@ -54,7 +57,7 @@ describe("a live run is never called dead", () => {
     rereadBoot();
     const l = lease();
     expect(l.bootId).toStartWith("boot-");
-    machine.uptime = () => real.uptime() + 1.5;
+    machine.uptime = () => UP + 1.5;
     rereadBoot();
     expect(bootId()).not.toBe(l.bootId!);
     expect(leaseExpiry(l)).toBeNull();
@@ -166,7 +169,7 @@ describe("a dead run is still found", () => {
   test("when only the time it was recorded says it predates the boot", () => {
     machine.bootSession = () => null;
     rereadBoot();
-    const old = ago(uptime() * 1000 + 60_000);
+    const old = ago(UP * 1000 + 60_000);
     expect(leaseExpiry(lease({ bootId: "boot-1", pidStart: null, startedAt: old, heartbeatAt: old }))).toContain("before this host booted");
     // A run still refreshing it since the boot is alive, even if the clock was moved past its start.
     expect(leaseExpiry(lease({ bootId: "boot-1", pidStart: null, startedAt: old }))).toBeNull();
@@ -210,7 +213,7 @@ describe("when nothing says whether a live pid is the run", () => {
       ps.utc = ps.local = null;
       let said = "";
       const stopped = stopPlay(t.f, play, { comment: "practising a forced stop", force: true, by: "sam", unsignalled: (why) => void (said = why) });
-      expect(said).toBe(`gw did not signal pid ${stranger.pid}: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p ${stranger.pid}`);
+      expect(said).toBe(`pid ${stranger.pid} was not signalled: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p ${stranger.pid}`);
       expect(stopped).toMatchObject({ status: "stopped", statusMessage: `Stopped by sam: practising a forced stop (${said})` });
       expect(pidAlive(stranger.pid)).toBe(true);
       expect(readLease(t.f, play)).toBeNull();
