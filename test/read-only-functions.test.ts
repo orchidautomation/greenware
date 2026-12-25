@@ -154,8 +154,11 @@ describe("Gate A asks only about what Clay doesn't show", () => {
       expect(declare).toThrow("Clay gave no answer about t_suppress");
     }
     expect(ids()).toEqual([]);
-    answer("plan_upgrade_required", 1);
-    expect(declare()).toMatchObject({ play: "one", changed: true });
+    for (const [code, exit] of [["plan_upgrade_required", 1], ["auth_forbidden", 3]] as const) {
+      answer(code, exit);
+      expect(declare()).toMatchObject({ play: "one", changed: true });
+      declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read });
+    }
   });
 
   test("the champion play needs one declaration at most, and none when Clay shows the table's columns", () => {

@@ -785,8 +785,11 @@ const METER_RETRY_MS = [250, 750];
 /** Answers that stay the same however often it is asked: what the client's Clay plan or simulated Clay doesn't have. */
 const NEVER_ANSWERS = new Set(["plan_upgrade_required", "twin_unsupported"]);
 
-/** Whether a failed read is Clay's own standing answer (there is no such thing, or not on this plan), and not a moment's trouble reaching it. */
-export const standingNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => [2, 6].includes(r.exitCode) || NEVER_ANSWERS.has(clayErrorCode(r.stderr) ?? "");
+/** Whether a failed read is Clay's own standing answer (there is no such thing, not on this plan, not for this login), and not a moment's trouble reaching it. */
+export const standingNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => {
+  const code = clayErrorCode(r.stderr) ?? "";
+  return [2, 6].includes(r.exitCode) || NEVER_ANSWERS.has(code) || code === "auth_forbidden";
+};
 
 /** What a read of the draft found (ReadJson): the answer, null when Clay says it doesn't show this, undefined when it couldn't be read. */
 export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? r.json : standingNo(r) ? null : undefined);
