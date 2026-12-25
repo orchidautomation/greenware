@@ -695,6 +695,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ? z.object({ trigger: z.object({ id: z.string() }), data: z.array(z.object({ row: z.object({ id: z.string() }), run: z.object({ id: z.string() }) })), failedRows: z.array(z.unknown()).max(0) }).safeParse(r.json)
     : undefined;
   const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
+  const heldPublish = r.classified.path.join(" ") === "workflows publish" && r.exitCode !== 0 ? heldApproval(r.stderr) : undefined;
   const signal = human ? signalRowEvidence(o, args, r, human) : {};
   const entry = {
     ts: nowIso(),
@@ -713,6 +714,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest ? { heldTestId: heldTest } : {}),
+    ...(heldPublish ? { heldPublish } : {}),
     ...signal,
   };
   // A signal add that Clay accepted but whose rows can't be identified would otherwise fail silently at Verify.

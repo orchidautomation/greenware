@@ -27,14 +27,7 @@ export interface ExpectedFailure {
 }
 
 /** Failures already known and tracked. One that stops failing fails the check too, so an entry can't outlive its issue. */
-export const EXPECTED_FAILURES: ExpectedFailure[] = [
-  {
-    from: "v0.20.1",
-    stop: "gate-b",
-    message: 'maps "entity_type", which is not an input of upsert-audiences-record',
-    issue: "ORCHID-770",
-  },
-];
+export const EXPECTED_FAILURES: ExpectedFailure[] = [];
 
 const USAGE = `usage: bun scripts/upgrade-check.ts [--from <tag>] [--keep]
 

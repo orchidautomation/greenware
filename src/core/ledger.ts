@@ -54,6 +54,8 @@ export interface LedgerCall {
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];
   heldTestId?: string;
+  /** The approval request Clay held a `workflows publish` on: nothing ran, and approving it publishes. */
+  heldPublish?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
   /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */

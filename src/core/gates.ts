@@ -1712,6 +1712,15 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
   return answered || unanswered ? "maybe" : null;
 }
 
+/** Who a voided approval names when no person took it back. */
+export const ENGINE = "greenware";
+
+/** Gate B's approval ends with the draft it was for: Clay refused to publish that draft, and Build makes another. */
+export function voidGateB(f: Factory, play: PlayState, why: string): void {
+  const voided = Approval.parse({ gate: "B", decision: "rejected", by: ENGINE, at: nowIso(), comment: why, artifactHash: gateHash(f, play, "B", true) });
+  writeSignedRecord(f, approvalPath(f, play, "B"), "approval", voided as unknown as Record<string, unknown>);
+}
+
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   rejectPlaceholder(d.comment, "--comment");
   rejectPlaceholderAnswers(d.comment);

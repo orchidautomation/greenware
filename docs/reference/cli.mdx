@@ -60,7 +60,7 @@ It makes the change in the foreground, starts `gw run <client>/<play>` in the ba
 
 A play-moving command running in your terminal that gets `SIGINT`, `SIGTERM` or `SIGHUP` (Ctrl-C, a closed terminal, a caller's timeout) stops the stage agent, records the attempt as `interrupted`, leaves the play `ready`, prints `interrupted <client>/<play>; gw retry <client>/<play> resumes` and exits `128+n` (`143` for `SIGTERM`).
 
-Only one process runs a play at a time: a run holds a lease on it (`.greenware/locks/<client>--<play>.lock`, with a heartbeat). A second driver exits `4` instead of starting. If the process running a play dies (a killed terminal, a timed-out caller, a reboot), its `status` stays `running` in `--json` (with `run.state: "stale"`), and `gw status`, `gw inbox` and `gw show` say it stopped partway. `gw retry <client>/<play>` recovers it: it closes the dead attempt as `interrupted` (which doesn't count against the retry budget) and runs the stage again.
+Only one process runs a play at a time: a run holds a lease on it (`.greenware/locks/<client>--<play>.lock`, with a heartbeat). A second driver exits `4` instead of starting. If the process running a play dies (a killed terminal, a timed-out caller, a reboot), its `status` stays `running` in `--json` (with `run.state: "stale"`), and `gw status`, `gw inbox` and `gw show` say it stopped partway. `gw retry <client>/<play>` recovers it: it closes the dead attempt as `interrupted` (which doesn't count against the retry budget) and runs the stage again. [`gw resume`](#gw-resume) does that for every play whose run died.
 
 ## Setup
 
@@ -608,6 +608,16 @@ gw run [<client>/<play>] [--detach] [--json]
 Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
 
 With no play named, it leaves a play whose [idea names another client](#gw-idea) and prints one line for each, with the command that starts it and the one that moves it to that client. `--json` lists them in `held` (`ref`, `clients`, `run`, `move`), which is empty when there are none. Naming the play starts it, because then a person has said whose it is; inside a play stage (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set) that is refused.
+
+### gw resume
+
+```bash
+gw resume [--detach] [--json]
+```
+
+After a reboot, goes on with every play whose run died, across every client: its process is gone, or a signal nobody typed ended it (`SIGTERM`, `SIGHUP`). It prints one line for each play it resumes and each unfinished one it leaves, with the reason. It leaves a play that another process runs (on another computer, while its last heartbeat is under two minutes old), one that waits for you at a gate or on questions, one that is `blocked`, `manual` or stopped, one whose run you ended with Ctrl-C, and one that is `ready` but was never cut short. Running it again does nothing more.
+
+Plays run one after another in this terminal; `--detach` starts each in the background, as `gw run <client>/<play> --detach` does. Under Herdr it opens each play's tab, which goes on by itself. `--json` prints `resumed` (each play's result as `gw run` prints it, plus `why`) and `left` (`ref`, `stage`, `status`, `why`). Exits `3` when a resumed play lands `blocked` or `manual`, and `1` when one couldn't start. It is refused inside a play stage.
 
 ### gw inbox
 

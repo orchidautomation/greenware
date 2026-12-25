@@ -156,6 +156,42 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
 }
 
 /**
+ * Puts the tested values back where applyGoLive changed them, after Clay refused to publish and before Build gets the
+ * draft (ORCHID-770): Verify tests the draft in test mode, and Build must never find it switched to live. Reads each
+ * value back. Null when every edited path holds its tested value again (or none was changed), else why not.
+ */
+export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[]): string | null {
+  const journal = goLiveJournal(f, play, review);
+  if (!journal) return null;
+  const { read, write } = engineCall(f, play);
+  const wf = snap.workflowId;
+  const triggerNames = signedTriggerNames(snap);
+  const draft = readDraft(read, wf);
+  if (typeof draft === "string") return draft;
+  const resolved = resolve(draft, edits, triggerNames);
+  if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
+  const pending = new Map<string, Record<string, unknown>>();
+  for (const r of resolved as Resolved[]) {
+    const { edit } = r;
+    if (holds(r.body, edit.path, edit.from)) continue;
+    if (!holds(r.body, edit.path, edit.to)) return `${editLabel(edit)} (${r.id}) is ${shown(r.body, edit.path)}, neither its tested nor its go-live value`;
+    const key = `${r.kind}:${r.id}`;
+    const body = withValueAt(pending.get(key) ?? r.body, edit.path, valueAt(r.kind === "node" ? journal.nodes[r.id] : snap.triggerSettings?.[r.id], edit.path)) as Record<string, unknown>;
+    pending.set(key, body);
+    const top = edit.path[0]!;
+    const input = JSON.stringify({ [top]: body[top] ?? null });
+    const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
+    if (sent.exitCode !== 0) return `Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)})`;
+  }
+  const after = readDraft(read, wf);
+  if (typeof after === "string") return after;
+  const back = resolve(after, edits, triggerNames);
+  if (typeof back[0] === "string") return (back as string[]).join("; ");
+  const wrong = (back as Resolved[]).filter((r) => !holds(r.body, r.edit.path, r.edit.from));
+  return wrong.length ? wrong.map((r) => `${editLabel(r.edit)} (${r.id}) reads back ${shown(r.body, r.edit.path)}, not ${show(r.edit.from)}`).join("; ") : null;
+}
+
+/**
  * What differs between the draft now and the tested snapshot, beyond golive.md's edits, each change spelled out.
  * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with
  * a new id, or a node's recent output paths, is not a change.

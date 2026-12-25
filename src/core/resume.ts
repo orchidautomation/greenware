@@ -1,0 +1,52 @@
+import type { Factory } from "./factory.ts";
+import { hostName, inspectRun } from "./lease.ts";
+import { isHeld } from "./hold.ts";
+import { stageDef } from "./pipeline.ts";
+import { listPlays } from "./play.ts";
+import type { PlayState } from "./schemas.ts";
+
+/** One play as `gw resume` sees it: whether its run died, and why it is resumed or left. */
+export interface ResumeItem {
+  play: PlayState;
+  resume: boolean;
+  why: string;
+}
+
+/**
+ * Every unfinished play, and whether the run it had died without a person ending it (ORCHID-770): the process is gone
+ * (a reboot, a kill), or a signal nobody typed ended it (SIGTERM, a closed terminal). A play somebody runs now, one that
+ * waits for a person, one a person stopped and one nobody started are left. Reads only.
+ */
+export function deadRuns(f: Factory): ResumeItem[] {
+  return listPlays(f).filter((p) => p.status !== "done" && p.status !== "retired").map((play) => ({ play, ...judge(f, play) }));
+}
+
+function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {
+  const run = inspectRun(f, play);
+  const leave = (why: string) => ({ resume: false, why });
+  if (run.state === "live") {
+    const { pid, host, heartbeatAt } = run.lease!;
+    return leave(host === hostName() ? `pid ${pid} is running it` : `${host} runs it (last heartbeat ${heartbeatAt})`);
+  }
+  switch (play.status) {
+    case "running":
+      return { resume: true, why: `its run died: ${run.reason}` };
+    case "ready": {
+      const last = play.attempts.at(-1);
+      const words = last?.outcome === "interrupted" ? last.errors[0] ?? "" : /^Interrupted: (.*); gw run resumes$/.exec(play.statusMessage ?? "")?.[1];
+      if (words !== undefined && /SIGINT/.test(words)) return leave("a person stopped its run with Ctrl-C");
+      if (words !== undefined) return { resume: true, why: `its run was cut short: ${words}` };
+      // Killed between two stages: the play was already saved as ready, and only its lease says a run had it.
+      if (run.lease) return { resume: true, why: `its run died between stages: pid ${run.lease.pid} on ${run.lease.host} is gone` };
+      return leave("ready, and no run of it died");
+    }
+    case "gate":
+      return leave(`waits for your decision at ${stageDef(play.stage, play.deliverable).title}`);
+    case "waiting_human":
+      return leave(isHeld(play) ? "waits for you to say which client it is for" : "waits for you");
+    case "stopped":
+      return leave("a person stopped it");
+    default:
+      return leave(`stopped at ${stageDef(play.stage, play.deliverable).title} (${play.status})`);
+  }
+}

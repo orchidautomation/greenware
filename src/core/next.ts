@@ -23,6 +23,7 @@ import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
+import { GO_LIVE_REFUSED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -529,6 +530,15 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
+      if (play.status === "manual" && msg.startsWith(GO_LIVE_REFUSED)) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate A --comment "<what golive.md should change instead>"`,
+          needsHuman: true,
+          reason: `${cut(msg.split(". gw reopen ")[0]!, 400)}: the user reopens Gate A so Plan writes other go-live edits, then approves again`,
+          review: existing(f, play, ["golive.md"]),
+        };
+      }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {
           action: "retry",
@@ -538,7 +548,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
-      // A Gate B rejection with no build loop left stops here: only a fresh budget (--from) lets Build go on.
+      // A Gate B rejection, or a draft Clay won't publish, with no build loop left stops here: only a fresh budget (--from) lets Build go on.
       if (play.status === "manual" && /no build loop left/.test(msg)) {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
       }

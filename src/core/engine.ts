@@ -50,10 +50,11 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, ENGINE, voidGateB } from "./gates.ts";
+import { type DraftRefusal, GO_LIVE_REFUSED } from "./publish-refusal.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
@@ -595,6 +596,8 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     return loadPlay(f, moved);
   }
   if (def.gate === "B") {
+    const stopped = draftFailsClay(f, moved);
+    if (stopped) return stopped;
     const ruled = currentRulings(f, moved);
     const plural = (n: number) => (n === 1 ? "" : "s");
     const accepted = ruled.accepted.length ? ` · ${ruled.accepted.length} finding${plural(ruled.accepted.length)} accepted by a person` : "";
@@ -618,10 +621,49 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       values.length && `gw todo done ${ref} ${values.length === 1 ? values[0]!.key : "<key>"} --value "<value>" && gw reject ${ref} --gate B --to build --comment "use the values I supplied"`,
       free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${free.map((x) => `gw todo done ${ref} ${x.key}`).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
     ].filter(Boolean).join("; ")}` : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${askedAgain(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
   }
   if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
   return setStatus(f, moved, "ready");
+}
+
+/**
+ * Clay's own validation of the draft, before a person is asked at Gate B: they are never asked to approve one Clay won't
+ * publish (ORCHID-770). Null when it passes. A draft it fails goes back to Build; a check that couldn't be read stops
+ * the play for a retry, which asks again and runs no stage.
+ */
+function draftFailsClay(f: Factory, play: PlayState): PlayState | null {
+  // `running` while Clay is asked: a gw that dies here leaves a play that can be resumed.
+  const asking = setStatus(f, play, "running", "Asking Clay whether the draft can be published, before Gate B");
+  try {
+    const errors = clayDraftErrors(f, asking, "human");
+    return errors.length ? loopToBuild(f, asking, "gate_b", errors) : null;
+  } catch (e) {
+    if (!(e instanceof ClayUnavailableError)) throw e;
+    return setStatus(f, asking, "blocked", `Clay unavailable: couldn't check the draft before Gate B, which says nothing about the draft (${e.message}). gw retry ${refString(play)} checks it again`);
+  }
+}
+
+/** At Gate B, why a person who approved already is asked again. */
+function askedAgain(f: Factory, play: PlayState): string {
+  const last = loadApproval(f, play, "B");
+  return last?.decision === "rejected" && last.by === ENGINE ? ` · asked again because the draft approved before never went live: ${last.comment}` : "";
+}
+
+/**
+ * Clay refused to publish the approved draft and nothing is live (runPublish read both): the play goes back to Build with
+ * Clay's reasons, and Verify, Audit and Gate B run on the new draft. When only golive.md's edits make the draft
+ * unpublishable, Build has nothing to fix: the play waits for a person to have the plan changed.
+ */
+function draftRefused(f: Factory, play: PlayState, refusal: DraftRefusal): PlayState {
+  const first = refusal.reasons[0] ?? "it gave no reason";
+  appendEvent(f, play, "note", { publishRefused: refusal }, "publish");
+  // The state moves first: a gw killed in between leaves an approval of an older draft, never a play stuck at Publish.
+  const back = refusal.goLive
+    ? setStatus(f, { ...play, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${GO_LIVE_REFUSED}: ${first}. The tested draft passes Clay's validation, so Build has nothing to fix, and nothing is live. gw reopen ${refString(play)} --gate A --comment "<what golive.md should change instead>" has Plan write other edits`)
+    : loopToBuild(f, play, "publish", refusal.reasons);
+  voidGateB(f, back, `Clay refused to publish it: ${first}`);
+  return back;
 }
 
 /** The audience each trigger will run on, read from Clay as a person's read, beside the plan's (live-audience.ts). */
@@ -659,11 +701,22 @@ function gateBMessage(f: Factory, play: PlayState): string {
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
 
+/** What sends a play back to Build, as its fix list is headed. */
+const LOOP_FROM = {
+  verify: "Verify findings",
+  audit: "Audit findings",
+  gate_b: "What Clay's validation of the draft found before Gate B",
+  publish: "Why Clay refused to publish the draft",
+} as const;
+
+/** Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change. */
+const loopCheckpoint = (play: PlayState): NonNullable<PlayState["gateFeedback"]> => ({ at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true });
+
 /**
  * Send the play back to Build with a fix list, or stop for a human once every build loop is spent (maxBuildLoops
  * counts fix rounds). A stop still writes the list, which `gw retry --from build` hands to Build, and takes no loop.
  */
-function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[], ruling?: string): PlayState {
+function loopToBuild(f: Factory, play: PlayState, from: keyof typeof LOOP_FROM, fixes: string[], ruling?: string): PlayState {
   const spent = noBuildLoopLeft(f, play);
   const loops = spent ? play.buildLoops : play.buildLoops + 1;
   const dir = playDir(f, play);
@@ -672,12 +725,13 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   let at = Date.now();
   while (existsSync(join(dir, "feedback", `${from}-${at}.md`))) at++;
   const heading = spent ? `no build loop left, ${play.buildLoops} of ${f.config.maxBuildLoops} used` : `loop ${loops} of ${f.config.maxBuildLoops}`;
-  writeAtomic(join(dir, "feedback", `${from}-${at}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
+  writeAtomic(join(dir, "feedback", `${from}-${at}.md`), `# ${LOOP_FROM[from]} (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
+  const clay = from === "publish" ? "Clay refused to publish the draft" : from === "gate_b" ? "Clay says the draft can't be published, so Gate B wasn't asked" : null;
+  // Past Verify and Audit there is no finding to accept: the play waits at Build, where a fresh loop budget can start.
+  if (spent && clay) return setStatus(f, { ...play, stage: "build", gateFeedback: loopCheckpoint(play) }, "manual", `${clay}, and no build loop left (${loops} of ${f.config.maxBuildLoops} used): ${fixes[0] ?? ""}. gw retry ${refString(play)} --from build starts a fresh loop budget`);
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
-  // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
-  const checkpoint = { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
-  const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
-  return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
+  const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", gateFeedback: loopCheckpoint(play) });
+  return setStatus(f, back, "ready", clay ? `Back to Build: ${clay}: ${fixes[0] ?? ""}` : `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
 
 /**
@@ -984,6 +1038,7 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. Nothing was published`);
     play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
+    if (!r.ok && r.draft) return draftRefused(f, loadPlay(f, ref), r.draft);
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);
     refreshOwedDocs(f, ref);
     noteMadeInOps(f, loadPlay(f, ref));
@@ -1200,6 +1255,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);
+  // A play that stopped on its way to Gate B goes through the same door again, Clay's validation included.
+  if (def.gate === "B") return moveOn(f, { ...play, stage: pipelineFor(play.deliverable)[pipelineFor(play.deliverable).findIndex((p) => p.id === play.stage) - 1]!.id });
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
