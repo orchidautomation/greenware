@@ -52,7 +52,7 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   person("you'd answer them; the demo takes the defaults");
   acceptAllDefaults(f, ref);
   play = await advance(f, ref);
-  step(play, "Research → Spec → Plan: spec, contract, graph and credit cost");
+  step(play, "Research → Spec → Plan: spec, contract, graph and paid steps");
   person("you'd approve plan and budget; the demo does, waiving holdouts");
   decideGate(f, ref, { gate: "A", decision: "approved", by: "demo", waiveGold: "Simulated play: it has no holdouts, and the backtest stays unverified." });
   play = await advance(f, ref);

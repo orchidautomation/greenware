@@ -37,10 +37,10 @@ A plain approval is refused, because approving past an open question would drop 
 
 ```text
 $ gw approve acme/rule-01 --gate A
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Approve with --comment "<your rulings>" (for example "1-4 as recommended"), or reject with --comment to replan.
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. The seed AE or the candidate territory owner approves? (recommended: seed AE). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
 ```
 
-Two ways forward:
+Every question needs an answer. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
 
 ```bash
 # The plan is right once your rulings are applied: approve with them. Build follows the rulings where they differ from plan.md.

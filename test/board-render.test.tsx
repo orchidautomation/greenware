@@ -4,7 +4,7 @@
  * test renderer at 80×24 and 200×50.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
@@ -382,7 +382,7 @@ test("approve after refused words on the board records that they were set aside 
 test("a ruling that decides nothing can't be approved past on the board, with as is or approve (ORCHID-756)", async () => {
   const { ref, say, until } = await refusedOnBoard("1: ?", "1. Keep the 25 cap per seed? Recommended: yes.\n");
   await say("approve");
-  await until("leave a decision open");
+  await until("decisions only you can make");
   await say("as is");
   await until("isn't a plain yes");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
@@ -393,6 +393,46 @@ test("a ruling that decides nothing can't be approved past on the board, with as
   await say("approve");
   await until("Approved");
   expect(loadApproval(t.f, ref, "A")!.comment).toStartWith("1: 25\nTyped at the gate and set aside before approving: 1: ?");
+});
+
+test("two rulings typed one after the other on the board both reach the signed approval and Build (ORCHID-756)", async () => {
+  t = tempFactory({ gold: true });
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Keep the 25 cap per seed? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n3. Post to Slack? Recommended: yes.\n");
+  const { s, press, until } = await liveBoard();
+  const say = async (text: string) => {
+    await s.mockInput.typeText(text);
+    s.mockInput.pressEnter();
+  };
+  const flat = async (text: string) => (await until(text)).replace(/\s+/g, " ");
+  await press("a");
+  await until("Type approve to confirm");
+  await say("1: no");
+  expect(await flat("Still open")).toContain("2. Mail EU contacts?");
+  // Approving now would leave 2 and 3 open.
+  await say("approve");
+  expect(await flat("cancel to leave it")).toContain("3. Post to Slack?");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  // The settled part of a refused line is kept, and only the rest is asked for.
+  await say("2: no, 3: ask the client");
+  expect(await flat("question 3 still needs your decision")).toContain('Your rulings so far: "1: no; 2: no"');
+  await say("3: weekly");
+  await flat("Type approve on its own");
+  await say("1: only for US seeds");
+  expect(await flat("1: only for US seeds")).toContain('"2: no; 3: weekly; 1: only for US seeds"');
+  await say("approve");
+  expect(await flat("Build follows")).toContain("2. Mail EU contacts? → no");
+  const rulings = "2: no\n3: weekly\n1: only for US seeds";
+  const comment = loadApproval(t.f, ref, "A")!.comment!;
+  expect(comment).toStartWith(rulings);
+  expect(comment.split("set aside")[1] ?? "").not.toMatch(/1:|2:|weekly/);
+  const dir = join(playDir(t.f, ref), "feedback");
+  const file = readdirSync(dir).find((n) => n.startsWith("gate-A-rulings-"))!;
+  expect(readFileSync(join(dir, file), "utf8")).toEndWith(`\n\n${rulings}\n`);
 });
 
 test("reject after refused words on the board sends them back, and cancel leaves the gate as it was (ORCHID-756)", async () => {

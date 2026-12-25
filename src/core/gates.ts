@@ -17,6 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
+import { askedIn, type Decision, openInSpec } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
@@ -402,16 +403,66 @@ export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
   return { needsRuling: text || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(loadPlay(f, ref).blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
 }
 
+/** Something Gate A left open, with what a ruling on it starts with. */
+export interface OpenDecision extends Pick<Decision, "name" | "question" | "recommendation"> {
+  /** False for one that another answers: a blocked requirement the planner's question is titled with. */
+  asked: boolean;
+  /** The other name the same decision goes by, when there is exactly one. */
+  alsoBy?: string;
+}
+
+/**
+ * Every decision Gate A leaves to the person, each on its own: the planner's questions, the blocked requirements, the
+ * empty audience cuts, and a function's or routine's open decisions. An approval has to answer all of them.
+ */
+export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings = pendingRulings(f, ref)): OpenDecision[] {
+  const questions = pending.needsRuling ? askedIn(pending.needsRuling) : [];
+  const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
+  const blocked = pending.blocked.map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
+  const keys = [
+    ...blocked.map(({ r, by }) => ({ name: r.key, question: oneLine(r.need), recommendation: oneLine(r.recommendation) || null, asked: !by, alsoBy: by?.name })),
+    ...(pending.unreadable ? [{ name: UNREADABLE, question: `can't be read (${oneLine(pending.unreadable)}), so blocked requirements may be hidden`, recommendation: null, asked: true }] : []),
+    ...keysLeftBlockedWithoutRuling(f, ref).map((name) => ({ name, question: "was blocked after Research and is no longer, and no ruling of yours names it", recommendation: null, asked: true })),
+    ...(pending.emptyCuts ?? []).map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, asked: true })),
+  ];
+  const play = loadPlay(f, ref);
+  const spec = join(playDir(f, ref), "spec.md");
+  const inSpec = buildsFunction(play.deliverable) && existsSync(spec) ? openInSpec(readFileSync(spec, "utf8")) : [];
+  return [
+    ...[...questions, ...inSpec].map((q) => {
+      const titled = blocked.filter((b) => b.by === q);
+      return { name: q.name, question: q.question, recommendation: q.recommendation, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+    }),
+    ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
+  ];
+}
+
+/** What a ruling on a requirements.json nobody can read starts with. */
+const UNREADABLE = "requirements.json";
+/** A recommendation an approval can't follow. */
+const notToApprove = (d: OpenDecision) => /\b(?:do not|don\W?t) approve\b|^reject\b/i.test(d.recommendation ?? "");
+const canFollow = (d: OpenDecision) => d.recommendation !== null && !notToApprove(d);
+
+const isNumber = (name: string) => /^[QU]?\d+$/.test(name);
+/** `2. Keep the EU rows?`, `consent.eu: Legal basis for EU`. */
+const decisionText = (d: OpenDecision) => (isNumber(d.name) ? `${d.name}. ${d.question}` : d.question.startsWith("was ") || d.question.startsWith("can't ") ? `${d.name} ${d.question}` : `${d.name}: ${d.question}`);
+export const decisionLine = (d: OpenDecision) => `${decisionText(d)} (${d.recommendation === null ? "no recommendation" : `recommended: ${d.recommendation}`})`;
+
 export function hasPendingRulings(r: PendingRulings): boolean {
   return Boolean(r.needsRuling) || r.blocked.length > 0 || Boolean(r.unreadable) || Boolean(r.emptyCuts?.length);
 }
 
-function describePending(r: PendingRulings): string {
+function describePending(r: PendingRulings, open: OpenDecision[] = []): string {
   const parts: string[] = [];
   if (r.needsRuling) parts.push("the planner's questions in needs-ruling.md");
   if (r.unreadable) parts.push(`requirements.json, which can't be read (${r.unreadable}) and can hide blocked requirements`);
   if (r.blocked.length) parts.push(`${r.blocked.length} blocked requirement${r.blocked.length === 1 ? "" : "s"} (${r.blocked.map((x) => x.key).join(", ")})`);
   if (r.emptyCuts?.length) parts.push(`${r.emptyCuts.length} audience cut${r.emptyCuts.length === 1 ? "" : "s"} with no records (${r.emptyCuts.map(cutLine).join("; ")})`);
+  const inSpec = r.needsRuling ? [] : open.filter((d) => isNumber(d.name));
+  if (inSpec.length) parts.push(`the spec's open decisions (${inSpec.map((d) => d.name).join(", ")})`);
+  const named = [...r.blocked.map((x) => x.key), ...(r.emptyCuts ?? []).map((c) => c.name), UNREADABLE];
+  const left = open.filter((d) => !isNumber(d.name) && !named.includes(d.name));
+  if (left.length) parts.push(`${left.map((d) => d.name).join(", ")}, blocked after Research and no longer`);
   return parts.join(" and ");
 }
 
@@ -600,6 +651,8 @@ export class WordsRefused extends FactoryError {
     readonly words: string,
     /** Whether the person can approve with these words on record: not while a decision they don't answer is open. */
     readonly canStand: boolean,
+    /** What the popup and the board keep of the words: the rulings that hold, the words that don't, and the decisions still open. */
+    readonly parts: { settled: string[]; left: string[]; open: string[] } = { settled: [], left: linesOf(words), open: [] },
     /** A reason the approval can't do without, so it can't be set aside. */
     readonly isReason = false,
   ) {
@@ -610,64 +663,144 @@ export class WordsRefused extends FactoryError {
 /** Whether the person said this line may stand as it is: `--as-is`, or the choice the popup and the board offer on words they show. */
 const letStand = (asIs: GateDecision["asIs"], line: string): boolean => asIs === true || (Array.isArray(asIs) && asIs.some((words) => linesOf(words).includes(line)));
 
-/** An approval's words, line by line: the rulings on what is open, and everything else. */
+/** An approval's words: the rulings on what is open, and everything else. */
 interface SortedWords {
+  /** The rulings that hold, as typed: a later one on the same decision has replaced an earlier one. */
   rulings: string[];
+  /** What each open decision was given, by its name. */
+  answers: Map<string, string>;
+  /** Words that rule on nothing. `refused` are the ones among them the person didn't let stand. */
   rest: string[];
-  /** The lines of `rest` that name something open and leave it open ("1: ?", "consent.eu: tbd"). */
+  refused: string[];
+  /** Rulings that name something open and leave it open ("1: ?", "consent.eu: tbd"). */
   unsettled: Unsettled[];
 }
 interface Unsettled {
   line: string;
   /** The number or key the line starts with. */
   name: string;
-  why: "open" | "script" | "clock";
+  why: "open" | "script" | "stop" | "clock" | "joined" | "none" | "against";
 }
 
 /** What follows the number or key in a ruling: `: <answer>`, `= <answer>` or `as recommended`. */
 const ANSWER = String.raw`\s*(?:[:=]\s*(.*)|(as recommended\.?))$`;
-/** `1: …`, `Q2 = …`, `1-4 as recommended`. */
-const NUMBERED = new RegExp(String.raw`^((?:[qu]?\d+)(?:\s*[-–,&]\s*[qu]?\d+)*)${ANSWER}`, "i");
+const IDS = String.raw`[qu]?\d+(?:\s*[-–,&]\s*[qu]?\d+)*`;
+/** `1: …`, `Q2 = …`, `1-4 as recommended`; and `1. …` and `1) …`, as the file itself numbers them. */
+const NUMBERED = new RegExp(String.raw`^(${IDS})${ANSWER}`, "i");
+const LISTED = /^(\d+)[.)]\s+(.*)$/;
 /** `consent.eu: …`, `audseg_x: …`. */
 const KEYED = new RegExp(String.raw`^([a-z][\w-]*(?:[._][\w-]+)+)${ANSWER}`, "i");
 const NAMED = new RegExp(`^${ANSWER}`, "i");
+/** `all as recommended`, `rest as recommended`: every open decision with no ruling of its own. */
+const THE_REST = /^(?:and )?(?:the )?(?:all|rest|others|(?:all )?the rest|everything(?: else)?)?(?: is| are|:)? ?as recommended\.?$/i;
 /** `10:00 Monday`, `1:25`: a time, or an answer typed without its space. gw doesn't guess which. */
 const CLOCK = /^\d{1,2}:[0-5]\d(?!\d)/;
 
 /**
- * Which lines rule on something Gate A left open: they name it first, by the number or key it has in needs-ruling.md,
- * requirements.json or the audience counts. A function's or routine's spec states its open decisions in prose, so there
- * any number does. A line gw can't place is `rest`, never a guess. So is a ruling that asks for a wait ("1: yes, once
- * legal signs"), which no approval can keep, unless the person said `--as-is`. So is one that settles nothing
- * ("1: ?", "1: ask the client"), whatever they said: `--as-is` answers nothing that is open.
+ * One typed line as its separate answers: "1: ?, 2: yes" is two, so each is judged alone. A line is only split where the
+ * next answer clearly starts: at an open decision's number or key, or after a comma or full stop at any number.
  */
-function sortWords(f: Factory, state: PlayState, gate: "A" | "B", words: string, pending: PendingRulings, asIs: GateDecision["asIs"] = false): SortedWords {
-  const asked = pending.needsRuling ?? "";
-  const names = [...pending.blocked.map((r) => r.key), ...keysLeftBlockedWithoutRuling(f, state), ...(pending.emptyCuts ?? []).map((c) => c.name)];
-  /** What the line names that is open, and what it says about it; null when it names nothing open. */
-  const answerIn = (line: string): { name: string; answer: string } | null => {
-    if (/^(all )?as recommended\.?$/i.test(line)) return asked || pending.blocked.length ? { name: "", answer: line } : null;
-    for (const name of names) {
-      const said = line.startsWith(name) ? NAMED.exec(line.slice(name.length)) : null;
-      if (said) return { name, answer: said[1] ?? said[2]! };
-    }
-    const numbered = NUMBERED.exec(line);
-    const [, name, typed, recommended] = numbered ?? KEYED.exec(line) ?? [];
-    if (name === undefined) return null;
-    const ids = numbered && name.toUpperCase().match(/[QU]?\d+/g)!;
-    const open = ids ? buildsFunction(state.deliverable) || (asked && ids.every((id) => namesQuestion(asked, id))) : asked.includes(name) || pending.unreadable;
-    return open ? { name, answer: typed ?? recommended! } : null;
-  };
-  const sorted: SortedWords = { rulings: [], rest: [], unsettled: [] };
-  for (const line of linesOf(words)) {
-    const said = gate === "A" ? answerIn(line) : null;
-    const why = said && (CLOCK.test(line) ? "clock" : unsettled(said.answer));
-    if (said && why) sorted.unsettled.push({ line, name: said.name, why });
-    if (said && !why && (!asksToWait(line) || letStand(asIs, line))) sorted.rulings.push(line);
-    else sorted.rest.push(line);
+function answersIn(line: string, open: OpenDecision[]): string[] {
+  const names = open.map((d) => d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length);
+  const name = names.length ? `(?:${names.join("|")})` : "(?!)";
+  const next = new RegExp(
+    String.raw`(?<=[\s,])(?:${name}(?:\s*[-–&]\s*${name})*\s*(?:[:=](?!\d\d)|as recommended\b)|(?<=\s)${name}\)\s|(?<=[,.?!)]\s*)(?:[qu]?\d+\s*(?:[:=](?!\d)|as recommended\b)|\d+[.)]\s)|(?<=,\s*)(?:and )?(?:the )?(?:rest|others) as recommended\b)`,
+    "gi",
+  );
+  const startsAnswer = (text: string) => THE_REST.test(text) || NUMBERED.test(text) || LISTED.test(text) || KEYED.test(text) || open.some((d) => !isNumber(d.name) && text.startsWith(d.name));
+  const parts: string[] = [];
+  let from = 0;
+  for (const m of line.matchAll(next)) {
+    const before = line.slice(from, m.index).trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
+    if (!startsAnswer(before)) continue;
+    parts.push(before);
+    from = m.index;
   }
+  return [...parts, line.slice(from).trim()];
+}
+
+/**
+ * Which of the words rule on something Gate A left open: they name it first, by the number or key it has in
+ * needs-ruling.md, requirements.json, the audience counts or a function's or routine's spec. Words gw can't place are
+ * `rest`, never a guess. So is a ruling that asks for a wait ("1: yes, once legal signs"), which no approval can keep,
+ * unless the person said `--as-is`. So is one that settles nothing ("1: ?", "1: ask the client"), whatever they said:
+ * `--as-is` answers nothing that is open.
+ */
+function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false): SortedWords {
+  const byName = new Map(open.map((d) => [d.name, d]));
+  const asked = pending.needsRuling ?? "";
+  /** The open decisions a list of numbers names, or null when it names one that isn't open. */
+  const numbersIn = (ids: string): string[] | null => {
+    const names = ids.toUpperCase().match(/[QU]?\d+/g)!.map((id) => id.replace(/^0+(?=\d)/, ""));
+    // A function's or routine's spec is prose: a number gw didn't find there still goes to Build, and answers nothing it did find.
+    if (!buildsFunction(state.deliverable) && !names.every((id) => byName.has(id) || (/^Q/.test(id) && namesQuestion(asked, id)))) return null;
+    for (const [, a, b] of ids.matchAll(/(\d+)\s*[-–]\s*(\d+)/g)) for (const d of open) if (/^\d+$/.test(d.name) && +d.name > +a! && +d.name < +b!) names.push(d.name);
+    return names.filter((id) => byName.has(id));
+  };
+  /** What the words name that is open, and what they say about it; null when they name nothing open. */
+  const read = (text: string): { label: string; names: string[]; answer: string } | null => {
+    if (open.length && THE_REST.test(text)) return { label: "", names: [], answer: text };
+    for (const d of open) {
+      const said = !isNumber(d.name) && text.startsWith(d.name) ? NAMED.exec(text.slice(d.name.length)) : null;
+      if (said) return { label: d.name, names: [d.name], answer: said[1] ?? said[2]! };
+    }
+    const numbered = NUMBERED.exec(text) ?? LISTED.exec(text);
+    if (numbered) {
+      const names = numbersIn(numbered[1]!);
+      return names && { label: numbered[1]!, names, answer: numbered[2] ?? numbered[3]! };
+    }
+    // A key the planner's text names, or any key when requirements.json can't be read, goes to Build too.
+    const keyed = KEYED.exec(text);
+    return keyed && (asked.includes(keyed[1]!) || pending.unreadable) ? { label: keyed[1]!, names: pending.unreadable ? [UNREADABLE] : [], answer: keyed[2] ?? keyed[3]! } : null;
+  };
+
+  const given: { text: string; names: string[]; answer: string; rest: boolean }[] = [];
+  const sorted: SortedWords = { rulings: [], answers: new Map(), rest: [], refused: [], unsettled: [] };
+  const holder = new Map<string, number>();
+  for (const line of linesOf(words)) {
+    const stands = letStand(asIs, line);
+    for (const text of answersIn(line, open)) {
+      const said = read(text);
+      const rest = Boolean(said && !said.label);
+      const takes = said && !rest && classifyReply(said.answer) === "default";
+      const why = !said || rest ? null
+        : CLOCK.test(text) ? "clock"
+        // "1. yes 2. no" and "1. cap at 2. Then weekly" look the same.
+        : /^\d+\.\s/.test(text) && open.some((d) => new RegExp(`\\s${d.name.replace(/\W/g, "\\$&")}\\.\\s`).test(said.answer)) ? "joined"
+        : !takes || !/[\p{L}]/u.test(said.answer) ? unsettled(said.answer)
+        : said.names.some((n) => byName.get(n)!.recommendation === null) ? "none"
+        : said.names.some((n) => notToApprove(byName.get(n)!)) ? "against" : null;
+      if (said && why) {
+        sorted.unsettled.push({ line: text, name: said.label, why });
+        // It takes back an earlier answer.
+        for (const n of said.names) holder.set(n, -1);
+      } else if (said && (stands || !asksToWait(text))) {
+        for (const n of said.names) holder.set(n, given.length);
+        given.push({ text, names: said.names, answer: said.answer, rest });
+        continue;
+      }
+      sorted.rest.push(text);
+      if (!stands) sorted.refused.push(text);
+    }
+  }
+  // "rest as recommended" is for what has no ruling of its own, wherever it stands.
+  const restAt = given.findIndex((g) => g.rest);
+  if (restAt >= 0) for (const d of open) if (!holder.has(d.name) && canFollow(d) && d.asked) (holder.set(d.name, restAt), given[restAt]!.names.push(d.name));
+  const some = given.some((g) => !g.rest && g.names.length);
+  given.forEach((g, i) => {
+    const held = g.names.filter((n) => holder.get(n) === i);
+    for (const n of held) sorted.answers.set(n, g.rest ? "as recommended" : g.answer);
+    // Written out when it no longer covers all it says, or reads as if it covered what was ruled on alone.
+    const whole = g.rest ? open.every((d) => !d.asked || holder.get(d.name)! >= 0) && !(some && /\ball\b|everything(?! else)|^as\b/i.test(g.text)) : held.length === g.names.length;
+    if (whole) return void (g.rest && i !== restAt ? 0 : sorted.rulings.push(g.text));
+    for (const n of held) sorted.rulings.push(g.rest || /^as recommended/i.test(g.answer) ? `${n} as recommended` : `${n}: ${g.answer}`);
+  });
+  for (const d of open) if (d.alsoBy && !sorted.answers.has(d.name) && sorted.answers.has(d.alsoBy) && holder.get(d.name) !== -1) sorted.answers.set(d.name, sorted.answers.get(d.alsoBy)!);
   return sorted;
 }
+
+/** The open decisions an approval's words don't answer. */
+const unanswered = (open: OpenDecision[], sorted: SortedWords): OpenDecision[] => open.filter((d) => d.asked && !sorted.answers.has(d.name));
 
 /**
  * The live counts Gate A's rulings depend on, read before anything decides what the person's words answer. `justEmptied`
@@ -694,16 +827,19 @@ function liveCuts(f: Factory, state: PlayState, gate: "A" | "B"): { cuts: CutCou
  * the whole of it is (isYes); at Gate A its lines may also be rulings on what is open. Anything else throws
  * WordsRefused, before Clay is asked anything, unless the person said `--as-is`. Never "it reads like agreement".
  */
-function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: string | undefined, flags: ApprovalFlags): { rulings: string[]; rest: string[]; live: ReturnType<typeof liveCuts> } {
+function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: string | undefined, flags: ApprovalFlags): SortedWords & { open: OpenDecision[]; live: ReturnType<typeof liveCuts> } {
   const words = comment?.trim() ?? "";
   const yes = !words || isYes(words);
-  const sort = (pending: PendingRulings): SortedWords => {
-    const sorted = yes ? { rulings: [], rest: [], unsettled: [] } : sortWords(f, state, gate, words, pending, flags.asIs);
-    if (sorted.unsettled.length || sorted.rest.some((line) => !letStand(flags.asIs, line))) throw wordsRefused(f, state, gate, words, sorted, flags);
-    return sorted;
+  const sort = (pending: PendingRulings, maybe: OpenDecision[] = []): SortedWords & { open: OpenDecision[] } => {
+    const open = gate === "A" ? [...openDecisions(f, state, pending), ...maybe] : [];
+    const sorted = sortWords(state, yes ? "" : words, pending, open, flags.asIs);
+    if (sorted.unsettled.length || sorted.refused.length) throw wordsRefused(f, state, gate, words, sorted, open, pending, flags);
+    return { ...sorted, open };
   };
   // Any audience cut may turn out to be empty; nothing else that can be ruled on depends on Clay.
-  sort(gate === "A" ? { ...pendingRulings(f, state), emptyCuts: loadCutCounts(playDir(f, state)) } : { needsRuling: null, blocked: [] });
+  const recorded: PendingRulings = gate === "A" ? pendingRulings(f, state) : { needsRuling: null, blocked: [] };
+  const others = gate === "A" ? loadCutCounts(playDir(f, state)).filter((c) => !recorded.emptyCuts?.some((e) => e.name === c.name)) : [];
+  sort(recorded, others.map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, asked: false })));
   const live = liveCuts(f, state, gate);
   if (live.justEmptied.length && words) {
     // Shown first: words typed before the person could see it can't be their ruling on it. The new counts stay recorded, so the next approval has seen them.
@@ -726,38 +862,66 @@ function refuseUnapprovable(f: Factory, state: PlayState, gate: "A" | "B"): void
   if (problem) throw new FactoryError(problem.message);
 }
 
-/** The refusal of words that aren't a yes or a ruling: what gw read, and the two commands to choose from. */
-function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: string, sorted: SortedWords, flags: ApprovalFlags): WordsRefused {
-  refuseUnapprovable(f, state, gate);
-  if (sorted.unsettled.length) return unsettledRefused(state, gate, words, sorted.unsettled, flags);
-  const now = pendingRulings(f, state);
-  const undecided = gate === "A" && (hasPendingRulings(now) || keysLeftBlockedWithoutRuling(f, state).length > 0);
-  const withAsIs = sortWords(f, state, gate, words, now, true);
-  // --as-is waives nothing that is open: some line must still answer it.
-  const canStand = !undecided || withAsIs.rulings.length > 0;
-  const isnt = withAsIs.rest.length ? `isn't a plain yes${undecided ? " or a ruling that starts with the number or key of an open decision" : ""}` : "asks for a wait, which an approval can't keep";
-  const why = `Nothing was approved: "${sorted.rest.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.`;
-  const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
-  const approve = canStand
-    ? `To approve exactly what the gate shows, ${withAsIs.rulings.length ? "with your rulings going to Build and any other words only on record" : "with your words on record and changing nothing"}: ${approveCommand(state, gate, flags, words)}.`
-    : `Gate A has decisions only you can make: ${describePending(now) || keysLeftBlockedWithoutRuling(f, state).join(", ")}. To approve, answer each on its own line: gw approve ${refString(state)} --gate A --comment "<number or key>: <your ruling>".`;
-  return new WordsRefused(why, `${approve} To send it back with your words: ${vague}${rejectCommand(state, gate, words)}.`, words, canStand);
-}
+/** How each kind of unsettled ruling is described. */
+const UNSETTLED: Record<Unsettled["why"], string> = {
+  open: "doesn't say what you decide",
+  script: "is in a script gw can't read",
+  stop: "says no to the whole play",
+  clock: "reads as a clock time",
+  joined: "runs several numbers together (put ; between them)",
+  none: "takes a recommendation the planner didn't give",
+  against: "takes a recommendation not to approve",
+};
 
-/** The refusal of a ruling that settles nothing: what is still open, and the command to settle it. Setting the words aside or letting them stand would leave it open, so neither is offered. */
-function unsettledRefused(state: PlayState, gate: "A" | "B", words: string, open: Unsettled[], flags: ApprovalFlags): WordsRefused {
-  const WHY = { open: "doesn't say what you decide", script: "is in a script gw can't read", clock: "reads as a clock time" };
-  const what = open.map((u) => `"${u.line}" ${WHY[u.why]}`).join(", ");
-  const names = [...new Set(open.map((u) => (/^[qu]?\d/i.test(u.name) ? `question ${u.name}` : u.name)))];
-  const asked = linesOf(words).map((line) => {
-    const u = open.find((o) => o.line === line);
-    return u ? `${u.name}: <your ruling>` : line;
-  });
+/** The refusal of words that aren't a yes or a ruling, or of rulings that leave something open: what gw read, what still needs an answer, and the commands to choose from. */
+function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: string, sorted: SortedWords, open: OpenDecision[], pending: PendingRulings, flags: ApprovalFlags): WordsRefused {
+  refuseUnapprovable(f, state, gate);
+  const withAsIs = sortWords(state, isYes(words) ? "" : words, pending, open, true);
+  const missing = unanswered(open, withAsIs);
+  const still = missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.` : "";
+  const settled = { settled: sorted.rulings, open: missing.map((d) => d.name) };
+  // What the person ruled on stays as typed; what they left out takes the recommendation, or waits for their words.
+  const leftOpen = new Set(sorted.unsettled.flatMap((u) => (/^\d+$/.test(u.name) || !/[-–,&]/.test(u.name) ? [u.name.toUpperCase()] : u.name.match(/\d+/g)!)));
+  const asks = missing.filter((d) => !canFollow(d) || leftOpen.has(d.name.toUpperCase()));
+  const unasked = sorted.unsettled.map((u) => u.name).filter((n) => !/^[qu]?\d/i.test(n) && !missing.some((d) => d.name === n));
+  const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
+
+  if (sorted.unsettled.length) {
+    const what = sorted.unsettled.map((u) => `"${u.line}" ${UNSETTLED[u.why]}`).join(", ");
+    const names = [...new Set(sorted.unsettled.map((u) => (/^[qu]?\d/i.test(u.name) ? `question ${u.name}` : u.name)))];
+    const others = sorted.rest.filter((l) => !sorted.unsettled.some((u) => u.line === l));
+    return new WordsRefused(
+      `Nothing was approved: ${what}, so ${names.join(" and ")} still need${names.length === 1 ? "s" : ""} your decision, and approving ${approvingDoes(state, gate)}.${still}`,
+      `To approve, put your decision in: ${approveCommand(state, gate, flags, finish([...sorted.rulings, ...others]), flags.asIs === true)}. To send it back: ${rejectCommand(state, gate, "")}.`,
+      words,
+      false,
+      { ...settled, left: sorted.rest },
+    );
+  }
+  const canStand = !missing.length;
+  if (!sorted.refused.length) {
+    // Nothing wrong with the words: they just don't cover everything.
+    const bare = words && !flags.asIs && isBareAcknowledgement(words) ? `A ruling needs more than an acknowledgement (got "${oneLine(words)}"). ` : "";
+    return new WordsRefused(
+      `${bare}Gate A has decisions only you can make: ${describePending(pending, open)}. Nothing was approved.${still}`,
+      `To approve, ${missing.length > asks.length ? `${sorted.rulings.length ? "keeping your rulings and " : ""}taking the recommendation where you gave no ruling` : "put your decision in"}: ${approveCommand(state, gate, flags, finish([...sorted.rulings, ...sorted.rest]), flags.asIs === true)}. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject ${refString(state)} --gate A --comment "<what to change>".`,
+      words,
+      false,
+      { ...settled, left: sorted.rest },
+    );
+  }
+  const isnt = withAsIs.rest.length ? `isn't a plain yes${open.some((d) => d.asked) ? " or a ruling that starts with the number or key of an open decision" : ""}` : "asks for a wait, which an approval can't keep";
+  const why = `Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
+  const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
+  const what = canStand
+    ? withAsIs.rulings.length ? "with your rulings going to Build and any other words only on record" : "with your words on record and changing nothing"
+    : "with your words on record and every open decision answered";
   return new WordsRefused(
-    `Nothing was approved: ${what}, so ${names.join(" and ")} still need${names.length === 1 ? "s" : ""} your decision, and approving ${approvingDoes(state, gate)}.`,
-    `To approve, put your decision in: ${approveCommand(state, gate, flags, asked.join("\n"), flags.asIs === true)}. To send it back: ${rejectCommand(state, gate, "")}.`,
+    why,
+    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest]))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words)}.`,
     words,
-    false,
+    canStand,
+    { ...settled, left: sorted.refused },
   );
 }
 
@@ -770,6 +934,7 @@ function refuseReasonInDoubt(f: Factory, state: PlayState, d: GateDecision, flag
     `To approve exactly what the gate shows, with that reason on record: ${approveCommand(state, d.gate, flags, d.comment)}. To send it back with your words: ${rejectCommand(state, d.gate, reason)}.`,
     reason,
     true,
+    undefined,
     true,
   );
 }
@@ -783,10 +948,20 @@ export interface ApprovalComment {
   message: string;
   /** The commands that would make the words a change, in order. Empty at Gate B, which publishes. */
   change: string[];
+  /** Each decision Gate A left open, and the ruling Build follows on it. */
+  rulings: { name: string; question: string; ruling: string }[];
+}
+
+/** Each open decision with what was decided on it: a recommendation is written out, so a misunderstanding shows. */
+function ruledOn({ open, answers }: { open: OpenDecision[]; answers: Map<string, string> }): ApprovalComment["rulings"] {
+  return open.filter((d) => answers.has(d.name)).map((d) => {
+    const said = answers.get(d.name)!;
+    return { name: d.name, question: decisionText(d), ruling: classifyReply(said) === "default" && d.recommendation ? `as recommended: ${d.recommendation}` : said };
+  });
 }
 
 /** What became of an approval's words: null when there were none, or only a yes. */
-function approvalComment(state: PlayState, gate: "A" | "B", comment: string | undefined, rulings: string[], rest: string[]): ApprovalComment | null {
+function approvalComment(state: PlayState, gate: "A" | "B", comment: string | undefined, rulings: string[], rest: string[], decided: ApprovalComment["rulings"]): ApprovalComment | null {
   if (!rulings.length && !rest.length) return null;
   const ref = refString(state);
   const text = asTyped(comment ?? "");
@@ -797,23 +972,32 @@ function approvalComment(state: PlayState, gate: "A" | "B", comment: string | un
     rest.length ? `Approved as shown. These words are on record and change nothing: "${rest.join("; ")}".` : "",
     later ? `If ${rulings.length ? "the plan itself should change" : "they should"}: ${change.join(" && ")}` : "",
   ].filter(Boolean).join(" ");
-  return { gate, text, standing: rulings.length ? "ruling" : "record", message, change };
+  return { gate, text, standing: rulings.length ? "ruling" : "record", message, change, rulings: decided };
 }
+
+/** What a person typed in several goes, as one comment. A later ruling on the same decision replaces the earlier one when it is read. */
+export const joinWords = (...parts: (string | undefined)[]): string => parts.filter(Boolean).join("\n");
 
 /**
  * The board and the gates popup approve only on the word approve. When a person types more, this is what the words are:
- * rulings that go along once they type approve alone (`say`), or words gw won't take as a yes (`refused`), which stay
- * on screen with the choice. Null when there are none, or only a yes.
+ * rulings that go along once they type approve alone (`comment`, with `say` listing them and what is still open), or
+ * words gw won't take as a yes (`refused`), which stay on screen with the choice. `earlier` are the rulings typed before.
+ * Null when there are no words, or only a yes.
  */
-export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typed: string): { comment: string; say: string } | { refused: WordsRefused } | { refusal: string } | null {
+export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typed: string, earlier = ""): { comment: string; say: string; open: string[] } | { refused: WordsRefused } | { refusal: string } | null {
   const words = typed.replace(/^\s*approved?\b[\s:,;.–—-]*/i, "").trim();
   // The start of the word, one key included, is a person typing it, not something to say.
   if (!words || isYes(words) || isYes(typed) || "approve".startsWith(words.toLowerCase())) return null;
   try {
-    const { rulings, live } = readApproval(f, state, gate, words, {});
+    const { live, ...read } = readApproval(f, state, gate, joinWords(earlier, words), {});
     // Only a preview: the approval reads the counts again.
     live.forget();
-    return { comment: words, say: `Nothing is approved yet. Type approve on its own to approve; your ruling goes along: "${rulings.join("; ")}"` };
+    const open = unanswered(read.open, read);
+    const one = read.rulings.length === 1;
+    const say = open.length
+      ? `Nothing is approved yet. Your rulings so far: "${read.rulings.join("; ")}". Still open: ${open.map(decisionLine).join("; ")}. Type a ruling on ${open.length === 1 ? "it" : "each"}, or rest as recommended.`
+      : `Nothing is approved yet. Type approve on its own to approve; your ruling${one ? " goes" : "s go"} along: "${read.rulings.join("; ")}"`;
+    return { comment: read.rulings.join("\n"), say, open: open.map((d) => d.name) };
   } catch (e) {
     if (e instanceof WordsRefused) return { refused: e };
     if (!(e instanceof FactoryError)) throw e;
@@ -1014,6 +1198,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const live = read?.live;
   const pending = live?.pending ?? (d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] });
   const rulings = d.byRuling ? [] : read?.rulings ?? [];
+  // What Build does about each decision, for the person to check: read now, before the decision moves the play.
+  const decided = d.byRuling || !read ? [] : ruledOn(read);
   let rows: string[] = [];
   if (d.rows) {
     // A row the draft's test dataset doesn't hold (a typo, a deleted row) would fail Verify for good: refuse it now, before anything is written.
@@ -1029,15 +1215,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const missing = missingAudiences(live?.cuts ?? []);
     if (missing.length) throw new FactoryError(`Gate A: plan.md reuses ${missing.map((c) => c.name).join(", ")}, which Clay doesn't have in this workspace. Reject and replan with a saved audience that exists.`);
   }
-  if (d.decision === "approved" && hasPendingRulings(pending) && !d.byRuling) {
-    if (!rulings.length) {
-      // Counts that only just became empty stay recorded, so the person is shown them; else the play is left as it was.
-      if (!live?.justEmptied.length) live?.forget();
-      if (d.comment?.trim() && !d.asIs) requireSubstance(d.comment, "A ruling");
-      throw new FactoryError(
-        `Gate A has decisions only you can make: ${describePending(pending)}. Approve with --comment "<your rulings>", each on its own line and starting with its number or key (for example "1-4 as recommended"), or reject with --comment to replan.`,
-      );
-    }
+  if (d.decision === "approved" && read && !d.byRuling && unanswered(read.open, read).length) {
+    // Counts that only just became empty stay recorded, so the person is shown them; else the play is left as it was.
+    if (!live?.justEmptied.length) live?.forget();
+    throw wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags);
   }
   if (waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
   if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
@@ -1261,10 +1442,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
 
   // Said once the approval is recorded, never before: a failure above leaves nothing approved.
-  const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, rulings, read?.rest ?? []);
+  const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, rulings, read?.rest ?? [], decided);
   const answered = (): Approval => {
     if (said) {
       d.commented?.(said);
+      if (said.rulings.length) for (const line of ["Build follows, on each open decision:", ...said.rulings.map((r) => `  ${r.question} → ${r.ruling}`)]) d.report?.(line);
       d.report?.(said.message);
     }
     return approval;
@@ -1512,11 +1694,12 @@ function standingApproval(f: Factory, state: PlayState, typed: string, asIs: Gat
   const lines = ruling.split("\n");
   const limit = lines.filter(hasPlanLimit).join("\n");
   // An answer to what the planner asked may come along: the replan reads it from feedback/.
-  const { rulings, rest } = sortWords(f, state, "A", lines.filter((l) => !hasPlanLimit(l)).join("\n"), pendingRulings(f, state));
-  if (rest.some((line) => !letStand(asIs, line))) {
+  const pending = pendingRulings(f, state);
+  const { rulings, refused } = sortWords(state, lines.filter((l) => !hasPlanLimit(l)).join("\n"), pending, openDecisions(f, state, pending), asIs);
+  if (refused.length) {
     const send = `gw ${command} ${refString(state)} --gate A`;
     throw new WordsRefused(
-      `Nothing was approved or sent back: --approve covers the Plan limit line only, and "${rest.join("; ")}" isn't part of it.`,
+      `Nothing was approved or sent back: --approve covers the Plan limit line only, and "${refused.join("; ")}" isn't part of it.`,
       `To pre-approve the limit alone: ${send} --approve --comment ${quoteArg(asTyped([limit, ...rulings].join("\n")))}. To send everything back and review the replan yourself: ${send} --comment ${quoteArg(asTyped(ruling))}. To keep --approve with those words on record, changing nothing: add --as-is to the command you ran.`,
       ruling,
       true,

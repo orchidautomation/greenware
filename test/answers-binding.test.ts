@@ -151,7 +151,7 @@ test("GREE-13 #6 (f05): at Gate A an unreadable requirements.json is a pending r
   const good = readFileSync(file, "utf8");
   writeFileSync(file, good.replace('"source":"none"', '"source":"planner"'));
   expect(pendingRulings(t.f, ref).unreadable).toContain("requirements.json");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" })).toThrow(/requirements\.json, which can't be read/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" })).toThrow(/^Cannot approve the plan: requirements\.json: /);
   // Valid again, but the planner turned the blocked row into a guess behind the person's back.
   const flipped = JSON.parse(good);
   flipped.requirements.find((r: { key: string }) => r.key === "persona.default2").status = "guess";

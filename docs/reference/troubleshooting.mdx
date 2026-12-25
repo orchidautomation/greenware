@@ -1197,11 +1197,16 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. Give each ruling its own line, or put `;` between them, and start it with the number or key it answers. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:
+The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
+
+`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or the planner recommends not approving. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended; consent.eu: eGift only"
+gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
+
+If the planner listed its questions without numbers, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
 
 ### "Nothing was approved: … isn't a plain yes"
 
@@ -1220,6 +1225,9 @@ A line of your comment starts with the number or key of an open decision and doe
 
 - `… doesn't say what you decide`: it is empty, a question, "tbd", "ask the client", an emoji, or the `<your ruling>` placeholder still in the command.
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
+- `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
+- `… takes a recommendation the planner didn't give` or `… not to approve`: "as recommended" has nothing an approval can follow. Say what you decide.
+- `… runs several numbers together`: in `1. yes 2. no`, the `2.` could belong to the first answer. Put `;` between them.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.

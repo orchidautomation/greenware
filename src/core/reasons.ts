@@ -145,19 +145,31 @@ export function classifyReply(text: string): ReplyKind {
 }
 
 /** Decides nothing as a ruling, though it can answer a question ("Is it live?" "not yet"). */
-const UNDECIDED = /^(x+|tbc|to ?do|to be (decided|determined|confirmed)|maybe|perhaps|undecided|pending|not (yet|decided|decided yet)|no decision( yet)?|later|(ask|check with) \S+|noch nicht|pas encore|(todavía|aún) no)$/;
+const UNDECIDED = [
+  /^(x+|tbc|tbd .+|to ?do|to be (decided|determined|confirmed)|maybe|perhaps|undecided|pending|not (yet|decided|decided yet)|no decision( yet)?|later|(ask|check with) \S+|noch nicht|pas encore|(todavía|aún) no)$/,
+  /^((i|we) )?((have not|havent) decided|(still|im still|we are still|were still|i am still) (thinking|deciding))( yet| about (it|this|that))?$/,
+  /^(ill |i will |lets |please |well |we will )?(come|get) back to (me|you|us|it|this|that)( .*)?$/,
+  /^(?!(you|u) )(\S+ ){1,3}(decides|will decide|to decide|has to decide)$/,
+  /^((it|this|that) )?depends( on .+)?$/,
+];
+/** A no to the whole play, typed as the ruling on one question. */
+const STOPS = /^(not approved|(cancel|stop|kill|scrap|drop|abandon) (this|the|the whole|this whole) (play|plan|workflow))$/;
 
 /**
  * Why a ruling's text settles nothing, or null when it does. `open`: a placeholder, no words or numbers, a question, or
  * any part that says it isn't decided ("tbd", "25, ask the client"). `script`: letters gw's word lists can't read, which
- * could say any of that. gw never guesses which, so neither is a ruling.
+ * could say any of that. `stop`: a no to the whole play. gw never guesses which, so none of them is a ruling.
  */
-export function unsettled(ruling: string): "open" | "script" | null {
+export function unsettled(ruling: string): "open" | "script" | "stop" | null {
   const text = ruling.replaceAll("\u02bc", "'"); // an apostrophe some keyboards type, in no script of its own
   if (isYes(text)) return null;
   if (OTHER_SCRIPT.test(text)) return "script";
-  if (isPlaceholder(text) || /<your [^<>]*>/i.test(text) || !/[\p{L}\p{N}]/u.test(text) || /\?\W*$/.test(text)) return "open";
-  return text.split(/[.,:=;!?\n—–]+| - /).some((part) => classifyReply(part) === "open" || UNDECIDED.test(phrase(part))) ? "open" : null;
+  if (isPlaceholder(text) || /[<[]your [^<>[\]]*[>\]]/i.test(text) || !/[\p{L}\p{N}]/u.test(text) || /\?\W*$/.test(text)) return "open";
+  const parts = text.split(/[.,:=;!?\n—–]+| - /);
+  if (parts.some((part) => STOPS.test(phrase(part)))) return "stop";
+  // "?, 7: yes" starts with no answer.
+  if (!/[\p{L}\p{N}]/u.test(text.split(",")[0]!)) return "open";
+  return parts.some((part) => classifyReply(part) === "open" || matches(UNDECIDED, phrase(part))) ? "open" : null;
 }
 
 /** What a vague "it's wrong" is answered with, once: the four things a play can have wrong. */

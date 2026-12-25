@@ -4,13 +4,13 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, decideGate, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
+import { approvalWords, decideGate, joinWords, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
-import { oneLine } from "../core/reasons.ts";
+import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -101,7 +101,7 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean } } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean; open: string[] } } | { kind: "idea"; client: string };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -242,9 +242,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
   const holdWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused) => {
-    const words = [m.refused?.words, e.words].filter(Boolean).join("; ");
-    setMode({ ...m, refused: { words, canStand: e.canStand } });
-    setNotice(`${e.why}\nYour words: "${oneLine(words)}"\n${e.canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : "Type "}reject to send it back with them; cancel to leave it.`);
+    // The rulings that hold are kept as rulings, so none of them is set aside with the words that don't.
+    const { settled, left, open } = e.parts;
+    const words = [...new Set([...linesOf(m.refused?.words ?? ""), ...left])].join("; ");
+    setMode({ ...m, comment: joinWords(...settled) || undefined, refused: { words, canStand: e.canStand, open } });
+    setNotice([
+      e.why,
+      settled.length ? `Your rulings so far: "${settled.join("; ")}"` : "",
+      words ? `Your words: "${oneLine(words)}"` : "",
+      `${e.canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
+    ].filter(Boolean).join("\n"));
   };
 
   const submit = (value: string) => {
@@ -259,27 +266,27 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const [client, id] = m.ref.split("/") as [string, string];
       const typed = text.toLowerCase();
       const held = m.refused;
-      if (held && ["r", "reject"].includes(typed)) return reject(m.ref, m.gate, held.words);
+      if (held && ["r", "reject"].includes(typed)) return joinWords(m.comment, held.words) ? reject(m.ref, m.gate, joinWords(m.comment, held.words)) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
-      // Words that leave a decision open can't be approved past, here or in the popup.
-      if (held && !held.canStand && typed === "approve") {
+      // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
+      if (held && !held.canStand && !held.open.length && typed === "approve") {
         setMode(m);
-        return say("Not approved: your words leave a decision open. Type your decision (its number or key, then what you decide), or reject or cancel.");
+        return say("Not approved: your words leave a decision open. Type your ruling, or reject or cancel.");
       }
       const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
       if (!stands && typed !== "approve") {
-        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text);
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, m.comment);
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
         if (words && "refused" in words) return holdWords(m, words.refused);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
-        // A ruling answers what the words before it left open, so approve sets those aside again.
-        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment, refused: held && { ...held, canStand: true } });
+        // Rulings typed in several goes add up. Words before them that aren't rulings stay on record as set aside.
+        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment, refused: held?.words || words.open.length ? { words: held?.words ?? "", canStand: !words.open.length, open: words.open } : undefined });
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
       // Bound to the review shown when the confirm step opened, as the popup's approval is.
-      const kept = held && (stands ? held.words : setAside(held.words));
-      const comment = [m.comment, kept].filter(Boolean).join("\n") || undefined;
+      const kept = held?.words ? (stands ? held.words : setAside(held.words)) : undefined;
+      const comment = joinWords(m.comment, kept) || undefined;
       let refused: WordsRefused | undefined;
       act((report) => {
         if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
@@ -403,7 +410,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
-    if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? "as is · approve · " : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? `${m.refused.words ? "as is · " : ""}approve · ` : m.refused.open.length ? `your ruling on ${m.refused.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     return "";
   };

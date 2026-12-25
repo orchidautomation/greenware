@@ -5,7 +5,7 @@ import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listC
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, hasPendingRulings, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
+import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview, joinWords, openDecisions, setAside, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -81,9 +81,13 @@ async function whatIsWrong(r: Asker, reply: string, rejecting = false): Promise<
  * with them on record, send the play back with them, or leave it. `approve` alone approves too, and the record says the
  * words were set aside. One key never approves, here either.
  */
-async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise<"as-is" | "set-aside" | "reject" | "cancel"> {
+async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise<"as-is" | "set-aside" | "reject" | "cancel" | { more: string }> {
   say(e.why, red);
-  say(`Your words: "${oneLine(e.words)}"`, bold);
+  const { settled, left, open } = e.parts;
+  if (settled.length) say(`Your rulings so far: "${settled.join("; ")}"`, bold);
+  if (left.length) say(`Your words: "${oneLine(left.join("; "))}"`, bold);
+  // What is still open is asked for on its own: the rulings that hold don't have to be typed again.
+  const rule = open.length && !rejection ? [`type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended`] : [];
   const back = rejection ? "[r]eject and review the replan yourself" : "[r]eject with your words";
   const stand = rejection ? "type as is to pre-approve the limit, your other words on record" : "type as is to approve what this gate shows, your words on record";
   const canSetAside = e.canStand && !e.isReason && !rejection;
@@ -92,15 +96,17 @@ async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise
     ...(canSetAside ? ["approve: approve it, your words set aside."] : []),
     rejection ? "r: send everything back and review the replan yourself." : "r: send the play back with your words.",
     "c: leave the gate open.",
+    ...(rule.length ? [`${open[0]}: …: your ruling on it.`] : []),
   ].join(" ");
   for (;;) {
-    const typed = await r.question(`${[...(e.canStand ? [stand] : []), back, "[c]ancel"].join(" · ")} › `);
+    const typed = await r.question(`${[...(e.canStand ? [stand] : []), ...rule, back, "[c]ancel"].join(" · ")} › `);
     const reply = word(typed);
     if (["r", "reject"].includes(reply)) return "reject";
     if (e.canStand && /^(approve )?as[ -]is$/.test(reply)) return "as-is";
     if (canSetAside && reply === "approve") return "set-aside";
     // Nothing typed, or the end of the input, leaves the gate open; anything else is asked again.
     if (!reply || ["c", "cancel"].includes(reply) || isSkip(reply)) return "cancel";
+    if (rule.length && !["approve", "yes", "y", "ok"].includes(reply) && !/^(approve )?as[ -]is$/.test(reply)) return { more: typed! };
     say(`"${oneLine(typed!)}" isn't one of the choices, so nothing is decided yet. ${keys}`);
   }
 }
@@ -296,7 +302,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (!(e instanceof FactoryError)) throw e;
           if (e instanceof WordsRefused) {
             const choice = await chooseFor(r, e, d.decision === "rejected");
-            if (choice === "as-is") return decide({ ...d, asIs: [...(Array.isArray(d.asIs) ? d.asIs : []), e.words] });
+            const stood = Array.isArray(d.asIs) ? d.asIs : [];
+            if (choice === "as-is") return decide({ ...d, asIs: [...stood, e.words] });
+            if (typeof choice === "object") return decide({ ...d, comment: joinWords(...e.parts.settled, choice.more) });
+            if (choice === "set-aside") return decide({ ...d, comment: joinWords(...e.parts.settled, setAside(e.parts.left.join("\n"))), asIs: [...stood, setAside(e.parts.left.join("\n"))] });
             if (choice === "reject") return d.decision === "rejected" ? decide({ ...d, approveReplan: false }) : sendBack(e.words);
             return leave();
           }
@@ -376,23 +385,36 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // Rulings typed after approve, or words the person let stand or set aside: they go along with the approval.
       let said: string | undefined;
       let asIs: string[] | undefined;
-      if (reply.d === "?") {
-        const words = approvalWords(f, play, gate, reply.raw);
+      let decided = false;
+      let again = false;
+      while (reply.d === "?") {
+        const words = approvalWords(f, play, gate, reply.raw, said);
         if (words && "refused" in words) {
-          const choice = await chooseFor(r, words.refused, false);
+          const e = words.refused;
+          said = joinWords(...e.parts.settled) || undefined;
+          const choice = await chooseFor(r, e, false);
+          if (typeof choice === "object") {
+            reply = { ...reply, raw: choice.more };
+            continue;
+          }
           if (choice === "cancel") leave();
-          if (choice === "reject") await sendBack(words.refused.words);
-          if (choice === "cancel" || choice === "reject") continue;
-          said = choice === "as-is" ? words.refused.words : setAside(words.refused.words);
-          asIs = [said];
+          if (choice === "reject") await sendBack(e.words);
+          decided = choice === "cancel" || choice === "reject";
+          // The rulings among the words stay rulings; only the rest is let stand or set aside.
+          const rest = e.parts.left.join("\n");
+          asIs = [choice === "as-is" ? e.words : setAside(rest)];
+          said = choice === "as-is" ? e.words : joinWords(said, asIs[0]);
           reply = { ...reply, d: "approve" };
         } else {
-          // Say why it did nothing, then take the reply once more; anything else unreadable leaves the gate as it is.
-          if (words && "comment" in words) said = words.comment;
+          // Say why it did nothing, then take the reply once more; a second one that is neither a ruling nor a choice leaves the gate as it is.
           say(!words ? "Type approve in full to approve. Nothing was approved." : "refusal" in words ? words.refusal : words.say);
+          if (words && "comment" in words) said = words.comment;
+          else if (again) break;
+          again = true;
           reply = await ask();
         }
       }
+      if (decided) continue;
       const { d } = reply;
       if (d === "s") leave();
       if (d === "?") {
@@ -449,14 +471,16 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           say("Table use was not approved; leaving Gate A open.");
           continue;
         }
-        if (hasPendingRulings(pending)) {
+        const rest = { gate, decision: "approved" as const, asIs, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards };
+        const read = said && !asIs ? approvalWords(f, play, gate, said) : null;
+        const open = gate === "A" && !asIs ? (read && "open" in read ? read.open : openDecisions(f, play).map((x) => x.name)) : [];
+        if (open.length) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
-          const ruling = ((await r.question("your rulings, each starting with its number or key, ; between them (ok = take every recommendation above) › ")) ?? "").trim();
-          const rulings = ruling.toLowerCase() === "ok" ? "all as recommended" : ruling;
-          const comment = rulings && [said, rulings].filter(Boolean).join("\n");
-          if (comment) await decide({ gate, decision: "approved", comment, asIs, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+          const ruling = ((await r.question(`your rulings on ${open.join(", ")}, each starting with its number or key, ; between them (ok = take every recommendation above) › `)) ?? "").trim();
+          const rulings = ruling.toLowerCase() === "ok" ? (said ? "rest as recommended" : "all as recommended") : ruling;
+          if (rulings) await decide({ ...rest, comment: joinWords(said, rulings) });
           else say("No ruling, so nothing was approved.");
-        } else await decide({ gate, decision: "approved", comment: said, asIs, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards });
+        } else await decide({ ...rest, comment: said });
       }
       if (d === "r") {
         await sendBack(reply.why || ((await r.question("what should change? › ")) ?? "").trim());
