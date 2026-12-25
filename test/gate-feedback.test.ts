@@ -157,7 +157,7 @@ test("Clay's run start time, row association and approved assertion path determi
   try {
     t.f.config.clay = "live";
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
-  "workflows graph") echo '{"summary":{"triggers":[{"id":"trigger"}]}}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[{"id":"trigger"}],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows test-data") if [[ "$3" == run ]]; then echo '{"data":[{"row":{"id":"wfts_x"},"run":{"id":"wfr_late_receipt"}}]}'; else echo '{"data":[{"id":"wfts_x","origin":"record"}]}'; fi;;
   "workflows snapshots") echo '{"data":[{"id":"${snapshotId}"}]}';;
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;

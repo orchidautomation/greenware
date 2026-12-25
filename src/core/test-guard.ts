@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
+import { writeSignedRecord } from "./artifacts.ts";
 import { type DraftFacts, draftWrites, type ReadJson, snapshotGraph, STAYS_IN_CLAY, stepWrites, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
-import { writeJson } from "./fsutil.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
 import type { PlayRef } from "./play.ts";
 
 /**
@@ -302,6 +303,12 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
 // ---------------------------------------------------------------------------------------------------------------------
 // What the guard has proven, for Gate B
 
+/** The steps a test proved stay inside Clay, by fingerprint. */
+export const ProvenSteps = z.object({ play: z.string(), mode: z.string(), steps: z.array(z.string()), mac: z.string().optional() });
+
+/** One published version's graph, as Clay answered. */
+export const CachedVersion = z.object({ workspaceId: z.string(), workflowId: z.string(), snapshotId: z.string(), answer: z.unknown(), mac: z.string().optional() });
+
 const provenPath = (f: Factory, ref: PlayRef, mode: string) => join(f.root, ".greenware", "test-guard", mode, ref.client, `${ref.id}.json`);
 
 /** Fingerprints of this play's steps a test proved stay inside Clay. Anything unreadable or unsigned is none. */
@@ -319,7 +326,7 @@ export function recordProven(f: Factory, ref: PlayRef, mode: string, steps: read
   const held = provenSteps(f, ref, mode);
   if (steps.every((s) => held.has(s))) return;
   mkdirSync(join(provenPath(f, ref, mode), ".."), { recursive: true });
-  writeJson(provenPath(f, ref, mode), signRecord(f.root, { play: `${ref.client}/${ref.id}`, mode, steps: [...new Set([...held, ...steps])] }));
+  writeSignedRecord(f, provenPath(f, ref, mode), "test-guard proof", { play: `${ref.client}/${ref.id}`, mode, steps: [...new Set([...held, ...steps])] });
 }
 
 /** A published version never changes, so its graph is read once. Signed, in the factory's private folder: a changed file is read again from Clay. */
@@ -337,7 +344,7 @@ export function cachedSnapshots(f: Factory, workspaceId: string, read: ReadJson)
     const answer = read(args);
     if (snapshotGraph(answer, wf!, snapshot!)) {
       mkdirSync(join(path, ".."), { recursive: true });
-      writeJson(path, signRecord(f.root, { workspaceId, workflowId: wf, snapshotId: snapshot, answer }));
+      writeSignedRecord(f, path, "workflow version", { workspaceId, workflowId: wf, snapshotId: snapshot, answer });
     }
     return answer;
   };

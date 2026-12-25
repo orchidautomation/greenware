@@ -437,12 +437,18 @@ describe("on simulated Clay", () => {
     expect(loadMadeEvents(t.f, play)).toBeNull();
     const save = twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]).nodeId;
     const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(first())]).nodeId;
-    // Only a play on a signal is held to a function nobody can read, so this is the signal's own rule at work.
     const table = twin(["workflows", "nodes", "create", wf, "--input", TABLE(first())]).nodeId;
+    // Its columns can be read and only look something up, so nothing holds it back. Unread, it counts as a write.
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, table, "--inputs", '{"domain":"northwind.example"}']).exitCode).toBe(0);
+    injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 4, code: "forbidden", message: "no access", times: 1000 });
+    // The CRM task and the unread table could write outside Clay, and that rule answers first. The save stays in
+    // Audiences, so only the rule about invented events refuses it.
     for (const stage of ["build", "verify"] as const) {
       for (const node of [save, task, table]) {
         const r = clayx(["workflows", "nodes", "test", wf, node, "--inputs", '{"domain":"northwind.example","employer":"Invented Co"}'], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" });
-        expect(refused(r)).toMatchObject({ code: "made_event_write", message: expect.stringContaining("The inputs were typed for this test") });
+        const e = refused(r);
+        if (node === save) expect(e).toMatchObject({ code: "made_event_write", message: expect.stringContaining("The inputs were typed for this test") });
+        else expect(e.code).toBe("test_writes_outside");
       }
       expect(clayx(["workflows", "nodes", "test", wf, first(), "--inputs", '{"domain":"northwind.example"}'], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" }).exitCode).toBe(0);
     }

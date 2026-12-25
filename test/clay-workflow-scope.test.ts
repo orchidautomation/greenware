@@ -275,6 +275,7 @@ test("a person can approve only their draft's pending test-data operation and th
   t.f.config.maxCreditsPerPlay = 5;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = get ]]; then echo '{"runId":"wfr_human","workflow":{"id":"${wf}"},"status":"completed","dataCreditsUsed":0,"actionCreditsUsed":5}';
     else echo '{"data":[]}'; fi;;

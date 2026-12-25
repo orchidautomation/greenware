@@ -617,6 +617,7 @@ ${request("pub", "workflows.publish", { workflowId: "wf_own" })}
 ${request("done", "workflows.run", { workflowId: "wf_own" }, '"approved"')}
     esac;;
   "workflows get") echo '{"workspace":{"id":"ws_demo"},"id":"wf_own","publishedSnapshotId":${opts.published ? '"snap_1"' : "null"}}';;
+  "workflows graph") echo '{"workspace":{"id":"ws_demo"},"summary":{"workflowId":"wf_own","triggers":[{"id":"trg_1"}],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs") echo '{"workspace":{"id":"ws_demo"},"data":[]}';;
   "approvals approve") echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","decision":"approved"}';;
   *) echo '{"workspace":{"id":"ws_demo"}}';;
