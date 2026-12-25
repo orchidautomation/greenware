@@ -239,14 +239,21 @@ export const ProposedStandards = z.object({
 /** A rule as a list shows it. One that may hold a password or key is only named: it is in the file. */
 export const shownRule = (rule: string): string => (findSecrets(rule).length ? "(not shown: it looks like it holds a password or key)" : rule);
 
-/** Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like it holds a secret stops all of them. */
+/**
+ * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like
+ * it holds a secret stops all of them. A customer profile a person already approved beside the client's wins stays:
+ * research's guess would replace it and cancel the approval.
+ */
 export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
     const proposed = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
     for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, vouched);
-    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched }));
+    // Required here because icp.ts imports this module.
+    const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
+    const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
+    const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched }));
     rmSync(p);
     return out;
   });
@@ -301,6 +308,14 @@ export function parseWriteSwitch(spec: string): WriteSwitch {
   return { function: m[1]!, writesWhen };
 }
 
+/** How the approved customer profile's standard starts its implementation (icp.ts writes it). */
+export const ICP_FILTER = "Filter on companies: `";
+/** What a standard already said about applying its rule, kept after the filter. */
+export const ICP_HOW = "Also apply, as set before: ";
+const GENERATED = new RegExp(`^${ICP_FILTER}[^\`]*\`; the same as a query: \`[^\`]*\`\\. [\\d,]+ compan(?:y|ies) on \\d{4}-\\d\\d-\\d\\d\\.\\s*(?:${ICP_HOW})?`);
+/** How a standard says to apply its rule, without the filter gw wrote there. */
+export const howToApply = (implementation: string): string => implementation.replace(GENERATED, "").trim();
+
 /** Parse `--precedes "t_freecheck before findymail"`. */
 export function parsePrecedes(spec: string): Precedes {
   const m = /^\s*(.+?)\s+before\s+(.+?)\s*$/.exec(spec);
@@ -339,10 +354,12 @@ export function setStandard(
     const requiresInput = keep(s.requiresInput, prev?.requiresInput);
     const precedes = keep(s.precedes, prev?.precedes);
     const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
+    // The customer profile's filter was counted for its rule: a rule typed by hand doesn't keep it, only what a person said beside it.
+    const kept = prev && rule.trim() !== prev.rule ? howToApply(prev.implementation) : prev?.implementation;
     const next = Standard.parse({
       key: s.key,
       rule: rule.trim(),
-      implementation: (s.implementation ?? prev?.implementation ?? "").trim(),
+      implementation: (s.implementation ?? kept ?? "").trim(),
       golden: s.golden ?? prev?.golden ?? [],
       ...(requiresInput?.length ? { requiresInput } : {}),
       ...(precedes?.length ? { precedes } : {}),

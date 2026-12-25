@@ -218,6 +218,100 @@ workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run befo
 
 The plan's `## Standards` row for each one must quote the value or node that satisfies it. Use `--requires-input-regex` for a pattern, `--clear-constraints` to drop them; see [`gw client standard`](/reference/cli#gw-client-standard).
 
+### Check the customer profile against the wins
+
+A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+
+```bash
+gw client icp acme
+```
+
+On an invented client that says it sells to construction companies and hospitals:
+
+```txt
+Acme: should plays stop targeting Construction?
+
+Construction: won 5 of 135 (4%) in the last 12 months. Your other companies: won
+70 of 130 (54%).
+It lost all year, not just in one quarter, and is 7% of the value won.
+
+1. Stop targeting Construction (recommended)
+   Plays target: 51–500 employees; United States or Canada; Hospital and Health
+   Care (130 companies in Clay).
+   Gives up 5 past wins, 7% of the value won. Holds 70 of 75 past wins, and won
+   70 of 130 (54%) of such companies.
+
+2. Keep what was stated
+   Plays target: 51–500 employees; United States or Canada; Construction or
+   Hospital and Health Care (277 companies in Clay).
+   Plays keep going where 130 of 135 were lost. Holds 75 of 75 past wins, and
+   won 75 of 265 (28%) of such companies.
+
+Never: only what is in words, below.
+gw can't check this, so plays may still find such companies: exclude our
+customers.
+
+Check first
+- 12 companies there have an open deal: plays would stop finding more like them.
+- Canada stays: 1 of 41 won, but nearly all in the industries it loses in
+  anyway, so the deals can't say the country is the reason.
+
+Option 1:  gw client icp acme --accept --expect d2db57677049
+Option 2:  gw client icp acme --accept --expect d2db57677049 --set rule=stated
+To correct a part and see what that saves:  gw client icp acme --set size=50-1,000
+Every count behind this:
+next: gw client icp acme --details
+```
+
+The wins open the decision; you make it. Copy the command under the option you want: the hash in it covers everything you just read, down to the counts, and gw saves nothing if any of it changed in the meantime. `(suggested)` in place of `(recommended)` means the counts lean that way and don't settle it; the line under it says how far off they could be. Three things to think of before you answer:
+
+- **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
+- **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
+- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, look at the new counts, then approve with the hash printed there:
+
+```bash
+gw client icp acme --accept --expect <hash> --set deal_type="New Logo, Outbound"
+```
+
+To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
+
+```bash
+gw client icp acme --set size=50-1,000
+```
+
+```txt
+Not saved yet. With your corrections, every play would follow:
+
+  Companies with 50–1,000 employees, based in the United States or Canada, whose
+  industry is "Hospital and Health Care". Also, as stated and not checked
+  against deals: exclude our customers.
+  130 companies in Clay match it. Its share of the past wins is counted at the
+  next reading.
+  Plays target: 50–1,000 employees; United States or Canada; Hospital and Health
+  Care. Never: only what is in words, below.
+  gw can't check this, so plays may still find such companies: exclude our
+  customers.
+  To change what is kept in words, give all of it again with --set also="…".
+
+To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
+```
+
+gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
+
+What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed. What the standard already said about applying the profile ("minus the Do Not Target list") is shown too, and stays after the filter.
+
+Your yes saves one profile as the `icp.company.default` standard, with a filter Clay has counted, and names the plays that were planned for another profile:
+
+```txt
+1 play was planned for another profile and needs a replan:
+  acme/p-01  at Gate B
+    gw reject acme/p-01 --gate B --to plan --comment "plan it again under the changed icp.company.default"
+```
+
+That play now reads `at Gate B · replan needed`, and Gate B can't be approved until it is planned again: Publish would refuse it.
+
+Decompose, Research, Spec and Plan read it with the other standards, and a play that aims outside it says so in one line at [Gate A](/guides/running-plays#gate-a). All flags: [`gw client icp`](/reference/cli#gw-client-icp).
+
 ### Functions that write to a system of record
 
 A function that saves to the client's CRM usually has a kill switch: it writes only when, say, `Production` is the real boolean `true` and `Dry Run` is `false`. Clay doesn't turn text into a boolean, so a play that passes the text `"true"` never writes, and one that passes `Production: true` but leaves out `Dry Run` might. Declare the switch, and every play has to start in dry run:
@@ -403,6 +497,7 @@ The suppression row appears as a gap only when the client's Clay plan has no Aud
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
 | `clients/<id>/fields.yaml` | the client's own field for each concept | `gw client decide <id> fields.<concept>`, or accepting research's proposal |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
+| `clients/<id>/icp.json` | the approved customer profile, with its filter, count and date | `gw client icp <id>`, then the `--accept` command it prints |
 | `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |
 
 ## MCP servers for research

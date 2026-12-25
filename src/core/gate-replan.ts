@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
-import { gateAArtifactProblem } from "./gates.ts";
+import { gateAArtifactProblem, gateBStandardsProblem } from "./gates.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -31,8 +31,9 @@ export interface GateReplan {
 
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
- * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B
- * (workflows): golive.md must read as edits Publish can apply, which Gate B's approval also refuses. Read-only.
+ * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B: the
+ * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, golive.md reads
+ * as edits Publish can apply; Gate B's approval refuses both. Read-only.
  */
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
@@ -46,6 +47,8 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     const to = play.deliverable === "workflow" ? ` --to ${problem.to}` : "";
     return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: `gw reject ${ref} --gate A${to} --comment "<their rulings for the replan>"` };
   }
+  const standards = play.stage === "gate_b" ? gateBStandardsProblem(f, play, play) : null;
+  if (standards) return { gate: "B", checks: [standards.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: standards.command };
   if (play.stage === "gate_b" && play.deliverable === "workflow") {
     const edits = goLiveEdits(f, play);
     if (typeof edits !== "string") return null;
