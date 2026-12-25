@@ -742,12 +742,21 @@ The step "Save the new employer" writes to Audiences, and the tested draft doesn
 A test runs every step for real, and this one held something nobody observed. Just before a test starts, Greenware reads the draft and refuses a run that could send or save it:
 
 - an event Greenware made, on a play that listens to a signal
-- a row an agent typed, on any trigger of any play. Rows from the trigger's own source, and rows you add with `gw test-data add`, are not an agent's
+- a row that Greenware can't show to be real, on any trigger of any play. It goes by who added the row, from its own receipts, and not by the origin Clay shows for it:
+  - a row an agent added counts as typed, whatever its label says. A record an agent named by its id alone (`{"recordId":101}`) is real, because Clay reads the record itself
+  - a row of a CSV file, because an agent uploads the file and could have written it
+  - a row copied from a run, because Clay doesn't say which data that run held
 - a writing step tested alone with typed inputs, whichever run the call also names
-- a writing step tested alone on a finished run (`--source-run`) that holds typed data: a row an agent typed, typed inputs, or another run that held either. A run Greenware has no record of counts too, such as one started in Clay. This also goes for a test Clay held, whoever approves it
+- a writing step tested alone on a finished run (`--source-run`) that holds such a row, typed inputs, or another run that held either. A run whose row was deleted from the draft's test data counts too. A run Greenware has no record of counts too, such as one started in Clay. This also goes for a test Clay held, whoever approves it
 
 ```txt
-The step "Save the new employer" writes to Audiences, and nothing that holds it off in the draft holds in a test of one step. The run it reuses (wfr_12) holds a test row that is neither a real record nor a person's own, so the test could save or send something that never happened
+The step "Save the new employer" writes to Audiences, and nothing that holds it off in the draft holds in a test of one step. The run it reuses (wfr_12) holds a row that an agent typed, so the test could save or send something that never happened
+```
+
+These rows are never refused: a record from Audiences, a hit from a Find leads trigger's own search (`test-data seed`), and any row you add yourself with `gw test-data`. So when the message names a CSV file and you know the people or companies in it, add the ones to test as your own:
+
+```bash
+gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'
 ```
 
 `made_event_unverifiable` is the same check when a read in Clay failed: it timed out, hit a rate limit, or the reads before it used up the test's 30 seconds. Nothing is known against the test, so retry in a moment. It costs the stage no retry, and what stays untested reaches Gate B as unverified:
@@ -759,6 +768,14 @@ The step "Suppression check" calls the table function t_suppress, and Clay gave 
 An earlier [`gw client read-only`](/reference/cli#gw-client-read-only) doesn't count while the read fails. It counts again when Clay answers as it did then, and nobody has to say it twice. If the message says `so that answer is over`, Clay has shown something else since. Look at what changed before you say it again.
 
 The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
+
+### A test row is refused: `test_rows_refused`
+
+```txt
+row 1 says where it comes from ({"origin":"csv"}), and only Clay or a person can say that a row is real; nothing was added
+```
+
+A stage's agent tried to add test rows that say they are real. An agent's own rows carry no `origin`, or `ai` or `manual`. Greenware also refuses rows it can't check (standard input, a file that isn't a JSON list of objects, `--rows` given twice) and a row with both a `recordId` and `inputs`, which could say something else about a real record. The agent can fix the call and try again, so you have nothing to do. Real rows come from `workflows test-data seed`, from a record's id, or from you (`gw test-data <client>/<play> add`).
 
 ### Build fails: "nothing holds it off in a test"
 

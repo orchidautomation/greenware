@@ -415,6 +415,8 @@ export interface GateBReport {
   assertions: GateBAssertion[];
   counts: { passed: number; failed: number; unverified: number };
   realRecordsTested: number | null;
+  /** The tested rows that came from a CSV file: nobody can show that such a file is a person's own list. */
+  csvRows?: { rows: number; files: string[] };
   /** Tested rows that are a person's signal events (`gw test-data add --signal-event`): Clay lists them as manual, and Verify counts them as real. */
   signalEventRows?: string[];
   /** Tested rows that are events Greenware made (made-events.ts), in the engine's words: they never count as real records. */
@@ -449,6 +451,9 @@ export interface GateBReport {
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
+
+const csvRowsLine = ({ rows, files }: { rows: number; files: string[] }): string =>
+  `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of ${files.length ? `${files.slice(0, 3).map((x) => `"${oneLine(x)}"`).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""}, which an agent uploaded` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list: check that you know ${rows === 1 ? "that row" : "those rows"}`;
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
 
@@ -535,6 +540,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     }),
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
+    ...(verification.value?.csvRows ? { csvRows: verification.value.csvRows } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
@@ -579,6 +585,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.counts.passed} passed · ${r.counts.failed} failed · ${r.counts.unverified} unverified${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
+    if (r.csvRows) lines.push({ text: `  ${csvRowsLine(r.csvRows)}`, tone: "warn" });
     if (r.signalEventRows) lines.push({ text: `  ${r.signalEventRows.length} tested row${r.signalEventRows.length === 1 ? " is a signal event" : "s are signal events"} a person added (Clay lists them as manual): ${r.signalEventRows.join(", ")}`, tone: "warn" });
     if (r.madeEvents) lines.push({ text: `  ${r.madeEvents.text}. They show what the workflow does with such an event; nobody observed one. They aren't counted as real records.` });
     if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });

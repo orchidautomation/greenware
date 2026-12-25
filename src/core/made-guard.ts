@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { isRealOrigin } from "./coverage.ts";
 import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
@@ -12,6 +11,7 @@ import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type LeavingStep, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { type RowSource, rowSources } from "./row-source.ts";
 import { loadPrereqs } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset } from "./trigger-plan.ts";
@@ -339,11 +339,12 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
   const theirs = new Set([...signalEventRowIds(f, play.client, refString(play), f.config.clay), ...personRowIds(f, play.client, refString(play), f.config.clay)]);
   const samples = new Set(made.flatMap((e) => (e.recordId === null && e.rowId ? [e.rowId] : [])));
   const known = new Set(made.flatMap((e) => (e.recordId !== null && e.rowId ? [e.rowId] : [])));
-  const sent: { trigger: DraftTrigger; sample: boolean }[] = [];
+  const sourceOf = rowSources(f, play.client, call.workflowId);
+  const sent: { trigger: DraftTrigger; sample: boolean; from: RowSource }[] = [];
   for (const t of triggers) {
     // A whole run that reuses another one's data names no row to look up.
     if (call.typed || call.sourceRun !== undefined) {
-      sent.push({ trigger: t, sample: false });
+      sent.push({ trigger: t, sample: false, from: "typed" });
       continue;
     }
     const data = read(["workflows", "test-data", "list", call.workflowId, "--trigger", t.id]);
@@ -354,9 +355,10 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     }
     for (const r of list(data.data)) {
       const id = str(r.id);
-      if ((call.rows && !call.rows.includes(id)) || theirs.has(id) || (!t.signal && isRealOrigin(str(r.origin)))) continue;
+      const from = sourceOf(r);
+      if ((call.rows && !call.rows.includes(id)) || theirs.has(id) || (!t.signal && from === "real")) continue;
       const sample = samples.has(id);
-      if (sample || !call.human || known.has(id) || str(r.label).startsWith(MADE_LABEL)) sent.push({ trigger: t, sample });
+      if (sample || !call.human || known.has(id) || str(r.label).startsWith(MADE_LABEL)) sent.push({ trigger: t, sample, from });
     }
   }
   if (!sent.length) return null;
@@ -364,7 +366,7 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
   const graph = readGraph();
   if (!isRecord(graph)) return unreadable("the draft");
   const facts = draftFacts(f, play, read);
-  for (const { trigger, sample } of sent) {
+  for (const { trigger, sample, from } of sent) {
     if (trigger.signal) {
       const rule = eventRule(graph, trigger.ids, facts);
       if (rule.use === "records" || (rule.use === "sample" && sample)) continue;
@@ -374,7 +376,7 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     // A typed row may name a real record, so an update counts too.
     const worst = deciding(draftWrites(graph, trigger.ids, facts));
     if (worst?.failed) return noAnswerYet(whyNot(worst));
-    if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row that an agent typed, so what it says may never have happened: the run could save or send it` };
+    if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row ${notReal(from, refString(play))}, so what it says may never have happened: the run could save or send it` };
   }
   return null;
 }
@@ -426,23 +428,28 @@ function ranOn(f: Factory, play: PlayRef, run: string, follow: boolean): { rows:
   return { why: `Greenware has no record of what the run it reuses (${run}) ran on` };
 }
 
-/** Which of these rows are neither a real record nor a person's own, as Clay lists them now. Undefined when a read failed. */
-function typedRows(f: Factory, play: PlayRef, workflowId: string, rows: string[], graph: unknown, read: ReadJson): string[] | undefined {
+/** What is wrong with a row that isn't proven real, after "a row". A person can always vouch for rows of their own. */
+const notReal = (from: RowSource, ref: string): string =>
+  from === "csv" ? `of a CSV file that Greenware can't show to be a person's own list (a person who knows the rows adds them with gw test-data ${ref} add --rows '[{"inputs":{…}}]')`
+  : from === "run" ? "copied from a run, and Clay doesn't say which data that one ran on"
+  : "that an agent typed";
+
+/** Which of these rows are neither a real record nor a person's own, as Clay lists them now, and why. Undefined when a read failed. */
+function typedRows(f: Factory, play: PlayRef, workflowId: string, rows: string[], graph: unknown, read: ReadJson): { id: string; from: RowSource | "gone" }[] | undefined {
   const theirs = new Set([...signalEventRowIds(f, play.client, refString(play), f.config.clay), ...personRowIds(f, play.client, refString(play), f.config.clay)]);
-  let left = rows.filter((id) => !theirs.has(id));
-  if (!left.length) return left;
+  const left = new Map<string, RowSource | "gone">(rows.filter((id) => !theirs.has(id)).map((id) => [id, "gone"]));
+  if (!left.size) return [];
+  const sourceOf = rowSources(f, play.client, workflowId);
   const triggers = draftTriggers(graph, read, false);
   if (!triggers) return undefined;
   for (const t of triggers) {
     if (t.signal) continue;
     const data = read(["workflows", "test-data", "list", workflowId, "--trigger", t.id]);
     if (isRecord(data) && Array.isArray(data.data)) {
-      const real = new Set(list(data.data).flatMap((r) => (isRealOrigin(str(r.origin)) ? [str(r.id)] : [])));
-      left = left.filter((id) => !real.has(id));
+      for (const r of list(data.data)) if (left.has(str(r.id))) left.set(str(r.id), sourceOf(r));
     } else if (!lacksTestDataset(str(t.settings.triggerType))) return undefined;
-    if (!left.length) break;
   }
-  return left;
+  return [...left].flatMap(([id, from]) => (from === "real" ? [] : [{ id, from }]));
 }
 
 /** A step test takes no route and may bring its own inputs, so nothing the draft fixes holds a write off (stepWrites). */
@@ -461,7 +468,10 @@ function stepRefusal(f: Factory, play: PlayRef, call: TestCall, graph: unknown, 
     const typed = typedRows(f, play, call.workflowId, source.rows, graph, facts.read);
     if (!typed) return unreadable("the draft's test rows");
     if (!typed.length) return null;
-    why = `The run it reuses (${call.sourceRun}) holds a test row that is neither a real record nor a person's own`;
+    const { id, from } = typed[0]!;
+    why = from === "gone"
+      ? `The run it reuses (${call.sourceRun}) ran on the test row ${id}, which isn't in the draft's test data any more, so Greenware can't tell whether it was real`
+      : `The run it reuses (${call.sourceRun}) holds a row ${notReal(from, refString(play))}`;
   }
   if (!writes) return unreadable("the step's place in the draft");
   const worst = deciding(sample ? inATest(writes, facts).filter(stopsSample) : writes);

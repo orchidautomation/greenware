@@ -1107,7 +1107,7 @@ describe("a play that listens to no signal", () => {
       expect(refused(x.run(row)).code).toBe("made_event_write");
       // Nothing live starts from Audiences here, so only whose data it is keeps the save out.
       expect(refused(x.step(save, "--inputs", '{"domain":"typed.example"}')).message).toContain("The inputs were typed for this test");
-      for (const more of [[], ["--from-here"]]) expect(refused(x.step(save, "--source-run", run, ...more))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a test row that is neither a real record nor a person's own`) });
+      for (const more of [[], ["--from-here"]]) expect(refused(x.step(save, "--source-run", run, ...more))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a row that an agent typed`) });
       // A step that acts outside Clay is never tested alone, whatever it would run on.
       const task = x.add(CRM);
       expect(refused(x.step(task, "--source-run", run)).code).toBe("test_writes_outside");
@@ -1123,7 +1123,7 @@ describe("a play that listens to no signal", () => {
       const fromRow = x.again("--source-run", x.ran(x.type({ domain: "typed.example" })));
       const save = x.add(WRITE);
       for (const run of [typed, second, third]) expect(refused(x.step(save, "--source-run", run))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${typed}) was started with typed inputs`) });
-      expect(refused(x.step(save, "--source-run", fromRow)).message).toContain("neither a real record nor a person's own");
+      expect(refused(x.step(save, "--source-run", fromRow)).message).toContain("holds a row that an agent typed");
     });
 
     test("a run Greenware has no record of: started in Clay, or by another play", async () => {
@@ -1180,7 +1180,7 @@ describe("a play that listens to no signal", () => {
         return id;
       };
       const approve = (id: string) => clayx(["approvals", "approve", id], { factory: t.f, client: loadClient(t.f, "acme"), play: x.play, stage: "build", mode: "twin" });
-      expect(refused(approve(hold("aar_typed", typed)))).toMatchObject({ code: "made_event_write", message: expect.stringContaining("neither a real record nor a person's own") });
+      expect(refused(approve(hold("aar_typed", typed)))).toMatchObject({ code: "made_event_write", message: expect.stringContaining("holds a row that an agent typed") });
       expect(loadTwinConfig(t.f.root).requests.aar_typed!.decision).toBeNull();
       expect(approve(hold("aar_real", real)).stderr).toBe("");
       // A held run of the whole draft that reuses another run names no row.

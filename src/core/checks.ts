@@ -25,9 +25,10 @@ import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
-import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
+import { holdoutGoldGaps, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
+import { draftTriggerTypes, isCommand, csvRowsOf, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
+import { rowSources } from "./row-source.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
@@ -393,11 +394,14 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const byNode = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
+  const sourceOf = rowSources(f, play.client, wf);
+  /** The trigger of each real row that came from a CSV file. */
+  const csvRows = new Map<string, string>();
   for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
     const rows = checkRead(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
-    const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
+    const dataset = z.object({ data: z.array(z.looseObject({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
-    const sourceRows = new Set(dataset.data.data.filter((row) => isRealOrigin(row.origin)).map((row) => row.id));
+    const sourceRows = new Map(dataset.data.data.flatMap((row) => (sourceOf(row) === "typed" ? [] : [[row.id, row.origin] as const])));
     for (const { rowId, runId, triggerId } of receipts) {
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
@@ -411,6 +415,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       }
       runIds.add(runId);
       if (real) realRows.add(rowId);
+      if (sourceRows.get(rowId) === "csv") csvRows.set(rowId, trigger);
     }
   }
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
@@ -443,7 +448,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   // Before the evidence is hashed: the count a person sees is the engine's own.
-  recordRealRows(dir, realRows.size);
+  recordRealRows(dir, realRows.size, csvRowsOf(f, play, [...csvRows.values()]));
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));

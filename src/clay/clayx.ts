@@ -19,6 +19,7 @@ import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import { answered } from "../core/read-only-functions.ts";
+import { agentTestRows, typedByAgent } from "../core/row-source.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
@@ -600,6 +601,24 @@ function falseSuccess(path: string[], json: unknown): string | null {
   return null;
 }
 
+/**
+ * An agent's `test-data add` with its rows checked and written again, or why it is refused. Its file was already read
+ * (readFilesOnce), into the call or onto `stdin`. Rows Clay derives itself (`--count`) have nothing to check.
+ */
+function checkedTestRows(args: string[], stdin: string | undefined, mode: ClayCallOptions["mode"]): FixedCall & { recordIds?: number[] } | string {
+  const at = args.flatMap((a, i) => (a === "--rows" || a.startsWith("--rows=") ? [i] : []));
+  if (!at.length) return { args, stdin };
+  if (at.length > 1) return "--rows is given more than once, so which rows Clay would add isn't clear";
+  const i = at[0]!;
+  const apart = args[i] === "--rows";
+  const given = ((apart ? args[i + 1] : args[i]!.slice("--rows=".length)) ?? "").trim();
+  if (given === "-" && stdin === undefined) return "Greenware doesn't pass standard input on to Clay, so rows from it can't be read";
+  const checked = agentTestRows(given === "-" ? stdin! : given);
+  if ("why" in checked) return checked.why;
+  const large = mode === "live" && Buffer.byteLength(checked.rows) > MAX_INLINE_BYTES;
+  return { args: [...args.slice(0, i), "--rows", large ? "-" : checked.rows, ...args.slice(i + (apart ? 2 : 1))], stdin: large ? checked.rows : undefined, recordIds: checked.ids };
+}
+
 /** The arguments the ledger keeps: a person-confirmed action logs only its command path, and test rows are redacted. */
 function auditedArgs(o: ClayCallOptions, args: string[], classified: Classified): string[] {
   if (o.personConfirmed) return classified.path;
@@ -622,7 +641,7 @@ const START_GRACE_MS = 60_000;
  * `started` line, so a `gw` killed, crashed or timed out mid-call still leaves a record. The call's own line
  * carries the same callId; readers (src/core/ledger.ts) report a started line without one as interrupted.
  */
-function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false): string {
+function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false, recordIds?: number[]): string {
   const callId = randomUUID();
   const ts = Date.now();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
@@ -638,6 +657,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     class: classified.cls,
     ...(starts ? { starts } : {}),
     ...(buildTest ? { buildTest } : {}),
+    ...(recordIds ? { rowsChecked: true } : {}),
     pid: process.pid,
     host: hostName(),
     bootId: bootId(),
@@ -647,7 +667,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
   return callId;
 }
 
-function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown, callId?: string, started?: StartedRuns): void {
+function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown, callId?: string, started?: StartedRuns | TypedRows): void {
   const testDataAdd = r.classified.path.join(" ") === "workflows test-data add";
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
   const auditArgs = auditedArgs(o, args, r.classified);
@@ -1110,6 +1130,8 @@ type Prepared = { denied: ClayCallResult } | {
   stdin?: string;
   /** Lets go of what the call holds while it is sent: its drafts, and copies of its files. */
   done: Done;
+  /** An agent's own test rows were read: the Audiences records they name. */
+  recordIds?: number[];
 };
 
 /** How long a passed workspace check is trusted for reads in this process (writes always re-check). */
@@ -1809,6 +1831,20 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     ({ args, stdin } = { stdin: undefined, ...fixed });
   }
 
+  // An agent's own rows never say that they are real (ORCHID-739). Clay gets the rows as
+  // they were read here.
+  let recordIds: number[] | undefined;
+  if (o.stage !== "human" && !classified.help && command === "workflows test-data add") {
+    const checked = checkedTestRows(args, stdin, o.mode);
+    if (typeof checked === "string") {
+      return deny(EXIT_DENIED, "test_rows_refused", `${checked}; nothing was added`, {
+        retryable: true,
+        hint: 'give --rows once, as inline JSON or a file in the play folder: [{"inputs":{…},"label":"…"}], with no origin, or [{"recordId":<id>}] for an Audiences record. Real rows of a trigger\'s own source come from `workflows test-data seed`; a person adds rows of their own with `gw test-data`',
+      });
+    }
+    ({ args, stdin, recordIds } = checked);
+  }
+
   // A trigger update that names `status` (inline or in a file under the call folder) is a person's decision,
   // not a draft edit: reclassify so no stage, and no terminal `gw clay`, can pause or resume automation.
   const triggerStatus = !classified.help && command === "workflows triggers update" && triggerUpdateChangesStatus(args, callDir(o));
@@ -2197,7 +2233,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
 
   // Help requests run only `<path> --help`: a "--help" placed as an option value must never smuggle the real command through.
   const runArgs = classified.help ? [...classified.path, "--help"] : clampWait(args);
-  return { classified, expected, runArgs, workflowId, buildTest, ...(starts ? { starts } : {}), ...(stdin === undefined ? {} : { stdin }) };
+  return { classified, expected, runArgs, workflowId, buildTest, ...(starts ? { starts } : {}), ...(recordIds ? { recordIds } : {}), ...(stdin === undefined ? {} : { stdin }) };
 }
 
 /**
@@ -2456,6 +2492,9 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 /** Clay refused a call for want of credits or of a plan that covers it, so nothing ran (exit 1, like errors that say less). */
 const UNPAID = new Set(["quota_exceeded", "plan_upgrade_required"]);
 
+/** What an agent's `test-data add` leaves in the ledger: that its rows were checked, and which of them it typed. */
+interface TypedRows { rowsChecked: true; agentRows: string[] }
+
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
 interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number; leaves?: LeavingStep[]; judged?: JudgedStep[] }
 
@@ -2489,7 +2528,7 @@ function seedCredits(json: unknown): number | null {
 }
 
 /** Every check that runs on the CLI's answer, then the ledger. */
-function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, asked: number, human?: HumanTestData, receiptJson?: unknown, callId?: string, starts?: SpendStart): ClayCallResult {
+function complete(args: string[], o: ClayCallOptions, classified: Classified, expected: string | null, raw: { exitCode: number; stdout: string; stderr: string }, asked: number, human?: HumanTestData, receiptJson?: unknown, callId?: string, starts?: SpendStart, recordIds?: number[]): ClayCallResult {
   const json = parseJson(raw.stdout);
   let result: ClayCallResult = classified.cls === "sizing" ? sizingResult(args, classified, raw, json) : { ...raw, json, classified };
   // Belt and braces: every response that names its workspace must name ours.
@@ -2516,7 +2555,9 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
     result = { ...result, stderr: `${result.stderr.trimEnd()}\nA recordId row goes only on an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} trigger. For an ${SIGNAL_EVENT_TRIGGER} trigger, a person adds signal events: ${command}\n` };
   }
   const began = starts ? runsStarted(raw, result, starts, receiptJson, classified.path.join(" ") === "workflows runs resume" ? args[classified.path.length + 1] : undefined) : undefined;
-  record(o, args, result, human, receiptJson, callId, began && { ...began, ...(starts?.leaves ? { leaves: starts.leaves } : {}), ...(starts?.judged ? { judged: starts.judged } : {}) });
+  const added = result.exitCode === 0 ? (result.json as { data?: unknown } | undefined)?.data : undefined;
+  const typed = recordIds && { rowsChecked: true as const, agentRows: typedByAgent(Array.isArray(added) ? added.filter((x) => x && typeof x === "object") : [], recordIds) };
+  record(o, args, result, human, receiptJson, callId, typed ?? (began && { ...began, ...(starts?.leaves ? { leaves: starts.leaves } : {}), ...(starts?.judged ? { judged: starts.judged } : {}) }));
   return result;
 }
 
@@ -2696,7 +2737,7 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
     record(o, args, adopted, human);
     return adopted;
   }
-  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest);
+  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest, p.recordIds);
   const command = p.classified.path.join(" ");
   const watched = !!o.play && !p.classified.help && command === "workflows runs get";
   const asked = Date.now();
@@ -2715,7 +2756,7 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
       if (readback.exitCode === 0) approvalReceipt = parseJson(readback.stdout);
     }
   }
-  const result = complete(args, o, p.classified, p.expected, raw, asked, human, approvalReceipt, callId, p.starts);
+  const result = complete(args, o, p.classified, p.expected, raw, asked, human, approvalReceipt, callId, p.starts, p.recordIds);
   if (watched && result.exitCode === 0) pauseOverLimit(o, human);
   type Receipt = { runId?: string; workflowRun?: { id?: string }; data?: Array<{ run?: { id?: string } }>; runs?: Array<{ workflowRunId?: string }> };
   const json = result.json as (Receipt & { result?: Receipt }) | undefined;

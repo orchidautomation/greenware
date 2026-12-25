@@ -792,6 +792,8 @@ export const Verification = z.object({
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
   realRecordsTested: z.preprocess(asNumber, z.number().int().nonnegative()).catch(0),
+  /** Written by the engine: how many of those rows came from a CSV file, and the files agents linked. Nobody can show that such a file is a person's own. */
+  csvRows: z.object({ rows: z.number().int(), files: z.array(z.string()) }).optional().catch(undefined),
 });
 export type Verification = z.infer<typeof Verification>;
 

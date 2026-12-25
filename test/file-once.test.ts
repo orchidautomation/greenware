@@ -44,6 +44,18 @@ test("one too large for the command line goes to Clay on its standard input, as 
   expect(d.read("sent-stdin")).toBe(big);
 });
 
+test("an agent's test rows too large for the command line are checked, then sent on standard input as they were checked", () => {
+  d = liveDraft({ cases: `  "workflows test-data add") printf '%s\\n' "$@" > "$root/sent-args"; cat > "$root/sent-stdin"; echo '{"data":[]}';;` });
+  const file = join(playDir(d.t.f, d.play), "inputs.json");
+  const rows = (origin?: string) => JSON.stringify([{ inputs: { domain: "a.example", notes: "x".repeat(300_000) }, ...(origin ? { origin } : {}) }]);
+  const add = ["workflows", "test-data", "add", WF, "--rows", "inputs.json"];
+  writeFileSync(file, rows("csv"));
+  expect(errorOf(d.run(add)).code).toBe("test_rows_refused");
+  writeFileSync(file, rows());
+  expect(d.run(add).stderr).toBe("");
+  expect([d.read("sent-args").trim().split("\n").at(-1), d.read("sent-stdin")]).toEqual(["-", rows()]);
+});
+
 test("a file that is missing, isn't JSON or is a link out of the play folder is refused before anything is sent", () => {
   const { d, file } = swapping("not json", ":");
   const refused = (name: string) => errorOf(d.run(args(name)));
