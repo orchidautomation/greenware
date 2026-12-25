@@ -188,13 +188,16 @@ test("something live that starts from Audiences after the tests: every save ther
   const from = clay("workflows", "triggers", "create", other, "--input", '{"triggerType":"audience_segment","audienceSegmentId":"audseg_x"}').workflowNodeId as string;
   clay("workflows", "nodes", "create", other, "--input", JSON.stringify({ name: "Greet", nodeType: "code", code: "def handler(context):\n    return {}\n", incomingEdges: [{ sourceNode: from }] }));
   clay("workflows", "publish", other);
-  const why = `writes to Audiences, and the live workflow ${other} starts from Audiences (audience_segment trigger)`;
+  // Something was found, and what Greenware didn't look at is said all the same.
+  const tables = ", and Greenware didn't check whether a table takes its rows from Audiences too";
+  const found = `writes to Audiences, and the live workflow ${other} starts from Audiences (audience_segment trigger)`;
+  const why = `${found}${tables}`;
   expect(() => approve(ref)).toThrow(`\n- "Save it": now ${why}. Before: writes to Audiences\n`);
   expect(stepLines(ref)).toContain(`  "Save it": ${why}. Tests ran it for ${tested(ref)} test rows. Once live, it writes to real records in Audiences`);
   expect(stepLines(ref)).toHaveLength(4);
   // Something of another kind that starts from there is new to the person too: the first find isn't all of it.
   clay("signals", "create", "--type", "JobChange", "--name", "Role changes", "--activate", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}');
-  const both = `${why}, and the running signal "Role changes" watches Audiences records`;
+  const both = `${found}, and the running signal "Role changes" watches Audiences records${tables}`;
   expect(() => approve(ref)).toThrow(`\n- "Save it": now ${both}. Before: ${why}\n`);
   approve(ref);
   // The play's own trigger is live by now too, and isn't what this is about.

@@ -209,6 +209,8 @@ const recordedSteps = (f: Factory, play: PlayState): GateStep[] =>
 const Part = z.object({
   id: z.string(), name: z.string(), why: z.string(), live: z.boolean().nullable(), off: z.string().optional(),
   writes: z.literal(true).optional(), audiences: z.literal(true).optional(), starts: z.string().optional(),
+  /** Which live things those are, by id: another one with the same name is another one. */
+  among: z.array(z.string()).optional(),
   /** Its settings, and what Clay showed behind it, as hashes: every address and method in full, and no secret. */
   step: z.string(), behind: z.record(z.string(), z.string()), unread: z.array(z.string()),
 });
@@ -316,7 +318,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   const parts = now.map((x): Part => ({
     id: x.id, name: x.name, why: x.why, live: x.live, step: x.step, behind: x.behind, unread: x.unread, ...(x.off ? { off: x.off } : {}), ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}),
     // How many tables a workspace has says nothing new about this play.
-    ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,") } : {}),
+    ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,"), ...(starts.ids.length ? { among: starts.ids } : {}) } : {}),
   }));
   const unread = [...new Set([...now.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
   return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
@@ -416,6 +418,7 @@ function differences(then: Review, now: Reading): string[] {
     const before = old.why + (old.starts ? `, and ${old.starts}` : "");
     const moved = changedSince(old, p)?.why;
     return [`"${oneLineOf(p.name)}": ${[
+      ...(before === does && canonical(old.among ?? []) !== canonical(p.among ?? []) ? ["what is live and starts from Audiences isn't the same as before, though it has the same names"] : []),
       ...(before === does ? [] : [`now ${oneLineOf(does)}. Before: ${oneLineOf(before)}`]),
       ...(moved ? [`${moved}${moved.endsWith(" since") ? " then" : ""}`] : []),
       ...(p.unread.length && canonical(old.unread) !== canonical(p.unread) ? [`Clay gave no answer about ${p.unread.map(inWords).join(", ")}`] : []),

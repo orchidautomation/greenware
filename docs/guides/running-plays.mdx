@@ -406,11 +406,19 @@ def handler(context):
 
 A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
 
-**Greenware looks inside functions and agents.** It reads a workflow function's published steps, a table function's columns and a saved Claygent's tools in Clay. A column that writes or sends counts as a write. An agent's tools are judged one by one, like a step's: searching the web, reading documents, a lookup from Clay's list of actions and a function that only reads are fine, and a tool that writes or sends counts as a write. With an MCP server, a browser or a tool Greenware doesn't know, Build passes, no test runs through the agent, and Gate B lists it with the tool's name:
+**Greenware looks inside functions and agents.** It reads a workflow function's published steps, a table function's columns and a saved Claygent's tools in Clay. A column that writes or sends counts as a write. An agent's tools are judged one by one, like a step's: searching the web, reading documents, a lookup from Clay's list of actions and a function that only reads are fine, and a tool that writes or sends counts as a write. A function that an agent can call by itself is judged for any inputs, because the agent chooses them: a `run_mode` fixed at `test` by another step that calls the same function holds nothing off there. With an MCP server, a browser or a tool Greenware doesn't know, Build passes, no test runs through the agent, and Gate B lists it with the tool's name:
 
 ```txt
   "Research the account": is an agent (c_research) that can use the MCP server "notion", and Greenware can't tell what that does, so it counts as a write. If it only reads, say so with gw client read-only acme c_research --play lookalikes-01. …
 ```
+
+The line names each tool that sends or that Greenware can't judge, what is known to send first:
+
+```txt
+  "Tell the AE": is an agent (c_notify) that can use "slack-send-message-to-dm", which writes or sends outside Clay (slack-send-message-to-dm), and is an agent (c_notify) that can use the MCP server "notion", and Greenware can't tell what that does, so it counts as a write. Once live, it acts on real people
+```
+
+With more than five of them the first four are described in full, and the rest follow by name: `It may also write or send through "hubspot", t_104 and t_105`. After 60 names the line says how many more there are.
 
 **What Clay doesn't show counts as a write until you say it only reads.** Reading a table's columns needs a Clay Enterprise plan, some columns don't say what they do, and Clay shows only the current version of a Claygent. When a play reaches Gate A, Greenware asks Clay first and lists only what it couldn't settle:
 

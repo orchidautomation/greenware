@@ -64,6 +64,40 @@ export interface WriteStep {
   declare?: string;
   /** It counts only because a read in Clay failed just now, so the same question may have another answer in a moment. */
   failed?: true;
+  /** What does it, in a few words, for a line with more on it than anyone would read in full. */
+  what?: string;
+  /** `why` without what to do about it, for a sentence about something that calls this. */
+  bare?: string;
+}
+
+/** A name from Clay as one short line that can't end the quotes it stands in, marked where it is cut. */
+const quoted = (name: string, max = 80): string => {
+  const line = name.replace(/[\s\p{C}]+/gu, " ").replaceAll('"', "'").trim();
+  return `"${line.length > max ? `${line.slice(0, max)}…` : line}"`;
+};
+const all = (names: readonly string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+/** The most of these that one line names. One that has more says how many it leaves out. */
+const MAX_NAMES = 60;
+/** Every name, in one order; one that several things have says how many. */
+function allNames(names: readonly string[]): string {
+  const each = [...new Set(names)].sort().map((n) => [n, names.filter((x) => x === n).length] as const).map(([n, times]) => (times > 1 ? `${n} (${times} of them)` : n));
+  return each.length > MAX_NAMES ? `${each.slice(0, MAX_NAMES).join(", ")} and ${each.length - MAX_NAMES} more that aren't named here` : all(each);
+}
+
+/** How many reasons one step's line gives in full. The others are named. */
+const IN_FULL = 5;
+/** What decides first: what is known to act outside Clay, what may, then what stays in Clay. */
+const ORDER: readonly WriteKind[] = ["sends", "unread", "unsure", "unproven", "spreads", "saves", "changes"];
+/**
+ * All that these writes of one step may do, as one text after its name: the heaviest first, and in one order whatever
+ * order Clay lists them in. Each one that sends or can't be judged is in it, by name when there are too many to explain.
+ */
+export function allOf(writes: readonly WriteStep[]): string {
+  const each = [...new Map(writes.map((w) => [w.why, w])).values()].sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || (a.why < b.why ? -1 : 1));
+  const [full, rest] = each.length <= IN_FULL ? [each, []] : [each.slice(0, IN_FULL - 1), each.slice(IN_FULL - 1)];
+  // A reason of several sentences ends before the next one starts.
+  const told = full.reduce((said, { why }, i) => (i ? `${said}${full[i - 1]!.why.includes(". ") ? ". It also " : ", and "}${why}` : why), "");
+  return rest.length ? `${told}. It may also write or send through ${allNames(rest.map((w) => w.what ?? w.why))}` : told;
 }
 
 /** What a draft is read with. */
@@ -74,6 +108,8 @@ export interface DraftFacts {
   client: string;
   /** The play's own id: a declaration of something Clay doesn't show in full holds for one play. */
   play: string;
+  /** The answers come from simulated Clay, whose made-up actions count as what they are there. Real Clay has none of them. */
+  twin?: boolean;
   read: ReadJson;
 }
 /** The facts for one judgment. Each answer from Clay is read once and kept, so make new facts to judge again. */
@@ -96,7 +132,7 @@ export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFact
     return answers.get(key);
   };
   const switches = declaredWriteSwitches(playDir(f, play));
-  return { switches, readOnly, client: play.client, play: play.id, read: once };
+  return { switches, readOnly, client: play.client, play: play.id, twin: f.config.clay === "twin", read: once };
 }
 
 /** The value the caller of a function fixes on one of its inputs; undefined when it fixes none. */
@@ -119,15 +155,16 @@ type Finding = Omit<WriteStep, "name" | "id">;
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
   const [, id = "", pkg = "", action = ""] = /^clay_action:(([^/]*)\/([^?]*))/.exec(tool) ?? [];
   // An update needs a record that exists; every other write can add one.
-  if (writesAudiences(pkg, action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
+  const what = quoted(action || tool);
+  if (writesAudiences(pkg, action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves", what };
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
-    if (body === undefined) return { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" };
+    if (body === undefined) return { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure", what };
     const { does, overridden, shown } = httpCall(body, action);
-    if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends" };
-    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure" };
+    if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends", what: `a web address (${shown})` };
+    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})` };
   }
-  return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends" } : { why: "may write or send: Greenware can't prove it only reads", kind: "unsure" };
+  return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: `may write or send${action ? ` (${action})` : ""}: Greenware can't prove it only reads`, kind: "unsure", what };
 }
 
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */
@@ -143,17 +180,25 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     if (fn) return functionWrites((fn[1] ?? fn[2])!, facts, inputs, seen);
     if (tool === "message") return [{ why: "sends a message", kind: "sends" }];
     if (tool === "rep_task") return [{ why: "creates a rep task", kind: "sends" }];
-    // An agent reads documents; any other tool it holds is a write unless it is proven to stay inside Clay.
-    if (nodeType === "agent" && tool.startsWith("document_source:")) return [];
+    // An agent reads documents; any other tool it holds is a write unless it is proven to stay inside Clay. One that is no Clay action is named below.
+    if (nodeType === "agent" && !tool.startsWith("clay_action:")) return [];
     const does = actionWrites(tool, nodeType, body);
     return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
   });
+  const others = nodeType === "agent" ? list(body.tools).filter((x) => !/^(?:clay_action|clay_function|document_source)$/.test(str(x.toolType) || str(x.type))) : [];
+  // One that sits in another entry, or that names no function, is told as Clay keeps it.
+  const known = new Set(others.map((x) => `${str(x.toolType)}:${str(x.actionPackageId) || str(x.tableId)}/${str(x.actionKey).replaceAll("?", "%3F")}`));
+  const odd = nodeType === "agent" ? tools.filter((x) => !/^(?:message|rep_task)$|^(?:clay_action|document_source):/.test(x) && !FUNCTION.test(x) && !known.has(x)) : [];
+  if (others.length || odd.length) {
+    const its = allNames([...others.map(toolName), ...odd.map((x) => quoted(x))]);
+    found.push({ why: `is an agent that can use ${its}, and ${cantTell(others.length + odd.length)}, so it counts as a write`, kind: "unproven", what: its });
+  }
   if (nodeType === "agent") found.push(...agentWrites(body, facts, seen));
   // What a step calls says nothing about the rest of it when its type is unknown.
   else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
     found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
-  // One finding of a kind is enough to name the step, but a person has to see every address it calls.
-  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}\n${/ to a web address| a web address/.test(x.why) ? x.why : ""}`, { id, name, ...x }])).values()];
+  // Each one counts: a person has to see everything a step may send or write with.
+  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}\n${x.why}`, { id, name, ...x }])).values()];
 }
 
 const nameOf = (body: Raw) => str(body.name).trim() || idOf(body) || "a step with no name";
@@ -168,29 +213,48 @@ const switchedOff = (body: Raw, tools: readonly string[], switches: readonly Doo
 /** Said of anything a read failed on just now. */
 export const NO_ANSWER = "Clay gave no answer about";
 const COUNTS_MEANWHILE = `${NO_ANSWER} it just now, so until it does it counts as a write`;
-/** Clay didn't show it in full, so it counts as a write unless a person declared it as it is now. `calls` names it, and `hides` says what Clay didn't show. */
-function unproven(calls: string, hides: string, id: string, facts: DraftFacts): Finding[] {
+/**
+ * Clay didn't show it in full, so it counts as a write unless a person declared it as it is now. `calls` names it, and
+ * `hides` says what Clay didn't show. `settles` is false when something else about it stands in the way whatever a person
+ * says, so no command is named that wouldn't help.
+ */
+function unproven(calls: string, hides: string, id: string, facts: DraftFacts, settles = true): Finding[] {
   const shown = whatClayShows(id, facts.read);
   // Nobody is asked to vouch for what a moment's trouble hides.
-  if (shown.unread) return [{ why: `${calls}, and ${COUNTS_MEANWHILE}`, kind: "unproven", declare: id, failed: true }];
+  if (shown.unread) return [{ why: `${calls}, and ${COUNTS_MEANWHILE}`, bare: `${calls}, and ${NO_ANSWER} it just now`, kind: "unproven", declare: id, failed: true, what: id }];
   if (covers(facts.readOnly, id, shown, facts.play)) return [];
+  const said = { bare: `${calls}${hides}`, kind: "unproven" as const, what: id };
+  if (!settles) return [{ ...said, why: `${calls}${hides}, so it counts as a write` }];
   const ended = whyEnded(facts.readOnly, id, facts.play);
-  return [{ why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, kind: "unproven", declare: id }];
+  return [{ ...said, why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, declare: id }];
 }
+const cantTell = (many: number) => `Greenware can't tell what ${many === 1 ? "that does" : "those do"}`;
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Inside a function or an agent
 
+/**
+ * What is being read already is in `seen`, by id. A workflow function read with the values one caller fixes on it says
+ * nothing about another caller: only one read with nothing fixed stands for every call of it, and is marked so.
+ */
+const forAnyCaller = (id: string) => `${id} for any caller`;
+/** Whether what this may do, whoever calls it with whatever inputs, is being read already, so it is found there. Nothing but a workflow function takes routes by its inputs. */
+const readForAny = (seen: readonly string[], id: string) => seen.includes(id.startsWith("wf_") ? forAnyCaller(id) : id);
+
 /** What a called function may write: a table function by its columns, a workflow function by its published steps. */
 function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: readonly string[]): Finding[] {
   if (!/^wf_[A-Za-z0-9_-]+$/.test(id)) return tableWrites(id, facts, seen);
-  const unread: Finding[] = [{ why: `calls the function ${id}, whose published steps Greenware can't read, so it counts as a write`, kind: "unproven" }];
-  if (seen.includes(id) || seen.length >= MAX_DEPTH) return unread;
+  const unread: Finding[] = [{ why: `calls the function ${id}, whose published steps Greenware can't read, so it counts as a write`, bare: `calls the function ${id}, whose published steps Greenware can't read`, kind: "unproven", what: id }];
+  const any = inputs === NOTHING_FIXED;
+  // One that calls itself is read again only for any caller, and only once, so this ends.
+  if (seen.includes(forAnyCaller(id)) || (!any && seen.includes(id)) || seen.length >= MAX_DEPTH) return unread;
   const graph = publishedGraph(id, facts);
-  if (graph === "failed") return [{ why: `calls the function ${id}, and ${COUNTS_MEANWHILE}`, kind: "unproven", failed: true }];
+  if (graph === "failed") return [{ why: `calls the function ${id}, and ${COUNTS_MEANWHILE}`, bare: `calls the function ${id}, and ${NO_ANSWER} it just now`, kind: "unproven", failed: true, what: id }];
   if (!graph) return unread;
   // What the caller fixes on the function's inputs is what its own routes see.
-  return reached(graph, null, facts, inputs, [...seen, id]).map(({ id: _, name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name.replaceAll('"', "'")}", which ${w.why}` }));
+  return reached(graph, null, facts, inputs, [...seen, any ? forAnyCaller(id) : id]).map(({ id: _, name, bare, ...w }): Finding => w.kind === "unread"
+    ? { ...w, why: `calls the function ${id}, whose steps can't be read in full, so it counts as a write`, bare: `calls the function ${id}, whose steps can't be read in full`, what: id }
+    : { ...w, why: `calls a function that runs ${quoted(name, 100)}, which ${w.why}`, ...(bare ? { bare: `calls a function that runs ${quoted(name, 100)}, which ${bare}` } : {}), what: `${quoted(name)} in ${id}` });
 }
 
 /**
@@ -255,8 +319,11 @@ export function tableWrites(id: string, facts: DraftFacts, seen: readonly string
   // A list that Clay cut off still shows what its first columns do.
   const columns = rows && isRecord(answer) && !str(answer.cursor) && answer.hasMore !== true && answer.truncated !== true ? rows : null;
   const known: Finding[] = [];
-  let unclear: string | undefined;
+  /** The columns that Clay doesn't show the work of. */
+  const unclear = new Set<string>();
+  let failed: string | undefined;
   const calls: string[] = [];
+  let web = false;
   /** What its columns call, as sentences. */
   const others = new Set<string>();
   // In one order, whatever order Clay lists them in.
@@ -269,31 +336,48 @@ export function tableWrites(id: string, facts: DraftFacts, seen: readonly string
     // A plain column, or a formula that says what it computes, writes nothing.
     const plain = c.type === "basic" || (c.type === "formula" && showsFormula(c));
     if (plain && !nested.length) continue;
-    const column = `"${(str(c.name).trim() || str(c.id)).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 80)}"`;
+    const column = quoted(str(c.name).trim() || str(c.id));
     const own = c.type === "action" && key ? [`clay_action:${str(settings.actionPackageId)}/${key.replaceAll("?", "%3F")}`] : plain ? [] : [""];
     for (const tool of [...own, ...nested]) {
+      /** What it calls was read to its end, and it sends: that says all there is to say of it. */
+      let settled = false;
       // One that calls another function shows no steps of its own.
       const called = tool && CALLS_ON.test(tool) ? calledBy(c, tool).filter((x) => x !== id) : null;
       if (called && !called.length) others.add(`Clay doesn't show which function or agent ${column} calls, so Greenware can't notice when that one changes`);
       for (const x of called ?? []) {
-        const deeper = seen.includes(x) ? [] : seen.length + 1 >= MAX_DEPTH ? null : x.startsWith("c_") ? claygentWrites(x, facts, [], [...seen, id]) : functionWrites(x, facts, NOTHING_FIXED, [...seen, id]);
-        others.add(`Its column ${column} calls ${x}${deeper ? "" : ", which is too deep for Greenware to read, so it can't notice when that changes"}`);
-        const sends = deeper?.find((w) => w.kind === "sends");
-        if (sends) known.push({ kind: "sends", why: `calls the table function ${id}, whose column ${column} ${sends.why}` });
+        // What a column gives it isn't known, so it is read for any caller.
+        const deeper = readForAny(seen, x) ? [] : seen.length + 1 >= MAX_DEPTH ? null : x.startsWith("c_") ? claygentWrites(x, facts, [], [...seen, id]) : functionWrites(x, facts, NOTHING_FIXED, [...seen, id]);
+        const [sends, doubts] = [deeper?.filter((w) => w.kind === "sends") ?? [], deeper?.filter((w) => w.kind !== "sends") ?? []];
+        settled ||= sends.length > 0 && !doubts.length;
+        if (!sends.length || doubts.length) others.add(`Its column ${column} calls ${x}${!deeper ? ", which is too deep for Greenware to read, so it can't notice when that changes" : doubts.map((w) => `, which ${w.bare ?? w.why}`).join(" and")}`);
+        for (const w of sends) known.push({ kind: "sends", why: `calls the table function ${id}, whose column ${column} ${w.why}`, what: `${column} in ${id}${w.what ? ` (${w.what})` : ""}` });
+        if (doubts.some((w) => w.failed)) failed ??= `calls the table function ${id}, whose column ${column} calls ${x}`;
       }
       const does = tool && !/subroutine/i.test(tool) && !FUNCTION.test(tool) ? actionWrites(tool, "tool", undefined) : { why: "", kind: "unsure" as const };
       // An HTTP action may only read: how a column keeps its method isn't documented, so nothing here says which.
       const http = /^clay_action:[^/]*\/(?:.*-)?http(?:-|$)/.test(tool);
       if (does && http) calls.push(`${column} (${columnCall(settings)})`);
-      if (does && KNOWN.has(does.kind) && !http) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
-      else if (does) unclear ??= column;
+      if (does && KNOWN.has(does.kind) && !http) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}`, what: `${column} in ${id}` });
+      else if (does && !http && !settled) unclear.add(column);
+      else if (does && http) web = true;
     }
   }
-  if (!known.length && !columns) return unproven(`calls the table function ${id}`, ", whose columns Greenware couldn't read in Clay", id, facts);
-  // Every address is told, also beside a column that is known to send.
-  if (known.length && calls.length) known[0]!.why += `, and which calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}`;
-  const more = [...(calls.length ? [`It calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}`] : []), ...others];
-  return known.length ? known : unclear ? unproven(`calls the table function ${id}`, `, and Clay doesn't show what its column ${unclear} does${more.map((x) => `. ${x}`).join("")}`, id, facts) : [];
+  const table = `calls the table function ${id}`;
+  const told = [...(calls.length ? [`It calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}`] : []), ...others].map((x) => `. ${x}`).join("");
+  const hidden = [...unclear, ...(web && !unclear.size ? calls.map((x) => x.slice(0, x.indexOf('"', 1) + 1)) : [])];
+  const hides = hidden.length ? `Clay doesn't show what its column${hidden.length === 1 ? "" : "s"} ${allNames(hidden)} ${hidden.length === 1 ? "does" : "do"}` : "";
+  if (known.some(leavesClay)) {
+    // What else is in it is told beside a column that is known to send: every address, every call and what Clay hides.
+    const beside = calls.length ? `, and which calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}` : "";
+    const rest = [...(unclear.size ? [hides] : []), ...(columns ? [] : ["Clay didn't show all of its columns"]), ...others];
+    const at = known.findIndex(leavesClay);
+    return known.map((w, i) => (i === at ? { ...w, why: `${w.why}${beside}${rest.map((x) => `. ${x}`).join("")}` } : w));
+  }
+  // A column that saves to Audiences says nothing about one that Clay hides. A person's word is about what Clay shows,
+  // so it doesn't cover what a read that failed just now would have shown.
+  if (failed) return [...known, { why: `${failed}, and ${COUNTS_MEANWHILE}`, bare: `${failed}, and ${NO_ANSWER} it just now`, kind: "unproven", declare: id, failed: true, what: id }];
+  if (!columns) return [...known, ...unproven(table, `, whose columns Greenware couldn't read in Clay${rows ? " to the end" : ""}${told}`, id, facts)];
+  return [...known, ...(hides ? unproven(table, `, and ${hides}${told}`, id, facts) : [])];
 }
 
 /**
@@ -306,69 +390,112 @@ export function agentWrites(body: Raw, facts: DraftFacts, seen: readonly string[
   // Clay may keep them on the step or under nodeConfig, so every field is read wherever it is.
   const fields = everyField(body).filter(([, v]) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
   // Tools kept anywhere but on the step itself were judged only when they are actions.
-  if (fields.some(([k, v]) => k === "tools" && v !== body.tools)) return [{ why: "is an agent that keeps tools where Greenware can't judge them, so it counts as a write", kind: "unproven" }];
+  const elsewhere = fields.flatMap(([k, v]) => (k === "tools" && v !== body.tools ? list(v) : []));
+  const found: Finding[] = fields.some(([k, v]) => k === "tools" && v !== body.tools)
+    ? [{ why: `is an agent that keeps tools where Greenware can't judge them${elsewhere.length ? ` (${allNames(elsewhere.map(toolName))})` : ""}, so it counts as a write`, kind: "unproven", what: "an agent's tools" }] : [];
   const ids = [...new Set(fields.flatMap(([k, v]) => (k === "agentClaygentId" ? [str(v)] : [])))];
-  if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
+  if (ids.length > 1 || ids[0] === "") return [...found, { why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven", what: "an agent" }];
   const id = ids[0];
   if (!id) {
     const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent/i.test(k)) && !opensMore(body);
     // Its own tools were judged as a step's are.
-    return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
+    return whole || found.length ? found : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven", what: "an agent" }];
   }
-  if (opensMore(body)) return [{ why: `is an agent (${id}) whose step turns on a browser or an MCP server, so it counts as a write`, kind: "unproven" }];
+  if (opensMore(body)) found.push({ why: `is an agent (${id}) whose step turns on a browser or an MCP server (${opened(body)}), so it counts as a write`, kind: "unproven", what: `${id} (${opened(body)})` });
   // Clay keeps these itself and doesn't return them (`clay claygents get --help`), whatever id the step names.
-  if (fields.some(([k, v]) => k === "agentType" && v === "account")) return unproven(`is an agent with account context (${id})`, ", whose tools Clay doesn't show", id, facts);
-  return claygentWrites(id, facts, fields.flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) ? [String(v)] : [])), seen);
+  if (fields.some(([k, v]) => k === "agentType" && v === "account")) return [...found, ...unproven(`is an agent with account context (${id})`, ", whose tools Clay doesn't show", id, facts, !found.length)];
+  // Its saved tools count too, beside what the step itself turns on.
+  return [...found, ...claygentWrites(id, facts, fields.flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) ? [String(v)] : [])), seen, !found.length)];
 }
 
 /** Every field anywhere inside a value, with what it holds. */
 const everyField = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.flatMap(everyField) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [[k, x] as [string, unknown], ...everyField(x)]) : []);
 
 /** Whether an agent's settings, on its step or its Claygent, turn on a browser or an MCP server. The names of its inputs and outputs aren't settings. */
-const opensMore = (v: unknown): boolean =>
-  Array.isArray(v) ? v.some(opensMore) : isRecord(v) && Object.entries(v).some(([k, x]) => !/^(?:input|output)Schema$/.test(k) && ((/mcp|browser/i.test(k) && ![null, undefined, "", false].includes(x as null) && !(Array.isArray(x) && !x.length)) || opensMore(x)));
+const opensMore = (v: unknown): boolean => openings(v).length > 0;
+/** Each such setting, with the names it holds. */
+const openings = (v: unknown): string[] =>
+  Array.isArray(v) ? v.flatMap(openings) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => {
+    if (/^(?:input|output)Schema$/.test(k)) return [];
+    if (!/mcp|browser/i.test(k) || [null, undefined, "", false].includes(x as null) || (Array.isArray(x) && !x.length)) return openings(x);
+    const names = (y: unknown): string[] => (typeof y === "string" ? [quoted(y)] : Array.isArray(y) ? y.flatMap(names) : isRecord(y) ? [y.name, y.key, y.label, y.id].filter((z): z is string => typeof z === "string" && z !== "").slice(0, 1).map((z) => quoted(z)) : []);
+    return [`${k}${names(x).length ? ` ${allNames(names(x))}` : ""}`];
+  }) : [];
+const opened = (v: unknown): string => allNames(openings(v));
 
-/** A Claygent's tool, by the name Clay shows for it. */
-const toolName = (x: Raw): string => `${x.type === "mcp_server" ? "the MCP server " : ""}"${(str(x.key) || (isRecord(x.routine) ? str(x.routine.id) : "") || str(x.type) || "a tool with no name").replace(/[\s\p{Cc}]+/gu, " ").replaceAll('"', "'").slice(0, 80)}"`;
+/** An agent's tool, by the name Clay shows for it. */
+const toolName = (x: Raw): string => {
+  const type = str(x.type) || str(x.toolType);
+  return `${type === "mcp_server" ? "the MCP server " : ""}${quoted(str(x.key) || str(x.actionKey) || (isRecord(x.routine) ? str(x.routine.id) : "") || str(x.name) || type || "a tool with no name")}`;
+};
+
+/** Every text anywhere inside a value. */
+const textsIn = (v: unknown): string[] => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(textsIn) : isRecord(v) ? Object.values(v).flatMap(textsIn) : []);
+/**
+ * Whether an integration's entry says more than its key does: a package that Clay's list doesn't have the key in, or
+ * settings that name another action, a function, an agent, a method that isn't a read or somewhere to call.
+ */
+function saysMore(x: Raw, listed: readonly string[], twin: boolean): boolean {
+  const { key: _, type: __, appAccount: ___, ...rest } = x;
+  if (everyField(rest).some(([k, v]) => /package/i.test(k) && typeof v === "string" && v !== "" && !listed.includes(v))) return true;
+  if ((nodeFacts({ nodeType: "tool", rest }).tools ?? []).some((tool) => FUNCTION.test(tool) || !!actionWrites(tool, "tool", undefined))) return true;
+  if (everyField(rest).some(([k, v]) => /webhook|callback|mcp|browser/i.test(k) && ![null, undefined, "", false].includes(v as null))) return true;
+  return textsIn(rest).some((t) => {
+    if (/^(?:post|put|patch|delete|send)$/i.test(t.trim()) || /(?<![A-Za-z0-9_])(?:t|wf|c)_[A-Za-z0-9]{3}/.test(t)) return true;
+    // A text shaped like an action's key is one: another lookup is fine, anything else isn't known to be.
+    if (!/^[a-z0-9]+(?:-[a-z0-9]+)+$/.test(t)) return false;
+    return packagesWith(t, twin).length ? packagesWith(t, twin).some((pkg) => actionWrites(`clay_action:${pkg}/${t}`, "tool", undefined)) : WRITE_WORDS.test(t);
+  });
+}
 
 /**
- * What a Claygent may do with one tool, in words that follow "is an agent (…) that ", or "unknown" when only a person can
- * tell. An integration is a Clay action and is judged as a step with it is. Clay shows its key without the package, so
- * every package that has the key counts. A routine is a function, and is read like one. A save to Audiences counts as
- * sending: what an agent saves, and when, no test can hold off.
+ * What a Claygent may do with one tool: null when it only reads, what it is known to do, or "unknown" when only a person
+ * can tell. An integration is a Clay action and is judged as a step with it is. Clay shows its key without the package,
+ * so every package that has the key counts. A save to Audiences counts as sending: what an agent saves, and when, no
+ * test can hold off. A routine is a function, and what it may do is read like one.
  */
-function toolWrites(x: Raw, facts: DraftFacts, seen: readonly string[]): Finding[] | "unknown" {
+function toolWrites(x: Raw, facts: DraftFacts, seen: readonly string[]): { sends: string } | "unknown" | Finding[] {
   if (x.type === "document_source") return [];
   const key = str(x.key);
   if (x.type === "integration" && key) {
-    const does = (packagesWith(key).length ? packagesWith(key) : [""]).flatMap((pkg) => actionWrites(`clay_action:${pkg}/${key}`, "tool", undefined) ?? []);
-    if (!does.length) return [];
+    const listed = packagesWith(key, facts.twin);
+    const does = (listed.length ? listed : [""]).flatMap((pkg) => actionWrites(`clay_action:${pkg}/${key}`, "tool", undefined) ?? []);
     const known = does.find(isKnown);
-    return known ? [{ kind: "sends", why: `can use ${toolName(x)}, which ${known.why}` }] : "unknown";
+    return known ? { sends: known.why } : does.length || saysMore(x, listed, !!facts.twin) ? "unknown" : [];
   }
   const [, fn] = /^(?:function|workflow):((?:t|wf)_[A-Za-z0-9_-]+)$/.exec(x.type === "routine" && isRecord(x.routine) ? str(x.routine.id) : "") ?? [];
-  if (!fn || seen.length >= MAX_DEPTH) return "unknown";
-  // What it writes is found where it is judged already.
-  if (seen.includes(fn)) return [];
-  return functionWrites(fn, facts, NOTHING_FIXED, seen).map((w) => (isKnown(w) ? { kind: "sends", why: w.why } : w));
+  if (!fn) return "unknown";
+  // An agent picks the inputs itself, so what a caller that fixes them was told says nothing here.
+  if (readForAny(seen, fn)) return [];
+  if (seen.length >= MAX_DEPTH) return "unknown";
+  return functionWrites(fn, facts, NOTHING_FIXED, seen).map((w) => (isKnown(w) ? { ...w, kind: "sends" } : w));
 }
 
-/** What a saved Claygent may do. `pins` are the versions the step names, none when it names none; `seen` is what called it. */
-export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = [], seen: readonly string[] = []): Finding[] {
+/**
+ * What a saved Claygent may do. `pins` are the versions the step names, none when it names none; `seen` is what called
+ * it. `settles` is false when a person's word about it wouldn't let a test run anyway.
+ */
+export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = [], seen: readonly string[] = [], settles = true): Finding[] {
   const agent = /^[A-Za-z0-9_-]+$/.test(id) ? facts.read(["claygents", "get", id]) : undefined;
-  if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id})`, " whose tools Clay didn't show", id, facts);
+  if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id})`, " whose tools Clay didn't show", id, facts, settles);
   const tools = inOrder(agent.tools as Raw[]).map((x) => ({ x, does: toolWrites(x, facts, [...seen, id]) }));
-  const found = tools.flatMap(({ does }) => (does === "unknown" ? [] : does)).map((w) => ({ ...w, why: `is an agent (${id}) that ${w.why}` }));
-  // What is known to send decides, whatever a person declared.
-  const sends = found.filter(isKnown);
-  if (sends.length) return sends;
-  const unknown = tools.flatMap(({ x, does }) => (does === "unknown" ? [toolName(x)] : []));
-  if (unknown.length) found.push(...unproven(`is an agent (${id}) that can use ${unknown.join(" and ")}`, `, and Greenware can't tell what ${unknown.length === 1 ? "that does" : "those do"}`, id, facts));
-  if (opensMore(agent)) found.push({ why: `is an agent (${id}) that can use a browser or an MCP server, so it counts as a write`, kind: "unproven" });
-  if (found.length) return found;
+  const found: Finding[] = [];
+  // What is known to send decides, whatever a person declared. Tools that do the same are named together.
+  const same = new Map<string, Raw[]>();
+  for (const { x, does } of tools) if (typeof does === "object" && "sends" in does) same.set(does.sends.replace(` (${str(x.key)})`, ""), [...(same.get(does.sends.replace(` (${str(x.key)})`, "")) ?? []), x]);
+  for (const [does, by] of same) {
+    const names = allNames(by.map(toolName));
+    found.push({ why: `is an agent (${id}) that can use ${names}, ${by.length === 1 ? `which ${tools.flatMap((t) => (t.x === by[0] && typeof t.does === "object" && "sends" in t.does ? [t.does.sends] : [])).join("")}` : `each of which ${does}`}`, kind: "sends", what: names });
+  }
+  for (const { does } of tools) if (Array.isArray(does)) found.push(...does.map((w) => ({ ...w, why: `is an agent (${id}) that ${w.why}`, ...(w.bare ? { bare: `is an agent (${id}) that ${w.bare}` } : {}) })));
+  if (opensMore(agent)) found.push({ why: `is an agent (${id}) that can use a browser or an MCP server (${opened(agent)}), so it counts as a write`, bare: `is an agent (${id}) that can use a browser or an MCP server (${opened(agent)})`, kind: "unproven", what: `${id} (${opened(agent)})` });
   const { id: current, number } = agent.version;
-  if (pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1) return [];
-  return unproven(`is an agent (${id})`, " of which Clay shows only the current version, and this step may use an older one", id, facts);
+  const older = !(pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1);
+  const unknown = tools.flatMap(({ x, does }) => (does === "unknown" ? [toolName(x)] : []));
+  // Something else that no word about this agent settles.
+  const helps = settles && found.every((w) => w.declare);
+  if (unknown.length) return [...found, ...unproven(`is an agent (${id}) that can use ${allNames(unknown)}`, `, and ${cantTell(unknown.length)}${older ? ", nor what an older version that this step may use does" : ""}`, id, facts, helps).map((w) => ({ ...w, what: allNames(unknown) }))];
+  return [...found, ...(older ? unproven(`is an agent (${id})`, " of which Clay shows only the current version, and this step may use an older one", id, facts, helps) : [])];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -389,19 +516,23 @@ const MAX_PAGES = 5;
  */
 const MAX_TABLES = 20;
 
-/** Every row of a list, or null when it can't be read to its end. */
-function everyRow(read: ReadJson, args: readonly string[]): Raw[] | null {
+/** The rows of a list that Clay showed, and whether that is all of them. */
+function everyRow(read: ReadJson, args: readonly string[]): { rows: Raw[]; whole: boolean } {
   const rows: Raw[] = [];
   let cursor = "";
   for (let page = 0; page < MAX_PAGES; page++) {
     const answer = read([...args, ...(cursor ? ["--cursor", cursor] : [])]);
-    if (!isRecord(answer) || !Array.isArray(answer.data) || !answer.data.every(isRecord) || answer.hasMore === true || answer.truncated === true) return null;
-    rows.push(...(answer.data as Raw[]));
+    if (!isRecord(answer) || !Array.isArray(answer.data)) return { rows, whole: false };
+    rows.push(...list(answer.data));
+    if (!answer.data.every(isRecord) || answer.hasMore === true || answer.truncated === true) return { rows, whole: false };
     cursor = str(answer.cursor);
-    if (!cursor) return rows;
+    if (!cursor) return { rows, whole: true };
   }
-  return null;
+  return { rows, whole: false };
 }
+
+/** What is live and starts from Audiences: in words, and by id, for telling two with one name apart. */
+interface Starts { found: string[]; ids: string[]; unread: string[] }
 
 /**
  * What in the workspace is live and starts from Audiences records, a segment or a field change, in words that finish
@@ -413,62 +544,84 @@ function everyRow(read: ReadJson, args: readonly string[]): Raw[] | null {
  *
  * One thing found settles a test, so there the lists after it aren't read. Gate B shows a person what a save sets off,
  * so `whole` goes on through the signals, sequences and ad syncs. Tables take a call each: they are read only while
- * nothing else is found. Everything of a kind is named, in one order, whatever order Clay lists it in.
+ * nothing else is found, and the answer says when they weren't. Everything of a kind is named, in one order, whatever
+ * order Clay lists it in. A list that Clay shows in part still says what is in that part, and which list it is.
  */
-function startsFromAudiences(read: ReadJson, whole: boolean): { found: string[]; unread?: string } {
-  const named = (x: Raw) => `"${(str(x.name).trim() || str(x.id)).replace(/[\s\p{Cc}]+/gu, " ").replaceAll('"', "'").slice(0, 80)}"`;
+function startsFromAudiences(read: ReadJson, whole: boolean): Starts {
   const found: string[] = [];
-  const unread = (what: string) => ({ found, unread: `Clay didn't show every ${what} in this workspace, so something live may start from Audiences` });
-  /** Adds what one list holds, and says whether that is enough. */
-  const add = (rows: readonly Raw[], one: (names: string) => string, many: (names: string) => string): boolean => {
-    const names = [...new Set(rows.map(named))].sort();
-    if (names.length) found.push(names.length === 1 ? one(names[0]!) : many(`${names.slice(0, -1).join(", ")} and ${names.at(-1)}`));
-    return found.length > 0 && !whole;
+  const ids: string[] = [];
+  /** The lists Clay didn't show to the end. */
+  const short: string[] = [];
+  const done = () => found.length > 0 && !whole;
+  const end = (...more: string[]): Starts => ({
+    found, ids: ids.sort(),
+    unread: [...(short.length ? [`Clay didn't show every ${all(short)} in this workspace, so something ${found.length ? "else " : ""}live may start from Audiences`] : []), ...more],
+  });
+  /** The rows of one list, as far as Clay shows them. */
+  const rowsOf = (what: string, args: readonly string[]): Raw[] => {
+    const { rows, whole: every } = everyRow(read, args);
+    if (!every) short.push(what);
+    return rows;
+  };
+  const add = (rows: readonly Raw[], one: (names: string) => string, many: (names: string) => string): void => {
+    if (!rows.length) return;
+    const name = (x: Raw) => quoted(str(x.name).trim() || str(x.id));
+    const names = rows.map((x) => (str(x.id) && rows.some((y) => y !== x && name(y) === name(x)) ? `${name(x)} (${str(x.id)})` : name(x)));
+    found.push(rows.length === 1 ? one(names[0]!) : many(allNames(names)));
+    ids.push(...rows.map((x) => str(x.id) || str(x.name)));
   };
 
-  const triggers = ["workflows", "triggers", "list"];
-  const published = read([...triggers, "--scope", "live"]);
-  const live = isRecord(published) && published.scope === "live" ? everyRow(() => published, triggers) : null;
   // The live list holds published triggers only, so there just a paused one is stopped. It leaves out a published one
   // whose settings Clay can't work out (its help); the other list has it, with the version that is live.
-  const all = live && everyRow(read, triggers);
-  if (!live || !all) return unread("published trigger");
-  const ids = new Set(live.map((x) => str(x.id)));
-  const starts = [...live, ...all.filter((x) => !ids.has(str(x.id)) && (x.status !== "draft" || !!x.liveVersionId))].filter((x) => x.status !== "paused" && !FROM_ELSEWHERE.has(str(x.triggerType)));
+  const triggers = ["workflows", "triggers", "list"];
+  const answer = read([...triggers, "--scope", "live"]);
+  const live = isRecord(answer) && answer.scope === "live" ? everyRow((args) => (args.includes("--cursor") ? undefined : answer), triggers) : { rows: [], whole: false };
+  const listed = everyRow(read, triggers);
+  if (!live.whole || !listed.whole) short.push("published trigger");
+  const known = new Set(live.rows.map((x) => str(x.id)).filter(Boolean));
+  const starts = [...live.rows, ...listed.rows.filter((x) => !known.has(str(x.id)) && (x.status !== "draft" || !!x.liveVersionId))].filter((x) => x.status !== "paused" && !FROM_ELSEWHERE.has(str(x.triggerType)));
   for (const sure of [true, false]) {
-    const flows = [...new Set(starts.filter((x) => FROM_AUDIENCES.has(str(x.triggerType)) === sure).map((x) => `${(isRecord(x.reactionSettings) && str(x.reactionSettings.workflowId)) || `behind trigger ${str(x.id)}`}\n(${str(x.triggerType) || "an unknown"} trigger)`))].sort().map((x) => x.split("\n") as [string, string]);
-    if (flows.length === 1) found.push(`the live workflow ${flows[0]![0]} ${sure ? "starts" : "may start"} from Audiences ${flows[0]![1]}`);
-    else if (flows.length) found.push(`the live workflows ${flows.slice(0, -1).map((x) => x.join(" ")).join(", ")} and ${flows.at(-1)!.join(" ")} ${sure ? "start" : "may start"} from Audiences`);
+    const these = starts.filter((x) => FROM_AUDIENCES.has(str(x.triggerType)) === sure);
+    const flows = these.map((x) => `${(isRecord(x.reactionSettings) && str(x.reactionSettings.workflowId)) || `behind trigger ${str(x.id)}`}\n${str(x.triggerType) || "unknown"}`);
+    const each = [...new Set(flows)].sort().map((x) => {
+      const [flow, type] = x.split("\n") as [string, string];
+      const many = flows.filter((y) => y === x).length;
+      return { flow, by: many > 1 ? `(${many} ${type} triggers)` : `(${type === "unknown" ? "an unknown" : type} trigger)` };
+    });
+    if (each.length === 1) found.push(`the live workflow ${each[0]!.flow} ${sure ? "starts" : "may start"} from Audiences ${each[0]!.by}`);
+    else if (each.length) found.push(`the live workflows ${allNames(each.map((x) => `${x.flow} ${x.by}`))} ${sure ? "start" : "may start"} from Audiences`);
+    ids.push(...these.map((x) => str(x.id) || str(x.triggerType)));
   }
-  if (found.length && !whole) return { found };
+  if (done()) return end();
 
-  const signals = everyRow(read, ["signals", "list"]);
-  if (!signals) return unread("signal");
-  const watching = signals.filter((x) => !STOPPED_SIGNAL.has(x.runStatus) && (!isRecord(x.input) || (x.input.audiences !== null && x.input.audiences !== undefined) || (isRecord(x.signal) && x.signal.type === "AudienceFieldChange")));
-  if (add(watching, (x) => `the running signal ${x} watches Audiences records`, (x) => `the running signals ${x} watch Audiences records`)) return { found };
+  const watching = rowsOf("signal", ["signals", "list"]).filter((x) => !STOPPED_SIGNAL.has(x.runStatus) && (!isRecord(x.input) || (x.input.audiences !== null && x.input.audiences !== undefined) || (isRecord(x.signal) && x.signal.type === "AudienceFieldChange")));
+  add(watching, (x) => `the running signal ${x} watches Audiences records`, (x) => `the running signals ${x} watch Audiences records`);
+  if (done()) return end();
 
-  const sequences = everyRow(read, ["sequences", "list", "--filter", "status=active", "--limit", "100"]);
-  if (!sequences) return unread("active sequence");
-  if (add(sequences.filter((x) => x.audience !== null && x.audience !== undefined), (x) => `the active sequence ${x} takes its leads from an audience`, (x) => `the active sequences ${x} take their leads from an audience`)) return { found };
+  const sequences = rowsOf("active sequence", ["sequences", "list", "--filter", "status=active", "--limit", "100"]);
+  add(sequences.filter((x) => x.audience !== null && x.audience !== undefined), (x) => `the active sequence ${x} takes its leads from an audience`, (x) => `the active sequences ${x} take their leads from an audience`);
+  if (done()) return end();
 
-  const syncs = everyRow(read, ["ad-syncs", "list", "--limit", "100"]);
-  if (!syncs) return unread("ad sync");
-  const pushing = syncs.filter((x) => !STOPPED_SYNC.has(x.status) && !(ENDED_SYNC.has(x.status) && isRecord(x.schedule) && x.schedule.scheduleType === "ONE_TIME"));
+  const pushing = rowsOf("ad sync", ["ad-syncs", "list", "--limit", "100"]).filter((x) => !STOPPED_SYNC.has(x.status) && !(ENDED_SYNC.has(x.status) && isRecord(x.schedule) && x.schedule.scheduleType === "ONE_TIME"));
   add(pushing, (x) => `the ad sync ${x} pushes an audience to an ad platform`, (x) => `the ad syncs ${x} push an audience to an ad platform`);
-  if (found.length) return { found };
+  if (done()) return end();
+  if (found.length) return end("Greenware didn't check whether a table takes its rows from Audiences too");
+  // What isn't known already stops a test, so its tables need no call each.
+  if (short.length && !whole) return end();
 
-  const tables = everyRow(read, ["tables", "list", "--limit", "100"]);
-  if (!tables) return unread("table");
-  if (tables.length > MAX_TABLES) return { found, unread: `Greenware reads the source of at most ${MAX_TABLES} tables before a test and this workspace has ${tables.length}, so one of them may take its rows from Audiences. That limit is Greenware's own: a person deletes the tables nobody uses, or leaves this step to its first live check` };
-  // The first one is enough, so which one that is must not hang on the order of the list.
+  const tables = rowsOf("table", ["tables", "list", "--limit", "100"]);
+  if (tables.length > MAX_TABLES) return end(`Greenware reads the source of at most ${MAX_TABLES} tables before a test and this workspace has ${tables.length}, so one of them may take its rows from Audiences. That limit is Greenware's own: a person deletes the tables nobody uses, or leaves this step to its first live check`);
+  const fed: Raw[] = [];
+  // In one order, so which one a test names doesn't hang on the order of the list.
   for (const table of [...tables].sort((a, b) => (str(a.id) < str(b.id) ? -1 : 1))) {
-    const columns = /^t_[A-Za-z0-9_-]+$/.test(str(table.id)) ? everyRow(read, ["tables", "columns", "get", str(table.id)]) : null;
-    if (!columns?.length) return unread("table's source");
-    const sources = columns.filter((c) => c.type === "source").map((c) => (Array.isArray(c.sources) && c.sources.every(isRecord) ? (c.sources as Raw[]) : null));
-    if (sources.includes(null)) return unread("table's source");
-    if (sources.some((x) => x!.some((s) => (s.audience !== null && s.audience !== undefined) || /audience/i.test(str(s.sourceType))))) return { found: [`the table ${named(table)} takes its rows from an audience`] };
+    const { rows, whole: every } = /^t_[A-Za-z0-9_-]+$/.test(str(table.id)) ? everyRow(read, ["tables", "columns", "get", str(table.id)]) : { rows: [], whole: false };
+    const sources = rows.filter((c) => c.type === "source").map((c) => (Array.isArray(c.sources) && c.sources.every(isRecord) ? (c.sources as Raw[]) : null));
+    if (sources.some((x) => x?.some((s) => (s.audience !== null && s.audience !== undefined) || /audience/i.test(str(s.sourceType))))) fed.push(table);
+    else if (!every || !rows.length || sources.includes(null)) short.includes("table's source") || short.push("table's source");
+    if (!whole && (fed.length || short.length)) break;
   }
-  return { found };
+  add(fed, (x) => `the table ${x} takes its rows from an audience`, (x) => `the tables ${x} take their rows from an audience`);
+  return end();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -487,11 +640,13 @@ export function inATest(writes: readonly WriteStep[], facts: DraftFacts): WriteS
 /** One read, by name. Which page of a list it was isn't part of it: Clay's page marks differ from one answer to the next. */
 const readName = (args: readonly string[]): string => (args.includes("--cursor") ? args.slice(0, args.indexOf("--cursor")) : args).join(" ");
 
+/** What a write to Audiences can start (audiencesStart): `why` in words, `ids` which things those are, `unread` the reads that gave no answer. */
+export interface AudiencesStart { why: string; failed?: true; ids: string[]; unread: string[] }
 /**
  * What a write to Audiences can start now (startsFromAudiences); `failed` when nothing was found and a read didn't
  * answer. `own` is a workflow whose own triggers don't count: the play that writes. `whole` goes on after the first find.
  */
-export function audiencesStart(ask: ReadJson, own?: string, whole = false): { why: string; failed?: true; unread: string[] } | null {
+export function audiencesStart(ask: ReadJson, own?: string, whole = false): AudiencesStart | null {
   const unread = new Set<string>();
   const starts = startsFromAudiences((args) => {
     const answer = ask(args);
@@ -499,8 +654,8 @@ export function audiencesStart(ask: ReadJson, own?: string, whole = false): { wh
     const others = (x: unknown) => !isRecord(x) || !isRecord(x.reactionSettings) || x.reactionSettings.workflowId !== own;
     return own && args[1] === "triggers" && isRecord(answer) && Array.isArray(answer.data) ? { ...answer, data: answer.data.filter(others) } : answer;
   }, whole);
-  const why = [...starts.found, ...(starts.unread ? [starts.unread] : [])].join(", and ");
-  return why ? { why, ...(unread.size && !starts.found.length ? { failed: true as const } : {}), unread: [...unread].sort() } : null;
+  const why = [...starts.found, ...starts.unread].join(", and ");
+  return why ? { why, ...(unread.size && !starts.found.length ? { failed: true as const } : {}), ids: starts.ids, unread: [...unread].sort() } : null;
 }
 
 interface Route { from: string; to: string; rule?: string; isDefault: boolean }

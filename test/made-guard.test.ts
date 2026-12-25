@@ -525,7 +525,7 @@ describe("on simulated Clay", () => {
     // After the two saves to Audiences that the live-run gate holds.
     expect(lines).toContain("Not proven by a test: 3 steps that send or write, or that Greenware can't judge. Check each before you approve");
     expect(lines).not.toContain("Already ran in tests");
-    expect(lines).toContain('  "Ask the wiki": may write or send: Greenware can\'t prove it only reads. Once live, it runs for real people, whatever it does');
+    expect(lines).toContain('  "Ask the wiki": may write or send (use-ai): Greenware can\'t prove it only reads. Once live, it runs for real people, whatever it does');
   });
 
   test("a real row that ran through a step Greenware can't judge: Gate B says so for each step, on a play an older gw brought there too, and again after another test", async () => {
@@ -562,7 +562,7 @@ describe("on simulated Clay", () => {
     const shown = () => gateReviewLines(t.f, loadPlay(t.f, play), "B").map((l) => l.text);
     const tested = new Set((JSON.parse(readFileSync(join(playDir(t.f, play), "verification.json"), "utf8")) as { runs: { rowId: string }[] }).runs.map((r) => r.rowId));
     const RUNS_LIVE = "Once live, it runs for real people, whatever it does";
-    const WHY = "may write or send: Greenware can't prove it only reads";
+    const WHY = "may write or send (use-ai): Greenware can't prove it only reads";
     const said = (rows: string) => `  "${NAME}" (${ids[0]}): ${WHY}. Already ran in tests, for ${rows}: if it sends or changes anything, that has already happened. ${RUNS_LIVE}`;
     expect(tested.size).toBeGreaterThan(1);
     expect(shown()).toEqual(expect.arrayContaining([expect.stringMatching(/^Not proven by a test: \d steps that send or write, or that Greenware can't judge\. Check each before you approve/), said(`${tested.size} test rows`), said(`${tested.size} test rows`).replace(ids[0]!, ids[1]!)]));

@@ -1008,7 +1008,7 @@ To test the whole draft in one run, every step that sends or writes needs a live
 
 What else is refused, and why:
 
-- **An agent** whose Claygent has a tool that writes or sends, or one Greenware can't judge: an MCP server, a browser, or an action that Clay's list doesn't have. Also one that has account context, or uses a version Clay doesn't show. Searching the web, reading documents, a lookup from Clay's list of actions and a function that only reads are fine. The message names the tool. Build stops only for a tool that is known to write or send.
+- **An agent** whose Claygent has a tool that writes or sends, or one Greenware can't judge: an MCP server, a browser, or an action that Clay's list doesn't have. Also one that has account context, or uses a version Clay doesn't show. Searching the web, reading documents, a lookup from Clay's list of actions and a function that only reads are fine. The message names every such tool. Build stops only for a tool that is known to write or send.
 - **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
 - **A write to Audiences**, while something live in the workspace may start from Audiences ([below](#a-write-to-audiences)).
 - **A web address** (an HTTP step, or an HTTP call inside another action's settings), even with the method fixed at `GET`: Greenware can't prove that the address only reads. A lookup like that needs no live-run check: leave it as it is, and Gate B lists it, with its method and address, as not proven by a test. Any other method needs the check. So does a step whose method isn't fixed (none at all, or one the row brings), and a `GET` beside a header or parameter such as `X-HTTP-Method-Override`. When a fixed `GET` may still turn into something else (a method named in a text Greenware can't read as settings, such as a `curl -X POST` command, or in an input's list of allowed values, headers or a query taken from the row), Greenware says that it can't tell for sure. It asks for no check then, but no test runs through it.
@@ -1032,13 +1032,13 @@ this test would run the step "Save fit" (wfn_…), which writes to Audiences, an
 starts from Audiences (audience_segment trigger)
 ```
 
-The play's own draft never counts, because it isn't live. "Clay didn't show every … in this workspace" means one of those lists couldn't be read to its end, so nothing proves the write safe. For tables that is the usual answer outside Clay's Enterprise plans, whose logins alone can list tables.
+The play's own draft never counts, because it isn't live. "Clay didn't show every … in this workspace" means one of those lists couldn't be read to its end, so nothing proves the write safe. "Something else live may start from Audiences" means the same beside what Clay did show, which is named in front of it. For tables that is the usual answer outside Clay's Enterprise plans, whose logins alone can list tables.
 
 "Greenware reads the source of at most 20 tables before a test and this workspace has …" is Greenware's own limit, not Clay's. Each table takes a call of its own, one after the other, before every test that may save to Audiences. Delete tables nobody uses to get under it, or leave the write to its first live check.
 
 A paused workflow or trigger, a paused or errored signal and a paused ad sync don't count, because nothing starts from them now. When someone resumes one later, it may act on the records a test saved in the meantime. Before you resume one that reads Audiences, look at what its audience holds.
 
-You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as not proven by a test. There it names everything live that starts from Audiences, not only the first, and approving covers that list: when one more goes live, you see the review again. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
+You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as not proven by a test. There it names everything live that starts from Audiences, not only the first, and says which lists Clay didn't show to the end. Two things with the same name stand there with their ids. Tables are looked at only when nothing else was found; otherwise it says "Greenware didn't check whether a table takes its rows from Audiences too". Approving covers that list: when one more goes live, you see the review again. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
 
 ### `test_unverifiable` (exit 77)
 
@@ -1076,6 +1076,7 @@ If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 5
 Each `-` line is one difference. Somebody changed that step, function or agent in Clay, or something live now starts from Audiences. Find out who did it and why. If you want it live, run the command it prints: it approves the review you just read. If not, change it back in Clay, or send the play back with `gw reject <client>/<play> --gate B --to build --comment "…"`.
 
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
+- **`what is live and starts from Audiences isn't the same as before, though it has the same names`**: a workflow trigger, signal, sequence, ad sync or table was replaced by another one with the same name. Look at both in Clay.
 - **`nobody has been shown these steps yet`**: an older `gw` brought the play here, or the record of the reviews is gone. Read the list and approve with the command it prints.
 
 ### "Greenware got no answer from Clay about …, also when it asked again"

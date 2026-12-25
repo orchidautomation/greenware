@@ -4,9 +4,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import catalog from "../src/clay/action-catalog.json" with { type: "json" };
-import { audiencesStart, type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
+import { audiencesStart, type DraftFacts, draftWrites, leavesClay, stepsNow, stepWrites } from "../src/core/draft-reach.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
-import { ungatedWrites } from "../src/core/made-guard.ts";
+import { liveSteps, ungatedWrites } from "../src/core/made-guard.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
 
 const lit = (value: unknown) => ({ type: "static", value });
@@ -24,7 +24,7 @@ const published = (wf: string, id: string, graph: ReturnType<typeof draft>) => (
   nodes: graph.nodes.map(({ id: n, name, incomingEdges: _, ...nodeConfig }) => ({ id: n, name, nodeType: (nodeConfig as Record<string, unknown>).nodeType, tools: (nodeConfig as Record<string, unknown>).tools ?? [], nodeConfig })),
   edges: graph.nodes.flatMap((n) => (n.incomingEdges as Record<string, unknown>[]).map((e) => ({ sourceNodeId: e.sourceNode, targetNodeId: n.id, metadata: e.isDefaultRoute ? { conditionalSourceHandle: "default" } : e.ruleId ? { conditionalSourceHandle: e.ruleId } : null }))),
 });
-const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined, ...over });
+const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", twin: true, read: () => undefined, ...over });
 /** What a person's word about `id` looks like, given while Clay answered as `read` does: for this play when Clay doesn't show it in full. */
 const word = (id: string, read: DraftFacts["read"], play = "p"): DraftFacts["readOnly"] => {
   const { seen, showed, whole } = whatClayShows(id, read);
@@ -204,7 +204,7 @@ describe("inside a table function", () => {
 
   test("a column that writes decides, and a declaration never overrides it", () => {
     for (const declared of [false, true]) {
-      expect(whole(g, facts({ data: [column("Domain", "basic"), column("Make task", "action", "salesforce-create-task")] }, declared))).toEqual([{ id: "check", name: "check", kind: "sends", why: 'calls the table function t_1, whose column "Make task" writes or sends outside Clay (salesforce-create-task)' }]);
+      expect(whole(g, facts({ data: [column("Domain", "basic"), column("Make task", "action", "salesforce-create-task")] }, declared))).toEqual([{ id: "check", name: "check", kind: "sends", what: '"Make task" in t_1', why: 'calls the table function t_1, whose column "Make task" writes or sends outside Clay (salesforce-create-task)' }]);
       expect(whole(g, facts({ data: [column("Save", "action", "upsert-audiences-record")] }, declared))[0]!.kind).toBe("saves");
     }
   });
@@ -332,7 +332,7 @@ describe("an agent", () => {
       [[SENDER], 'is an agent (c_1) that can use "slack-send-message-to-dm", which writes or sends outside Clay (slack-send-message-to-dm)'],
       // Not in Clay's list, but its name says so. A save to Audiences by an agent is one no gate and no test can hold off.
       [[{ type: "integration", key: "acme-create-deal" }], "acme-create-deal"], [[{ type: "integration", key: "upsert-audiences-record" }], "writes to Audiences"],
-      [[LOOKUP, SENDER], '"slack-send-message-to-dm"'], [[{ type: "mcp_server", key: "notion" }, SENDER], '"slack-send-message-to-dm"'],
+      [[LOOKUP, SENDER], '"slack-send-message-to-dm"'],
     ];
     for (const [tools, why] of sends) for (const declared of [false, true]) {
       expect([tools, whole(agent(), facts({ tools }, declared))]).toEqual([tools, [expect.objectContaining({ kind: "sends", why: expect.stringContaining(why) })]]);
@@ -504,4 +504,189 @@ test("everything live that starts from Audiences is named for Gate B, in one ord
   for (const part of ["the live workflows wf_a (audience_segment trigger) and wf_b (audience_signal trigger) start from Audiences", 'the running signal "Role changes"', 'the active sequence "Outreach"', 'the ad sync "Customers"']) expect(said).toContain(part);
   expect(judge([...two].reverse(), true).why).toBe(said);
   expect(judge(two, false).asked).toEqual(["workflows triggers list --scope live", "workflows triggers list"]);
+});
+
+describe("a function an agent can call itself is judged for any inputs, not for the ones a caller fixed", () => {
+  const routine = (id: string) => ({ type: "routine", routine: { id: `workflow:${id}` } });
+  const agentOn = (id: string): Body => ({ nodeType: "agent", agentClaygentId: id, agentPrompt: "x", tools: [] });
+  const call = (wf: string, inputMappingConfig: object = {}): Body => ({ nodeType: "subworkflow_call", subworkflowId: wf, inputMappingConfig });
+  /** Slack behind run_mode = live, where run_mode is the function's own input, beside `more`. */
+  const gated = (more: Record<string, Body>, start = "tn") => ({
+    gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: { properties: { run_mode: { sourceNodeId: start, sourcePath: "$.run_mode" } } }, rulesConditionalConfig: when("run_mode", "live") },
+    slack: { from: { sourceNode: "gate", ruleId: "go" }, ...action("slack-send-message") }, ...more,
+  });
+  const world = (functions: Record<string, Record<string, Body>>, agents: Record<string, object[]> = {}): DraftFacts => {
+    const answers: Record<string, unknown> = {};
+    for (const [wf, steps] of Object.entries(functions)) {
+      answers[`workflows get ${wf}`] = { id: wf, publishedSnapshotId: "s_1" };
+      answers[`workflows snapshots get ${wf} s_1`] = published(wf, "s_1", draft(steps, wf));
+    }
+    for (const [id, tools] of Object.entries(agents)) answers[`claygents get ${id}`] = { id, version: { id: "v_1", number: 1 }, tools };
+    return factsOf({ read: (a) => answers[a.join(" ")] ?? null });
+  };
+  const test_ = { run_mode: lit("test") };
+  const kindsOf = (steps: Record<string, Body>, f: DraftFacts) => whole(draft(steps), f).map((w) => w.kind);
+
+  test("a caller fixes run_mode at test, and an agent beside the gate can call the same function: the message counts", () => {
+    const f = world({ wf_fn: gated({ ask: agentOn("c_1") }) }, { c_1: [routine("wf_fn")] });
+    expect(whole(draft({ call: call("wf_fn", test_) }), f)).toEqual([expect.objectContaining({ id: "call", kind: "sends", why: expect.stringContaining('is an agent (c_1) that calls a function that runs "slack"') })]);
+    // Without that tool the gate holds, so a draft that is held off right still tests.
+    expect(kindsOf({ call: call("wf_fn", test_) }, world({ wf_fn: gated({ ask: agentOn("c_1") }) }, { c_1: [] }))).toEqual([]);
+  });
+
+  test("one level deeper, behind a function whose own steps fix the input: Gate B lists it too", () => {
+    const f = world({ wf_outer: { inner: call("wf_fn", test_) }, wf_fn: gated({ ask: agentOn("c_1") }) }, { c_1: [routine("wf_fn")] });
+    const g = draft({ call: call("wf_outer") });
+    expect(kindsOf({ call: call("wf_outer") }, f)).toEqual(["sends"]);
+    expect(liveSteps(g, f, [])).toEqual([expect.objectContaining({ id: "call", writes: true, why: expect.stringContaining("slack-send-message") })]);
+    expect(stepsNow(g, f)[0]!.writes.map((w) => w.kind)).toEqual(["sends"]);
+  });
+
+  test("two functions whose agents call each other, and an agent that calls itself through one: it ends, and what sends is found", () => {
+    const two = (more: Record<string, Body>) => world({ wf_a: { ask: agentOn("c_a"), ...more }, wf_b: { ask: agentOn("c_b") } }, { c_a: [routine("wf_b")], c_b: [routine("wf_a")] });
+    for (const inputs of [{}, test_]) {
+      expect(kindsOf({ call: call("wf_a", inputs) }, two({}))).toEqual([]);
+      expect(new Set(kindsOf({ call: call("wf_a", inputs) }, two(gated({}))))).toEqual(new Set(["sends"]));
+    }
+    // A function that calls itself as a step stays one nobody can read to its end.
+    expect(kindsOf({ call: call("wf_a", test_) }, world({ wf_a: { again: call("wf_a", test_) } }))).toEqual(["unproven"]);
+  });
+
+  test("a lookup function an agent can call stays harmless, wherever it is called from", () => {
+    const f = world({ wf_fn: { look: action("enrich-company"), ask: agentOn("c_1") } }, { c_1: [routine("wf_fn"), { type: "integration", key: "enrich-company" }] });
+    for (const inputs of [{}, test_]) expect(kindsOf({ call: call("wf_fn", inputs), ask: agentOn("c_1") }, f)).toEqual([]);
+  });
+});
+
+describe("Gate B's line of a step names everything that sends or that nobody can judge", () => {
+  const MCP = (key: string) => ({ type: "mcp_server", key });
+  const SLACK = { type: "integration", key: "slack-send-message-to-dm" };
+  const CRM = { type: "integration", key: "salesforce-create-task" };
+  const column = (name: string, settings: object) => ({ id: `f_${name}`, name, type: "action", settings });
+  const why = (tools: object[], answers: Record<string, unknown> = {}, body: Body = { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [] }) => {
+    const all: Record<string, unknown> = { "claygents get c_1": { id: "c_1", version: { id: "v_1", number: 1 }, tools }, ...answers };
+    return liveSteps(draft({ research: body }), factsOf({ read: (a) => all[a.join(" ")] ?? null }), [])!.map((x) => x.why).join("\n");
+  };
+
+  test("an MCP server beside an unknown function, beside a known send, and a second known send", () => {
+    const hidden = { type: "routine", routine: { id: "function:t_9" } };
+    for (const order of [[MCP("hubspot"), hidden], [hidden, MCP("hubspot")]]) {
+      const said = why(order);
+      expect([said.includes('the MCP server "hubspot"'), said.includes("the table function t_9")]).toEqual([true, true]);
+    }
+    const beside = why([MCP("hubspot"), SLACK]);
+    expect(beside).toStartWith('is an agent (c_1) that can use "slack-send-message-to-dm", which writes or sends outside Clay (slack-send-message-to-dm)');
+    expect(beside).toContain('the MCP server "hubspot"');
+    // A person's word about the agent wouldn't let it run, so nobody is asked for it.
+    expect(beside).not.toContain("gw client read-only");
+    const both = why([SLACK, CRM]);
+    for (const name of ['"slack-send-message-to-dm"', '"salesforce-create-task"']) expect(both).toContain(name);
+    expect(why([CRM, SLACK])).toBe(both);
+    // Clay may list the tools in another order, and the review is still the one a person read.
+    const more = { type: "routine", routine: { id: "function:t_8" } };
+    expect(why([hidden, more])).toBe(why([more, hidden]));
+  });
+
+  test("an MCP server on an agent that a table function's column calls, with and without another column that sends", () => {
+    const table: Body = { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "t_1", inputMappingConfig: {} }] };
+    const calls = column("Research", { actionPackageId: "pkg_clay", actionKey: "use-claygent", claygentId: "c_team" });
+    const runs = { ...calls, settings: { ...calls.settings, actionKey: "run-claygent" } };
+    const agent = { "claygents get c_team": { id: "c_team", version: { id: "v_1", number: 1 }, tools: [MCP("hubspot")] } };
+    const post = column("Post it", { actionPackageId: "pkg_clay", actionKey: "slack-send-message" });
+    const odd = [column("New", { actionPackageId: "pkg_clay", actionKey: "some-new-thing" }), column("Other", { actionPackageId: "pkg_clay", actionKey: "another-new-thing" })];
+    for (const data of [[calls], [runs], [post, calls], [calls, post]]) expect(why([], { ...agent, "tables columns get t_1": { data } }, table)).toContain('the MCP server "hubspot"');
+    for (const more of [[], [post]]) {
+      const said = why([], { "tables columns get t_1": { data: [...odd, ...more] } }, table);
+      for (const name of ['"New"', '"Other"']) expect(said).toContain(name);
+    }
+    // A column that only saves to Audiences says nothing about one that Clay hides.
+    const save = column("Save", { actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record" });
+    const g = draft({ research: table });
+    expect(whole(g, factsOf({ read: (a) => (a.join(" ") === "tables columns get t_1" ? { data: [save, odd[0]] } : null) })).map((w) => w.kind)).toEqual(["saves", "unproven"]);
+  });
+
+  test("what the step itself turns on doesn't hide its Claygent's tools, and an agent's own tools are named", () => {
+    const own = why([SLACK, MCP("hubspot")], {}, { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [], mcpServers: ["notion"] });
+    for (const name of ['mcpServers "notion"', '"slack-send-message-to-dm"', 'the MCP server "hubspot"']) expect(own).toContain(name);
+    const bare = why([], {}, { nodeType: "agent", agentPrompt: "x", tools: [{ toolType: "mcp_server", name: "crm" }, { toolType: "new_kind", name: "other" }] });
+    for (const name of ['the MCP server "crm"', '"other"']) expect(bare).toContain(name);
+    // An entry that is no object names nothing, and still counts.
+    expect(why([], {}, { nodeType: "agent", agentPrompt: "x", tools: ["mcp:crm"] as unknown as object[] })).toContain("Greenware can't tell what that does");
+  });
+
+  test("many of them: the line gives a few in full and every other one by name", () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ type: "routine", routine: { id: `function:t_${100 + i}` } }));
+    const said = why(many);
+    for (let i = 0; i < 12; i++) expect(said).toContain(`t_${100 + i}`);
+    expect(said).toContain("It may also write or send through");
+    expect(said.match(/gw client read-only/g)).toHaveLength(4);
+    const servers = Array.from({ length: 70 }, (_, i) => MCP(`s${100 + i}`));
+    expect(why(servers)).toContain("and 10 more that aren't named here");
+    // Two alike are two.
+    expect(why([MCP("a"), MCP("a")])).toContain('the MCP server "a" (2 of them)');
+    expect(why([MCP("x".repeat(100))])).toContain(`"${"x".repeat(80)}…"`);
+  });
+});
+
+test("a tool only simulated Clay has is unknown on real Clay, and so is a lookup whose entry says more than its key", () => {
+  const kinds = (tool: object, twin?: boolean) => {
+    const read: DraftFacts["read"] = (a) => (a[0] === "claygents" ? { id: "c_1", version: { id: "v_1", number: 1 }, tools: [{ type: "integration", ...tool }] } : null);
+    return whole(draft({ ask: { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [] } }), factsOf({ twin, read })).map((w) => w.kind);
+  };
+  for (const key of ["find-people", "find-similar-companies", "lookup-audiences-record"]) expect([key, kinds({ key }, true), kinds({ key }, false), kinds({ key })]).toEqual([key, [], ["unproven"], ["unproven"]]);
+  const real = catalog.actions.find((a) => a.labels.length === 1 && a.labels[0] === "Enrich Data" && nodeReach("tool", [`clay_action:${a.package}/${a.key}`]).inside && catalog.actions.filter((b) => b.key === a.key).length === 1)!;
+  expect(kinds({ key: real.key, appAccount: { id: "aa_1" }, usesClayKey: true, config: null })).toEqual([]);
+  expect(kinds({ key: real.key, packageId: real.package, config: { limit: 5, country: "us-east" } })).toEqual([]);
+  for (const more of [
+    { packageId: "00000000-0000-0000-0000-000000000000" }, { config: { actionKey: "slack-send-message" } }, { config: { then: "slack-send-message" } }, { config: { method: "POST" } },
+    { config: { tableId: "t_other" } }, { config: { webhookUrl: "https://x.example" } }, { config: { next: [{ toolType: "mcp_server", name: "crm" }] } },
+  ]) expect([more, kinds({ key: real.key, ...more })]).toEqual([more, ["unproven"]]);
+});
+
+describe("what starts from Audiences, when Clay shows a list only in part", () => {
+  const LIVE = "workflows triggers list --scope live", ALL = "workflows triggers list", SIGNALS = "signals list", SEQ = "sequences list --filter status=active --limit 100", ADS = "ad-syncs list --limit 100", TABLES = "tables list --limit 100";
+  const quiet = { [LIVE]: { scope: "live", data: [] }, [ALL]: { data: [] }, [SIGNALS]: { data: [] }, [SEQ]: { data: [] }, [ADS]: { data: [] }, [TABLES]: { data: [] } };
+  const trigger = (id: string, wf: string, triggerType = "audience_segment") => ({ id, triggerType, status: "live", reactionSettings: { workflowId: wf } });
+  const signal = (id: string, name: string) => ({ id, name, runStatus: "Active", input: { audiences: { segmentIds: ["ALL"] } } });
+  const seq = (id: string, name: string) => ({ id, name, status: "active", audience: { id: "a" } });
+  const sync = (id: string, name: string) => ({ id, name, status: "ACTIVE", schedule: { scheduleType: "RECURRING" } });
+  const start = (over: Record<string, unknown>, whole = true) => audiencesStart((a) => ({ ...quiet, ...over })[a.join(" ")], undefined, whole);
+
+  test("what was read is kept, the lists after it are read, and it says which weren't read in full", () => {
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ [SIGNALS]: { data: [signal("td_1", "Role changes")], cursor: "p2" } }, 'the running signal "Role changes"', "every signal in"],
+      [{ [SEQ]: { data: [seq("c_1", "Outreach")], cursor: "p2" } }, 'the active sequence "Outreach"', "every active sequence in"],
+      [{ [ADS]: { data: [sync("as_1", "Customers")], hasMore: true } }, 'the ad sync "Customers"', "every ad sync in"],
+      [{ [LIVE]: { scope: "live", data: [trigger("trg_1", "wf_a")] }, [ALL]: undefined }, "the live workflow wf_a starts from Audiences", "every published trigger in"],
+      [{ [LIVE]: undefined, [ALL]: { data: [trigger("trg_1", "wf_a")] } }, "the live workflow wf_a starts from Audiences", "every published trigger in"],
+      [{ [LIVE]: undefined, [SIGNALS]: { data: [signal("td_1", "Role changes")] } }, 'the running signal "Role changes"', "every published trigger in"],
+      [{ [SIGNALS]: undefined, [SEQ]: undefined, [ADS]: { data: [sync("as_1", "Customers")] } }, 'the ad sync "Customers"', "every signal and active sequence in"],
+    ];
+    for (const [over, found, short] of cases) {
+      const said = start(over)!;
+      expect([over, said.why, said.failed]).toEqual([over, expect.stringContaining(found), undefined]);
+      expect(said.why).toContain(short);
+      expect(said.why).toContain("so something else live may start from Audiences");
+      expect(said.why).toContain("Greenware didn't check whether a table takes its rows from Audiences too");
+    }
+    expect(start({ [SIGNALS]: undefined })).toMatchObject({ failed: true, why: "Clay didn't show every signal in this workspace, so something live may start from Audiences" });
+    // A test is refused by either, and by what is known first.
+    expect(start({ [LIVE]: undefined, [SIGNALS]: { data: [signal("td_1", "Role changes")] } }, false)!.why).toContain('"Role changes"');
+  });
+
+  test("two with one name are two, and a new one shows in what the review is compared by", () => {
+    const one = start({ [SIGNALS]: { data: [signal("td_1", "Role changes")] } })!;
+    const two = start({ [SIGNALS]: { data: [signal("td_1", "Role changes"), signal("td_2", "Role changes")] } })!;
+    expect(two.why).toContain('the running signals "Role changes" (td_1) and "Role changes" (td_2) watch Audiences records');
+    expect([one.ids, two.ids, start({ [SIGNALS]: { data: [signal("td_2", "Role changes")] } })!.ids]).toEqual([["td_1"], ["td_1", "td_2"], ["td_2"]]);
+    expect(start({ [LIVE]: { scope: "live", data: [trigger("trg_1", "wf_a"), trigger("trg_2", "wf_a")] } })!.why).toContain("the live workflow wf_a starts from Audiences (2 audience_segment triggers)");
+  });
+
+  test("tables: every one that takes its rows from Audiences is named, past one whose source can't be read", () => {
+    const from = (audience: boolean) => ({ data: [{ id: "f", type: "source", sources: [{ id: "s", sourceType: "x", ...(audience ? { audience: { id: "a" } } : {}) }] }] });
+    const over = { [TABLES]: { data: [{ id: "t_1", name: "Leads" }, { id: "t_2", name: "Hidden" }, { id: "t_3", name: "Leads" }] }, "tables columns get t_1": from(true), "tables columns get t_2": null, "tables columns get t_3": from(true) };
+    expect(start(over)!.why).toBe(`the tables "Leads" (t_1) and "Leads" (t_3) take their rows from an audience, and Clay didn't show every table's source in this workspace, so something else live may start from Audiences`);
+    expect(start(over, false)!.why).toBe(`the table "Leads" takes its rows from an audience`);
+    expect(start({ ...over, "tables columns get t_1": from(false), "tables columns get t_2": from(false), "tables columns get t_3": from(false) })).toBeNull();
+  });
 });

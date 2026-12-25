@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
@@ -189,9 +189,8 @@ export function liveSteps(graph: unknown, facts: DraftFacts, edits: readonly GoL
     const outside = writes.filter(leavesClay);
     const worst = heaviest(outside.filter(isKnown)) ?? heaviest(outside) ?? heaviest(writes);
     if (!worst) return [];
-    const others = writes.filter((w) => w !== worst && / a web address/.test(w.why)).map((w) => w.why);
     return [{
-      ...now, why: [worst.why, ...others].join(", and "), live: runs && runs.has(now.id),
+      ...now, why: allOf(writes), live: runs && runs.has(now.id),
       ...(isKnown(worst) ? { writes: true as const } : {}), ...(outside.length ? {} : { audiences: true as const }), ...(off.has(now.id) ? { off: off.get(now.id)! } : {}),
     }];
   });
@@ -394,9 +393,14 @@ export function stepsThatLeave(f: Factory, play: PlayRef, call: TestCall, read: 
   let found = call.nodeId !== undefined ? one(call.nodeId, call.fromHere === true) : draftWrites(graph, null, facts);
   // Its connections can't be followed: any step may run, and Clay's record of the run says which did.
   if (!found || found.some((w) => !w.id)) found = list(graph.nodes).flatMap((n) => one(str(n.id) || str(n.nodeId), false) ?? []);
-  const leaving = found.filter((w) => leavesClay(w) && w.id).sort((a, b) => WEIGHT[b.kind] - WEIGHT[a.kind]);
-  const line = (v: string, max: number) => v.replace(/[\s\p{C}]+/gu, " ").trim().slice(0, max);
-  return [...new Map([...leaving].reverse().map((w) => [w.id!, { id: w.id!, name: line(w.name, 100), why: line(w.why, 200), ...(w.kind === "sends" ? { sends: true as const } : {}) }])).values()];
+  const line = (v: string, max: number) => {
+    const one = v.replace(/[\s\p{C}]+/gu, " ").trim();
+    return one.length > max ? `${one.slice(0, max)}…` : one;
+  };
+  const steps = new Map<string, WriteStep[]>();
+  for (const w of found) if (leavesClay(w) && w.id) steps.set(w.id, [...(steps.get(w.id) ?? []), w]);
+  // The record of a step says all it may do, cut only where it would be longer than anyone reads, and then marked.
+  return [...steps].map(([id, writes]) => ({ id, name: line(writes[0]!.name, 100), why: line(allOf(writes), 1200), ...(writes.some((w) => w.kind === "sends") ? { sends: true as const } : {}) }));
 }
 
 const startOf = (args: string[]) => args.slice(0, 3).join(" ");

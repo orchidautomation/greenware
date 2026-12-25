@@ -426,7 +426,7 @@ describe("what is inside a function or Claygent", () => {
   test("a Claygent that only reads may run", () => {
     const pinned = agent({ agentClaygentVersionId: "v2" });
     expect(testRefusal(WHOLE, on(graph(pinned), claygent()))).toBeNull();
-    for (const tool of [{ type: "document_source", key: "docs" }, { type: "integration", key: "find-similar-companies" }]) expect(testRefusal(WHOLE, on(graph(pinned), claygent(tool)))).toBeNull();
+    for (const tool of [{ type: "document_source", key: "docs" }, { type: "integration", key: "enrich-company" }]) expect(testRefusal(WHOLE, on(graph(pinned), claygent(tool)))).toBeNull();
     // Beside a tool that sends it is no better than that one.
     expect(steps(testRefusal(WHOLE, on(graph(pinned), claygent({ type: "integration", key: "find-similar-companies" }, { type: "integration", key: "slack-send-message-to-dm" }))))).toEqual(["g"]);
   });

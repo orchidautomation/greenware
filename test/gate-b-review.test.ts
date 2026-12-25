@@ -331,6 +331,26 @@ test("page 2 of a list keeps failing, behind a cursor that is another one each t
   expect(page).toBeGreaterThan(1);
 });
 
+test("one page of a list fails, and what is on the pages Clay did show counts: a sequence that begins there after the review refuses its approval", () => {
+  const SEQUENCES = "sequences list --filter status=active --limit 100";
+  const sequence = (id: string) => ({ id, name: "Outreach", status: "active", audience: { id: "audseg_1" } });
+  const page = (data: object[]) => watchClay((call) => call.startsWith("sequences list") && call.includes("--cursor"), (call) => (call === SEQUENCES ? JSON.stringify({ data, cursor: "p2" }) : null));
+  page([]);
+  const before = read();
+  expect(before.text).not.toContain("Outreach");
+  page([sequence("sq_1")]);
+  const refusal = outcome(before.hash);
+  expect(refusal).toStartWith(REFUSED);
+  expect(refusal).toContain('the active sequence "Outreach" takes its leads from an audience');
+  expect(refusal).toContain("Clay didn't show every active sequence in this workspace, so something else live may start from Audiences");
+  // Another one with the same name isn't the one that was shown.
+  const { hash } = read();
+  expect(hash).not.toBe(before.hash);
+  page([sequence("sq_2")]);
+  expect(outcome(hash)).toContain("what is live and starts from Audiences isn't the same as before, though it has the same names");
+  expect(outcome(read().hash)).toBe("approved");
+});
+
 test("the same things in another order, an edit time, a count of runs or a new name for the workspace are no change; a setting nobody knows is one", () => {
   column("slack-send-message");
   tools("slack-send-message", "gmail-send-email");
