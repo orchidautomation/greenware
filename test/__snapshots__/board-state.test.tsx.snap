@@ -23,12 +23,12 @@ exports[`the board renders within 100×30: the Now panel's state and its next li
 │                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt          │
 │                                        ││  1 saved audience: [GREENWARE] la-01: qualified (      │
 │                                        ││output)                                                 │
+│                                        ││Gate A needs nothing from you but your approval.        │
 │                                        ││Approving builds on 5 assumed answers.                  │
 │                                        ││                                                        │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │
-│                                        ││                                                        │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
 "

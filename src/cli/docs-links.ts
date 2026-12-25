@@ -57,6 +57,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/golive\.md can't be applied as written/, "a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran"],
   [/^busy\b|is already running/i, "busy-exit-4"],
   [/Gate A needs gold data/, "gate-a-needs-gold-data"],
+  [/Gate A needs your yes to/, "gate-a-needs-your-yes-to-one-more-thing"],
   [/a newer research proposal is waiting/, "a-newer-research-proposal-is-waiting"],
   [/^gw bench never touches a live Clay/, "gw-bench-never-touches-a-live-clay-workspace"],
   [/^gw bench runs the measured stages with the headless or scripted runner/, "gw-bench-runs-the-measured-stages-with-the-headless-or-scripted-runner"],

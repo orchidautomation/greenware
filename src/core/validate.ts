@@ -1,7 +1,7 @@
 import { loadGoLive } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { decisionsText, gateDecisions } from "./gate-decisions.ts";
+import { decisionsText, gateDecisions, settledInClarify } from "./gate-decisions.ts";
 import { personsWords } from "./open-decisions.ts";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
@@ -849,6 +849,7 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
   const listed = gateDecisions(dir, "workflow");
+  const kept = new Set(settledInClarify(dir, "workflow").map((d) => d.clarify!.id));
   // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
   const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
   const feedback = join(dir, "feedback");
@@ -858,7 +859,7 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
   for (const x of q.questions.filter(humanAnswered)) {
     const said = x.answer!.trim().slice(0, 60);
-    if (!cites(plan, x.id) && !cites(asked, x.id)) {
+    if (!cites(plan, x.id) && !cites(asked, x.id) && !kept.has(x.id)) {
       errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in a prereqs.json "decisions" question that names ${x.id}`);
     } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
       errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so a question in prereqs.json "decisions" must name ${x.id} and ask for the person's ruling (they answered "${said}"): a plan never overrides a person's answer on its own`);

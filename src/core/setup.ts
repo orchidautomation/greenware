@@ -479,10 +479,14 @@ export class AudienceConsentError extends FactoryError {
 export interface AudienceConsent {
   /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
+  /** The new fields the gate's list showed for the plan's field-budget request. Approving accepts exactly those; a token typed with --waive-field-budget works as before. */
+  shownFields?: readonly string[];
+  /** The approval as typed, with a yes to these saved audiences too: the command a refusal prints. */
+  command?: (updateAudiences: string[]) => string;
+  /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
+  preview?: (changes: { id: string; lines: string[] }[]) => void;
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
   report?: (line: string) => void;
-  /** The approval as it was typed, with these saved audiences named instead. */
-  approveWith?: (updateAudiences: string[]) => string;
 }
 
 export interface Setup {
@@ -572,7 +576,7 @@ export function applySetup(
       const tolerance = verifyAudienceCut(a, call);
       if (tolerance) {
         consent.report?.(`${JSON.stringify(a.name)}: ${tolerance}`);
-        appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
+        if (!consent.preview) appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
       }
       const symbolic = symbolicFilter(a);
       if (symbolic && !wanted.has(fieldKey(entityType, symbolic.field))) {
@@ -624,11 +628,12 @@ export function applySetup(
   let waiver: Approval["fieldBudgetWaiver"];
   // The budget counts what this play already created (an earlier attempt, or a replan) plus what it creates now,
   // so a retry after a failed approval still needs, and still records, the waiver.
-  if (total.length > limit) {
+  if (total.length > limit && !consent.preview) {
     const why = `Field budget ${total.length}/${limit} for ${refString(ref)}; fields: ${total.join(", ")}${fresh.length ? ` (new: ${fresh.join(", ")})` : ""}.`;
     if (!prereqs.fieldBudgetRequest) throw new FieldBudgetError(`${why} Reject and replan: reuse fields or include a fieldBudgetRequest in prereqs.json. No prerequisites were created.`);
     const token = sha256([refString(ref), client.clayWorkspaceId ?? "", artifactHash, JSON.stringify({ limit, total })]);
-    if (waiveFieldBudget !== token) {
+    const shown = waiveFieldBudget === undefined && total.every((x) => consent.shownFields?.includes(x));
+    if (waiveFieldBudget !== token && !shown) {
       throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`);
     }
     waiver = { limit, newFields: total, playFields: total, token };
@@ -673,9 +678,14 @@ export function applySetup(
     ];
     return { ...c, savedCount, reviewedCount, lines };
   });
+  if (consent.preview) {
+    consent.preview(changes.map(({ id, lines }) => ({ id, lines })));
+    return { fieldBudgetWaiver: undefined, tableConsent: undefined, undoAudienceUpdates: () => null };
+  }
   if (changes.some((c) => !consented.has(c.id))) {
     const ids = [...new Set(changes.map((c) => c.id))];
-    throw new AudienceConsentError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${ids.map((id) => `--update-audience ${id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`, consent.approveWith?.(ids));
+    const command = consent.command?.(ids);
+    throw new AudienceConsentError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}` : `approve again with ${ids.map((id) => `--update-audience ${id}`).join(" ")}`}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`, command);
   }
 
   // Existing tables.

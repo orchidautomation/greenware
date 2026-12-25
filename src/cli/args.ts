@@ -80,7 +80,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client standards": { boolean: ["not-a-secret", "accept", "branch"], positionals: ["<id>"] },
   "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
-  "client read-only": { value: ["note", "play"], boolean: ["not-a-secret", "revoke", "json"], positionals: ["<id>", "<function-or-agent-id>"] },
+  "client read-only": { value: ["note", "play"], boolean: ["not-a-secret", "revoke", "json"], positionals: ["<id>", "<function-agent-or-address>"] },
   "client resolve-call": { value: ["note"], boolean: ["not-a-secret", "json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
   "client precedent": { repeatable: ["forget"], boolean: ["json", "branch"], positionals: ["<id>"] },
   "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },

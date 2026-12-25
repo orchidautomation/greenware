@@ -4,6 +4,7 @@ import { answerOf, clayx } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { claygentWrites, draftFacts, tableWrites } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
+import { isAddress, plannedLookups } from "./lookup-address.ts";
 import { appendEvent, playDir, type PlayRef, readEvents } from "./play.ts";
 import { covers, loadReadOnly, namesOf, noAnswer, type Shown, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
@@ -12,7 +13,8 @@ import { loadPrereqs } from "./setup.ts";
 import { testCases } from "./test-rows.ts";
 
 /**
- * What a person can settle at Gate A about the functions and agents a plan reuses (ORCHID-739). Greenware asks Clay
+ * What a person can settle at Gate A about the functions and agents a plan reuses, and the web addresses it only looks
+ * something up at, which the plan writes as `GET https://…` (ORCHID-739). For a function or an agent Greenware asks Clay
  * first, when the play reaches the gate, and the gate lists only the ones that doesn't settle: each counts as a write
  * until a person says that it only reads, as it is now (read-only-functions.ts).
  *
@@ -28,7 +30,7 @@ export interface Declaration {
   ended?: string;
 }
 
-/** The table functions and saved Claygents a plan names, for a play that is tested on made events or made rows. */
+/** The table functions, saved Claygents and lookup addresses a plan names, for a play that is tested on made events or made rows. */
 function reused(f: Factory, play: PlayRef): string[] {
   const dir = playDir(f, play);
   const file = join(dir, "plan.md");
@@ -41,7 +43,7 @@ function reused(f: Factory, play: PlayRef): string[] {
   const plan = readFileSync(file, "utf8");
   const ids = (text: string, prefix: string) => [...text.matchAll(new RegExp(`(?<![A-Za-z0-9_])${prefix}_[A-Za-z0-9][A-Za-z0-9_-]*`, "g"))].map((m) => m[0]);
   const reuse = plan.split(/^## /m).find((x) => x.startsWith("Function reuse")) ?? "";
-  return [...new Set([...ids(reuse.split("\n").filter((x) => !/\bnot used\b/i.test(x)).join("\n"), "t"), ...plan.split("\n").filter((x) => /claygent/i.test(x)).flatMap((x) => ids(x, "c"))])];
+  return [...new Set([...ids(reuse.split("\n").filter((x) => !/\bnot used\b/i.test(x)).join("\n"), "t"), ...plan.split("\n").filter((x) => /claygent/i.test(x)).flatMap((x) => ids(x, "c")), ...plannedLookups(plan)])];
 }
 
 /**
@@ -72,6 +74,10 @@ export function checkDeclarations(f: Factory, play: PlayState): void {
   const open = ids.flatMap((id): Declaration[] => {
     // A declared write switch says what turns its writes on, and the draft holds it at dry run.
     if (facts.switches.some((s) => s.function === id)) return [];
+    if (isAddress(id)) {
+      const shown = whatClayShows(id, facts.read);
+      return covers(facts.readOnly, id, shown, play.id) ? [] : [{ id, name: id, shown }];
+    }
     const agent = id.startsWith("c_");
     if (!(agent ? claygentWrites(id, facts) : tableWrites(id, facts)).some((x) => x.declare === id)) return [];
     const shown = agent ? (facts.read(["claygents", "get", id]) as { name?: unknown } | undefined)?.name : names?.get(id);

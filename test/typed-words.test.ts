@@ -535,7 +535,32 @@ const DOUBTFUL = [
 const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "no closed-won data yet", "We don’t have labelled data yet.", "No historical deals to test on", "new client, no data yet", "the client doesn't have past examples", "not enough closed-won deals", "I accept the risk, no backtest data yet", "No holdout in this fixture", "No holdout rows exist", "Pilot cohort, no labels in the CRM", "no holdouts in the fixture", "No holdout labels exist for this client", "Kundin hat keine Vergleichsdaten",
   // Said as lacking: in front, by the kind of data, or by how it ends.
   "the client has no deals", "we don't have records", "there are no customer records", "there's no data", "not enough data", "No labeled domains", "no past deals", "no known customer records", "no test data", "no customer records exist", "no data available", "no deals to test against", "no data for this play yet", "The twin has no holdout data", "small client with no deal history yet", "3 markets passed, the twin has no holdouts", "scored 12 separate rows, no data to test on",
+  // Everyday ways to say there is nothing to test on, or that this run doesn't need it (ORCHID-739).
+  "No history to hold out", "Nothing to hold out", "Nothing to hold out.", "No hold-out set", "no hold out data", "No job-change history", "No past job moves recorded", "No outcomes recorded", "No events yet", "No backtest possible",
+  "No answer key", "No past closed-won list to hand", "No gold history for A2", "Client has no history with this signal", "The twin holds no history", "Only 3 closed-won deals", "Only 12 closed-won deals so far", "First run for this client", "This is the first run for this client", "Not needed for a demo",
+  "First run for this client, no history to hold out",
 ];
+/** One word away from those, and a wait, a limit or a no. */
+const NEAR = [
+  "Hold out for legal", "Hold out until Monday", "Nothing to hold out yet, ask Dana", "Nothing goes out", "Hold this set", "No job-change emails", "No past job moves in EMEA", "No outcomes until Q2", "No events in the US", "No events, please", "No events this month",
+  "No backtest, no launch", "No answer from legal", "No closed-won list goes out", "No gold accounts for A2", "Client has no budget", "The twin holds the publish", "Only closed-won deals", "Only 3 deals", "Only 3 closed-won deals in EMEA", "Only publish 3 closed-won deals",
+  "First run it for this client", "Run it first for this client", "Not needed", "Not needed for the client", "Not for a demo", "No events yet, hold",
+];
+
+test("a reason a word away from an everyday one is still in doubt (ORCHID-739)", () => {
+  expect(NEAR.filter((x) => !reasonInDoubt(x))).toEqual([]);
+});
+
+test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate B, where they could ask for another build", async () => {
+  for (const words of ["build it", "Approve the plan.", "looks good, build it"]) {
+    await atGateA();
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment: words });
+    expect(loadApproval(t.f, REF, "A")?.decision).toBe("approved");
+    t.cleanup();
+  }
+  await atGateB();
+  for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
+});
 
 test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
   expect(DOUBTFUL.filter((x) => !reasonInDoubt(x))).toEqual([]);
@@ -551,9 +576,6 @@ test("as-is: a reason in doubt publishes nothing and starts nothing until the pe
   expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
   decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ acceptUnverified: "the backtest runs next month" });
-  t.cleanup();
-  await atGateA();
-  expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", waiveGold: "once Sam is back" }))).toContain('--waive-gold "once Sam is back" could mean');
 });
 
 // --approve on a rejection or a reopening ------------------------------------------------------------------------
@@ -740,6 +762,20 @@ test("review 1: a cut that has only just become empty is shown first, and no com
     }
     t.cleanup();
   }
+});
+
+test("a cut that becomes empty as the plan expected is a person's yes, never a standing one (ORCHID-739)", async () => {
+  await atGateA();
+  const plan = join(playDir(t.f, REF), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace("~40 seeds", "0"));
+  liveCount(0);
+  const approve = (byRuling?: true) => decideGate(t.f, REF, { gate: "A", decision: "approved", waiveGold: "Twin demo has no holdouts", ...(byRuling ? { byRuling, comment: "Approved by ruling (--approve): Plan limit: cap 25 -> 10" } : {}) });
+  recordedCounts(40);
+  expect(() => approve(true)).toThrow("an audience cut has become empty since you were shown the counts");
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  recordedCounts(40);
+  approve();
+  expect(loadApproval(t.f, REF, "A")!.acceptedByYes).toMatchObject([{ kind: "empty_cut" }]);
 });
 
 test("review 2: a change isn't taken for a ruling because the recorded count was empty and Clay's no longer is", async () => {

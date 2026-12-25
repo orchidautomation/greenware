@@ -167,7 +167,7 @@ test("a note, a play or --revoke without the id it is about is refused, never dr
   t = tempFactory();
   catalog();
   for (const lost of [["--note", "a lookup"], ["--play", "asks"], ["--revoke"]]) {
-    expect(cli(["client", "read-only", "acme", ...lost], t.f.root)).toContain(`gw client read-only acme with ${lost[0]} needs the function or agent it is about, so nothing was saved`);
+    expect(cli(["client", "read-only", "acme", ...lost], t.f.root)).toContain(`gw client read-only acme with ${lost[0]} needs the function, agent or address it is about, so nothing was saved`);
   }
   expect(cli(["client", "read-only", "acme"], t.f.root)).not.toContain("nothing was saved");
 });

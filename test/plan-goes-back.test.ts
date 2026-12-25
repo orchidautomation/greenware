@@ -8,11 +8,12 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
+import { gateAList } from "../src/core/gate-asks.ts";
 import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { newPlanCommand } from "../src/core/made-guard.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -105,8 +106,26 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     await advance(t.f, play, { runner: new ScriptedRunner("lookalikes") });
     const contract = join(playDir(t.f, play), "contract.json");
     writeFileSync(contract, readFileSync(contract, "utf8").replace("gold/closed_won.csv", "gold/other.csv"));
-    expect(nextStep(t.f, now()).command).toContain("--waive-gold");
-    expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow();
+    // The list names the new gap, and the reason they gave for the old one isn't recorded for it.
+    const gold = { kind: "gold" as const, what: expect.stringContaining("gold/other.csv") as string };
+    expect(nextStep(t.f, now()).reason).toContain("gold/other.csv");
+    expect(gateAList(t.f, now()).accepts).toContainEqual(gold);
+    decideGate(t.f, play, { gate: "A", decision: "approved" });
+    const approval = loadApproval(t.f, play, "A")!;
+    expect(approval.acceptedByYes).toContainEqual(gold);
+    expect(approval.waiveGold).toBeUndefined();
+  });
+
+  test("a table they allowed isn't asked again, and one they didn't is", async () => {
+    await approved();
+    await advance(t.f, play, { runner: new ScriptedRunner("lookalikes") });
+    const p = join(playDir(t.f, play), "prereqs.json");
+    writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), existingTables: ["source:t_old", "source:t_new"] }));
+    const state = now();
+    savePlay(t.f, { ...state, replanned: { ...state.replanned!, kept: { ...state.replanned!.kept, tables: ["source:t_old"] } } });
+    expect(gateAList(t.f, now()).asks.map((a) => a.flag)).toEqual([{ name: "--allow-table", value: "source:t_new" }]);
+    expect(gateA().join("\n")).toContain("the table use source:t_old");
+    expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow("--allow-table source:t_new");
   });
 });
 

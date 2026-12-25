@@ -6,7 +6,7 @@ import { canonical } from "./integrity.ts";
 import { openInSpec, optionWorks, plain, short } from "./open-decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { asksToWait, isYes, oneLine, visible } from "./reasons.ts";
-import { blockedRequirements } from "./requirements.ts";
+import { blockedRequirements, type ClarifyAnswer, clarifyAnswers } from "./requirements.ts";
 import type { Deliverable, PlayState } from "./schemas.ts";
 
 /**
@@ -50,6 +50,8 @@ const DecisionShape = z.object({
   /** The option a plain "yes" to the question means. */
   yes: z.string().trim().min(1).optional(),
   settles: z.string().trim().min(1).optional(),
+  /** The Clarify question this comes from: the option that is what the person answered there and, when the plan recommends another, what changed and why. */
+  clarify: z.object({ question: z.string().regex(/^Q\d+$/, "a Clarify question's id, like Q1"), answer: z.string().trim().min(1), changed: z.string().trim().min(1).optional() }).optional(),
 });
 
 type PlanAsks = NonNullable<PlayState["planAsks"]>;
@@ -68,6 +70,8 @@ export interface DecisionOption {
   recommended?: true;
   /** A plain "yes" picks it, because the plan says so. Without one, gw shows back what a yes would take: "Mail EU contacts?" can have "Leave them out" as its only option. */
   yes?: true;
+  /** It is what the person answered in Clarify, as the plan says. */
+  answered?: true;
 }
 
 export interface GateDecision {
@@ -85,6 +89,8 @@ export interface GateDecision {
   follow: boolean;
   /** The blocked requirement its answer settles. Null when it names none, or another decision claims it too. */
   settles: { key: string; need: string } | null;
+  /** What the person said in Clarify about it, when the plan names that question, and how the plan departs from it. */
+  clarify?: ClarifyAnswer & { changed: string | null };
   /** It is about all the planner wrote itself (`planAsks.aside`), which is shown whole and never read for questions. */
   planners?: true;
 }
@@ -153,12 +159,35 @@ function decisionsIn(dir: string, name: string | null): unknown {
   }
 }
 
-/** Every decision the plan lists, in its order, then one about what the planner wrote itself (`aside`). One that can't be read is still asked: none is ever dropped. */
+/**
+ * Every decision the plan leaves open, in its order, then one about what the planner wrote itself (`aside`). One that
+ * can't be read is still asked. One the person settled in Clarify isn't: it is in settledInClarify, which Gate A shows.
+ */
 export function gateDecisions(dir: string, kind: Deliverable, aside?: string): GateDecision[] {
-  const listed = planned(dir, kind);
+  const listed = planned(dir, kind).filter((d) => !isSettled(d)).map((d, i) => ({ ...d, name: String(i + 1) }));
   if (!aside) return listed;
   return [...listed, { name: String(listed.length + 1), id: null, typed: false, question: `The planner also wrote what is in ${PLANNER_FILE}. ${asideAsks(listed.length)}`, options: [], pick: null, follow: false, settles: null, planners: true }];
 }
+
+/**
+ * Whether the plan keeps the answer the person gave in Clarify, so there is nothing to ask again. Never for one that
+ * settles a blocked requirement, which is blocked because that answer didn't do, or whose text could mean a no or a wait.
+ */
+const isSettled = (d: GateDecision): boolean => Boolean(d.clarify && d.pick?.answered && d.follow && !d.pick.doubted && d.clarify.changed === null && !d.settles);
+
+/** The decisions the plan says the person made in Clarify, for Gate A to show with their answer, so a wrong claim is seen. */
+export const settledInClarify = (dir: string, kind: Deliverable): GateDecision[] => planned(dir, kind).filter(isSettled);
+
+/** The Clarify answers the plan's decisions rest on: part of what an approval is bound to, because questions.json isn't. */
+export function clarifyBasis(dir: string, kind: Deliverable): string | null {
+  const used = planned(dir, kind).flatMap((d) => (d.clarify ? [[d.clarify.id, d.clarify.said, d.clarify.byDefault]] : []));
+  return used.length ? canonical(used) : null;
+}
+
+/** What the person answered in Clarify, word for word. */
+export const saidInClarify = ({ id, said, byDefault }: ClarifyAnswer): string => `${byDefault ? `you took the default for ${id} in Clarify` : `you answered ${id} in Clarify`}: "${oneLine(said).replace(/"/g, "'")}"`;
+/** For a decision still asked: that answer, and what the plan changes. */
+export const earlierAnswer = (d: GateDecision): string | null => (d.clarify ? `Earlier ${saidInClarify(d.clarify)}.${d.clarify.changed ? ` What changed: ${d.clarify.changed}` : ""}` : null);
 
 function planned(dir: string, kind: Deliverable): GateDecision[] {
   const raw = rawDecisions(dir, kind);
@@ -167,10 +196,11 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
   const parsed = entries.map((d) => DecisionShape.safeParse(d));
   const claims = parsed.flatMap((p) => (p.success && p.data.settles ? [p.data.settles] : []));
   const blocked = blockedRequirements(dir);
+  const answers = parsed.some((p) => p.success && p.data.clarify) ? clarifyAnswers(dir) : new Map<string, ClarifyAnswer>();
   return parsed.map((p, i): GateDecision => {
     const name = String(i + 1);
     if (!p.success) return { name, id: null, typed: false, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
-    const { id, question, options, recommended, yes, settles } = p.data;
+    const { id, question, options, recommended, yes, settles, clarify } = p.data;
     const once = (x: string) => options.filter((o) => bareId(o.id) === bareId(x)).length === 1;
     const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
     const follow = at >= 0 && options[at]!.action === "approve";
@@ -179,8 +209,10 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
     const clean = options.map((o, i): DecisionOption => ({ id: once(o.id) && isOptionId(o.id, o.action) ? o.id : null, key: bareId(o.id), action: o.action, what: plannerText(o.what), gives: o.action === "later" ? follow : o.action === "approve", ...(doubts(o) ? { doubted: true as const } : {}), ...(i === at ? { recommended: true as const } : {}) }));
     const meant = yes !== undefined && once(yes) ? options.findIndex((o) => o.id === yes) : -1;
     if (meant >= 0) clean[meant]!.yes = true;
+    const said = clarify && answers.get(clarify.question);
+    if (said && once(clarify.answer)) clean.forEach((o, i) => options[i]!.id === clarify.answer && (o.answered = true));
     const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
-    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow, settles: need ? { key: need.key, need: plannerText(need.need) } : null };
+    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow, settles: need ? { key: need.key, need: plannerText(need.need) } : null, ...(said ? { clarify: { ...said, changed: clarify.changed ? plannerText(clarify.changed) : null } } : {}) };
   });
 }
 
@@ -247,6 +279,7 @@ export function decisionsText(all: readonly GateDecision[], aside?: string): str
   const lines = all.map((d) =>
     d.planners ? `${d.name}. ${ASIDE} ${asideAsks(all.length - 1)}\n${quotedAside(aside ?? "", "   ")}` : [
       `${d.name}. ${d.question}${d.id && d.typed ? ` (\`${d.id}\`)` : ""}`,
+      ...(d.clarify ? [`   - ${earlierAnswer(d)}`] : []),
       ...(d.settles ? [`   - Settles the blocked requirement \`${d.settles.key}\`: ${d.settles.need}`] : []),
       ...(d.pick ? [option(d.pick, d)] : []),
       ...d.options.filter((o) => o !== d.pick).map((o) => option(o, d)),
@@ -333,6 +366,7 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
   if (raw !== undefined && !Array.isArray(raw)) return [`${file}: decisions must be an array, e.g. [${EXAMPLE}]`];
   const entries: unknown[] = raw ?? [];
   const blocked = blockedRequirements(dir).map((r) => r.key);
+  const answers = clarifyAnswers(dir);
   // Gate A asks a workflow's decisions from prereqs.json alone, so these would be neither asked nor refused.
   if (kind === "workflow" && contractDecisions(dir) !== undefined) errors.push(`contract.json: a workflow's decisions go in ${file} "decisions", not here, or nobody is asked them. Move them there and take "decisions" out of contract.json`);
   const ids = new Set<string>();
@@ -341,7 +375,7 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
   entries.forEach((d, i) => {
     const parsed = DecisionShape.safeParse(d);
     if (!parsed.success) return void errors.push(`${file}: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${EXAMPLE}`);
-    const { id, options, recommended, yes, settles } = parsed.data;
+    const { id, options, recommended, yes, settles, clarify } = parsed.data;
     const at = `${file}: decision ${id}`;
     const same = taken.get(bareId(id));
     if (same) errors.push(same === id ? `${file}: two decisions have id "${id}"` : `${file}: decisions "${same}" and "${id}" differ only in punctuation. Give each its own name`);
@@ -358,6 +392,13 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
       if (!blocked.includes(settles)) errors.push(`${at} settles "${settles}", which isn't a blocked requirement in requirements.json (${blocked.join(", ") || "none is blocked"}). Leave settles out`);
       else if (settled.has(settles)) errors.push(`${at} and ${settled.get(settles)} both settle ${settles}: ask it once`);
       settled.set(settles, id);
+    }
+    if (clarify) {
+      const { question, answer, changed } = clarify;
+      if (!answers.has(question)) errors.push(`${at} says it comes from ${question}, which the person didn't answer in Clarify (they answered ${[...answers.keys()].join(", ") || "none"}). Leave "clarify" out, and Gate A asks it as new`);
+      else if (!options.some((o) => o.id === answer)) errors.push(`${at}: clarify.answer is "${answer}", which isn't one of its options (${options.map((o) => o.id).join(", ")}). Give their answer to ${question} ("${short(answers.get(question)!.said)}") an option of its own, and name it there`);
+      else if (answer !== recommended && !changed) errors.push(`${at} recommends "${recommended}", and the person answered "${answer}" (${question}). Recommend their answer, or say in clarify.changed what changed since and why, for Gate A to show them`);
+      else if (answer === recommended && changed) errors.push(`${at} recommends the person's own answer (${question}), and clarify.changed says something changed. Leave clarify.changed out, or recommend what the plan does instead`);
     }
     const pick = options.find((o) => o.id === recommended);
     if (!pick) errors.push(`${at} recommends "${recommended}", which isn't one of its options (${options.map((o) => o.id).join(", ")})`);

@@ -57,6 +57,26 @@ export function loadRequirements(dir: string): RequirementsFile | null {
 
 export const humanAnswered = (x: Question) => x.status === "answered" && x.answeredBy === "human" && Boolean(x.answer?.trim());
 
+/** A Clarify question the person settled: their own answer, or the default they took when they were asked. */
+export interface ClarifyAnswer { id: string; said: string; byDefault: boolean }
+
+/** What the person settled in Clarify, by question. A default the agent assumed without asking isn't theirs: only taking one while asked leaves an event. */
+export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
+  const events = join(dir, "events.jsonl");
+  const taken = new Set((existsSync(events) ? readFileSync(events, "utf8").split("\n") : []).flatMap((line) => {
+    try {
+      const e = JSON.parse(line) as { type?: string; data?: { id?: string; by?: string } };
+      return e.type === "question.answered" && e.data?.by === "default" && e.data.id ? [e.data.id] : [];
+    } catch {
+      return []; // a line cut short by a killed process
+    }
+  }));
+  return new Map((readQuestions(dir)?.questions ?? []).flatMap((x): [string, ClarifyAnswer][] => {
+    const byDefault = x.status === "assumed" && x.answeredBy === "default" && taken.has(x.id);
+    return x.answer?.trim() && (byDefault || humanAnswered(x)) ? [[x.id, { id: x.id, said: x.answer.trim(), byDefault }]] : [];
+  }));
+}
+
 function readQuestions(dir: string): QuestionsFile | null {
   try {
     return QuestionsFile.parse(JSON.parse(readFileSync(join(dir, "questions.json"), "utf8")));

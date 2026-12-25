@@ -10,6 +10,8 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
+import { gateAList } from "../core/gate-asks.ts";
+import { gateACommand } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
@@ -26,6 +28,16 @@ import { localStamp, zoneName } from "./time.ts";
  * ending with the action (a board key, then the command). Every rule comes from src/core; this only picks
  * what each state shows.
  */
+
+/** The command that approves the gate: at Gate A with a yes to everything its list shows. */
+function approveAs(f: Factory, play: PlayState, gate: "A" | "B"): string {
+  try {
+    if (gate === "A") return gateACommand(play, gateAList(f, play).asks);
+  } catch {
+    // The list above says what can't be read.
+  }
+  return `gw approve ${refString(play)} --gate ${gate}`;
+}
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -195,7 +207,7 @@ function gate(f: Factory, play: PlayState): DetailLine[] {
     ...(assumed ? [{ text: `Approving builds on ${plural(assumed, "assumed answer")}.`, tone: "warn" as const }] : []),
     { text: "" },
     { text: `Press a to approve (you type approve to confirm), x to reject with a comment.`, tone: "dim" },
-    { text: `next: gw approve ${refString(play)} --gate ${g}`, tone: "id" },
+    { text: `next: ${approveAs(f, play, g)}`, tone: "id" },
   ];
 }
 

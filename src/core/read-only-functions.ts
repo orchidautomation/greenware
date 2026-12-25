@@ -7,7 +7,9 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { bareId } from "./function-contracts.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
+import { isAddress, lookupAddress } from "./lookup-address.ts";
 import { refuseInStage } from "./questions.ts";
+import { quoteArg } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { withClientLock } from "./standards.ts";
 
@@ -25,6 +27,12 @@ import { withClientLock } from "./standards.ts";
  * "Clay doesn't show this" is an answer too, and it fits only the same one. A read that failed is no answer: nothing is
  * declared on it, and nothing declared earlier counts while it lasts.
  *
+ * A web address is the third thing they can vouch for: that a GET to it only looks something up. The address is all of
+ * it, with every query field (lookup-address.ts), so a step that asks for another one isn't covered. There is nothing
+ * to read in Clay, and nothing there that could change, so it holds for every play of the client. There is no list of
+ * safe hosts. Whether a step really is a GET to that address, with its headers fixed, is read in the draft
+ * (draft-reach.ts).
+ *
  * The record is signed and only a person can write it: a stage agent that could would switch off the check on its own
  * draft. One that is missing, edited or unsigned declares nothing.
  */
@@ -33,7 +41,7 @@ export const READ_ONLY_FILE = "read-only-functions.json";
 
 export const ReadOnlyFunctions = z.object({
   functions: z.array(z.object({ 
-    id: z.string().regex(/^[tc]_[A-Za-z0-9_-]+$/), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1),
+    id: z.string().refine((id) => /^[tc]_[A-Za-z0-9_-]+$/.test(id) || lookupAddress(id) === id), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1),
     /** What Clay answered to each read of it then: a fingerprint, or that it doesn't show this. */
     seen: z.record(z.string(), z.string().min(1)),
     /** The same in a few words, for whoever is asked again. */
@@ -156,6 +164,7 @@ function inWords(part: string, answer: unknown): string {
 
 /** Read what Clay shows of it. */
 export function whatClayShows(id: string, readClay: (args: string[]) => unknown): Shown {
+  if (isAddress(id)) return { unread: false, seen: {}, showed: "a web address", whole: true, vouch: `asking for ${id} only looks something up, and sends and changes nothing there${id.includes("{row}") ? ". {row} is a value from the record" : ""}` };
   const read = (args: string[]) => answered(args, readClay(args));
   if (id.startsWith("c_")) {
     const agent = read(["claygents", "get", id]);
@@ -235,7 +244,7 @@ export function namesOf(f: Factory, clientId: string): Map<string, string> | nul
 export const WRONG_DECLARATION = "a wrong declaration could let a test send something real";
 
 /** The command that declares one. */
-export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${id}${play ? ` --play ${play}` : ""}`;
+export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${isAddress(id) ? quoteArg(id) : id}${play ? ` --play ${play}` : ""}`;
 
 /** Why nothing is declared while Clay can't be read: there is nothing to vouch for. */
 export const noAnswer = (id: string) => new FactoryError(`Clay gave no answer about ${id}, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login`);
@@ -243,16 +252,17 @@ export const noAnswer = (id: string) => new FactoryError(`Clay gave no answer ab
 export interface Declared { id: string; name?: string; changed: boolean; /** The one play it holds for. */ play?: string; vouch?: string }
 
 /**
- * Record that a table function or a Claygent only reads, as Clay shows it now, or with `revoke` take back every answer
+ * Record that a table function or a Claygent only reads, as Clay shows it now, that a GET to an address does, or with `revoke` take back every answer
  * about it. `play` is the play it is for, needed only when Clay doesn't show it in full. Refused inside a stage.
  */
 export function declareReadOnly(f: Factory, clientId: string, given: string, o: { read: (args: string[]) => unknown; play?: string; note?: string; vouched?: Vouched; revoke?: boolean; by?: string }): Declared {
   refuseInStage("Saying that a function or an agent only reads");
   refuseSecrets(o.note, "--note", o.vouched);
   loadClient(f, clientId);
-  const id = bareId(given.trim());
+  const id = lookupAddress(given) ?? bareId(given.trim());
+  if (/^(?:https?:)?\/\//i.test(id) && lookupAddress(id) !== id) throw new FactoryError(`"${given.trim().slice(0, 300)}" isn't an address a person can vouch for. Write it as https://host/path, with every query field the step sends and {row} for a value from the record: "https://api.example.com/v1/company?domain={row}". It can't hold a login, a key, a #part, the same field twice, or a field that changes the method`);
   if (id.startsWith("wf_")) throw new FactoryError(`${id} is a workflow function: Greenware reads its steps itself, so there is nothing to declare`);
-  if (!/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list)`);
+  if (!isAddress(id) && !/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list), or a web address a step looks something up at (https://host/path)`);
   const usable = () => {
     const { functions, problem, older } = loadReadOnly(f, clientId);
     if (problem && !older) throw new FactoryError(problem);
