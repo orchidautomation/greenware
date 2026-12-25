@@ -9,9 +9,14 @@ import { spawnSync } from "node:child_process";
 import { closeSync, constants, openSync, readSync } from "node:fs";
 import type { Asker } from "../herdr/interactive.ts";
 
-/** An Asker that can take several lines as one answer, for a question whose answer people paste. */
+/** `lines`: several lines are one answer, for a question whose answer people paste. `esc`: the Esc key ends the question with no answer, as Ctrl-D does. */
+export interface AskOptions {
+  lines?: boolean;
+  esc?: boolean;
+}
+
 export interface TtyAsker extends Asker {
-  question(prompt: string, opts?: { lines?: boolean }): Promise<string | null>;
+  question(prompt: string, opts?: AskOptions): Promise<string | null>;
 }
 
 /** The terminal says where a paste starts and ends once it is asked to. */
@@ -54,7 +59,7 @@ class Terminal implements TtyAsker {
     for (const [name, stop] of this.signals) process.on(name, stop);
   }
 
-  async question(prompt: string, opts: { lines?: boolean } = {}): Promise<string | null> {
+  async question(prompt: string, opts: AskOptions = {}): Promise<string | null> {
     const raw = this.raw();
     this.drain(0); // what came in while nobody was asked answers nothing
     const marks = raw && !/^(?:dumb)?$/.test(process.env.TERM ?? "");
@@ -62,7 +67,7 @@ class Terminal implements TtyAsker {
     if (marks) process.stdout.write(PASTES.on);
     process.stdout.write(prompt);
     try {
-      const answer = await this.answer(new Line(raw, prompt), opts.lines === true);
+      const answer = await this.answer(new Line(raw, prompt), opts.lines === true, opts.esc === true);
       const left = this.drain(DRAIN_MS);
       if (left.includes("\n") || left.includes("\r")) process.stdout.write("  (only the first line was read)\n");
       return answer;
@@ -91,7 +96,7 @@ class Terminal implements TtyAsker {
     if (process.listenerCount(name) === 1) process.exit(code);
   }
 
-  private async answer(line: Line, lines: boolean): Promise<string | null> {
+  private async answer(line: Line, lines: boolean, esc: boolean): Promise<string | null> {
     const text = new TextDecoder();
     let pending = "";
     let pasting = false;
@@ -105,7 +110,11 @@ class Terminal implements TtyAsker {
         if (enter && quiet >= (joined ? NEXT_PIECE_MS : SAME_PASTE_MS)) return line.done();
         await Bun.sleep(POLL_MS);
         quiet += POLL_MS;
-        if (quiet > SAME_PASTE_MS && pending && !pasting) pending = ""; // the Esc key by itself
+        if (quiet > SAME_PASTE_MS && pending && !pasting) {
+          // The Esc key by itself: nothing came behind it.
+          if (esc && pending === "\u001b") return line.dropped();
+          pending = "";
+        }
         continue;
       }
       quiet = 0;
@@ -250,6 +259,12 @@ class Line {
     const gone = all.slice(Math.max(0, all.length - count)).join("");
     this.text = this.text.slice(0, this.text.length - gone.length);
     if (this.shows) process.stdout.write("\b \b".repeat(Bun.stringWidth(gone)));
+  }
+
+  /** No answer, whatever was typed. */
+  dropped(): null {
+    if (this.shows) process.stdout.write("\n");
+    return null;
   }
 
   done(): string {

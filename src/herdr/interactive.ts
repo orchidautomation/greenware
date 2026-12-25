@@ -6,7 +6,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview, joinWords, openDecisions, setAside, WordsRefused } from "../core/gates.ts";
-import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
+import { classifyReply, isBareAcknowledgement, numberedBlank, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -24,6 +24,7 @@ import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
 import { runClay } from "../cli/claycli.ts";
+import { ttyAsker } from "../cli/tty.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
@@ -44,10 +45,15 @@ export interface Asker {
 }
 
 /**
- * One line iterator for the whole popup. Calling readline's question() per prompt drops lines that
+ * At a terminal, the reader `gw start` uses: a paste is one answer, all of it, and none of it answers the next question;
+ * Esc closes the question with no answer. Otherwise one line iterator for the whole popup. Calling readline's question() per prompt drops lines that
  * are already buffered (piped input, phone relays), so every answer is pulled from a single iterator.
  */
 export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Asker {
+  if (input === process.stdin && process.stdin.isTTY) {
+    const tty = ttyAsker();
+    return { question: (prompt) => tty.question(prompt, { lines: true, esc: true }), close: () => tty.close() };
+  }
   const iface = createInterface({ input, terminal: false });
   const it = iface[Symbol.asyncIterator]();
   return {
@@ -331,9 +337,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       /** Reject with the person's words, asking what is wrong when they don't say. */
       const sendBack = async (words: string): Promise<void> => {
         const comment = await whatIsWrong(r, words, true);
-        if (!comment) return say("You didn't say what to change, so nothing was rejected.");
-        const auto = gate === "A" && isYes(await r.question("approve a first-pass replan within this exact ruling? [y/N] › "));
-        const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
+        if (!comment || numberedBlank(comment)) return say("You didn't say what to change, so nothing was rejected.");
+        const last = await r.question(gate === "A" ? "approve a first-pass replan within this exact ruling? [y/N] › " : "send feedback to plan, build (default), or verify? › ");
+        if (last === null) return leave();
+        const auto = gate === "A" && isYes(last);
+        const to = gate === "B" ? last.trim().toLowerCase() || "build" : undefined;
         await decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
       };
       const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
@@ -594,9 +602,13 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     if (!domainIn) return 0;
     const domain = normalizeDomain(domainIn);
     const suggested = cleanClientId(domain.split(".")[0]!);
-    const id = ((await r.question(`client id [${suggested}] › `)) ?? "").trim() || suggested;
+    const idIn = await r.question(`client id [${suggested}] › `);
+    if (idIn === null) return 0;
+    const id = idIn.trim() || suggested;
     if (!listClients(f).includes(id)) {
-      const name = ((await r.question(`company name [${suggested}] › `)) ?? "").trim() || suggested;
+      const nameIn = await r.question(`company name [${suggested}] › `);
+      if (nameIn === null) return 0;
+      const name = nameIn.trim() || suggested;
       addClient(f, { id, name, domain });
       console.log(`Added client ${id}.`);
     }
