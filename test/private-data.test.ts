@@ -8,7 +8,9 @@ import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
 import { FACTORY_GITIGNORE, loadClient } from "../src/core/factory.ts";
 import { collectFunctions } from "../src/core/functions.ts";
 import { collectClayFacts } from "../src/core/onboard.ts";
-import { parseGoLive } from "../src/core/golive.ts";
+import { collectAudienceProfiles } from "../src/core/onboard-profiles.ts";
+import { refreshWorkspace } from "../src/core/workspace.ts";
+import { parseGoLive, shown } from "../src/core/golive.ts";
 import { acquireLease, newRunId } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay, setStatus } from "../src/core/play.ts";
 import { HIDDEN_MARK, hideArgs, hideClay, hideClayAnswer, hideClayText, hideCommand, hideEvent, hidePrivate, holdsMarker, WITHHELD } from "../src/core/private-data.ts";
@@ -176,6 +178,12 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
     expect(r.stderr).toContain("Leave those settings out of any update");
     expect(gwClay(["workflows", "list"]).stdout).toBe('{"data":[],  "workspace":{"id":"ws_demo"}}\n'); // byte for byte
     clean(readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8"));
+
+    // A person's own read, through the command line.
+    createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" });
+    const cli = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "clay-read", "acme/p-01", "--", "tables", "columns", "list", "t_1"], { env: { ...process.env, GW_NO_UPDATE_CHECK: "1" } });
+    expect(JSON.parse(cli.stdout.toString()).data[1].id).toBe("f_2");
+    clean(cli.stdout.toString() + cli.stderr.toString());
   });
 
   test("an answer that can't be parsed is withheld: a read fails, a write keeps Clay's exit code and isn't repeated", () => {
@@ -216,24 +224,33 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
     t = tempFactory();
     t.f.config.clay = "live";
     const ws = { workspace: { id: "ws_demo" } };
-    // The key straddles the 40,000 characters that are kept.
-    const start = `<step name="Enrich">${"x ".repeat(19_960)}</step><header "X-Api-Key": "`;
-    const layout = `${start}${KEY}"/>`;
-    expect(layout.slice(0, 40_000)).toContain(KEY.slice(0, 8));
+    // The key straddles the 40,000 characters that are kept, with nothing beside it that names it: half of it has no shape.
+    const half = TOKEN.slice(0, 18);
+    const layout = `${"x ".repeat(19_991)}${TOKEN} </step>`;
+    expect(layout.slice(0, 40_000)).toEndWith(half);
     const answer = (name: string, value: object) => (writeFileSync(join(t.f.root, `${name}.json`), JSON.stringify({ ...value, ...ws })), `cat "${join(t.f.root, `${name}.json`)}"`);
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
       `  "functions list") ${answer("list", { data: [{ id: "t_1", name: "Enrich", kind: "table", description: `Uses api_key: ${TOKEN}` }] })};;`,
       `  "functions get") ${answer("get", { id: "t_1", schema: layout })};;`,
       `  "workflows list") ${answer("wfs", { data: [{ id: "wf_1", name: "Route", description: `Posts to ${SLACK}` }] })};;`,
       `  "workflows diagram") ${answer("diagram", { diagram: `graph TD; A["fetch https://api.example.com/x?api_key=${KEY}"]` })};;`,
+      `  "signals list") ${answer("signals", { data: [{ id: "sig_1", name: `Posts to ${SLACK}`, runStatus: "live", signal: { id: "s_1", type: "JobChange" } }] })};;`,
+      `  "audiences list") ${answer("audiences", { data: [{ id: "audseg_1", name: "Fit", entityType: "companies" }] })};;`,
+      `  "audiences get") ${answer("audience", { id: "audseg_1", name: "Fit", entityType: "companies", filter: {}, description: `Synced with ${TOKEN}` })};;`,
     ].join("\n"));
+    await collectAudienceProfiles(t.f, loadClient(t.f, "acme"), join(t.f.root, "facts"));
+    await refreshWorkspace(t.f, "acme");
+    const workspace = readFileSync(join(t.f.root, "clients/acme/workspace.json"), "utf8");
+    expect(workspace).toContain("Synced with [hidden-by-greenware: ");
+    clean(workspace);
     const facts = join(t.f.root, "facts");
     const catalog = await collectFunctions(t.f, loadClient(t.f, "acme"), join(facts, "functions"));
     await collectClayFacts(t.f, loadClient(t.f, "acme"), facts);
     clean(JSON.stringify(catalog));
     for (const file of filesUnder(facts)) clean(readFileSync(join(facts, file), "utf8"));
-    expect(readFileSync(join(facts, "functions", "t_1.json"), "utf8")).not.toContain(KEY.slice(0, 8));
+    expect(readFileSync(join(facts, "functions", "t_1.json"), "utf8")).not.toContain(half);
     expect(readFileSync(join(facts, "diagrams", "wf_1.mmd"), "utf8")).toContain("graph TD");
+    expect(JSON.parse(readFileSync(join(facts, "signals.json"), "utf8")).signals[0].id).toBe("sig_1");
     expect(catalog.functions[0]).toMatchObject({ id: "t_1", name: "Enrich" });
   });
 
@@ -241,6 +258,9 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
     const plan = parseGoLive(`- node "Enrich" inputMappingConfig.url.value: "[${HIDDEN_MARK}: an API key, url]" → "https://api.example.com"`);
     expect(plan.edits).toEqual([]);
     expect(plan.errors[0]).toContain("holds a placeholder");
+    // What an error says Clay holds is hidden by its place, even when the path leads straight to the value.
+    expect(shown(node, ["inputMappingConfig", "headers", "entries", "X-Api-Key", "value"])).toBe(`"[${HIDDEN_MARK}: an API key, header X-Api-Key]"`);
+    expect(shown(node, ["name"])).toBe('"Enrich"');
   });
 });
 
