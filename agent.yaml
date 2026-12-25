@@ -24,6 +24,8 @@ risk:
     - src/core/gates.ts           # human approval gates
     - src/core/integrity.ts       # signatures on engine-owned play records
     - src/core/meter.ts           # the credit limit
+    - src/core/credits.ts         # the costs a person is shown before they approve
+    - src/core/golive-publish.ts  # the go-live edits in a client's workspace
     - src/runner/**               # what a stage agent may run, read and write; start-up checks; folder trust
     - claude-plugin/hooks/**      # runs on every user's machine
     - herdr-plugin/**             # runs in every user's Herdr
@@ -39,6 +41,9 @@ risk:
     - .agents/**
     - .claude/**
     - .entire/**
+    - package.json                # what the checks run, and what an install runs
+    - bunfig.toml
+    - docs-site/package.json      # what the docs deploy builds with
   # A change here gets a dedicated security review: follow orchid-review's security-review
   # procedure before handoff, and
   # Pullfrog's in pullfrog-autofix (scripts/ci/pullfrog-autofix.ts adds AGENTS.md,
@@ -49,6 +54,8 @@ risk:
     - src/core/gates.ts
     - src/core/integrity.ts
     - src/core/meter.ts
+    - src/core/credits.ts
+    - src/core/golive-publish.ts
     - src/runner/**
     - claude-plugin/hooks/**
     - herdr-plugin/**
@@ -60,35 +67,34 @@ risk:
     - scripts/ci/**
     - .github/**
     - .entire/**
+    - package.json
+    - bunfig.toml
+    - docs-site/package.json
 review:
   pullfrog: required
-# Agents may merge their own Routine and Elevated PRs once orchid-pr's merge gate passes on
-# the exact head (RELAY-187: Elevated two-way doors). One-way doors, risk.critical paths,
-# releases and publishing stay Brandon's.
+# Agents merge their own PRs here, Critical ones too, once orchid-pr's merge gate passes on the
+# exact head: every required check, Pullfrog's approval, and for Critical changes and
+# risk.security paths an independent security review of that head, recorded in the PR body
+# (ORCHID-783; the record's form is in orchid-pr's merging reference). A merge to main is not a
+# release: `gw` and its installer come from release tags, which wait for Brandon's approval.
 merge:
   agents: true
-  sizes: [Routine, Elevated]
+  sizes: [Routine, Elevated, Critical]
   requiredChecks: [validate, pullfrog-approval]
   method: merge
-  # One-way doors (ORCHID-341): changes a revert cannot undo once they ship. The merge
-  # gate refuses them on top of risk.critical and its built-in list; Brandon approves each.
-  oneWayDoors:
-    # Auth, secrets and money: per-client Clay logins, credit spend, workspace writes.
-    - src/clay/**
-    - src/core/credits.ts
-    # Messages customers: publishing turns a workflow on in a client's live Clay
-    # workspace, and Greenware cannot unpublish it.
-    - src/core/golive-publish.ts
-    # Releases and production deploy config: greenware.sh deploys from main on merge,
-    # and the installer and plugins ship from release tags.
-    - scripts/release.sh
-    - scripts/install.sh
-    - site/**
-    - .vercelignore
-    - '**/vercel.json'
-    # The rules that guard merging.
-    - scripts/ci/**
-    - .github/workflows/**
+# What Brandon still merges, and nothing else. The gate adds the files that govern merging on its
+# own: this file, AGENTS.md, CLAUDE.md, .github/**, .agents/**, .claude/**, .codex/**.
+brandonMerges:
+  - scripts/ci/**               # which tests a PR runs, and what Pullfrog may fix
+  - scripts/release.sh          # publishes a release
+  - site/**                     # greenware.sh deploys from main on merge
+  - .vercelignore
+  - '**/vercel.json'
+  - .entire/**                  # where private session records go, and what is removed from them
+  - .claude-plugin/**           # the plugins below reach people who install from GitHub as soon as they merge
+  - claude-plugin/.claude-plugin/**
+  - claude-plugin/hooks/**
+  - herdr-plugin/**
 # Public repository: session checkpoints go to a separate private repository, never here.
 entire:
   checkpoints: orchidautomation/greenware-checkpoints

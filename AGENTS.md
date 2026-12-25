@@ -23,7 +23,7 @@ Your instructions are this file, `agent.yaml`, the Orchid skills and the reposit
 
 Two kinds, both Brandon's:
 
-- **Changes** a revert cannot undo once they ship are `agent.yaml` `merge.oneWayDoors` (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, the rules that guard merging). The merge gate refuses them; stop at "ready for Brandon". Changes to `risk.security` paths get a dedicated security review; follow orchid-review's security-review procedure before handoff.
+- **Changes** only Brandon merges are in `agent.yaml` `brandonMerges` (the CI scripts, the release script, greenware.sh and its deploy config, `.entire/**`, and the plugin files that reach people from `main`), plus the files that govern merging, which the merge gate adds itself. The gate refuses them; stop at "ready for Brandon". Changes to `risk.critical` and `risk.security` paths get a dedicated security review by an agent that didn't write them; follow orchid-review's security-review procedure.
 - **Commands** that need a real Clay login run only on Brandon's machine, by Brandon or with his explicit go-ahead. Clay credentials never reach a VM, CI included: no workflow here has Clay secrets. They are:
 
   - `gw` against a live factory or workspace (`clay: live`), `gw client login`, `gw clay …` outside the twin.
@@ -34,8 +34,8 @@ Two kinds, both Brandon's:
 ## Working here
 
 - Default branch: `main`. Work on feature branches; open PRs.
-- Brandon merges, except that you may merge your own PR in a repository whose base-branch `agent.yaml` sets `merge.agents: true`, once orchid-pr's merge gate passes on its exact head (see orchid-pr's merging reference). Critical changes, deploys, releases, package publishing and anything AGENTS.md reserves stay Brandon's; never enable auto-merge or a merge queue, or change branch protection.
-- Here, `agent.yaml` allows agent merges for Routine and Elevated PRs, with `validate` and `pullfrog-approval` passing on the head. Merge a green PR as it is: don't update a branch only because `main` moved. When several green PRs overlap, follow orchid-pr's batch procedure; `validate` on the push to `main` is the backstop. Anything in `risk.critical` stops at "ready for Brandon to merge".
+- Brandon merges, except that you may merge your own PR in a repository whose base-branch `agent.yaml` sets `merge.agents: true`, once orchid-pr's merge gate passes on its exact head (see orchid-pr's merging reference). Critical changes stay Brandon's unless that `agent.yaml` lists Critical in `merge.sizes`; deploys, releases, package publishing and anything AGENTS.md reserves always do; never enable auto-merge or a merge queue, or change branch protection.
+- Here, `agent.yaml` allows agent merges for every size, with `validate` and `pullfrog-approval` passing on the head. A Critical PR, or one that touches `risk.critical` or `risk.security`, also needs the security-review record for that exact head in its body: copy the reviewer's verdict and link, never write one yourself. Merge a green PR as it is: don't update a branch only because `main` moved. When several green PRs overlap, follow orchid-pr's batch procedure; `validate` on the push to `main` is the backstop.
 - Setup: `bun scripts/setup.ts` (`--check` only reports). Bun is pinned in `.bun-version`, and Node (the docs site only) in `.node-version`.
 - Checks: `bun run check:changed` is the typecheck plus the tests that reach what your branch changed, the same selection CI makes (`scripts/ci/select-tests.ts`). A source change still selects most of the suite, because about 30 tests spawn the CLI. `bun run check` is everything (10+ minutes); CI runs it nightly.
 - Run locally: `bun src/cli/main.ts --help` (the `gw` CLI). Twin mode needs no Clay account: `GW_RUNNER=scripted GW_CLAY=twin`.
@@ -80,4 +80,4 @@ Link pages by their slug (`/cookbook/headless-cron-and-ci`, no numeric prefix); 
 
 ## Deploy
 
-Merges to `main` deploy the site and docs site through Vercel Git. Nothing else deploys on merge. Releases (GitHub releases, the Herdr and Claude Code plugins) are cut separately by maintainers through the manually started, approval-gated Release workflow or the local release script.
+Merges to `main` deploy the site and docs site through Vercel Git; an agent may merge a docs change, which deploys the docs site, and nothing else that deploys. The plugins also follow `main` for anyone who installed them from GitHub instead of with the installer, so Brandon merges their hooks and manifests. Releases (GitHub releases, `gw`, and the plugins the installer sets up) are cut separately by maintainers through the manually started, approval-gated Release workflow or the local release script.
