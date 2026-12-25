@@ -20,7 +20,7 @@ import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { type DraftSteps, draftSteps, madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
+import { type DraftSteps, draftStepLines, draftSteps, madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -552,12 +552,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
-  for (const x of r.draftSteps?.off ?? []) lines.push({ text: `  Stays off after go-live: "${x.name}": ${x.why}. golive.md doesn't change that`, tone: "warn" });
-  if (r.draftSteps?.unjudged.length) {
-    const n = r.draftSteps.unjudged.length;
-    lines.push({ text: `Not tested: ${n} step${n === 1 ? "" : "s"} Greenware can't judge. It ran no made event and no typed row through ${n === 1 ? "it" : "them"}, so what ${n === 1 ? "it does" : "they do"}, and what comes after, isn't proven unless a real record ran there:`, tone: "heading" });
-    for (const x of r.draftSteps.unjudged) lines.push({ text: `  "${x.name}" ${x.why}`, tone: "warn" });
-  }
+  for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : x.warn ? { tone: "warn" as const } : {}) });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

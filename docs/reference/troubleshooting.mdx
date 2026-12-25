@@ -665,7 +665,7 @@ The message can also name a gate that is there and proves nothing, because its v
 
 `Build can't settle this one` means `golive.md` has no edit that would turn the step on after Gate B, and only Plan writes that file. Run the `gw reopen … --gate A` command it prints; approving the new plan starts Build again.
 
-A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. Gate B lists it under `Not tested`.
+A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. Gate B lists it under `Not tested`, `Goes live untested` or, when a real record ran through it in a test, `Already ran in tests`: if that step sends something, it was sent.
 
 ### Build fails: "would never run live"
 
@@ -1027,12 +1027,13 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
 
-Five messages have a fix or a reason worth knowing:
+Six messages have a fix or a reason worth knowing:
 
 - **`Simulated Clay does not model "ORDER" in a SOQL query`** (or another word, object or field): the simulated Salesforce reads `SELECT … FROM … WHERE … AND … LIMIT` on six objects. The query may be fine on real Clay.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
 - **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
+- **`Simulated Clay does not model more than 40 seconds of waiting for code in one call`**: this machine is too busy to finish the Python steps. Run it again when it's quieter, or run fewer rows at a time.
 - **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
 
 ### `client_ambiguous`

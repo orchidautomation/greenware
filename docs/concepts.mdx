@@ -195,7 +195,7 @@ A stateful digital twin of the Clay Workflows CLI, with a catalog of real-shaped
 
 A step whose required output is empty fails, as it does in Clay. Where the twin lets one through that Clay would stop, the step's detail says `REAL CLAY WOULD FAIL THIS STEP`. A conditional with no rules takes every branch and says so.
 
-Python steps run on your machine, only in twin mode, with the standard library, an empty environment, one second per call, and no files. The network is blocked by the system where it allows that. They need Python 3. On a live client the same code runs in Clay, never on your machine.
+Python steps run on your machine, only in twin mode, with the standard library, an empty environment, one second of running or sleeping per call (a busy machine doesn't use it up), and no files. The network is blocked by the system where it allows that. They need Python 3. On a live client the same code runs in Clay, never on your machine.
 
 You can count, search and save people and deals by a field of their company, as in `count from people where account.employees >= 200`. Clay doesn't document that spelling, so check the count on the live workspace.
 

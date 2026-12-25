@@ -131,9 +131,26 @@ export function ungatedWrites(graph: unknown, facts: DraftFacts, signal: boolean
     `The draft's step ${nameOf(w)} ${w.why}, and nothing holds it off in a test. ${/isn't fixed at GET/.test(w.why) ? "If it only looks something up, fix its method at GET and it needs no gate. Otherwise: " : ""}${howToHold(graph, w, edits, `${facts.client}/${facts.play}`)}`);
 }
 
-/** What Greenware can't judge in a finished draft, for Gate B: no made event and no typed row runs through it. */
-export const unjudged = (graph: unknown, facts: DraftFacts): { name: string; why: string }[] =>
-  [...new Map(draftWrites(graph, null, facts).filter((w) => !isKnown(w)).map((w) => [w.name, { name: w.name, why: w.why }])).values()];
+/** A step of the finished draft, with what Gate B has to say of it. */
+export interface ToldStep {
+  /** None when the draft itself is what can't be read. */
+  id?: string;
+  name: string;
+  why: string;
+}
+/** One line for each step, by its id: two steps may share a name. */
+const eachStep = (all: readonly ToldStep[]): ToldStep[] => [...new Map([...all].reverse().map((w) => [w.id ?? w.name, { ...(w.id ? { id: w.id } : {}), name: w.name, why: w.why }])).values()].reverse();
+
+/**
+ * What Greenware can't judge in a finished draft, for Gate B. No made event and no typed row runs through it. `gated` is
+ * reached only once golive.md's edits are in, so no test reaches it and Publish still turns it on.
+ */
+export function unjudged(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[] = []): { open: ToldStep[]; gated: ToldStep[] } {
+  const of = (g: unknown) => eachStep(draftWrites(g, null, facts).filter((w) => !isKnown(w)));
+  const open = of(graph);
+  const seen = new Set(open.map((w) => w.id ?? w.name));
+  return { open, gated: edits.length ? of(withGoLive(graph, edits)).filter((w) => !seen.has(w.id ?? w.name)) : [] };
+}
 
 const heldBy = (c: Check) => `${c.input} is ${JSON.stringify(c.held)} and ${quote(c.gate)} ${c.onDefault ? `sends ${c.operator === "Equal" ? JSON.stringify(c.wanted) : "that"} another way` : c.operator === "Equal" ? `asks for ${JSON.stringify(c.wanted)}` : "asks for something else"}`;
 
@@ -153,8 +170,8 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
 }
 
 /** The steps a switch other than the live-run gate keeps off after go-live too, for Gate B: that may be meant. */
-export const staysOff = (graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): { name: string; why: string }[] =>
-  neverLive(graph, withGoLive(graph, edits), facts, (c) => !isLiveRun(c)).flatMap((x) => x.steps.filter((s) => s.write).map((s) => ({ name: s.name, why: heldBy(x.checks[0]!) })));
+export const staysOff = (graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): ToldStep[] =>
+  neverLive(graph, withGoLive(graph, edits), facts, (c) => !isLiveRun(c)).flatMap((x) => x.steps.filter((s) => s.write).map((s) => ({ id: s.id, name: s.name, why: heldBy(x.checks[0]!) })));
 
 export type EventSource = "records" | "sample" | "none";
 export interface EventRule {
@@ -243,7 +260,7 @@ export interface TestCall {
 }
 export interface TestRefusal { code: string; message: string; hint: string; retryable: boolean }
 
-const HINT = "don't look for another way to run it. Mark the assertions that need it unverified, with this reason as the evidence, and go on. To make a write testable, Build reaches it only through a rules route on run_mode = live and sets run_mode to a fixed \"test\" in a merge step. A step Greenware can't judge needs no gate: it stays untested, and Gate B says so";
+const HINT = "don't look for another way to run it. Mark the assertions that need it unverified, with this reason as the evidence, and go on. To make a write testable, Build reaches it only through a rules route on run_mode = live and sets run_mode to a fixed \"test\" in a merge step. A lookup Greenware can't judge needs no gate: it stays untested, and Gate B says so";
 const unreadable = (what: string): TestRefusal => ({
   code: "made_event_unverifiable", retryable: true, message: `${what} can't be read, so whether this test would save or send something invented is unknown`, hint: "retry in a moment; if it keeps failing, mark what it would test unverified and go on",
 });

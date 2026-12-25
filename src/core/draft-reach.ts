@@ -613,7 +613,7 @@ export interface NeverLive {
   inside?: string;
   /** What keeps the route shut after the go-live edits. */
   checks: Check[];
-  steps: { name: string; write?: WriteStep }[];
+  steps: { id: string; name: string; write?: WriteStep }[];
 }
 
 /**
@@ -644,7 +644,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
     for (const id of steps) told.add(id);
     return steps.length ? [{ checks, steps: steps.map((id) => {
       const write = writesOf(off.get(id)!, facts, NOTHING_FIXED, []).find(isKnown);
-      return { name: nameOf(off.get(id)!), ...(write ? { write } : {}) };
+      return { id, name: nameOf(off.get(id)!), ...(write ? { write } : {}) };
     }) }] : [];
   });
   const inside = after.steps.filter((n) => runs.has(idOf(n))).flatMap((n) => {

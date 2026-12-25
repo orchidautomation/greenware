@@ -12,7 +12,7 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
-import { addMadeEvents } from "../src/core/made-events.ts";
+import { addMadeEvents, draftStepLines, type DraftSteps } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
 import { eventRule, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, ungatedWrites, unjudged, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
@@ -117,7 +117,7 @@ describe("what a signal event may be made from", () => {
     for (const body of [useAi, { nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) {
       expect(rule(draft({ odd: body as Body })).use).toBe("none");
       for (const signal of [true, false]) expect(ungatedWrites(draft({ odd: body as Body }), factsOf(), signal)).toEqual([]);
-      expect(unjudged(draft({ odd: body as Body }), factsOf())).toEqual([{ name: "odd", why: expect.any(String) }]);
+      expect(unjudged(draft({ odd: body as Body }), factsOf())).toEqual({ open: [{ id: "odd", name: "odd", why: expect.any(String) }], gated: [] });
     }
   });
 
@@ -333,8 +333,27 @@ describe("what Build must hold off", () => {
     test("a switch a person turns later isn't one: Gate B says what stays off", () => {
       const killed = behindGate(TASK, "kill_switch", "on");
       expect(neverLiveErrors(killed, factsOf(), RUN_MODE)).toEqual([]);
-      expect(staysOff(killed, factsOf(), RUN_MODE)).toEqual([{ name: "Step", why: 'kill_switch is "off" and "Gate" asks for "on"' }]);
+      expect(staysOff(killed, factsOf(), RUN_MODE)).toEqual([{ id: "Step", name: "Step", why: 'kill_switch is "off" and "Gate" asks for "on"' }]);
       expect(staysOff(behindGate(TASK), factsOf(), RUN_MODE)).toEqual([]);
+    });
+
+    test("a step Greenware can't judge behind the live-run gate goes live untested, and Gate B says so", () => {
+      const ask = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
+      const step = { id: "Step", name: "Step", why: expect.any(String) };
+      expect(unjudged(behindGate(ask), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [step] });
+      // Nothing turns it on, so it isn't going live.
+      expect(unjudged(behindGate(ask, "kill_switch", "on"), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
+      // A known write behind the gate is what the gate is for.
+      expect(unjudged(behindGate(TASK), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
+      const lines = draftStepLines({ unjudged: [], gated: [{ id: "Step", name: "Step", why: "may write" }], off: [], unknownRuns: 0 }).map((l) => l.text);
+      expect(lines).toEqual(["Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:", '  "Step" may write']);
+    });
+
+    test("Gate B never calls a draft tested that it couldn't read, or a run harmless that it couldn't see", () => {
+      const text = (d: Partial<DraftSteps>) => draftStepLines({ unjudged: [], gated: [], off: [], unknownRuns: 0, ...d }).map((l) => l.text).join("\n");
+      expect(text({ unjudged: [{ name: "the draft", why: "can't be read" }] })).toContain("couldn't read all of the draft in Clay, so it can't say which steps went untested");
+      expect(text({ unjudged: [{ id: "n1", name: "Ask", why: "may write" }], unknownRuns: 2 })).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
+      expect(text({})).toBe("");
     });
   });
 
@@ -423,8 +442,63 @@ describe("on simulated Clay", () => {
     expect(b.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
     expect(loadMadeEvents(t.f, b)!.source).toBe("none");
     const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
-    expect(lines).toContain("Not tested: 1 step Greenware can't judge. It ran no made event and no typed row through it, so what it does, and what comes after, isn't proven unless a real record ran there:");
+    expect(lines).toContain("Not tested: 1 step Greenware can't judge. No test ran it, so what it does, and what comes after, isn't proven:");
+    expect(lines).not.toContain("Already ran in tests");
     expect(lines).toContain('  "Ask the wiki" may write or send: Greenware can\'t prove it only reads');
+  });
+
+  test("a real row that ran through a step Greenware can't judge: Gate B says so for each step, on a play an older gw brought there too, and again after another test", async () => {
+    t = tempFactory();
+    const scripted = new ScriptedRunner("lookalikes");
+    const NAME = "DM the account's contact";
+    const dm = (from: string) => JSON.stringify({ nodeType: "tool", name: NAME, tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { useCase: lit("decision"), decisionConfig: lit('{"categories":[{"id":"sent"},{"id":"not_sent"}]}'), prompt: lit("Send this account's contact a Slack message"), mcpServers: lit(["slack"]) } }], incomingEdges: [{ sourceNode: from }] });
+    const ids: string[] = [];
+    const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "build") {
+        const file = join(ctx.dir, "build.json");
+        const b = JSON.parse(readFileSync(file, "utf8"));
+        // The first runs for every row; the second hangs off the first, so both do. The third is behind the live-run gate.
+        for (const from of [() => b.nodes[0].id, () => ids[0]!, () => b.nodes.find((n: { name: string }) => n.name === "Write to Audiences: held:pending_ae_review").id]) {
+          ids.push(twin(["workflows", "nodes", "create", b.workflowId, "--input", dm(from())]).nodeId);
+          b.nodes.push({ id: ids.at(-1), name: NAME, nodeType: "tool" });
+          b.planDeltas.push({ kind: "node-added", node: NAME, reason: "the test adds it" });
+        }
+        writeFileSync(file, JSON.stringify(b));
+      }
+      return r;
+    } };
+    const play = createPlay(t.f, "acme", "lookalikes", { id: "dm" });
+    await advance(t.f, play, { runner });
+    acceptAllDefaults(t.f, play);
+    await advance(t.f, play, { runner });
+    decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "No labelled history" });
+    const b = await advance(t.f, play, { runner });
+    expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
+    const shown = () => gateReviewLines(t.f, loadPlay(t.f, play), "B").map((l) => l.text);
+    const tested = new Set((JSON.parse(readFileSync(join(playDir(t.f, play), "verification.json"), "utf8")) as { runs: { rowId: string }[] }).runs.map((r) => r.rowId));
+    const said = (n: number) => ids.slice(0, 2).map((id) => `  "${NAME}" (${id}) ran for ${n} test rows. It may write or send: Greenware can't prove it only reads`);
+    expect(tested.size).toBeGreaterThan(1);
+    expect(shown()).toEqual(expect.arrayContaining(["Already ran in tests: 3 steps Greenware can't judge. A test runs a step for real, so if one of them sends or changes anything, that has already happened. Check before you approve:", ...said(tested.size)]));
+    expect(shown().join("\n")).not.toContain("Not tested:");
+    // Clay's record of each run lists it as skipped, so nobody says that it ran.
+    expect(shown().join("\n")).toContain(`Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:\n  "${NAME}" (${ids[2]}) may write or send`);
+
+    // Brought here by a gw that kept no such list: it is read when the gate is shown, once.
+    const events = join(playDir(t.f, play), "events.jsonl");
+    const notes = () => readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"draftSteps"')).length;
+    writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
+    expect(notes()).toBe(0);
+    expect(shown()).toEqual(expect.arrayContaining(said(tested.size)));
+    shown();
+    expect(notes()).toBe(1);
+
+    // One of them is tested on its own while the play waits: the list is read again.
+    const wf = snapshotOf(t.f, b)!.workflowId;
+    const run = twin(["workflows", "runs", "list", wf]).data[0].runId;
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, ids[0]!, "--source-run", run]).exitCode).toBe(0);
+    expect(shown()).toEqual(expect.arrayContaining([said(tested.size)[0]!.replace("test rows.", "test rows and 1 test without a row."), said(tested.size)[1]!]));
+    expect(notes()).toBe(2);
   });
 
   test("a function nobody can read: no event is sent, the play goes on, and one command from a person gets it tested", async () => {

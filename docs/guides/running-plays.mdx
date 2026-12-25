@@ -383,13 +383,21 @@ def handler(context):
 
 **The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
 
-**A step Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. Greenware sends no made event and no typed row through one, and Gate B lists it:
+**A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. Greenware sends no made event and no typed row through such a step, and Gate B lists each one no test ran:
 
 ```txt
-Not tested: 1 step Greenware can't judge. It ran no made event and no typed row through it, so what it does, and what
-comes after, isn't proven unless a real record ran there:
+Not tested: 1 step Greenware can't judge. No test ran it, so what it does, and what comes after, isn't proven:
   "Look up the domain" calls a web address, and Greenware can't prove that it only reads
 ```
+
+A test on a real record does run it, and a test runs a step for real. Gate B then says so, with the step and how many test rows went through it, counted from Clay's own record of the runs:
+
+```txt
+Already ran in tests: 1 step Greenware can't judge. A test runs a step for real, so if it sends or changes anything, that has already happened. Check before you approve:
+  "DM the account's contact" ran for 3 test rows. It may write or send: Greenware can't prove it only reads
+```
+
+A step that golive.md turns on is listed under `Goes live untested`. Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list the first time you open it.
 
 A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
 

@@ -8,10 +8,10 @@ import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isRealOrigin } from "./coverage.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
-import { signalEventRowIds } from "./ledger.ts";
+import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { draftFacts, type ReadJson, signalTriggers } from "./draft-reach.ts";
 import { goLiveEdits } from "./golive.ts";
-import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, staysOff, stricter, unjudged } from "./made-guard.ts";
+import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, staysOff, stricter, type ToldStep, unjudged } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, readEvents, refString } from "./play.ts";
 import { Contract, type PlayState, Verification } from "./schemas.ts";
@@ -445,39 +445,164 @@ export function madeEventsNote(f: Factory, play: PlayState): string | null {
   return rec.source === "sample" && rec.events.length ? `The signal events Greenware made hold no real record: ${rec.why}.` : null;
 }
 
-/** A step of the finished draft, by name, with what is to be said of it. */
-interface Told { name: string; why: string }
+/** What already ran through a step in this play's own tests. A test runs a step for real, so whatever it does, it did. */
+interface Ran {
+  /** Test rows whose run got to it. */
+  rows: number;
+  /** Tests that ran it without a test row: a test of one step, or a run on typed inputs. */
+  alone: number;
+}
+interface Told extends ToldStep { ran?: Ran }
 export interface DraftSteps {
   /** Greenware can't judge it, so nothing invented ran through it. */
   unjudged: Told[];
+  /** The same, and only golive.md's edits turn it on: no test reaches it. */
+  gated: Told[];
   /** A switch keeps it off after go-live too. */
   off: Told[];
+  /** Test runs that hadn't finished, that Greenware couldn't read, or that Clay never named: they may have run a step above too. */
+  unknownRuns: number;
+}
+
+const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
+  const client = loadClient(f, play.client);
+  return (args) => {
+    try {
+      const r = clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay });
+      return r.exitCode === 0 ? r.json : undefined;
+    } catch {
+      return undefined; // unread: the list then says so itself
+    }
+  };
+};
+
+/** Every test run this play started, whoever asked for it, with its test row when it had one; `unnamed` counts the calls that never said which runs they started. */
+function testRunsOf(f: Factory, play: PlayState): { runs: Map<string, string | null>; unnamed: number } {
+  const ledger = readLedger(f, play.client);
+  const mine = (c: { play: string | null; mode: string }) => c.play === refString(play) && c.mode === f.config.clay;
+  const runs = new Map<string, string | null>();
+  let unnamed = 0;
+  for (const c of ledger.calls.filter(mine)) {
+    // Seeding rows spends and starts no run of the draft.
+    if (c.started === null && !/^workflows test-data seed /.test(c.args.join(" "))) unnamed++;
+    for (const id of c.started ?? []) if (!runs.has(id)) runs.set(id, null);
+    for (const r of c.testRuns ?? []) runs.set(r.runId, r.rowId);
+  }
+  return { runs, unnamed: unnamed + ledger.interrupted.filter((c) => mine(c) && /^workflows (?:test-data run|runs test|nodes test) /.test(c.args.join(" "))).length };
+}
+
+const SETTLED: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
+
+/** How many of the play's tests ran each step, read from Clay's own record of the runs. */
+function ranThrough(f: Factory, play: PlayState, steps: readonly ToldStep[], read: ReadJson): { ran: Map<string, Ran>; unknownRuns: number; again: boolean } {
+  const ids = new Set(steps.flatMap((x) => (x.id ? [x.id] : [])));
+  const ran = new Map<string, Ran>();
+  if (!ids.size) return { ran, unknownRuns: 0, again: false };
+  const { runs, unnamed } = testRunsOf(f, play);
+  const workflowId = snapshotOf(f, play)?.workflowId;
+  const rows = new Map<string, Set<string>>();
+  let unknownRuns = unnamed;
+  for (const [runId, rowId] of runs) {
+    const run = read(["workflows", "runs", "get", runId, "--nodes"]);
+    if (!isRecord(run) || !Array.isArray(run.nodes)) {
+      unknownRuns++;
+      continue;
+    }
+    if (isRecord(run.workflow) && run.workflow.id !== workflowId) continue;
+    // A failed step may have sent before it failed, and one that is still going may yet.
+    const reached = new Set(run.nodes.flatMap((n) => (isRecord(n) && typeof n.nodeId === "string" && ids.has(n.nodeId) && n.status !== "skipped" && n.status !== "pending" ? [n.nodeId] : [])));
+    if (reached.size < ids.size && !SETTLED.has(text(run.status))) unknownRuns++;
+    for (const id of reached) {
+      const was = ran.get(id) ?? { rows: 0, alone: 0 };
+      if (rowId === null) ran.set(id, { ...was, alone: was.alone + 1 });
+      else {
+        const all = (rows.get(id) ?? new Set<string>()).add(rowId);
+        rows.set(id, all);
+        ran.set(id, { ...was, rows: all.size });
+      }
+    }
+  }
+  // A call that never named its runs won't name them later either.
+  return { ran, unknownRuns, again: unknownRuns > unnamed };
+}
+
+/** What the list below was read from: the draft, and the tests that had run on it. */
+function draftStepsKey(f: Factory, play: PlayState): string | null {
+  const snap = play.deliverable === "workflow" ? snapshotOf(f, play) : null;
+  if (!snap) return null;
+  const { runs, unnamed } = testRunsOf(f, play);
+  return `${snap.snapshotId}:${runs.size}:${unnamed}`;
 }
 
 /** Read the finished draft for what Gate B has to say about its steps. Called when a play reaches Gate B. */
 export function noteDraftSteps(f: Factory, play: PlayState): void {
   const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
   if (!workflowId) return;
-  const read: ReadJson = (args) => {
-    try {
-      const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
-      return r.exitCode === 0 ? r.json : undefined;
-    } catch {
-      return undefined; // unread: the list then says so itself
-    }
-  };
+  const read = readAsPerson(f, play);
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   const facts = draftFacts(f, play, read);
-  const edits = goLiveEdits(f, play);
-  const told = (all: Told[]) => all.map((x) => ({ name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why) }));
-  appendEvent(f, play, "note", { draftSteps: { unjudged: told(unjudged(graph, facts)), off: told(staysOff(graph, facts, typeof edits === "string" ? [] : edits)) } });
+  const golive = goLiveEdits(f, play);
+  const edits = typeof golive === "string" ? [] : golive;
+  const { open, gated } = unjudged(graph, facts, edits);
+  const { ran, unknownRuns, again } = ranThrough(f, play, [...open, ...gated], read);
+  const told = (all: readonly ToldStep[]): Told[] => all.map((x) => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why), ...(x.id && ran.has(x.id) ? { ran: ran.get(x.id)! } : {}) }));
+  const steps: DraftSteps = { unjudged: told(open), gated: told(gated), off: told(staysOff(graph, facts, edits)), unknownRuns };
+  appendEvent(f, play, "note", { draftSteps: { ...steps, key: draftStepsKey(f, play), ...(graph === undefined || again ? { again: true } : {}) } });
 }
 
-/** What noteDraftSteps last found. */
+/** How long a list that couldn't be read in full stands before Gate B asks Clay again. */
+const REREAD_MS = 5 * 60_000;
+
+/**
+ * What Gate B says about the finished draft's steps: what noteDraftSteps last found. A play that waits at Gate B with no
+ * list for this draft and its tests is read now: an older `gw` brought it there, or a person has tested since.
+ */
 export function draftSteps(f: Factory, play: PlayState): DraftSteps {
+  const last = () => readEvents(f, play).flatMap((e) => (e.type === "note" && isRecord((e.data as Raw).draftSteps) ? [{ at: e.ts, steps: (e.data as Raw).draftSteps as Raw }] : [])).at(-1);
+  let note = last();
+  if (play.stage === "gate_b" && play.status === "gate") {
+    const key = draftStepsKey(f, play);
+    const stale = note?.steps.key !== key || (note?.steps.again === true && Date.now() - Date.parse(note.at) > REREAD_MS);
+    if (key && stale) {
+      noteDraftSteps(f, play);
+      note = last();
+    }
+  }
   const told = (v: unknown): Told[] => (Array.isArray(v) ? v.filter((x): x is Told => isRecord(x) && typeof x.name === "string" && typeof x.why === "string") : []);
-  const last = readEvents(f, play).flatMap((e) => (e.type === "note" && isRecord((e.data as Raw).draftSteps) ? [(e.data as Raw).draftSteps as Raw] : [])).at(-1);
-  return { unjudged: told(last?.unjudged), off: told(last?.off) };
+  const s = note?.steps;
+  return { unjudged: told(s?.unjudged), gated: told(s?.gated), off: told(s?.off), unknownRuns: typeof s?.unknownRuns === "number" ? s.unknownRuns : 0 };
+}
+
+const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** Gate B's lines on the finished draft's steps. */
+export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; heading?: boolean }[] {
+  const shared = (all: readonly Told[]) => new Set(all.map((x) => x.name).filter((n, i, names) => names.indexOf(n) !== i));
+  // Two steps with one name are told apart by the id Clay shows for each.
+  const twice = shared([...d.unjudged, ...d.gated, ...d.off]);
+  const called = (x: Told) => `"${x.name}"${x.id && twice.has(x.name) ? ` (${x.id})` : ""}`;
+  const lines: { text: string; warn: boolean; heading?: boolean }[] = d.off.map((x) => ({ text: `  Stays off after go-live: ${called(x)}: ${x.why}. golive.md doesn't change that`, warn: true }));
+  // What has no id isn't a step: it says the draft itself couldn't be read.
+  if (d.unjudged.some((x) => !x.id)) lines.push({ text: "Greenware couldn't read all of the draft in Clay, so it can't say which steps went untested, or which already ran in tests. Look at the draft in Clay before you approve", warn: true });
+  const did = [...d.unjudged, ...d.gated].filter((x) => x.ran);
+  if (did.length) {
+    lines.push({ text: `Already ran in tests: ${some(did.length, "step")} Greenware can't judge. A test runs a step for real, so if ${did.length === 1 ? "it sends or changes" : "one of them sends or changes"} anything, that has already happened. Check before you approve:`, warn: true, heading: true });
+    for (const x of did) lines.push({ text: `  ${called(x)} ran for ${[...(x.ran!.rows ? [some(x.ran!.rows, "test row")] : []), ...(x.ran!.alone ? [`${some(x.ran!.alone, "test")} without a row`] : [])].join(" and ")}. It ${x.why}`, warn: true });
+  }
+  const never = d.unjudged.filter((x) => x.id && !x.ran);
+  if (never.length) {
+    const one = never.length === 1;
+    lines.push({ text: `Not tested: ${some(never.length, "step")} Greenware can't judge. No test ran ${one ? "it" : "them"}, so what ${one ? "it does" : "they do"}, and what comes after, isn't proven:`, warn: false, heading: true });
+    for (const x of never) lines.push({ text: `  ${called(x)} ${x.why}`, warn: true });
+  }
+  const gated = d.gated.filter((x) => !x.ran);
+  if (gated.length) {
+    const one = gated.length === 1;
+    lines.push({ text: `Goes live untested: ${some(gated.length, "step")} Greenware can't judge. ${one ? "It is" : "They are"} held off in tests, and golive.md turns ${one ? "it" : "them"} on:`, warn: false, heading: true });
+    for (const x of gated) lines.push({ text: `  ${called(x)} ${x.why}`, warn: true });
+  }
+  if (d.unknownRuns) lines.push({ text: `  Greenware can't see all of ${some(d.unknownRuns, "test run")} (not finished, or Clay didn't show it), so ${did.length + never.length + gated.length === 1 ? "this step" : "these steps"} may have run there too`, warn: true });
+  return lines;
 }
 
 /** The assertions that passed on made events alone, with what they say. */
