@@ -87,6 +87,17 @@ test("approving Gate A is refused while a to-do Build needs isn't acknowledged, 
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
 });
 
+test("Gate A shows a to-do whole, however long: a condition at its end can't hide", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("long-todo");
+  const file = join(playDir(t.f, ref), "prereqs.json");
+  const long = `${"Load the champion list from the CRM export the client sent. ".repeat(12)}Don't approve until the client has signed the DPA.`;
+  writeJson(file, { ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.attio", what: long, neededBy: "build", reason: "connection_missing", connection: "attio" }, { key: "list.champions", what: long, neededBy: "launch" }, { key: "legal.dpa", what: long, neededBy: "after_launch" }] });
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).filter((l) => /crm\.attio|list\.champions|legal\.dpa/.test(l));
+  expect(shown).toHaveLength(3);
+  for (const line of shown) expect(line).toEndWith("Don't approve until the client has signed the DPA.");
+});
+
 test("an approval that lacks a ruling and an acknowledgement is refused once, with one command that settles both", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-and-ruling");

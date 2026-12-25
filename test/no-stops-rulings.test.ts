@@ -114,6 +114,14 @@ test("the planner's own question list, which Build gets, never reaches Verify or
   const items = settledItems(t.f, loadPlay(t.f, ref));
   expect(items.find((x) => x.id === "gate-a")!.what).toBe('their words at Gate A: "1: Canada; 2: small"');
   expect(JSON.stringify(items)).not.toMatch(/Which question each number is|Which countries|Which model/);
+  // Nor in their prompts, which carry the rulings too. Build needs the list to read the numbers.
+  prompts = {};
+  await advance(t.f, ref, { runner: { name: "scripted", runStage: (ctx) => ((prompts[ctx.stage] = ctx.prompt), scripted.runStage(ctx)) }, maxSteps: 30 });
+  for (const stage of ["verify", "audit"]) {
+    expect([stage, prompts[stage]]).toEqual([stage, expect.stringContaining("1: Canada 2: small")]);
+    expect([stage, prompts[stage]]).toEqual([stage, expect.not.stringMatching(/Which countries|Which model/)]);
+  }
+  expect(prompts.build).toContain("Which countries");
 });
 
 test("when the facts changed, the play stops and names the ruling and the change", async () => {
