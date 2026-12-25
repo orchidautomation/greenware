@@ -96,7 +96,7 @@ To check one path, use `git check-ignore -v <path>`. It prints the rule that kee
 
 **Habits that work:**
 - **Commit at milestones, not stages:** "acme: champion-job-change Gate A approved", "… published v1".
-- **Commit before switching machines, and copy the secret yourself** (the same steps as [a teammate joining](#a-teammate-joins)). Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
+- **Commit before switching machines, and copy the secret yourself** (the same steps as [a teammate joining](#a-teammate-joins)). Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git). Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, `gw show` and `gw idea` say the secret is missing and how to copy it, and nothing is changed. Don't run the same play on two machines at once.
 - **Your own edits to `CLAUDE.md` or `functions.md` are normal commits.** Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 - **If a client leaves,** archive the client folder in git history, delete `clients/<id>/` and `plays/<id>/` from the working tree, and remove its Clay login. While either folder is there, `gw client add <id>` refuses that id, so the next client can't inherit them.
 - **Don't share the factory repo with anyone who shouldn't see client data.** It holds client context and decisions even with the ignores.
@@ -140,8 +140,8 @@ A teammate, or your own second machine, needs three things git doesn't carry: th
 git clone "git@github.com:<you>/<agency>-factory.git" ~/factory
 cd ~/factory
 # 1. The secret: copy the original .greenware/secret from someone who already runs this factory,
-#    by a secure channel (a password manager, never git, chat or email), before any other gw command
-mkdir -p .greenware && cp /path/to/received/secret .greenware/secret && chmod 600 .greenware/secret
+#    by a secure channel (scp or a password manager, never git, chat or email)
+mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
 # 2. Make this the factory gw uses from any folder
 gw init ~/factory --remember
 # 3. A Clay login for each client you'll work on (live Clay; the twin needs none)
@@ -156,6 +156,13 @@ Without the secret, `gw status` warns about every play, and `gw doctor` fails `f
                                next: copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again
 ```
 
-Nothing replaces it for you: only a write the engine signs creates a secret, so no read (`gw status`, `gw show`, `gw doctor`) mints a new one that would make every existing record look edited.
+Nothing replaces it for you: gw makes a secret only in a factory that holds no plays, with the first one. Where there are plays it refuses instead, because a new secret would make every existing record look edited:
+
+```txt
+$ gw idea kestrel "route demo requests to reps"
+gw: No play was started: the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git. From this factory's folder, with the other computer and its factory folder filled in:
+  mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
+Don't paste it into a chat or an email, and don't commit it: whoever has it can forge an approval.
+```
 
 `gw init` on an existing factory changes nothing in it. It only remembers the folder. After that, pull before you start, commit at each milestone and push, and leave a play to one person at a time. The [Agency playbook](/guides/agency-playbook#working-as-a-team) covers the rest.

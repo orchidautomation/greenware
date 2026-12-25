@@ -13,7 +13,7 @@ import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
-import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
+import { inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -190,7 +190,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   switch (play.status) {
     case "ready": {
       const r = run ?? inspectRun(f, play);
-      if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `pid ${r.lease!.pid} on ${r.lease!.host} is advancing it` };
+      if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: r.reason };
       if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
       const interrupted = /^Interrupted:/.test(msg) ? "its last run was interrupted; " : "";
       return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${interrupted}ready to run; stages take minutes, so detach and wait` };
@@ -205,7 +205,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       const open = openAttempt(play);
       const since = open?.startedAt ?? r.lease?.startedAt ?? "?";
-      const who = r.lease ? ` (pid ${r.lease.pid} on ${r.lease.host})` : "";
+      const who = r.lease ? ` (pid ${r.lease.pid} on ${r.lease.host}${unsure(r.lease)})` : "";
       return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `running ${title} since ${since}${who}` };
     }
     case "waiting_human": {

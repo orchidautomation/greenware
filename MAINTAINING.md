@@ -108,7 +108,7 @@ bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict shou
 
 ## Before a release: the upgrade check
 
-`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
+`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. Where today's checks refuse an old plan or draft, it runs the `gw reject … --to plan` or `gw reopen` command gw prints, as a person would; a play gw offers only a retry for counts as stuck. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
 
 Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the script says. Each entry there names the release, the stop point, the message and the issue. When the check says an entry no longer fails, remove it. An unexpected failure keeps its temp folder and prints the command that removes it.
 

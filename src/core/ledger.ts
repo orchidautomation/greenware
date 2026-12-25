@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
 import { appendJsonl, FactoryError, readFile } from "./fsutil.ts";
-import { hostName, pidAlive, sameProcess } from "./lease.ts";
+import { mayStillRun, onThisHost, readIdentity } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import { parseRef, playDir } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
@@ -195,7 +195,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Partial<LedgerStart> & Partial<LedgerCall>;
     if (e.phase === "started") {
-      if (typeof e.callId === "string") started.set(e.callId, e as LedgerStart);
+      if (typeof e.callId === "string") started.set(e.callId, { ...(e as LedgerStart), ...readIdentity(e) });
       continue;
     }
     if (e.phase === ("metered" as unknown)) continue;
@@ -211,10 +211,9 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   const interrupted: LedgerStart[] = [];
   const inFlight: LedgerStart[] = [];
   const resolved: ResolvedCall[] = [];
-  const host = hostName();
   for (const [id, s] of started) {
     if (answered.has(id)) continue;
-    const live = s.host !== host || (typeof s.pid === "number" && (s.start !== undefined ? sameProcess(s) : pidAlive(s.pid)));
+    const live = !onThisHost(s) || mayStillRun(s);
     const running = live && Date.parse(s.deadline) > now;
     const resolution = resolutions.get(id);
     if (running) inFlight.push(s);

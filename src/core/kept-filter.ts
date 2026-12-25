@@ -9,7 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { FactoryError, writeAtomic } from "./fsutil.ts";
-import { canonical, keyedHash, MISSING_SECRET_HINT } from "./integrity.ts";
+import { canonical, keyedHash, secretHint } from "./integrity.ts";
 import { hideClay, hidePeople, holdsMarker, marker } from "./private-data.ts";
 
 /** A target list this long is a list of accounts, not a rule. */
@@ -84,7 +84,7 @@ export function keep<T>(root: string, raw: T, hide: (raw: T) => T): Kept<T> {
   const shown = hide(raw);
   if (canonical(shown) === canonical(raw)) return { shown: raw };
   const hash = keyedHash(root, canonical(raw));
-  if (!hash) throw new FactoryError(`can't record an audience filter: ${MISSING_SECRET_HINT}`);
+  if (!hash) throw new FactoryError(`can't record an audience filter: ${secretHint(root)}`);
   const path = storePath(root, hash);
   if (!existsSync(path)) writeAtomic(path, `${JSON.stringify(raw)}\n`, 0o600);
   return { shown, hash };

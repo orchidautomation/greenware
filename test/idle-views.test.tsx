@@ -192,7 +192,7 @@ test("a window that drives still notices a run whose pid another process has now
     const start = () => {
       die = runElsewhere();
       const lock = join(t.f.root, ".greenware", "locks", "acme--p-01.lock");
-      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), pidStart: "Thu Jan  1 00:00:00 1970" }));
+      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), pidStart: "utc Thu Jan  1 00:00:00 1970" }));
       expect(inspectRun(t.f, loadPlay(t.f, P), { ps: false }).state).toBe("live");
     };
     await watch(12, { 4: start }, { drive: true, advance: (async () => {}) as never });

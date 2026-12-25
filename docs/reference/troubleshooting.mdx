@@ -9,6 +9,37 @@ Start with `gw doctor` (what's installed and signed in) and `gw logs <client>/<p
 
 ## Setup
 
+### The installer stops: "The gw you had is unchanged and still works"
+
+The installer checks what it needs first, prepares the new version beside the installed one, tries it, and only then swaps it in. If it stops before the swap, or you press Ctrl-C, nothing you had changed: the message says what to fix and ends with "The gw you had is unchanged and still works" (or "Nothing was installed" on a new machine). Fix it and run the same command again (`curl -fsSL greenware.sh | sh`, or `gw update`).
+
+| It says | What to do |
+|---|---|
+| `this needs tools that aren't here: unzip` | Install what it names with the command it prints. `unzip` and `bash` are only needed when it has to install Bun |
+| `couldn't reach github.com to download the release (curl exit 6)` | No network, or a VPN, proxy or firewall in the way. `couldn't download Bun's installer from https://bun.sh` is the same for bun.sh |
+| `couldn't download https://github.com/…` | GitHub answered, but not with the release: check the tag you named, or try later if GitHub limits your address. For a private fork, run `gh auth login` |
+| `can't write in …` | The folder belongs to another user or is read-only, often after an earlier `sudo`. Take it back (`sudo chown -R "$(id -un)" <folder>`), or choose others with `GREENWARE_HOME` and `GREENWARE_BIN`. Don't run the installer with `sudo` |
+| `Bun is too old: this Greenware needs 1.3.0 or newer, and /usr/local/bin/bun is 1.2.23` | `bun upgrade`, or `brew upgrade bun` if Homebrew installed it |
+| `Bun didn't install`, or `Bun is at … but doesn't run` | The lines above it are Bun's own. Install Bun from [bun.sh](https://bun.sh), then run this again |
+| `couldn't unpack the release` | The download was damaged or the disk is full |
+| `couldn't install the release's dependencies` | Usually the network or the disk; Bun's message is above it |
+| `the new version doesn't start here` | The release doesn't run on this machine. The gw you had stays; open an issue with the lines above it |
+| `another install or gw update is running (pid …)` | Two installs would swap the same folders, so the second stops and changes nothing. Let the first finish, then run it again. An install that was killed never blocks the next one |
+| `The gw you had doesn't start` | The installer ran the `gw` already there and it failed, so it can't promise it still works. Fix what the line before it names, then run the installer again: it puts a new one in its place |
+| `couldn't clear …`, or `couldn't move … aside` | Something in the install folder belongs to another user. Delete the folder it names, or take it back with `chown` |
+
+"Put back the version an interrupted install had moved aside" is good news: an earlier install was killed in the middle of the swap (a power cut), `gw` ran the old version meanwhile, and this run carries on from there.
+
+### `gw: command not found` after installing
+
+The launcher's folder (`~/.local/bin`) isn't on this terminal's PATH. The installer adds it to your shell's startup file, which only new terminals read, and prints the line for this one:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+When it says "isn't on your PATH", it couldn't change that file (fish, a read-only file, or `GREENWARE_NO_PROFILE=1`): add the line it prints yourself. bash on macOS reads `~/.bash_profile` (or `~/.profile`) in a new terminal, never `~/.bashrc`.
+
 ### "No factory yet"
 
 ```txt
@@ -1633,17 +1664,63 @@ An older Greenware left plays here after a crash between two stages: the last st
 
 Another live process is running that play, or deciding on it: Herdr, a detached run, a cron job, or another terminal approving, rejecting, reopening or accepting at the same moment. Don't start a second one. A decision that got this error changed nothing: check `gw show`, then repeat it if it still applies. `gw wait <client>/<play>` waits for it; `gw show` names the process. To stop the live run, `gw stop <client>/<play> --comment "…" --force`.
 
-A lease is only live while the process it names is: one recorded before a reboot, or one whose pid now belongs to a different program, is reclaimed first, so `busy` means a process really is running the play. A forced stop signals only the process the play recorded (the `gw` that took the lease and the stage agent it started), never whatever holds that pid now.
+A lease is only live while the process it names is: one recorded before a reboot, or one whose pid now belongs to a different program, is reclaimed first, so `busy` means a process really is running the play. On a Mac the boot is macOS's own boot session, so setting the clock or changing networks never makes a live run look dead. A forced stop signals only the process the play recorded (the `gw` that took the lease and the stage agent it started), never whatever holds that pid now.
+
+When gw can't tell whether the process with that pid is the run (`ps` is refused, as in some sandboxes, or an older gw recorded it), the play counts as running and the message adds "as far as gw can tell". If you know nothing runs it, `gw stop <client>/<play> --comment "…" --force` frees the play. It then signals nothing, and says so:
+
+```text
+pid 4242 was not signalled: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p 4242
+```
+
+A `gw` that was suspended (Ctrl-Z, a paused container) while it cleared a dead run's lock keeps that play from starting, and the message names it:
+
+```text
+gw: acme/lookalikes-01 can't be taken yet: pid 4242 on mac.local began to clear an earlier run's lock at 2026-12-25T18:40:00.000Z and hasn't finished. A person lets it go on with: kill -CONT 4242 (it may be suspended). If that doesn't help, end it with: kill -9 4242. Then run this again
+```
+
+`gw stop --force` can't end that process, because it isn't running the play. One left by a crash or a power cut clears by itself: run the command again after 10 seconds.
 
 ### "the factory's signing secret (.greenware/secret) is missing"
 
-Every play's `state.json`, approvals and `setup.json` are signed with the factory's secret, which git never carries. A clone without it (a teammate's checkout, your second machine) refuses to run or verify anything, and `gw doctor` fails `factory secret` with where to copy it from. Copy the original file in by a secure channel, never through git:
+Every play's `state.json`, approvals and `setup.json` are signed with the factory's secret, which git never carries. A clone or a restored folder without it (a teammate's checkout, your second machine) refuses to run or verify anything, and `gw doctor` fails `factory secret`. Starting a play there is refused too ("No play was started"), because a new secret would make every play look forged. Nothing is changed.
+
+Copy the original file straight from the computer that has it, from inside this factory's folder, with that computer and its factory folder filled in:
 
 ```bash
-mkdir -p .greenware && cp /path/to/received/secret .greenware/secret && chmod 600 .greenware/secret
+mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
 ```
 
-Nothing mints a replacement: only a write the engine signs creates a secret, so reading a clone (even `gw doctor`) leaves it missing and says so. If a command recreated the secret on a clone that already did, remove that new file and copy the original over the top; records it signed in between are ignored.
+A USB drive or a password manager works too. Never put it in a chat, an email or git: whoever has it can forge an approval. If the original is gone for good, these plays can't be run again: move `plays/` out of the factory, and gw makes a new secret with the next play.
+
+gw also refuses when no play is left but something else here was signed, such as an approval whose play lost its `state.json`, or a client's `audience-recipes.json`. The message then ends with `<file> was signed with it`. Copy the original over in the same way, or, if it is gone for good, move that file out of the factory too.
+
+Reading never mints a replacement: only a write the engine signs creates a secret, so reading a clone (even `gw doctor`) leaves it missing and says so. If a command recreated the secret on a clone that already did, remove that new file and copy the original over the top; records it signed in between are ignored.
+
+### "the factory's signing secret (.greenware/secret) can't be read"
+
+The file or the `.greenware` folder refuses this user (`EACCES`), for example after a copy made with `sudo`. gw can't say whether the key is whole, so it neither uses nor replaces it. In the factory's folder:
+
+```bash
+sudo chown -R "$(id -un)" .greenware && chmod 700 .greenware && chmod 600 .greenware/secret
+```
+
+### "the factory's signing secret (.greenware/secret) is damaged"
+
+The file is there but is empty, cut short or not what `gw` wrote (a copy that stopped half way, an edit), or a folder has its name; rename that folder first. gw doesn't sign with it and doesn't write over it. With plays in the factory, copy the original in again as above.
+
+In a factory with no plays, run `gw doctor --fix` from your own shell. It makes a new secret only when nothing here can have been signed with the old one, and keeps the damaged file beside it:
+
+```text
+✓ Made this factory a new signing key: nothing here was signed with the damaged one, which is kept as .greenware/secret.damaged-2026-12-25T16-40-00-000Z
+```
+
+Otherwise it changes nothing and says why:
+
+```text
+✗ The damaged signing key was left as it is: old/acme/lookalikes/state.json may have been signed with the original. To run it here, copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git
+```
+
+It stops like that for a play (whole, damaged, put aside, or only in git's history), a client's signed `audience-recipes.json`, an archive or a link it can't look into, and anything it isn't allowed to read. A stage's agent can't run it. If the original is gone for good, start a new factory with `gw init <folder>`: this one keeps its records.
 
 ### Gate A failed partway through its setup
 
@@ -2169,7 +2246,7 @@ A trial took 100 engine steps without finishing (for example a stage that keeps 
 ## Your factory in git
 
 - **What to commit:** client context, standards, decisions, answers, function shortlists, `resources.json`, `workspace.json`, and play artifacts with their `events.jsonl` and signed `approvals/`. `gw init` writes a `.gitignore` that keeps logins, holdouts, ledgers, suppression lists, the engine secret and context snapshots out.
-- **Switching machines:** commit, `git pull` on the other machine, and copy `.greenware/secret` there by a secure channel (never through git): without it every play is refused, and `gw status` and `gw doctor` say so. Don't run the same play on two machines at once.
+- **Switching machines:** commit, `git pull` on the other machine, and copy `.greenware/secret` there by a secure channel (never through git): without it every play is refused, no new one starts, and `gw status` and `gw doctor` say so. Don't run the same play on two machines at once.
 - **Your edits to `CLAUDE.md` or `functions.md`** are normal commits. Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 
 See [Your factory in git](/guides/factory-in-git).

@@ -32,16 +32,19 @@ import {
   attemptChild,
   bootId,
   breakLease,
+  HEARTBEAT_MS,
   heldLease,
   hostName,
   inspectRun,
   KILL_GRACE_MS,
   killGroupSync,
+  leaseDoubt,
   type Lease,
   type LeaseInfo,
   newRunId,
   openAttempt,
   PlayBusyError,
+  onThisHost,
   procStartTime,
   readLease,
   type RunInspection,
@@ -65,7 +68,7 @@ import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
+import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
@@ -130,7 +133,7 @@ function takeRecheck(f: Factory, play: PlayState): { startedAt: string } | undef
     raw = null;
   }
   rmSync(path, { force: true });
-  if (!hasFactorySecret(f.root)) throw new FactoryError(`can't verify ${RECHECK_FILE}: ${MISSING_SECRET_HINT}`);
+  if (!hasFactorySecret(f.root)) throw new FactoryError(`can't verify ${RECHECK_FILE}: ${secretHelp(f.root)}`);
   const signed = !!raw && typeof raw === "object" && verifyRecord(f.root, raw as Record<string, unknown>);
   const marker = Recheck.safeParse(raw);
   if (!signed || !marker.success || marker.data.stage !== play.stage || marker.data.kept !== play.attempts.length) return undefined;
@@ -1863,7 +1866,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
  * after 5 s), the attempt is recorded as interrupted, and the play stops.
  */
 /** `killGraceMs` (default KILL_GRACE_MS) is how long a forced stop waits between SIGTERM and SIGKILL. */
-export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number; vouched?: Vouched; alsoStopped?: (copy: PlayRef) => void }): PlayState {
+export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number; vouched?: Vouched; alsoStopped?: (copy: PlayRef) => void; unsignalled?: (why: string) => void }): PlayState {
   refuseInStage("Stopping a play");
   refuseSecrets(d.comment, "--comment", d.vouched);
   const before = loadPlay(f, ref);
@@ -1875,13 +1878,17 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   const inspected = inspectRun(f, before);
   let reason: string | undefined;
   let forced: ReturnType<typeof openAttempt>;
+  let unsignalled = "";
   if (inspected.state === "live") {
     const lease = inspected.lease!;
     if (!d.force) throw new PlayBusyError(ref, lease, `stop it when the stage finishes, or force it: gw stop ${refString(ref)} --force --comment "<why>"`);
-    if (lease.host !== hostName()) {
+    if (!onThisHost(lease)) {
       throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat)");
     }
+    const doubt = leaseDoubt(lease);
     forceEnd(f, before, lease, d.killGraceMs ?? KILL_GRACE_MS);
+    // Said, not hidden: nothing was signalled, so "stopped" alone would read as if the process had been ended.
+    if (doubt) unsignalled = `pid ${lease.pid} was not signalled: ${doubt}. If that is the run, it stops at its next heartbeat, within ${HEARTBEAT_MS / 1000} s; look at it with: ps -p ${lease.pid}`;
     reason = `stopped by ${by} (--force)`;
     forced = openAttempt(before);
   }
@@ -1910,7 +1917,8 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
       if (play.status === "stopped") return play;
     }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
-    const stopped = recordStop(f, play, by, d.comment.trim());
+    if (unsignalled) d.unsignalled?.(unsignalled);
+    const stopped = recordStop(f, play, by, d.comment.trim(), unsignalled);
     // Whoever takes the play off the board has to know when a version of it runs on.
     const live = liveAfterRefusal(f, stopped);
     if (!live) return stopped;
@@ -1921,7 +1929,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
 }
 
 /** What stopping leaves behind. The caller holds the play's lease. */
-function recordStop(f: Factory, play: PlayState, by: string, comment: string): PlayState {
+function recordStop(f: Factory, play: PlayState, by: string, comment: string, unsignalled = ""): PlayState {
   // The person's reason reaches the stage that runs after `gw retry`: statusMessage is replaced by the next attempt,
   // so a stop comment kept only in events.jsonl would never reach its agent.
   let at = Date.now();
@@ -1932,7 +1940,7 @@ function recordStop(f: Factory, play: PlayState, by: string, comment: string): P
   );
   appendEvent(f, play, "note", { stopped: { by, comment, from: play.status, message: play.statusMessage ?? null } }, play.stage);
   // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
-  return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${comment}`);
+  return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${comment}${unsignalled ? ` (${unsignalled})` : ""}`);
 }
 
 /** Refuses to move a play that isn't waiting for a person to say which client it is for, unless its move was cut short. */
@@ -2000,7 +2008,7 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
     waitForExitSync(lease.pid, Math.min(1_000, graceMs));
   }
   if (lease.pid === process.pid) heldLease(f, play)?.release();
-  if (readLease(f, play)?.runId === runId) breakLease(f, play);
+  if (readLease(f, play)?.runId === runId) breakLease(f, play, lease);
 }
 
 /** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */

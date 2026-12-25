@@ -938,6 +938,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           console.log(`✗ Couldn't remove retired agents.mcpStages: ${e instanceof Error ? e.message : String(e)}`);
         }
+        const key = (await import("../core/damaged-key.ts")).fixDamagedKey(root);
+        if (key) console.log(key);
         const { ignoreLinesFixed } = await import("./ignore-lines.ts");
         try {
           const added = ignoreLinesFixed(root);
@@ -1695,14 +1697,16 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const comment = need(p.str("comment"), '--comment "<why>"');
       let play: PlayState;
+      let left = ""; // what a forced stop could not end
       let copy: PlayRef | undefined; // a play its unfinished move had made for another client
       try {
-        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x) });
+        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x), unsignalled: (why) => void (left = why) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       if (!io.json) for (const x of [play, ...(copy ? [loadPlay(f, copy)] : [])]) io.print(stoppedLine(x));
+      if (!io.json && left) io.print(`  ${left}`);
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, ...(copy ? { extra: { alsoStopped: refString(copy) } } : {}), text: (pl, n) => landedText(pl, n) }));
     }
     case "todo": {
