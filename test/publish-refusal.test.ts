@@ -98,6 +98,26 @@ describe("a refused draft goes back to Build", () => {
     expect(live()).toBeNull();
   }, 60_000);
 
+  test("also a play an older gw left blocked at Publish: gw retry gives Build the reason, and the play finishes", async () => {
+    await approved();
+    // As 0.20.1 left it: the refused publish in the ledger, golive.md's values in the draft, and its own words.
+    injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 1, code: "quota_exceeded", message: "no" });
+    const stuck = savePlay(t.f, { ...(await step()), statusMessage: `Publish: publish failed: Cannot publish: ${REASON}` });
+    expect(stuck).toMatchObject({ stage: "publish", status: "blocked" });
+    const next = nextStep(t.f, stuck);
+    expect(next.command).toBe("gw retry acme/p-01");
+    expect(next.reason).toContain("goes back to Build");
+    injectFault(t.f.root, REFUSED);
+    resetForRetry(t.f, ref);
+    expect(await step()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
+    expect(feedback()[0]).toContain(REASON);
+    expect(runMode()).toBe("test");
+    expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+    approve();
+    expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "document", status: "done" });
+    expect(publishes()).toEqual([1, 2, 0]);
+  }, 60_000);
+
   test("but when only golive.md's edits make it unpublishable, the person is sent to Gate A, which opens", async () => {
     await approved();
     answer((args) => {

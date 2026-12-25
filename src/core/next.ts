@@ -539,6 +539,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, ["golive.md"]),
         };
       }
+      // An older gw stopped here on every refusal and called it a retry's job; now that retry is the way back to Build (ORCHID-770).
+      if (play.status === "blocked" && play.stage === "publish" && msg.startsWith("Publish: publish failed: Cannot publish")) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: false,
+          reason: `${cut(msg.replace(/^Publish: /, ""), 300)}. There is nothing to fix by hand: gw retry asks Clay once more, and if Clay refuses the draft again the play goes back to Build with that reason, and the user is asked at Gate B again`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
+      }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {
           action: "retry",

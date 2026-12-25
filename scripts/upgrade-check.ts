@@ -203,6 +203,13 @@ class Trial {
     return JSON.parse(readFileSync(join(this.play, "state.json"), "utf8")) as { stage: string; status: string };
   }
 
+  /** The next step this checkout's gw names for the play. */
+  async next(): Promise<Parameters<typeof stepBack>[0]> {
+    const r = await this.gw("new", ["show", PLAY, "--json"]);
+    if (r.code !== 0) throw new CheckError(`gw show --json ${how(r)}`, r.output);
+    return (JSON.parse(r.output.slice(r.output.indexOf("{"))) as { next?: Parameters<typeof stepBack>[0] }).next;
+  }
+
   building(): boolean {
     const events = join(this.play, "events.jsonl");
     // Not just any Build event: the first is Gate A's approval making Build ready, before anything has started.
@@ -257,8 +264,21 @@ function verifyRecords(t: Trial): void {
   }
 }
 
-/** What a person types next, read from where the play is; undefined when no command here moves it on. */
-function nextCommand(s: { stage: string; status: string }): string[] | undefined {
+/**
+ * The command gw itself prints when the play has to go back a stage first (an old plan today's checks refuse, a draft
+ * Clay refuses), with the person's words filled in. Undefined for every other next step.
+ */
+export function stepBack(next: { action?: string; command?: string | null; replan?: boolean } | undefined): string[] | undefined {
+  if (!next?.command || !(next.action === "reopen" || (next.action === "reject_gate" && next.replan))) return undefined;
+  const words = [...next.command.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
+  if (words.shift() !== "gw") return undefined;
+  return words.map((w) => (/^<.*>$/.test(w) ? "Write it again under the new gw" : w));
+}
+
+/** What a person types next, read from where the play is and what gw says; undefined when no command here moves it on. */
+export function nextCommand(s: { stage: string; status: string }, next?: Parameters<typeof stepBack>[0]): string[] | undefined {
+  const back = stepBack(next);
+  if (back) return back;
   if (s.stage === "clarify" && s.status === "waiting_human") return ANSWER;
   if (s.stage === "gate_a" && s.status === "gate") return GATE_A;
   if (s.stage === "gate_b" && s.status === "gate") return [...GATE_B, NO_STANDARDS];
@@ -295,13 +315,15 @@ async function tryStop(work: string, oldRoot: string, stop: Stop, ackFlag: strin
     upgraded = true;
     await inspect(t);
     while (t.state().status !== "done") {
-      const args = nextCommand(t.state());
+      const args = nextCommand(t.state(), await t.next());
       if (!args) throw new CheckError(`no command moves the play on from ${where(t.state())}`);
-      // Clarify, both gates and a retry after each is the longest honest path; more means it is going round.
-      if (commands === 6) throw new CheckError(`the play isn't done after ${commands} commands`);
+      // Clarify, both gates, a retry after each and one step back is the longest honest path; more means it is going round.
+      if (commands === 8) throw new CheckError(`the play isn't done after ${commands} commands`);
       commands++;
       const r = await t.gw("new", args);
-      if (r.code !== 0) throw new CheckError(`gw ${args.filter((a) => a !== PLAY).slice(0, 3).join(" ")} ${how(r)}`, r.output);
+      // A refusal is fine only when gw then names the command that moves the play on.
+      const recovers = r.code !== 0 && !r.timedOut && !r.signal && t.state().status === "blocked" && stepBack(await t.next());
+      if (r.code !== 0 && !recovers) throw new CheckError(`gw ${args.filter((a) => a !== PLAY).slice(0, 3).join(" ")} ${how(r)}`, r.output);
     }
     if (t.state().stage !== "document") throw new CheckError(`the play is done at ${t.state().stage}, not document`);
     verifyRecords(t);
