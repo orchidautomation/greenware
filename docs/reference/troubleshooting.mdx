@@ -1631,6 +1631,26 @@ The quoted words name something gw can't match, or put a word it doesn't know be
 
 A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a count, not advice. The command under it shows the profile with that market in it, and saves nothing yet.
 
+### `gw client icp`: "The onboarding agent read … clauses that gw can't confirm"
+
+Nothing is wrong. Those clauses are marked `?` in the list above: the research agent understood words gw doesn't know. Check that each line says what the client means. Your yes approves them with the rest, and the deals then decide what is recommended. If one is wrong, correct the part it sets with `--set`, or state the profile in plainer words with `gw client standard <id> icp.company.default --rule "…"`.
+
+### `gw client icp`: "gw and the onboarding agent don't agree on …"
+
+The line is marked `!`. The agent read the clause as something its words can't mean, and the line says why: `it says no, so it can't be a target`, `it names Canada, which the reading leaves out`, `other words of the profile say the opposite`. gw recommends nothing until you say what the clause means: `gw client icp <id> --set countries="United States"`, or whichever part it is about.
+
+### `gw client icp`: "No company in Clay has an industry by the name in …"
+
+The client wants an industry, a country or a size that no company in its Clay goes by, or that goes by another name there. gw never picks one that is only close. Give Clay's name for it (`gw client icp <id> --details` lists the ones its wins are in): `gw client icp <id> --set industries="Medical Practice"`, or `any`.
+
+### `gw client icp`: "The onboarding agent read the client's words again since this reading"
+
+`gw client research` ran after you last looked. Run `gw client icp <id> --refresh`, read the page again and approve that one.
+
+### `gw client research`: "The agent's reading of the customer profile isn't used"
+
+The agent's `icp-reading.json` doesn't add up to the client's words, even after one more try: a quote isn't in the profile word for word, or a clause has no quote. The line names the first problems. The rest of the research stands, and `gw client icp` reads the profile alone, as strictly as it always does. Run `gw client research <id>` again for a new reading. `The customer profile wasn't read` gives its reason in the same line: a person approved the profile already, or it looks like it holds a password.
+
 ### `gw client icp`: "Not saved: nothing here can be approved as it stands"
 
 gw couldn't read which sizes, countries or industries the client means, or it shows options and recommends none. In the first case approving would quietly target all of them, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second, copy the command of the option you want.

@@ -59,6 +59,7 @@ const COUNTRIES: ReadonlyMap<string, string> = (() => {
 
 /** One name per country, however it is spelled; a value that is no known country stays as it is. */
 export const countryKey = (value: string): string => COUNTRIES.get(squash(value).toLowerCase()) ?? squash(value);
+export const isCountry = (value: string): boolean => COUNTRIES.has(squash(value).toLowerCase());
 /** One key per industry, whatever its case. */
 export const valueKey = (value: string): string => squash(value).toLowerCase();
 

@@ -7,11 +7,8 @@ import { expect, test } from "bun:test";
 import { type Company, extend } from "../src/core/icp-evidence.ts";
 import { barsIn, exclusionsIn, isKnownWord, parseStated } from "../src/core/icp-read.ts";
 import { ruleSentence } from "../src/core/icp-rule.ts";
+import { CA, CO, INDUSTRIES, RE, RULED_OUT, SW, US } from "./icp-profiles.ts";
 
-const US = "United States";
-const CA = "Canada";
-const [CO, RE, SW] = ["construction", "retail", "computer software"] as const;
-const INDUSTRIES = [CO, RE, SW, "field services"];
 const read = (text: string) => parseStated(text, INDUSTRIES);
 const bars = (...words: string[]) => barsIn(words, INDUSTRIES);
 
@@ -31,79 +28,6 @@ function offered(text: string) {
 test("the CRM used here does get markets added, when the words leave them open", () => {
   expect(offered("Construction in the United States, 50-500 employees").markets.sort()).toEqual([US, CA, "France", CO, RE, SW].sort());
 });
-
-/** What each rules out, and what may never be a target or a suggestion. */
-const RULED_OUT: Array<[text: string, never: string[]]> = [
-  ["Construction, 50-500 employees, everywhere but Canada", [CA]],
-  ["Construction, 50-500 employees, anywhere but Canada", [CA]],
-  ["Non-US construction companies, 50-500 employees", [US]],
-  ["Construction, 50-500 employees, ex-US", [US]],
-  ["United States, 50-500 employees, with the exception of retail", [RE]],
-  ["United States, 50-500 employees; construction excluded", [CO]],
-  ["United States; construction is excluded", [CO]],
-  ["Construction in the United States; Canada is off limits", [CA]],
-  ["Canada, France are off limits; construction in the United States", [CA, "France"]],
-  ["Construction in the United States, 50-500 employees, unless they are retail", [RE]],
-  ["United States; anything but construction", [CO]],
-  ["United States; skip construction", [CO]],
-  ["United States. Stay away from construction", [CO]],
-  ["United States minus construction", [CO]],
-  ["United States, apart from construction", [CO]],
-  ["United States, aside from retail", [RE]],
-  ["Construction rather than retail, United States", [RE]],
-  ["Construction instead of retail, United States", [RE]],
-  ["United States. Construction is not a fit", [CO]],
-  ["United States; construction is out of scope", [CO]],
-  ["United States; retail isn’t a good fit", [RE]],
-  ["Construction in the United States. We don't sell to retail", [RE]],
-  ["Construction in the United States (no retail)", [RE]],
-  ["Neither retail nor construction, United States", [RE, CO]],
-  ["Construction, 50-500 employees; exclude software", [SW]],
-  ["Construction in the United States. Canada is a stretch", [CA]],
-  ["Construction in the United States. We lose in Canada", [CA]],
-  ["Formerly retail; construction in the United States", [RE]],
-  ["Negative ICP: retail; construction", [RE]],
-  ["Poor fit: retail, Canada", [RE, CA]],
-  ["Do-not-target: retail", [RE]],
-  ["Red flags: Canada", [CA]],
-  ["Disqualifiers: retail", [RE]],
-  ["Avoid: Canada", [CA]],
-  ["Construction in the United States, 50-500 employees. Not a fit\nRetail", [RE]],
-  ["Construction, United States\nRed flags\nRetail\nCanada", [RE, CA]],
-  // A heading gw doesn't know says nothing good about its lines.
-  ["- Construction, United States\n\n**Not a fit**\n- Retail\n- Canada", [RE, CA]],
-  ["- Construction, United States\n\n**Exclusions**\n- Retail\n- Canada", [RE, CA]],
-  ["- Construction, United States\n\nWe lose here\n- Retail\n- Canada", [RE, CA]],
-  ["- Construction, United States\n\n## Graveyard\nRetail\n\nCanada", [RE, CA]],
-  ["- Construction, United States\n- Tier 3\n  - Retail\n  - Canada", [RE, CA]],
-  ["Tier 1: construction, United States. Tier 3: retail, Canada", [RE, CA]],
-  ["| Attribute | Target | Avoid |\n|---|---|---|\n| Industry | Construction | Retail |\n| Country | US | Canada |", [RE, CA]],
-  ["| Attribute | Target | Someday |\n|---|---|---|\n| Industry | Construction | Retail |\n| Country | US | Canada |", [RE, CA]],
-  // Laid out so the "no" and what it rules out are apart.
-  ["Construction companies in the United States, 50-500 employees.\n\nNot a fit:\n\nRetail, Canada", [RE, CA]],
-  ["Construction, United States.\n\nNot a fit:\n\nRetail\n\nCanada", [RE, CA]],
-  ["Construction, United States.\n\nTier 3:\n\nRetail\n- Canada", [RE, CA]],
-  ["Construction, United States.\nWe do not sell to companies in retail,\nCanada or France.", [RE, CA, "France"]],
-  ["Construction, United States.\nWe do not sell to companies in\nretail or\n\nCanada.", [RE, CA]],
-  ["Construction, United States.\nWe never sell to anyone in the wide world of retail, whoever asks\nCanada and France come up often", [RE, CA, "France"]],
-  ["- Construction, United States\n- Never retail,\n  Canada", [RE, CA]],
-  ["Construction, United States\nNo retail\nCanada", [RE, CA]],
-  ["- Construction, United States\n- Avoid:\n- Retail\n- Canada", [RE, CA]],
-  ["- Construction\n- Avoid:\n- Retail\n- Countries: Canada", [RE, CA]],
-  ["- Construction, United States\n- Avoid:\n  - Retail\n- Canada", [RE, CA]],
-  ["Avoid:\n- Retail\nCanada", [RE, CA]],
-  ["Construction in the United States. North America excl. Canada", [CA]],
-  ["Construction. North America ex. Canada", [CA]],
-  ["Construction, excl. Canada", [CA]],
-  ["Construction in the United States, 50-500 employees. Retail. Not a fit.", [RE]],
-  ["Construction in the United States, 50-500 employees. Not a fit. Retail.", [RE]],
-  ["Construction in the United States.\nRetail.\nNot a fit.", [RE]],
-  ["Construction in the United States.\n\nNever.\nRetail and Canada", [RE, CA]],
-  ["- Construction in the United States\n- Canada\n- Not a fit", [CA]],
-  ["Construction in the United States. Retail. We don't sell to them.", [RE]],
-  ["Construction in the United States. Retail. Hard pass.", [RE]],
-  ["| Industry | Sell? |\n|---|---|\n| Construction | yes |\n| Retail | no |", [RE]],
-];
 
 test("a market the words rule out, or may, is never a target and never suggested", () => {
   const wrong = RULED_OUT.flatMap(([text, never]) => offered(text).markets.filter((m) => never.includes(m)).map((m) => `${m} from: ${text}`));

@@ -21,6 +21,17 @@ function corrections(given: readonly string[]): Record<string, string> {
   return out;
 }
 
+const READ = { sure: "✓", asked: "?", nameless: "!", refused: "!" } as const;
+/** The client's words, clause by clause, so a yes is to all of them. */
+function showClauses(d: IcpDecision): void {
+  if (!d.clauses.length) return;
+  console.log("");
+  console.log(bold("How the client's words were read"));
+  for (const c of d.clauses) wrapHanging(printable(`"${c.quote}": ${c.says}`), termWidth() - 2).forEach((line, i) => console.log(`${i ? " " : READ[c.is]} ${line}`));
+  const marks = new Set(d.clauses.map((c) => READ[c.is]));
+  say(`✓ gw reads the same${marks.has("?") ? "; ? only the onboarding agent could read it" : ""}${marks.has("!") ? "; ! no play can follow it yet" : ""}.`, "", dim);
+}
+
 const MARKS = { confirmed: "✓", proposed: "?", gap: "–" } as const;
 
 const say = (text: string, indent = "", paint = (x: string) => x) => {
@@ -52,6 +63,7 @@ function showDecision(d: IcpDecision): void {
   if (d.targets) say(`${d.accept || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
   say(`Never: ${d.never}.`);
   showWords(d);
+  showClauses(d);
   if (d.checks.length) {
     console.log("");
     console.log(bold("Check first"));
@@ -67,7 +79,7 @@ function showDecision(d: IcpDecision): void {
 /** Every count behind the decision. */
 function showDetails(f: Factory, cid: string, s: SheetSection, read: string[]): void {
   console.log("");
-  for (const x of s.facts.filter((y) => !y.key.startsWith("check_"))) {
+  for (const x of s.facts.filter((y) => !/^(?:check|clause)_/.test(y.key))) {
     const [first, ...rest] = wrapHanging(printable(x.says), termWidth() - 2);
     console.log(`${MARKS[x.state]} ${bold(first!)}`);
     for (const line of rest) console.log(`  ${bold(line)}`);
@@ -176,7 +188,7 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
   } else {
     const now = icpDecision(f, cid);
     if (p.bool("refresh") || !now) failed = await collect();
-    else if (now.restated) failed = await collect(", because the stated profile changed");
+    else if (now.restated) failed = await collect(", because the stated profile, or how it was read, changed");
   }
   const s = icpPart.section(f, cid);
   const d = icpDecision(f, cid);

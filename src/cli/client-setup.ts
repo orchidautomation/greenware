@@ -175,6 +175,10 @@ export async function researchClient(f: Factory, id: string, opts: { domain?: st
     log(dim(`    accept it: gw client research ${id} --accept-proposal`));
     log(dim(`    discard it: gw client research ${id} --discard-proposal`));
   }
+  if (r.profileRead) {
+    log(`  ${yellow("!")} the client's own customer profile was read, clause by clause. Approve it before the proposed standards: accepting those puts research's rewording in force instead.`);
+    log(dim(`    see it: gw client icp ${id}`));
+  }
   const { holdoutsOffer } = await import("../core/readiness.ts");
   for (const l of holdoutsOffer(f, id)) log(`  ${l}`);
   if (!opts.skipFunctions) {

@@ -98,6 +98,7 @@ It writes:
 - `clients/acme/research/deals-profile.json`, `activities-summary.json` and `signals.json`: deal stage, type and owner distributions, activity groups by type and source, and configured signals. The engine writes these after the web research step; the play's Research stage can read them, the web agent can't. Deal distributions keep the top 20 buckets per field, and activity counts are for up to 25 records per entity type, not the whole workspace. A null result means a read was unavailable, not that Clay returned no records.
 - `clients/acme/functions.md`: the shortlist. Plans must include a `## Function reuse` table, and an id the catalog doesn't have fails the Plan stage. That covers table functions (`t_…`) and workflow functions (`wf_…`, also written `function:wf_…` or `workflow:wf_…`); a workflow counts only once it's published as a function (`clay workflows groups publish-as-function`), because only those are in the catalog.
 - `clients/acme/standards.proposed.json`: the standards research proposes.
+- `clients/acme/icp-reading.proposed.json`: how the agent reads the client's own customer profile, clause by clause. You see it, and approve it or not, in [`gw client icp`](#check-the-customer-profile-against-the-wins).
 
 Options: `--domain <company.com>` if the client was added without one, `--model <m>` to pick the research model.
 
@@ -220,7 +221,7 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Run it before `gw client standards acme --accept`: accepting puts research's rewording of the profile in force, and the reading of the client's own words is then no longer used.
 
 ```bash
 gw client icp acme
@@ -296,7 +297,38 @@ Not saved yet. With your corrections, every play would follow:
 To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
 ```
 
-gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
+#### How the client's words were read
+
+Clients write "Commercial HVAC and construction contractors in the US, 20-200 employees, running ServiceTitan. No residential-only shops." No list of words covers that, so the research agent proposes how to read it: for each clause, quoted exactly, whether it is a target, a never or a note, and which sizes, countries and industries it names. gw checks the reading and shows all of it:
+
+```txt
+Plays target: 20–200 employees; United States; Construction.
+Never: only what is in words, below.
+Kept as stated, and in no filter: Commercial HVAC and construction contractors
+in the US; running ServiceTitan.
+gw can't check this, so plays may still find such companies: No residential-only
+shops.
+
+How the client's words were read
+? "Commercial HVAC and construction contractors": targets Construction
+? "in the US": targets United States
+✓ "20-200 employees": targets 20–200 employees
+✓ "running ServiceTitan": a note, no limit
+? "No residential-only shops": never, in words only: no filter checks it
+✓ gw reads the same; ? only the onboarding agent could read it.
+
+Check first
+- The onboarding agent read 3 clauses that gw can't confirm from the words alone
+  (marked ?): "Commercial HVAC and construction contractors", "in the US" and
+  "No residential-only shops". Are they right? Your yes approves them with the
+  rest.
+```
+
+Read the `?` lines: an agent read them, and gw can't tell from the words alone. One yes approves the whole reading, and gw doesn't ask about it again. To change a line, correct the part it sets (`--set industries="Construction, Consumer Services"`) or the words (`--set also="…"`).
+
+What the agent can't do is read a "no" away. gw drops the whole reading when a quote isn't in the profile word for word or a clause is missing. It refuses a line that targets something in a clause with a "no", under a "no" heading or that gw knows is ruled out, that names an industry Clay doesn't hold, a country that is none or a size the words don't give, or that calls an exclusion or a market only a note. Such a line is marked `!`, says why, and stops every recommendation until you say what the clause means.
+
+Without a reading (an older client, a profile changed since, no agent run), gw reads the words alone. It then reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
 
 What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed. What the standard already said about applying the profile ("minus the Do Not Target list") is shown too, and stays after the filter.
 

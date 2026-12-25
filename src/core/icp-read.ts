@@ -26,6 +26,15 @@ export interface Bars {
   unsettled: string[];
 }
 
+/** What a person agreed a clause means, where gw can't tell from the words alone. `vague`: it rules out something no value names. */
+export interface Settled {
+  words: string;
+  countries: string[];
+  industries: string[];
+  sizes: SizeRange[];
+  vague: boolean;
+}
+
 type Kind = "size" | "countries" | "industries" | "region" | "money";
 interface Item {
   kind: Kind;
@@ -54,7 +63,7 @@ export const isKnownWord = (w: string): boolean => FILLER.has(w) || SIZE_NAMES.h
 const REFUSING = set("allowed anyone anything approach been but candidate candidates considered consider contact do does ever interested longer look need pursue reach relevant right should supported suitable will would must can may please currently presently right was were pay");
 REFUSING.delete("pay");
 
-const NEGATION =
+export const NEGATION =
   /\b(?:exclud\w*|excl|exclusions?|except\w*|never|not?|none|nothing|nobody|nowhere|zero|neither|nor|with the exception of|without|avoid\w*|cannot|\w+n['’]t|dont|wont|cant|doesnt|isnt|arent|disqualif\w*|(?:other|rather) than|instead of|(?:apart|aside) from|(?:every\w*|any\w*|all(?:\s+\S+){0,2}) but|rul(?:e|es|ed|ing) out|steer\w* clear(?: of)?|(?:stay|keep|shy)\w* away(?: from)?|off[- ]limits|out of scope|skip(?:s|ped|ping)?|minus|ignor(?:es?|ed|ing)|omit(?:s|ted|ting)?|unless|refus(?:es?|ed|ing)|reject(?:s|ed|ing)?|ban(?:s|ned|ning)?|block(?:s|ed|ing)?|drop(?:s|ped|ping)?|remov(?:es?|ed|ing)|outside(?: of)?(?!\s+(?:sales|reps?)\b))(?![\w'’])/i;
 /** Between a market and one of these, the market is still wanted: "construction without a marketing team". */
 const ATTACHED = /^(?:except\w*|excluding|excl\b|without|with the exception of|(?:other|rather) than|instead of|(?:apart|aside) from|minus|unless)/i;
@@ -76,7 +85,7 @@ const LAST = 0xf8ff;
 const ITEM = "[\uE000-\uF8FF]";
 
 /** A text with every market in it replaced by one character, so what is left is the words around them. */
-class Masked {
+export class Masked {
   readonly items: Item[] = [];
   text: string;
   constructor(text: string, industries: readonly string[]) {
@@ -109,7 +118,7 @@ class Masked {
   }
 }
 
-const isMarket = (i: Item) => i.kind !== "money";
+export const isMarket = (i: Item) => i.kind !== "money";
 const tokens = (part: string): string[] => {
   const minus = new RegExp(`(^|[\\s,(])[-–−](?=${ITEM})`).test(part) ? ["-"] : [];
   return [...minus, ...part.replace(/['’](?:s|re|ve|ll)\b/gi, " ").replace(new RegExp(ITEM, "g"), " ").toLowerCase().split(/[\s,()"“”.:;&/+–—'‘’-]+/).filter(Boolean)];
@@ -135,10 +144,10 @@ function trimmed(text: string): string {
   return words.join(" ");
 }
 /** A clause as it is kept: as it was said, without the punctuation around it. */
-const kept = (text: string): string => squash(text).replace(/^[\s,;:.–—]+|[\s,;:–—]+$/g, "").replace(/^(?:and|but)\s+/i, "").replace(/(?<!\b[A-Za-z])\.$/, "").replace(/^([^(]*)\)$/, "$1");
+export const kept = (text: string): string => squash(text).replace(/^[\s,;:.–—]+|[\s,;:–—]+$/g, "").replace(/^(?:and|but)\s+/i, "").replace(/(?<!\b[A-Za-z])\.$/, "").replace(/^([^(]*)\)$/, "$1");
 
 /** "No companies outside the US" wants the US and nothing else. */
-function onlyInside(m: Masked, part: string): Item[] | null {
+export function onlyInside(m: Masked, part: string): Item[] | null {
   const not = NEGATION.exec(part);
   if (!not || /^outside/i.test(not[0])) return null;
   const rest = part.slice(not.index + not[0].length);
@@ -214,9 +223,13 @@ function ruledOut(said: string, industries: readonly string[]): Bars {
   return each(rest), bars;
 }
 
-/** What a profile's own words rule out. `industries` are the keys of the industries the client's Clay records hold. */
-export function barsIn(words: readonly string[], industries: readonly string[]): Bars {
-  const all = words.map((w) => ruledOut(w, industries));
+/** What a profile's own words rule out. `industries` are the keys of the industries the client's Clay records hold. What gw is sure of holds whatever was agreed. */
+export function barsIn(words: readonly string[], industries: readonly string[], settled: readonly Settled[] = []): Bars {
+  const all = words.map((w) => {
+    const own = ruledOut(w, industries);
+    const s = settled.find((x) => x.words === w);
+    return s ? { countries: [...own.countries, ...s.countries], industries: [...own.industries, ...s.industries], sizes: [...own.sizes, ...s.sizes], only: own.only, unsettled: s.vague ? [w] : [] } : own;
+  });
   const only: Bars["only"] = {};
   for (const x of all) {
     if (x.only.size) only.size = true;
@@ -244,6 +257,17 @@ function headingMode(text: string, industries: readonly string[]): Mode {
   return wanted(new Masked(text, industries), new Masked(text, industries).text) ? "wants" : "unknown";
 }
 const worst = (modes: Mode[]): Mode => (["refuses", "unknown", "reach", "wants"] as const).find((m) => modes.includes(m)) ?? "wants";
+
+/** A heading, label or empty phrase that says nothing by itself: no market, and no word gw doesn't know. */
+export function isHeading(text: string, industries: readonly string[]): boolean {
+  if (new Masked(text, industries).items.length) return false;
+  const mode = headingMode(text, industries);
+  return mode === "refuses" ? !unknownIn(text.replace(new RegExp(`\\w*(?:${REFUSES.source})\\w*`, "gi"), " ").replace(new RegExp(NEGATION, "gi"), " "), (w) => REFUSING.has(w) || POINTS.has(w) || HEADINGS.has(w)).length : mode !== "unknown";
+}
+/** Words that say nothing at all, wherever they are. */
+export const isFiller = (text: string): boolean => tokens(text).every((w) => FILLER.has(w));
+/** "Not only construction but also retail" says no to nothing. */
+export const plainly = (text: string): string => text.replace(/\bnot (?:only|just)\s+/gi, "").replace(/\bbut also\b/gi, "and");
 
 /** Sentences and clauses. An abbreviation's point ends none. */
 const sentences = (line: string): string[] => line.split(/;|(?<!\b(?:[a-z]|inc|incl|excl|ex|ltd|co|corp|vs|etc|approx|min|max|est|govt|mfg|e\.g|i\.e))\.(?=\s|$)/i);
@@ -289,6 +313,12 @@ const EMPTY = /^(?:none|n\/?a|tbd|unknown|-|–)?\.?$/i;
 
 /** Read a stated profile. `industries` as in `barsIn`: only a whole match is one. */
 export function parseStated(text: string, industries: readonly string[] = []): Stated {
+  const { rule, unread, headings } = readStated(text, industries);
+  return { rule, unread, headings };
+}
+/** The same, with the clauses that have a "no" of its own beside them ("Retail. Not a fit."). */
+export function readStated(text: string, industries: readonly string[]): Stated & { beside: string[] } {
+  const turnedBy: string[] = [];
   const found: Item[] = [];
   /** Everything that is no limit, in the order it was said: an exclusion's list means nothing apart from it. */
   const words: string[] = [];
@@ -303,7 +333,7 @@ export function parseStated(text: string, industries: readonly string[] = []): S
 
   /** One clause: each phrase between its commas, and what a no before it still covers. */
   const read = (said: string) => {
-    const m = new Masked(said.replace(/\bnot (?:only|just)\s+/gi, "").replace(/\bbut also\b/gi, "and"), industries);
+    const m = new Masked(plainly(said), industries);
     const taken: Array<{ items: Item[]; text: string; bare: boolean }> = [];
     let open = null as { text: string; kinds: Set<Kind> } | null;
     /** The no is inside brackets, and ends with them: "construction (no retail), United States". */
@@ -412,6 +442,7 @@ export function parseStated(text: string, industries: readonly string[] = []): S
     for (const [i, said] of clauses.entries()) {
       let clause = said;
       const turned = beside.doubt || no[i - 1] || no[i + 1] || (i === 0 && beside.before) || (i === clauses.length - 1 && beside.after) || (bare(said) && curt(i + 1));
+      if (turned && kept(said)) turnedBy.push(kept(said));
       if (mode === "wants" && turned && !marketless(said) && !NEGATION.test(said)) {
         doubted(new Masked(said, industries).items, said);
         keep(said);
@@ -567,7 +598,7 @@ export function parseStated(text: string, industries: readonly string[] = []): S
   if (unread.countries && countries.length) words.unshift(`in ${orList(countries)}`);
   // Beside a size range, "mid-market" is that range's name, and would contradict a corrected one.
   const also = [...new Set(words.filter((w) => !one || !tokens(w).every((x) => SIZE_NAMES.has(x) || x === "market")))];
-  return { rule: { size: one, countries: unread.countries || !countries.length ? null : countries, industries: unread.industries || !named.length ? null : named, also }, unread, headings: [...new Set(headings)] };
+  return { rule: { size: one, countries: unread.countries || !countries.length ? null : countries, industries: unread.industries || !named.length ? null : named, also }, unread, headings: [...new Set(headings)], beside: turnedBy };
 }
 const sized = (x: { text: string; name: string }) => (/employee|headcount|size/i.test(x.name) && /^\W*\d/.test(x.text) ? `size: ${x.text}` : x.text);
 
