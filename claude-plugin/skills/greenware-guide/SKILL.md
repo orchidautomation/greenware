@@ -6,6 +6,8 @@ allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bas
 
 # Using Greenware end to end
 
+This skill explains. To take an idea or a play forward, follow the greenware-idea skill: it goes from the idea to a published play in one conversation.
+
 Greenware turns a raw GTM ask into a verified, documented Clay Workflow. Agents do the work. The person makes two decisions (Gate A and Gate B) and the occasional one-line ruling. Always ground your guidance in the user's actual state: run `gw status` and, for a client, `gw client status <id>` before you advise. Every one of them prints a `next:` line (and `--json` has a `next` field): quote it as the next step instead of working it out yourself. A `next` that needs a person (an answer, a gate, a Clay sign-in) is theirs to give.
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match. Refer to a play as `<client>/<play>`.
@@ -35,7 +37,7 @@ A call usually leaves asks and decisions. Each ask is one play: `gw idea <id> "<
 Answer questions with `gw questions <client>/<play>` and `gw answer <client>/<play> Q1 "…"` (or the greenware-inbox skill). After each answer gw prints what's still open. `--defaults` accepts every default, but only when the user asks for it.
 
 ## 3. Gate A: the plan (the user decides)
-The user starts the review by typing `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`). Never start it yourself.
+In a conversation, the greenware-idea skill explains the decision and passes on the user's words. For the full review, the user starts it by typing `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`). Never start it yourself.
 The user reviews the spec, the pass/fail contract, the plan, the audience plan, the function reuse, the requirements graph (`requirements.mmd`) and the cost. Approving makes the engine create the prerequisite fields, audiences, and any declared paused signals. **Blocked requirements always need a ruling.**
 
 ## 4. Build → Verify → Audit (no human unless something needs one)
