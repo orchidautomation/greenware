@@ -84,7 +84,7 @@ describe("Clay twin reproduces the real CLI's traps", () => {
   test("every edit takes a snapshot; test-data seeds real-origin rows and runs report credits", () => {
     t = tempFactory();
     const { wf, cond } = buildMinimal();
-    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Reject", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: WRITE }], incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]);
+    const reject = c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "code", name: "Reject", code: 'def handler(context):\n    return {"outcome": "rejected"}', outputSchema: { outcome: "string" }, incomingEdges: [{ sourceNode: cond, isDefaultRoute: true }] })]).json.nodeId as string;
     expect(c(["workflows", "snapshots", "list", wf]).json.data.length).toBe(4);
     const seeded = c(["workflows", "test-data", "seed", wf]).json.data;
     expect(seeded.every((r: { origin: string }) => ["csv", "record", "search", "ai"].includes(r.origin))).toBe(true);
@@ -92,6 +92,11 @@ describe("Clay twin reproduces the real CLI's traps", () => {
     const got = c(["workflows", "runs", "get", run]).json;
     expect(got.status).toBe("completed");
     expect(got.dataCreditsUsed).toBeGreaterThan(0);
+    // Clay made this manual trigger's rows up, so none may reach a write: a saved record can start another live workflow.
+    c(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Write rejected", tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: WRITE }], incomingEdges: [{ sourceNode: reject }] })]);
+    const refused = c(["workflows", "test-data", "run", wf, "--rows", seeded[0].id]);
+    expect(refused.code).not.toBe(0);
+    expect(refused.err).toContain("made_event_write");
   });
 
   test("publish refuses an invalid graph and pins the latest snapshot when valid", () => {

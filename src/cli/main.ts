@@ -287,7 +287,8 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client read-only <id> [<function-or-agent-id>] [--note "..."] [--revoke] [--json]
+  gw client read-only <id> [<function-or-agent-id>] [--note "..."]
+        [--revoke] [--json]
       say that a table function (t_...) or a saved Claygent (c_...) only
       reads, once for every play of the client. Used only where Clay doesn't
       show what it does: it never overrides a column or a tool that writes.
