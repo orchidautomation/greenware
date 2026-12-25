@@ -2529,7 +2529,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
-    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...readLedger(f, cid).interrupted.map((c) => c.callId)] }) });
+    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
       io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });

@@ -127,6 +127,8 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
+  /** With engineGoLive: `gw reopen` puts the tested values back while Publish is stopped, before Gate B's approval ends (ORCHID-770). */
+  restoresTested?: true;
   /**
    * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
    * `signals create` with exactly the arguments the Gate A-approved prereqs.json gives for this to-do key, for a
@@ -720,7 +722,6 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
   // Only a line that keeps the call's arguments can say later what the request holds.
   const heldRequest = r.exitCode !== 0 && !o.personConfirmed && !r.classified.help ? heldApproval(r.stderr) : undefined;
-  const heldPublish = r.classified.path.join(" ") === "workflows publish" && r.exitCode !== 0 ? heldApproval(r.stderr) : undefined;
   const signal = human ? signalRowEvidence(o, args, r, human) : {};
   const code = r.exitCode === 0 ? undefined : errorOf(r.stderr).code;
   const passing = clayPassing(r);
@@ -744,10 +745,9 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest ? { heldTestId: heldTest } : {}),
-    ...(heldRequest ? { heldRequest } : {}),
-    ...(heldPublish ? { heldPublish } : {}),
     ...(callId && r.exitCode !== 0 && !definitelyNotAccepted(r) ? { unanswered: mayStillLand(r) } : {}),
     ...(o.stage === "publish" && r.exitCode === 0 && r.classified.path.join(" ") === "approvals approve" && refusedOnApproval((r.json as { result?: unknown } | undefined)?.result) ? { refused: true } : {}),
+    ...(heldRequest ? { heldRequest } : {}),
     ...signal,
   };
   // A signal add that Clay accepted but whose rows can't be identified would otherwise fail silently at Verify.
@@ -2703,7 +2703,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
 function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
   if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
   const play = loadPlay(o.factory, o.play);
-  if (play.deliverable !== "workflow" || play.stage !== "publish" || play.status !== "running" || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
+  if (play.deliverable !== "workflow" || play.stage !== "publish" || !(play.status === "running" || (o.restoresTested && ["blocked", "manual", "stopped"].includes(play.status))) || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
   if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
   const snap = snapshotOf(o.factory, o.play);
   if (!snap) return "snapshot.json is missing or was not written by the engine";
