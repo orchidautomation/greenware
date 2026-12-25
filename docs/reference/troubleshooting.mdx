@@ -260,7 +260,7 @@ The idea has something shaped like a password, an API key, a token, a private ke
 
 A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
-A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Brackets around the value change nothing, but a stand-in such as `<your password>`, `<password1>` or `{{token}}` is fine. Read the line gw names. If it holds no secret, answer `y` or `yes` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
+A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Brackets around the value change nothing, but a stand-in such as `<your password>`, `<password1>`, `<abc123>`, `<min8chars>` or `{{token}}` is fine. Read the line gw names. If it holds no secret, answer `y` or `yes` at a terminal, or in a popup, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
 
 ```text
 gw: This idea looks like it holds a password on line 1, so nothing was saved. …
@@ -1419,7 +1419,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 

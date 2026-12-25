@@ -3,7 +3,7 @@
  * each on a real terminal (a pty), because what a key or a paste sends is what went wrong.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
@@ -32,11 +32,11 @@ const env = () => {
 };
 
 /** `gw herdr <popup>` on a terminal of its own. `says` waits for text that comes after what was read before. */
-function popup(name: string, cols = 200, rows = 50) {
+function popup(name: string, cols = 200, rows = 50, command = [MAIN, "herdr", name]) {
   let screen = "";
   let read = 0;
-  const child = Bun.spawn(["bun", MAIN, "herdr", name], { env: env(), terminal: { cols, rows, data: (_: unknown, d: Uint8Array) => void (screen += Buffer.from(d).toString("utf8")) } } as Parameters<typeof Bun.spawn>[1]);
-  const { terminal } = child as unknown as { terminal: { write(s: string): void; close(): void } };
+  const child = Bun.spawn(["bun", ...command], { env: env(), terminal: { cols, rows, data: (_: unknown, d: Uint8Array) => void (screen += Buffer.from(d).toString("utf8")) } } as Parameters<typeof Bun.spawn>[1]);
+  const { terminal } = child as unknown as { terminal: { write(s: string): void; resize(cols: number, rows: number): void; close(): void } };
   ends.push(() => (child.kill("SIGKILL"), terminal.close()));
   return {
     async says(text: string): Promise<void> {
@@ -48,10 +48,19 @@ function popup(name: string, cols = 200, rows = 50) {
       throw new Error(`the popup never said ${JSON.stringify(text)}:\n${screen}`);
     },
     type: (s: string) => terminal.write(s),
+    closeWindow: () => terminal.close(),
+    /** Waits until the popup drew itself again. */
+    async resize(to: [cols: number, rows: number]): Promise<void> {
+      [cols, rows] = to;
+      read = screen.length;
+      terminal.resize(cols, rows);
+      await this.says("\u001b[2J");
+      await Bun.sleep(300);
+    },
     ended: () => child.exited,
     /** What a pane of this size shows now: the last screenful, long lines wrapped. */
     shown(): string {
-      const plain = screen.slice(screen.lastIndexOf("\u001b[2J") + 1).replace(/\u001b?\[[0-?]*[ -/]*[@-~]/g, "");
+      const plain = screen.slice(Math.max(0, screen.lastIndexOf("\u001b[2J"))).replace(/\u001b\[[0-?]*[ -/]*[@-~]/g, "");
       const lines = plain.split(/\r?\n/).flatMap((l) => l.match(new RegExp(`.{1,${cols}}`, "gu")) ?? [""]);
       return lines.slice(-rows).join("\n");
     },
@@ -209,6 +218,160 @@ test("gates: Gate B on a small screen keeps the cost and what gets published bes
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
+});
+
+const REF = { client: "acme", id: "p-01" };
+const undecided = () => expect([loadApproval(t.f, REF, "A"), loadPlay(t.f, REF).status]).toEqual([null, "gate"]);
+
+test("closing the window on a half-typed line approves nothing, answers nothing and starts nothing", async () => {
+  // Without the signal that usually ends gw first, so the reader always gets to see that the terminal is gone.
+  const module = JSON.stringify(join(import.meta.dir, "..", "src", "herdr", "interactive.ts"));
+  const alone = (call: string) => ["-e", `process.on("SIGHUP", () => {}); const p = await import(${module}); const { loadFactory } = await import(${JSON.stringify(join(import.meta.dir, "..", "src", "core", "factory.ts"))}); await p.${call}; process.exit(0);`];
+  const half = async (call: string, prompt: string, typed: string) => {
+    const p = popup("", 200, 50, alone(call));
+    await p.says(prompt);
+    p.type(typed);
+    await Bun.sleep(300);
+    p.closeWindow();
+    await p.ended();
+  };
+  t = await factoryAtGateA();
+  await half("gatesPopup(loadFactory())", "[s]kip › ", "approve");
+  undecided();
+  const plays = listPlays(t.f).length;
+  await half("ideaPopup(loadFactory(), () => false)", "raw idea › ", "Lookalikes of closed won that are");
+  expect(listPlays(t.f).length).toBe(plays);
+});
+
+test("gates: after an Esc nothing typed before it is approved, however fast the next key comes", async () => {
+  t = await factoryAtGateA();
+  for (const keys of ["\u001b\u001b", "\u001b\r", "\u001bOK", "\u001b\u001b[A", "\u001bx", "\u001b[", "\r\u001b"]) {
+    const p = popup("gates");
+    await p.says("[s]kip › ");
+    p.type("approve");
+    await Bun.sleep(150);
+    p.type(keys);
+    await Bun.sleep(200);
+    p.type("\r");
+    expect([keys, await p.ended()]).toEqual([keys, 0]);
+    undecided();
+  }
+  // Alt with a letter looks the same as Esc and that letter: Enter then sends nothing, and neither does a second one.
+  const p = popup("gates");
+  await p.says("[s]kip › ");
+  p.type("approve");
+  await Bun.sleep(150);
+  p.type("\u001bb");
+  await Bun.sleep(150);
+  p.type("\r");
+  await p.says("Not sent: an Esc or Alt key came before that Enter. Type it again");
+  p.type("\r");
+  await Bun.sleep(900);
+  p.type("\r");
+  expect(await p.ended()).toBe(0);
+  undecided();
+});
+
+test("idea: Alt with Delete takes back a word, and the words stay on the line for an Enter of their own", async () => {
+  t = tempFactory();
+  const p = popup("idea");
+  await p.says("raw idea › ");
+  p.type("Lookalikes of closed won in the US now\u001b\u007f");
+  await Bun.sleep(150);
+  p.type("\r");
+  await p.says("Enter sends it");
+  await Bun.sleep(900);
+  expect(listPlays(t.f)).toEqual([]);
+  p.type("only\r");
+  await p.says("Enter to close › ");
+  p.type("\r");
+  expect(await p.ended()).toBe(0);
+  expect(listPlays(t.f).map((x) => x.idea)).toEqual(["Lookalikes of closed won in the US only"]);
+});
+
+test("gates: a rejection that quotes a merge tag is taken, and words gw refuses come back on the line", async () => {
+  const reject = async (words: string, then: (p: ReturnType<typeof popup>) => Promise<void> = async () => {}) => {
+    t?.cleanup();
+    t = await factoryAtGateA();
+    const p = popup("gates");
+    await p.says("[s]kip › ");
+    p.type("r\r");
+    await p.says("what should change? › ");
+    p.type(`${words}\r`);
+    await then(p);
+    await p.says("exact ruling? [y/N] › ");
+    p.type("n\r");
+    expect(await p.ended()).toBe(0);
+    return JSON.parse(readFileSync(approvalPath(t.f, REF, "A"), "utf8")) as { comment: string };
+  };
+  const quoted = "In email 1: “<First name>, saw your post” is too casual, make it formal";
+  expect((await reject(quoted)).comment).toBe(quoted);
+  const kept = await reject("Only the US; D1: <your ruling>", async (p) => {
+    await p.says("Your words are on the line again");
+    await p.says("what should change? › Only the US; D1: <your ruling>");
+    p.type(`${"\u007f".repeat("<your ruling>".length)}90 days\r`);
+  });
+  expect(kept.comment).toBe("Only the US; D1: 90 days");
+  // What only looks like a password goes on when the person says so, and the play's history says they did.
+  const odd = "The subject line is password: goodbye";
+  const vouched = await reject(odd, async (p) => {
+    await p.says("Is it safe to save as it is? [y/N] › ");
+    p.type("y\r");
+  });
+  expect(vouched.comment).toBe(odd);
+  expect(readFileSync(join(playDir(t.f, REF), "events.jsonl"), "utf8")).toContain('"notASecret":{"in":["This rejection"]');
+});
+
+/** Gate B, over a cap a person set and with 30 checks that didn't pass. */
+async function warnedAtGateB(): Promise<void> {
+  t = await factoryAtGateA();
+  decideGate(t.f, REF, { gate: "A", decision: "approved" });
+  expect((await advance(t.f, REF, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
+  const edit = (name: string, change: (x: { assertions: Record<string, unknown>[]; verdicts: Record<string, unknown>[] }) => void) => {
+    const path = join(playDir(t.f, REF), name);
+    const x = JSON.parse(readFileSync(path, "utf8"));
+    change(x);
+    writeFileSync(path, JSON.stringify(x));
+  };
+  edit("contract.json", (c) => void c.assertions.push({ ...c.assertions[0], id: "A99", statement: "cost:1/run", goldRef: null }));
+  edit("verification.json", (v) => void v.verdicts.push(...Array.from({ length: 30 }, (_, i) => ({ ...v.verdicts[0], id: `A${100 + i}`, status: "unverified" }))));
+}
+/** What a person has to see beside a prompt that approves, in 40 columns and 12 rows. */
+const inSight = (p: ReturnType<typeof popup>, more: string[]) => {
+  const flat = (x: string) => x.replace(/\s+/g, ""); // a word may be cut in two at the edge
+  for (const text of ["Gate B · acme/p-01 · Acme", "/run", "publishes snapshot ", "Over a cost cap: A99", "30 of 34 checks didn't pass", ...more]) expect(flat(p.shown())).toContain(flat(text));
+};
+const CHOICES = ["as is", "[r]eject", "[c]ancel › "];
+
+test("gates at 40x12: the cost cap, the checks that didn't pass and the cost are beside the prompt, also at the as-is prompt", async () => {
+  await warnedAtGateB();
+  const p = popup("gates", 40, 12);
+  await p.says("[s]kip › ");
+  inSight(p, ["above: u, then Enter", "type approve"]);
+  p.type("yes but only US\r");
+  await p.says("[c]ancel › ");
+  inSight(p, CHOICES);
+  p.type("\u001b");
+  expect(await p.ended()).toBe(0);
+  expect(loadPlay(t.f, REF).stage).toBe("gate_b");
+});
+
+test("gates: a window made small while a review is open shows what is approved again, with what was typed", async () => {
+  await warnedAtGateB();
+  const p = popup("gates", 200, 200);
+  await p.says("[s]kip › ");
+  p.type("yes but only");
+  await Bun.sleep(150);
+  await p.resize([40, 12]);
+  inSight(p, ["above: u, then Enter", "[s]kip › yes but only"]);
+  await p.resize([200, 200]);
+  p.type(" US\r");
+  await p.says("[c]ancel › ");
+  await p.resize([40, 12]);
+  inSight(p, CHOICES);
+  p.type("\u001b");
+  expect(await p.ended()).toBe(0);
+  expect(loadPlay(t.f, REF).stage).toBe("gate_b");
 });
 
 test("gates: closing the last question of a rejection rejects nothing, and neither does a blank", async () => {

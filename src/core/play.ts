@@ -7,7 +7,7 @@ import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resol
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
-import { holdsOnlyKeys, isPlaceholder } from "./reasons.ts";
+import { holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
@@ -250,8 +250,8 @@ export function playSlug(idea: string, max = 40): string {
  */
 export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
   refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}` });
-  if (!holdsOnlyKeys(idea) && isPlaceholder(idea)) throw new FactoryError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
-  if (holdsOnlyKeys(idea) || !/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  if (!holdsOnlyKeys(idea) && isPlaceholder(idea)) throw new WordsError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  if (holdsOnlyKeys(idea) || !/[\p{L}\p{N}]/u.test(idea)) throw new WordsError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
 /** The status message of a play whose words are still being moved from another: see movingFrom in hold.ts. */

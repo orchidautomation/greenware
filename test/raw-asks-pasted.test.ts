@@ -317,10 +317,16 @@ describe("passwords as chat apps and documents write them", () => {
       for (const text of [`password: <${v}>`, `password: “<${v}>”`, `password: "<${v}>"`, `password: '<${v}>'`, `password is [${v}]`, `pwd = {${v}}, user: ops`, `Password:\n<${v}>`, `Contraseña: <${v}>`]) expect([text, secretKinds(text)]).toEqual([text, ["a password"]]);
       expect(message(() => refuseSecrets(`password: “<${v}>”`, "This idea"))).not.toContain(v);
     }
+    for (const v of [j("hunter", "2"), V]) {
+      for (const wrap of [`<<${v}>>`, `< ${v} >`, `([${v}])`, `<< ${v} >>`, `“< ${v} >”`]) {
+        for (const text of [`password: ${wrap}`, `password: ${wrap}, thanks`, `Password:\n${wrap}`]) expect([text, findSecrets(text).map((x) => text.slice(x.start, x.end))]).toEqual([text, [v]]);
+      }
+    }
+    expect(secretKinds(`password: <${j("1234", "5678")}>`)).toEqual(["a password"]);
     for (const text of [`API key: <${hex(32)}>`, `token: [${hex(32)}]`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
     for (const text of [
       "password: <password>", "password: <your password>", "password: <password1>", "password: “<the password>”", "password: <PASSWORD_2>", "password: <new-password-2>", "password: [redacted]", "password: <12-character>",
-      "password: {{password1}}", "password: {{contact.password1}}", "password: {{hs_token22abc}}", "api key: <your-api-key-2>", "api key: {{HUBSPOT_TOKEN_2026}}", "passwords (SOC2, 2FA) are the hook", "password: <SSO/2FA>", "token: [audseg_0t8xk2m4n6p8q0r2s4t6]", "ops@acme.com <Q3 2026>", "login: <user1>",
+      "password: {{password1}}", "password: {{contact.password1}}", "password: {{hs_token22abc}}", "api key: <your-api-key-2>", "api key: {{HUBSPOT_TOKEN_2026}}", "passwords (SOC2, 2FA) are the hook", "password: <SSO/2FA>", "token: [audseg_0t8xk2m4n6p8q0r2s4t6]", "password: <abc123>", "password: <min8chars>", "password: <min-12-characters>", "password: <xxxx1234>", "api key: <xxxxxxxxxxxx1234>", "ops@acme.com <Q3 2026>", "login: <user1>",
     ]) expect([text, secretKinds(text)]).toEqual([text, []]);
   });
 
