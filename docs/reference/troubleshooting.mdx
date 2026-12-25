@@ -838,6 +838,8 @@ No Build can finish on such a plan, and an older `gw` could approve one. So the 
 Kept from your earlier approval: no gold data (your reason: The client has no closed-won history yet)
 ```
 
+They are kept for that one decision. Once you reject the new plan, or reopen Gate A later, nothing is kept and Gate A asks for each again: you may have just changed your mind about one.
+
 Read the plan and approve it: `gw approve <client>/<play> --gate A`. After an upgrade, `gw run <client>/<play>` (or `gw retry` when Build had stopped) is all it takes to get there.
 
 If the new plan doesn't say it either, the play stops at Build, and the message, `gw show`, `gw inbox` and the board all name the same command:

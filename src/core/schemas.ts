@@ -202,7 +202,7 @@ export const PlayState = z.object({
   /**
    * Build could only finish on a new plan, so the play went back to Plan by itself (ORCHID-739). That happens once: while
    * this is on record, the next plan Build can't finish on stops for a person. `kept` is what the person had already
-   * said at Gate A and is not asked for again; `unseen` until they have decided the gate the new plan came back to.
+   * said at Gate A and is not asked for again, until they decide on the play once more; `unseen` until they have decided the gate the new plan came back to.
    */
   replanned: z.object({
     at: z.string(),
@@ -850,6 +850,8 @@ export const Verification = z.object({
   /** Written by the engine: the ones of a person's own test-rows file, and the ones copied from an earlier run. */
   ownRows: z.number().int().positive().optional().catch(undefined),
   runRows: z.number().int().positive().optional().catch(undefined),
+  /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */
+  suppliersRead: z.literal(true).optional().catch(undefined),
 });
 export type Verification = z.infer<typeof Verification>;
 
