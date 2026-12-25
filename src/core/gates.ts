@@ -7,6 +7,7 @@ import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
+import { repsRuling } from "./play-reps.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { type AcceptedByYes, Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -1844,12 +1845,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
   }
   // A standing --approve was read when it was given. A cut that just became empty still declines it.
-  const read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true, byRuling: true } : flags) : null;
+  let read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true, byRuling: true } : flags) : null;
   const live = read?.live;
   const pending = live?.pending ?? (d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] });
-  const rulings = d.byRuling ? [] : read?.rulings ?? [];
+  let rulings = d.byRuling ? [] : read?.rulings ?? [];
   // What Build does about each decision, for the person to check: read now, before the decision moves the play.
-  const decided = d.byRuling || !read ? [] : ruledOn(read);
+  let decided = d.byRuling || !read ? [] : ruledOn(read);
   let rows: string[] = [];
   if (d.rows) {
     // A row the draft's test dataset doesn't hold (a typo, a deleted row) would fail Verify for good: refuse it now, before anything is written.
@@ -1869,6 +1870,15 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Counts that only just became empty stay recorded, so the person is shown them; else the play is left as it was.
     if (!live?.justEmptied.length) live?.forget();
     throw wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags);
+  }
+  // Who a client's reps are is saved on the client's own private list. From here on the approval says only that the list is used.
+  const typed = d.comment;
+  const repsSaid = d.gate === "A" && read && state.deliverable === "workflow" ? repsRuling(f, ref, read, d.comment, d.by ?? process.env.USER ?? "human") : null;
+  if (repsSaid && read && repsSaid.comment !== d.comment) {
+    d = { ...d, comment: repsSaid.comment };
+    read = { ...sortWords(state, repsSaid.comment, pending, read.open, true), open: read.open, live: read.live };
+    rulings = d.byRuling ? [] : read.rulings;
+    decided = d.byRuling ? [] : ruledOn(read);
   }
   if (d.waiveGold !== undefined && waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
   if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
@@ -1914,7 +1924,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (state.deliverable === "workflow") acknowledgedTodos = acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, [...(d.ackTodos ?? []), ...(kept ? keptTodos(kept, pendingBuildTodos(f, ref)) : [])]));
     // Every consent at once, so an approval is refused for what is missing one time.
     const missing = missingConsents(consentAsks(f, state), d);
-    if (missing.length && !d.byRuling) throw consentsRefused(state, missing, d, asShown(f, state, "A", flags));
+    // Nothing is saved yet, so the command it prints keeps what they said about their reps.
+    if (missing.length && !d.byRuling) throw consentsRefused(state, missing, { ...d, comment: typed }, asShown(f, state, "A", flags));
     if (!d.byRuling) accepted = acceptedByYes(f, state).filter((x) => x.kind !== "gold" || !waiveGold);
   }
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);
@@ -1928,7 +1939,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, {
       updateAudiences: d.updateAudiences, report: d.report,
       ...(d.byRuling ? {} : { shownFields: shownFields(f, state) }),
-      command: (ids) => approveCommand(state, "A", { ...asShown(f, state, "A", flags), updateAudiences: [...new Set([...(d.updateAudiences ?? []), ...ids])] }, d.comment, d.asIs === true),
+      command: (ids) => approveCommand(state, "A", { ...asShown(f, state, "A", flags), updateAudiences: [...new Set([...(d.updateAudiences ?? []), ...ids])] }, typed, d.asIs === true),
     }));
   }
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
@@ -2007,6 +2018,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let approval: Approval;
   try {
     approval = recorded();
+    // Before the approval, so Build never starts on a list without them. If the approval then fails, what the person said about their reps still holds.
+    repsSaid?.save().forEach((line) => d.report?.(line));
     writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
   } catch (e) {
     // The update and the decision land together or neither does.

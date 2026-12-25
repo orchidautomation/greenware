@@ -68,6 +68,7 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
+import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt } from "./play-reps.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
 import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
@@ -1328,6 +1329,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", problem);
     }
   }
+  if (play.stage === "build") {
+    // Said before anything is spent: without the list every handoff would be held, and nobody would know why.
+    const problem = repsMissing(f, play);
+    if (problem) {
+      play = finishAttempt(f, ref, run, key, "blocked", [problem]);
+      return setStatus(f, play, "blocked", problem);
+    }
+  }
   let oldRows = "";
   if (play.stage === "verify" && !recheck) {
     try {
@@ -1345,7 +1354,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + oldRows;
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + oldRows;
   const promptHash = sha256([prompt]);
   {
     const cur = ownedPlay(f, ref, run, key);
@@ -1532,7 +1541,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
-    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir)];
+    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it.
@@ -1590,6 +1599,12 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: ${errors[0]}`);
   }
 
+  if (play.stage === "plan" && play.deliverable === "workflow") {
+    // The plan is good: what only the client can say about its reps goes to the person with it.
+    await askForReps(f, play);
+    leadPlan(f, play);
+    play = settleRulingFile(f, play).play;
+  }
   // The role briefs record what they were written from, so a later change to an input shows them stale (ORCHID-279).
   if (play.stage === "document") stampBriefs(f, play);
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.

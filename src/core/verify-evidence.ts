@@ -13,6 +13,7 @@ import { Contract, type PlayState, type SnapshotRecord, Verification } from "./s
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
+import { handoffSteps, noteHandoffs } from "./play-reps.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
@@ -269,6 +270,10 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   if (!errors.length) {
     const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
     recordRealRows(playDir(f, play), real.size, toldRows(f, play, [...real].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; })));
+  }
+  if (!errors.length && snap.repsHash) {
+    const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"], "the draft's handoff steps");
+    noteHandoffs(f, play, snap.snapshotId, real.size, new Set(handoffSteps(graph).flatMap((id) => [...(byNode.get(id) ?? [])]).filter((row) => real.has(row))).size);
   }
   return errors;
 }
