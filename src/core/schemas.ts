@@ -88,12 +88,12 @@ export const StageAttempt = z.object({
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
-/** What a play waits for by itself after a failure that passes with time (src/core/waits.ts), or the login it waits for a person to renew. */
+/** What a play waits for by itself after a failure that passes with time (src/core/wait-out.ts), or the login it waits for a person to renew. */
 export const PlayWait = z.object({
   kind: z.enum(["network", "server", "rate_limit", "usage_limit", "lock", "login"]),
   source: z.enum(["clay", "model"]),
   stage: StageId,
-  /** The first failure of this run of tries. */
+  /** The first failure of this run of tries. For a login: when it was first asked for, the same through every try gw makes by itself. */
   since: z.string(),
   /** When the stage is tried again. Null while a try is on. */
   until: z.string().nullable(),

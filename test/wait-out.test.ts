@@ -13,7 +13,7 @@ import { clayPassing, modelPassing } from "../src/core/passing.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { BACKOFF_MS, type Clock, goesOnByItself, MAX_WAIT_MS, unknownWrite, waitOf } from "../src/core/waits.ts";
+import { BACKOFF_MS, type Clock, goesOnByItself, MAX_WAIT_MS, unknownWrite, pendingWait } from "../src/core/wait-out.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -209,9 +209,11 @@ describe("the model's failures", () => {
     expect(asked.statusMessage).toContain("claude auth login");
     expect(nextStep(t.f, asked)).toMatchObject({ action: "login", command: "claude auth login", needsHuman: true });
     // The keeper gw leaves in the background tries again by itself.
-    const clock = fakeClock();
+    const askedAt: string[] = [];
+    const clock = fakeClock(() => askedAt.push(loadPlay(t.f, ref).wait!.since));
     const play = await runHere(t.f, ref, { runner, clock, keep: true, say: () => {} });
     expect(clock.waits.length).toBe(3);
+    expect(new Set(askedAt)).toEqual(new Set([asked.wait!.since])); // one ask, however often gw tries
     expect(play.status).toBe("waiting_human");
     expect(outcomes(ref, "decompose")).toEqual(["interrupted", "interrupted", "interrupted", "success"]);
   });
@@ -472,7 +474,7 @@ describe("while a play waits", () => {
     const ref = newPlay();
     await advance(t.f, ref, { runner: fakeClaude(t.f.root, "rate_limit", 9) });
     expect(readEvents(t.f, ref).filter((e) => e.type === "note" && e.data.wait)).toHaveLength(1);
-    expect(waitOf(loadPlay(t.f, ref))?.kind).toBe("rate_limit");
+    expect(pendingWait(loadPlay(t.f, ref))?.kind).toBe("rate_limit");
   });
 });
 

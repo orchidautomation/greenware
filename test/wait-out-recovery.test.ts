@@ -7,10 +7,10 @@ import { ledgerPath } from "../src/core/ledger.ts";
 import { hostName, inspectRun, leasePath } from "../src/core/lease.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { PlayWait } from "../src/core/schemas.ts";
-import { goesOnByItself } from "../src/core/waits.ts";
+import { goesOnByItself, stillGoesOn } from "../src/core/wait-out.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -221,4 +221,43 @@ test("the Herdr viewer starts a waiting play only once it is due", async () => {
   savePlay(t.f, { ...loadPlay(t.f, ref), wait: waiting() });
   await watch();
   expect(started).toBeGreaterThan(0);
+});
+
+const started = (ref: PlayRef, stage: string) => readEvents(t.f, ref).filter((e) => e.type === "stage.started" && e.stage === stage).length;
+
+test("two gw processes see the same wait end: one goes on, the other leaves the play alone without an error", async () => {
+  t = tempFactory();
+  const ref = newPlay("p1");
+  savePlay(t.f, { ...loadPlay(t.f, ref), wait: waiting() });
+  const run = () => Bun.spawn([process.execPath, join(SRC, "cli", "main.ts"), "run", "--json"], { env: env(), stdout: "pipe", stderr: "pipe" });
+  const both = [run(), run()];
+  expect(await Promise.all(both.map((p) => p.exited))).toEqual([0, 0]);
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "clarify", status: "waiting_human" });
+  expect(started(ref, "decompose")).toBe(1);
+  expect(started(ref, "clarify")).toBe(1);
+});
+
+test("a driver that saw a wait end checks again once it holds the play: what another process did meanwhile stands", async () => {
+  t = tempFactory();
+  const ref = newPlay("p1");
+  let ran = 0;
+  const go = () => advance(t.f, ref, { mayGoOn: stillGoesOn(t.f), runner: { name: "scripted", runStage: async () => (ran++, { ok: true }) } });
+  // The other one tried, failed again and waits anew; or it stopped for a person.
+  for (const over of [{ wait: waiting({ tries: 2, until: new Date(Date.now() + 2 * MIN).toISOString() }) }, { status: "blocked" as const, wait: undefined }, { status: "stopped" as const, wait: waiting() }]) {
+    const as = savePlay(t.f, { ...loadPlay(t.f, ref), status: "ready", ...over });
+    expect(await go()).toEqual(as);
+  }
+  expect(ran).toBe(0);
+});
+
+test("a gw killed right after it planned a wait leaves nothing that looks like a run cut short", () => {
+  t = tempFactory();
+  const ref = newPlay("p1");
+  const gone = Bun.spawnSync(["true"]).pid;
+  const at = new Date().toISOString();
+  mkdirSync(dirname(leasePath(t.f, ref)), { recursive: true });
+  writeFileSync(leasePath(t.f, ref), JSON.stringify({ pid: gone, host: hostName(), runId: "r-old", startedAt: at, heartbeatAt: at }));
+  const play = loadPlay(t.f, ref);
+  expect(inspectRun(t.f, play).lease).toBeDefined(); // a plain ready play still shows what died
+  expect(inspectRun(t.f, savePlay(t.f, { ...play, wait: waiting({ until: new Date(Date.now() + MIN).toISOString() }) }))).toMatchObject({ state: "idle", lease: undefined });
 });

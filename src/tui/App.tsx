@@ -12,7 +12,7 @@ import { createPlay, loadPlay } from "../core/play.ts";
 import { holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
-import { goesOnByItself } from "../core/waits.ts";
+import { goesOnByItself } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -163,7 +163,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** Each play state the board started again by itself, so it starts one only once. */
   const carriedOn = new Set<string>();
-  /** Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died (waits.ts). */
+  /** Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died (wait-out.ts). */
   const carryOn = () => {
     for (const { ref, play } of model().rows) {
       const key = `${ref} ${play.updatedAt}`;

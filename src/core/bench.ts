@@ -7,7 +7,7 @@ import type { Runner } from "../runner/types.ts";
 import { agentSettings } from "./agents.ts";
 import { creditEstimate, planEstimate } from "./credits.ts";
 import { advance } from "./engine.ts";
-import { waitOf } from "./waits.ts";
+import { pendingWait } from "./wait-out.ts";
 import { addClient, type Factory, FactoryError, initFactory, loadFactory, PACKAGE_ROOT } from "./factory.ts";
 import { decideGate, gateBStandards } from "./gates.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
@@ -259,7 +259,7 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
         } else {
           decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { acceptUnverified: "gw bench: replayed play without holdouts" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
         }
-      } else if (waitOf(play)) return { play, error: play.statusMessage }; // a trial measures; it doesn't sit an outage out
+      } else if (pendingWait(play)) return { play, error: play.statusMessage }; // a trial measures; it doesn't sit an outage out
       else if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });
       else return { play };
     } catch (e) {

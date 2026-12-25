@@ -14,7 +14,7 @@ import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { engineSkew } from "../core/engine-version.ts";
 import { withPlayLease } from "../core/lease.ts";
-import { type Clock, goOnAfterLogin, holdWait, loginWait, systemClock, waiterAlive, waitOf } from "../core/waits.ts";
+import { type Clock, holdWait, systemClock, waiterAlive, pendingWait } from "../core/wait-out.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -89,10 +89,12 @@ export function landing(f: Factory, l: Landing): Result {
 const SIGNUM: Record<"SIGHUP" | "SIGINT" | "SIGTERM", number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
 export interface RunHereOptions {
-  /** What to do when the play waits by itself (waits.ts): sit it out and go on (default), or return the waiting play. */
+  /** What to do when the play waits by itself (wait-out.ts): sit it out and go on (default), or return the waiting play. */
   onWait?: "sit" | "return";
   /** The keeper of a play that waits for the Claude login: it sits that out too, trying again now and then. */
   keep?: boolean;
+  /** Nobody told this gw to run the play: checked once it holds the lease (RunStageOptions). */
+  mayGoOn?: RunStageOptions["mayGoOn"];
   runner?: RunStageOptions["runner"];
   clock?: Clock;
   /** Where the line that says it waits goes (default: stderr). */
@@ -100,10 +102,10 @@ export interface RunHereOptions {
 }
 
 /** Whether the play is still in the wait it was in: nobody stopped it, tried it or moved it on meanwhile. */
-const sameWait = (a: PlayState, b: PlayState): boolean => waitOf(b) !== undefined && b.wait?.until === a.wait?.until && b.wait?.tries === a.wait?.tries;
+const sameWait = (a: PlayState, b: PlayState): boolean => pendingWait(b) !== undefined && b.wait?.until === a.wait?.until && b.wait?.tries === a.wait?.tries;
 
 /**
- * Run a play on, and sit out each wait for something that passes with time (waits.ts). No lease is held while waiting, so a
+ * Run a play on, and sit out each wait for something that passes with time (wait-out.ts). No lease is held while waiting, so a
  * person can stop the play or try at once; whoever does ends this wait. A Clay login is never waited for here: `gw
  * client login` starts the play again.
  */
@@ -117,9 +119,9 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
       if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
     },
   };
-  let play = o.keep && waitOf(loadPlay(f, ref)) ? loadPlay(f, ref) : await advance(f, ref, opts);
+  let play = o.keep && pendingWait(loadPlay(f, ref)) ? loadPlay(f, ref) : await advance(f, ref, { ...opts, mayGoOn: o.mayGoOn });
   for (;;) {
-    const wait = waitOf(play);
+    const wait = pendingWait(play);
     if (!wait || o.onWait === "return" || (wait.kind === "login" && (!o.keep || wait.source === "clay"))) return play;
     try {
       play = withPlayLease(f, ref, () => {
@@ -130,7 +132,7 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
       if (e instanceof PlayBusyError) return loadPlay(f, ref); // someone else is on it
       throw e;
     }
-    if (waitOf(play)?.until !== wait.until) return play;
+    if (pendingWait(play)?.until !== wait.until) return play;
     (o.say ?? console.error)(`${refString(ref)}: ${play.statusMessage}`);
     await clock.sleep(Date.parse(wait.until!), signal);
     const now = loadPlay(f, ref);
@@ -141,8 +143,7 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
       return now;
     }
     try {
-      if (loginWait(now)) withPlayLease(f, ref, () => goOnAfterLogin(f, loadPlay(f, ref)));
-      play = await advance(f, ref, opts);
+      play = await advance(f, ref, { ...opts, mayGoOn: (p) => sameWait(now, p) });
     } catch (e) {
       if (e instanceof PlayBusyError) return loadPlay(f, ref);
       throw e;
@@ -272,7 +273,7 @@ export const KEEP_WAITING = "GW_KEEP_WAITING";
  */
 export function leaveWaiting(f: Factory, ref: PlayRef): boolean {
   const play = loadPlay(f, ref);
-  const wait = waitOf(play);
+  const wait = pendingWait(play);
   if (!wait || usingHerdr(f) || (wait.kind === "login" && wait.source === "clay") || waiterAlive(wait) || inspectRun(f, play).state === "live") return false;
   spawnRun(f, ref, true).child.on("error", () => {});
   return true;
@@ -342,7 +343,7 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
     const run = inspectRun(f, play);
     const now = Date.now();
     // A wait someone sits out moves by itself, so gw wait stays with it.
-    const waits = waitOf(play);
+    const waits = pendingWait(play);
     if (play.status === "ready" && run.state !== "live" && !(waits && (waiterAlive(waits, now) || usingHerdr(f)))) {
       idleSince ??= now;
       if (now - idleSince >= idle) {
@@ -364,7 +365,7 @@ function timedOut(f: Factory, play: PlayState, run: ReturnType<typeof inspectRun
   const open = openAttempt(play);
   const last = readEvents(f, play).at(-1);
   const elapsed = open ? duration(Date.now() - Date.parse(open.startedAt)) : duration(waitedMs);
-  const doing = play.status === "running" ? `still running ${stageDef(play.stage).title} (attempt ${open?.attempt ?? "?"}, ${elapsed}` : waitOf(play) ? `${play.statusMessage} (${elapsed}` : `still ${play.status} at ${stageDef(play.stage).title} (${elapsed}`;
+  const doing = play.status === "running" ? `still running ${stageDef(play.stage).title} (attempt ${open?.attempt ?? "?"}, ${elapsed}` : pendingWait(play) ? `${play.statusMessage} (${elapsed}` : `still ${play.status} at ${stageDef(play.stage).title} (${elapsed}`;
   const message = `${doing}; last event ${last ? `${last.ts} ${last.type}` : "none"})`;
   const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "the run is still going; wait again" };
   return {

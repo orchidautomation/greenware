@@ -22,9 +22,9 @@ import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
-import { goesOnByItself, goOnAfterLogin, loginWait, waitOf } from "../core/waits.ts";
+import { goesOnByItself, pendingWait, stillGoesOn } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
-import { hostName, withPlayLease } from "../core/lease.ts";
+import { hostName } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -44,7 +44,7 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
     case "running":
       return { state: "working", message: stageDef(play.stage).title };
     case "ready":
-      return { state: "working", message: waitOf(play) ? play.statusMessage : `${stageDef(play.stage).title} next` };
+      return { state: "working", message: pendingWait(play) ? play.statusMessage : `${stageDef(play.stage).title} next` };
     case "waiting_human":
       if (isHeld(play)) return { state: "blocked", message: play.statusMessage ?? "Which client is it for?" };
       // Plan waits only for suppression lists a person must save (its message names each command).
@@ -77,18 +77,6 @@ function recoverIfStale(f: Factory, ref: PlayRef): void {
   if (p.status !== "running" || inspectRun(f, p).state !== "stale") return;
   try {
     recoverInterrupted(f, ref, "resumed by gw watch");
-  } catch (e) {
-    if (!(e instanceof PlayBusyError)) throw e; // someone else took it meanwhile
-  }
-}
-
-/** The login a stopped play waited for works again, or is worth another try: the next tick starts the stage. */
-function signedIn(f: Factory, ref: PlayRef): void {
-  try {
-    withPlayLease(f, ref, () => {
-      const now = loadPlay(f, ref);
-      if (loginWait(now)) goOnAfterLogin(f, now);
-    });
   } catch (e) {
     if (!(e instanceof PlayBusyError)) throw e; // someone else took it meanwhile
   }
@@ -154,7 +142,7 @@ function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
     case "running":
       return [`${title} is running. Nothing needed from you.`];
     case "ready":
-      return [waitOf(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
+      return [pendingWait(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -443,9 +431,9 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       }
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
-    if (mayAdvance && driving && !advancing && loginWait(play) && goesOnByItself(f, play)) signedIn(f, ref);
-    if (mayAdvance && driving && play.status === "ready" && (!waitOf(play) || goesOnByItself(f, play)) && !advancing && !reloadFailed && !reloadWaits) {
-      advancing = (o.advance ?? advance)(f, ref)
+    const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
+    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !reloadFailed && !reloadWaits) {
+      advancing = (o.advance ?? advance)(f, ref, goesOn ? { mayGoOn: stillGoesOn(f) } : {})
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
           if (e instanceof PlayBusyError || e instanceof RunSupersededError) return;

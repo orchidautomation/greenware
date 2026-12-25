@@ -96,7 +96,7 @@ function span(ms: number): string {
 export const loginCommand = (play: PlayState, source: Passing["source"]): string => (source === "clay" ? `gw client login ${play.client}` : "claude auth login");
 
 /** What the play waits for by itself, or the login it needs; undefined when it waits for neither. */
-export function waitOf(play: PlayState): PlayWait | undefined {
+export function pendingWait(play: PlayState): PlayWait | undefined {
   const w = play.wait;
   if (!w || w.stage !== play.stage || w.until === null) return undefined;
   return play.status === (w.kind === "login" ? "blocked" : "ready") ? w : undefined;
@@ -104,7 +104,7 @@ export function waitOf(play: PlayState): PlayWait | undefined {
 
 /** The login a stopped play waits for. */
 export function loginWait(play: PlayState): PlayWait | undefined {
-  const w = waitOf(play);
+  const w = pendingWait(play);
   return w?.kind === "login" ? w : undefined;
 }
 
@@ -121,11 +121,17 @@ export function waiterAlive(w: PlayWait, now = Date.now()): boolean {
 export function goesOnByItself(f: Factory, play: PlayState, run: RunInspection = inspectRun(f, play), now = Date.now()): boolean {
   if (run.state === "live") return false;
   if (play.status === "running") return run.state === "stale";
-  const w = waitOf(play);
+  const w = pendingWait(play);
   if (!w || waiterAlive(w, now)) return false;
   if (w.kind === "login" && w.source === "clay") return f.config.clay === "live" && !loginExpired(f, play.client);
   return now >= Date.parse(w.until!);
 }
+
+/**
+ * `advance`'s check for a driver nobody told to start the play, made once it holds the play's lease. Two that saw the same
+ * wait end, or the same dead run, take the lease in turn: the first goes on, and the second finds the play changed.
+ */
+export const stillGoesOn = (f: Factory) => (play: PlayState): boolean => goesOnByItself(f, play, { state: play.status === "running" ? "stale" : "idle", reason: "this process holds the lease" });
 
 /** A try is starting: the wait is over, and its count stays until the stage ends another way. */
 export function tryNow(f: Factory, play: PlayState): PlayState {
@@ -148,7 +154,9 @@ type NextTry = { wait: PlayWait } | { stop: string };
 export function nextTry(play: PlayState, p: Passing, now: number): NextTry {
   const before = play.wait?.stage === play.stage ? play.wait : undefined;
   const tries = (before?.tries ?? 0) + 1;
-  const base = { kind: p.kind, source: p.source, stage: play.stage, since: before?.since ?? new Date(now).toISOString(), tries, waitedMs: before?.waitedMs ?? 0, resets: before?.resets ?? 0 };
+  // A login keeps the time it was first asked for through the tries gw makes by itself, so it is one ask (and one notice).
+  const same = before && (before.kind === "login") === (p.kind === "login") && !(p.kind === "login" && p.source === "clay");
+  const base = { kind: p.kind, source: p.source, stage: play.stage, since: same ? before.since : new Date(now).toISOString(), tries, waitedMs: before?.waitedMs ?? 0, resets: before?.resets ?? 0 };
   const at = (ms: number) => new Date(ms).toISOString();
   const reset = p.kind === "usage_limit" ? Date.parse(p.resetsAt ?? "") : Number.NaN;
   if (reset > now) {

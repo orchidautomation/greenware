@@ -47,7 +47,7 @@ import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
-import { awaitsClayLogin, goesOnByItself, loginWait, waitOf } from "../core/waits.ts";
+import { awaitsClayLogin, goesOnByItself, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -1060,25 +1060,26 @@ async function main(argv: string[], io: Io): Promise<number> {
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
-      // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (waits.ts).
-      const ready = listPlays(f).filter((x) => (waitOf(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
+      // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
+      const ready = listPlays(f).filter((x) => (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
       if (!ready.length && !held.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = [];
       let code = 0;
       for (const x of ready) {
         const t0 = nowIso();
+        // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
+        const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
-          if (loginWait(x)) resetForRetry(f, x);
           // The other plays don't sit its waits out: one is left to the background below.
-          const play = await runHere(f, x, { onWait: "return" });
+          const play = await runHere(f, x, { onWait: "return", ...(unasked ? { mayGoOn: stillGoesOn(f) } : {}) });
           const r = landing(f, { command: "run", ref: x, play, from: playState(x), t0 });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         } catch (e) {
-          // Another process took it up first: nothing is wrong, and it was never told to.
-          if (e instanceof PlayBusyError && x.status !== "ready") continue;
+          // Another process took it up first: nothing is wrong.
+          if (e instanceof PlayBusyError && unasked) continue;
           const c = classify(e);
           console.error(`gw: ${refString(x)}: ${c.message}`);
           if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
@@ -1608,7 +1609,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
-      const interrupted = before.status === "ready" && (waitOf(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
+      const interrupted = before.status === "ready" && (pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
       try {
         if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       } catch (e) {

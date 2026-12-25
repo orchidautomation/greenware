@@ -12,7 +12,7 @@ import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
-import { gaveUp, loginCommand, waiterAlive, waitOf } from "./waits.ts";
+import { gaveUp, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -139,9 +139,9 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
   };
 }
 
-/** The step of a play that waits by itself, or for a login (waits.ts). */
+/** The step of a play that waits by itself, or for a login (wait-out.ts). */
 function waitStep(f: Factory, play: PlayState): Next | null {
-  const w = waitOf(play);
+  const w = pendingWait(play);
   const ref = refString(play);
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;

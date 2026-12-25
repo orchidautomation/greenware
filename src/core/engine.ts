@@ -73,7 +73,7 @@ import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, waitOf, waitOrStop, workStarted } from "./waits.ts";
+import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workStarted } from "./wait-out.ts";
 import type { Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
 
@@ -430,7 +430,7 @@ function recoverIfRunning(f: Factory, play: PlayState, before?: RunInspection): 
   return play.status === "running" ? closeInterrupted(f, play, staleReason(play, before), true) : play;
 }
 
-/** recoverIfRunning for a driver nobody told to go on: a run that keeps dying in one stage stops for a person (waits.ts). */
+/** recoverIfRunning for a driver nobody told to go on: a run that keeps dying in one stage stops for a person (wait-out.ts). */
 function carryOnIfDead(f: Factory, play: PlayState, before?: RunInspection): PlayState {
   if (play.status !== "running") return play;
   const since = workStarted(f, play);
@@ -1053,6 +1053,8 @@ export interface RunStageOptions {
   signal?: AbortSignal;
   /** For tests: the clock the waits are planned by (default: the machine's). */
   clock?: Pick<Clock, "now">;
+  /** For a driver nobody told to go on (wait-out.ts): `advance` asks it once it holds the lease, and leaves the play alone on false. */
+  mayGoOn?: (play: PlayState) => boolean;
 }
 
 const clockNow = (opts: RunStageOptions): number => (opts.clock ?? systemClock).now();
@@ -1256,7 +1258,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt} of this visit, ${totalAttempt} total)`);
   appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name, engine: VERSION }, play.stage);
-  /** End this attempt on something that passes with time: no retry is used, and the stage starts again by itself (waits.ts). */
+  /** End this attempt on something that passes with time: no retry is used, and the stage starts again by itself (wait-out.ts). */
   const waitOut = (passing: Passing, message: string, sessionId?: string, kept?: (p: PlayState, waits: boolean) => void) =>
     waitOrStop(f, play, { passing, message, now: clockNow(opts), since: attemptStartedAt, kept, finish: (outcome) => finishAttempt(f, ref, run, key, outcome, [message], sessionId) });
 
@@ -1644,7 +1646,7 @@ function resumeAnsweredClarify(f: Factory, play: PlayState): PlayState | null {
  * a second concurrent advance throws PlayBusyError (CLI exit 4). A play left `running` by a dead process
  * is recovered first. Aborting `opts.signal` kills the stage agent and leaves the play `ready` with the
  * attempt recorded as `interrupted`. After a failure that passes with time it returns at once, with the play
- * waiting (`waitOf`, waits.ts); calling it on a waiting play tries now.
+ * waiting (`pendingWait`, wait-out.ts); calling it on a waiting play tries now. With `opts.mayGoOn` it does so only when that says yes.
  */
 export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & { maxSteps?: number } = {}): Promise<PlayState> {
   const before = loadPlay(f, ref);
@@ -1652,7 +1654,10 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const run = startRun(f, ref, opts.signal);
   try {
-    let play = carryOnIfDead(f, loadPlay(f, ref), inspected);
+    const found = loadPlay(f, ref);
+    if (opts.mayGoOn && !opts.mayGoOn(found)) return found;
+    let play = carryOnIfDead(f, found, inspected);
+    if (opts.mayGoOn && loginWait(play)) play = goOnAfterLogin(f, play);
     if (play.status === "waiting_human" && clarifyAnswered(f, play)) play = setStatus(f, play, "ready", "All questions answered");
     if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
       // A standing --approve that Clay's unavailability left unapplied.
@@ -1669,7 +1674,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
       } catch (e) {
         return blockOnEngineError(f, ref, run, e, clockNow(opts));
       }
-      if (waitOf(play)) return play; // whoever drives it starts it again once the wait is over
+      if (pendingWait(play)) return play; // whoever drives it starts it again once the wait is over
     }
     return play;
   } finally {
