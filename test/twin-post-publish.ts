@@ -1,11 +1,14 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { liveSiblingsAtGateB } from "../src/core/live-workflows.ts";
-import { createPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { createPlay, listPlays, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import type { SnapshotRecord } from "../src/core/schemas.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 
 /**
@@ -91,13 +94,18 @@ export function republishEdited(f: Factory, workflowId: string): string {
   return id;
 }
 
-/** Put the workflow's trigger on a schedule (`weekly`, `daily`, …). */
-export function schedule(f: Factory, workflowId: string, periodUnit: string): void {
-  edit(f, (s) => {
-    const t = s.workflows[workflowId]!.triggers[0]!;
-    t.triggerType = "audience_scheduled";
-    t.settings.scheduleConfig = { recurrenceType: "simple", value: { periodUnit, startDate: "2026-11-01", timezone: "UTC" } };
-  });
+/** The workflow runs on a schedule (`weekly`, `daily`, …), as Gate B approved it. */
+export function schedule(f: Factory, workflowId: string, periodUnit: string, value: Record<string, unknown> = {}): void {
+  const scheduleConfig = { recurrenceType: "simple", value: { periodUnit, startDate: "2026-11-01", timezone: "UTC", ...value } };
+  editPublished(f, workflowId, (g) => void (g.triggers[0]!.settings.scheduleConfig = scheduleConfig));
+  for (const play of listPlays(f)) if (snapshotOf(f, play)?.workflowId === workflowId) signSnapshot(f, play, (s) => Object.values(s.triggerSettings!).forEach((t) => (t.scheduleConfig = scheduleConfig)));
+}
+
+/** Change what Build recorded and Gate B approved, signed as the engine signs it. */
+export function signSnapshot(f: Factory, ref: PlayRef, fn: (s: SnapshotRecord) => void): void {
+  const { mac: _mac, ...snap } = snapshotOf(f, ref)!;
+  fn(snap);
+  writeFileSync(join(playDir(f, ref), "snapshot.json"), JSON.stringify(signRecord(f.root, snap)));
 }
 
 type TwinTrigger = { id: string; nodeId?: string; triggerType: string; status: string; settings: Record<string, unknown> };
@@ -158,3 +166,20 @@ export const sendStep = (id: string, name: string, inputs: Record<string, string
 
 /** The twin's saved state, as a person would see it in Clay. */
 export const twinState = (f: Factory) => JSON.parse(readFileSync(statePath(f), "utf8")) as unknown as FullState;
+
+/** A second live play of the client, a copy of `of` with a workflow of its own, published `after` ms later. */
+export function clonePlay(f: Factory, of: PlayRef, id: string, after = 1000): { ref: PlayRef; workflowId: string } {
+  const ref = { client: of.client, id };
+  const from = JSON.parse(readFileSync(join(playDir(f, of), "published.json"), "utf8")) as { workflowId: string; publishedAt: string };
+  cpSync(playDir(f, of), playDir(f, ref), { recursive: true });
+  savePlay(f, { ...loadPlay(f, of), id });
+  const workflowId = `wf_${id}`;
+  editTwin(f, (s) => {
+    const w = structuredClone(s.workflows[from.workflowId]!);
+    const renamed = JSON.parse(JSON.stringify({ ...w, id: workflowId, name: `${w.name} ${id}` }).replaceAll("trg_twin", `trg_${id}`)) as FullWorkflow;
+    s.workflows[workflowId] = renamed;
+  });
+  signSnapshot(f, ref, (s) => Object.assign(s, JSON.parse(JSON.stringify({ ...s, play: `${ref.client}/${id}`, workflowId }).replaceAll("trg_twin", `trg_${id}`))));
+  writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...from, workflowId, publishedAt: new Date(Date.parse(from.publishedAt) + after).toISOString() }));
+  return { ref, workflowId };
+}

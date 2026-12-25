@@ -167,7 +167,11 @@ export function saveSuppressionList(f: Factory, clientId: string, list: Suppress
   // Client data: ignored by git even in factories made before gw init's .gitignore listed this folder.
   writeAtomic(join(dir, ".gitignore"), "*\n");
   writeAtomic(csv, `${list.kind}\n${list.values.join("\n")}\n`);
-  writeAtomic(code, suppressionCode(list));
+  // The first line names the CSV it came from. The same list under another file name is not a new list, so it must not
+  // read as one to the plays that hold it (suppressionListHash).
+  const next = suppressionCode(list);
+  const body = (text: string) => text.slice(text.indexOf("\n"));
+  if (!existsSync(code) || body(readFileSync(code, "utf8")) !== body(next)) writeAtomic(code, next);
   writeAtomic(join(dir, `${list.name}.json`), `${JSON.stringify({ name: list.name, kind: list.kind, entries: list.values.length, skipped: list.skipped, source: list.source, by, at: nowIso() }, null, 2)}\n`);
   return { csv, code };
 }

@@ -93,18 +93,20 @@ Run and watch
   gw inbox [--client <id>] [--all] [--json] [--line]
       everything that needs a person, worst first
       each item with its next command: plays waiting on you or stopped, and
-      published workflows the last gw check found failing, off, edited in Clay,
-      overspending or not running. --all also lists hidden items; --line: one
-      summary for Herdr's tab bar
+      live plays that hold an old opt-out list, or that the last gw check found
+      failing, off, changed in Clay, overspending or not running. --all also
+      lists hidden items; --line: one summary for Herdr's tab bar
   gw inbox ack|snooze <key> --reason "<why>" [--for 3d]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
       --for (h, d or w; default 1d). Keys: gw inbox --json
-  gw check --all | <client> [--json]
-      check published workflows in Clay, read-only
-      failing runs, unpublished or paused, edited since Gate B, over the
-      estimate, a schedule that stopped; cached for gw inbox. No credits spent;
-      every call goes to the client's ledger. Exit 1 when one couldn't be read
+  gw check --all | <client> [--quiet | --json]
+      check everything live in Clay, read-only
+      failing runs, unpublished or paused, anything changed since Gate B, over
+      the estimate, two plays writing to one place, a schedule that stopped;
+      cached for gw inbox. --quiet: print only when a live play needs a person,
+      for cron. No credits spent; every call goes to the client's ledger. Exit 1
+      when one couldn't be read
   gw show <client>/<play> [--json]
       one play in full, with its next step
       (state, artifacts, questions, gate, the gate hash for --expect,
@@ -1163,7 +1165,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const target = clientArg(f, p.positional[0], argv);
       if (target !== undefined && p.bool("all")) throw new UsageError("gw check takes a client or --all, not both");
       if (target === undefined && !p.bool("all")) throw new UsageError(`gw check needs a client or --all: gw check --all, or gw check <client> (${listClients(f).join(", ") || "no clients yet"})`);
+      if (p.bool("quiet") && io.json) throw new UsageError("gw check takes --quiet or --json, not both: --json always prints");
       const results = target !== undefined ? [checkClient(f, target)] : checkAll(f);
+      if (p.bool("quiet")) {
+        const { quietLines } = await import("./check-quiet.ts");
+        // Cron mails this, so no line is cut to a terminal's width.
+        for (const l of quietLines(f, target, results, process.stdout.isTTY ? termWidth() : 1000)) io.print(l);
+        return results.some((r) => r.plays.some((x) => x.error)) ? 1 : 0;
+      }
       if (io.json) {
         io.emit(results);
         return results.some((r) => r.plays.some((x) => x.error)) ? 1 : 0;
@@ -1178,14 +1187,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         const { INBOX_KINDS } = await import("../core/inbox.ts");
         const counts = INBOX_KINDS.filter((k) => found.some((x) => x.kind === k)).map((k) => `${found.filter((x) => x.kind === k).length} ${k}`).join(", ");
         const n = r.plays.length;
+        const stopped = r.plays.filter((x) => x.paused).length;
         const notes = r.plays.flatMap((x) => (x.notes ?? []).map((note) => `${x.play}: ${note}`));
-        const fine = notes.length ? `, nothing wrong found; ${notes.length} thing${notes.length === 1 ? "" : "s"} couldn't be compared` : ", all fine";
+        const fine = notes.length ? `, nothing wrong found; ${notes.length} thing${notes.length === 1 ? "" : "s"} couldn't be compared` : stopped === n ? ", paused" : ", all fine";
         io.print(n === 0 ? dim(`${r.client}: no published workflows to check`)
           : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : fine}`);
         for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.error}`, width)));
         // A called function's drift or change since Gate B names the fields and the fix here, not only in the inbox.
         for (const x of found.filter((i) => /:fn(-changed)?:/.test(i.key))) io.print(`  ${x.play}: ${x.title}`);
         for (const note of notes) io.print(dim(`  ${note}`));
+        for (const x of r.plays) if (x.paused) io.print(dim(`  ${x.play}: ${x.paused}`));
       }
       io.print(dim("Read-only: no credits spent; every call is in the client's ledger."));
       if (results.some((r) => r.plays.some((x) => x.items.length || x.error))) io.print(nextLine(target ? `gw inbox --client ${target}` : "gw inbox"));
@@ -2393,9 +2404,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
     const { snapshotOf } = await import("../core/snapshot.ts");
     const { suppressionListDrift } = await import("../core/suppression.ts");
-    const { renderListSaved } = await import("./suppression-save.ts");
-    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
+    const { liveListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
+    const { oldLists } = await import("../core/opt-outs.ts");
+    const old = oldLists(f, cid);
+    const live = new Set(old.map((x) => x.ref));
+    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
     console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
+    const sending = sendingNow(list.name, old);
+    const ask = sending.length > 0 && process.stdin.isTTY === true;
+    for (const l of liveListLines(list.name, old, termWidth(), ask)) console.log(l);
+    if (ask) {
+      const { pauseCommand, pauseThese } = await import("./pause.ts");
+      const { ttyAsker } = await import("./tty.ts");
+      return pauseThese(sending.map((x) => x.live.play), ttyAsker, (ref) => pauseCommand(f, { json: false, print: (l) => console.log(l), emit: () => {} }, ref));
+    }
     return 0;
   }
   throw unknownSubcommand("client", sub);

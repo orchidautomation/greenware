@@ -15,6 +15,7 @@ import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { inspectRun } from "./lease.ts";
+import { offPlays, optOutItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, isHeld, waysOn } from "./hold.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
@@ -23,7 +24,7 @@ import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
-export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
+export const INBOX_KINDS = ["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet", "stopped", "waiting", "stale"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export interface InboxItem {
@@ -128,7 +129,7 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
 
 /**
  * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
- * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
+ * wrong with published workflows (cached, so no Clay call), live plays that hold an old opt-out list, and stale briefs. Acknowledged and snoozed items are
  * left out unless `includeHidden`, which lists them with their `ack`. A damaged play is always listed, as one
  * item in place of what it would have said, and never keeps another play's items from the list.
  */
@@ -142,7 +143,8 @@ export function listInbox(f: Factory, opts: { client?: string; includeHidden?: b
       return [damagedItem(damageFrom(f, p, e))];
     }
   });
-  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client)];
+  const checked = checkedItems(f, opts.client);
+  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checked, ...optOutItems(f, opts.client, offPlays(checked))];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {
     if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));

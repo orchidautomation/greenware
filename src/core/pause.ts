@@ -239,7 +239,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, say: (line: string) =>
         if (state) states.push(state);
       }
       record = savePause(f, ref, {
-        play: s.ref, client: ref.client, mode: f.config.clay, workspaceId, workflowId: own.id, by: userInfo().username, pausedAt: same?.pausedAt ?? nowIso(), proven: false, problems: [],
+        play: s.ref, client: ref.client, mode: f.config.clay, workspaceId, workflowId: own.id, by: userInfo().username, pausedAt: same?.pausedAt ?? nowIso(), verifiedAt: nowIso(), proven: false, problems: [],
         sequences: same?.sequences ?? [], states, starts: merged(record ?? same, found),
       });
       for (const x of live) {
@@ -294,7 +294,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, say: (line: string) =>
     s.problems.splice(0, s.problems.length, ...problems);
     result.proven = problems.length === 0;
     const last = (record ?? same) as PauseRecord | null;
-    if (last) savePause(f, ref, { ...last, resuming: undefined, proven: result.proven, problems, sequences: last.sequences.length ? last.sequences : sequences });
+    if (last) savePause(f, ref, { ...last, resuming: undefined, verifiedAt: nowIso(), proven: result.proven, problems, sequences: last.sequences.length ? last.sequences : sequences });
     return result;
   });
 }

@@ -43,6 +43,8 @@ const denyFor = (stage: string) => [
   "Bash(gw retire *)",
   "Bash(gw todo *)",
   "Bash(gw accept *)",
+  "Bash(gw pause *)",
+  "Bash(gw resume *)",
   "WebFetch",
   "WebSearch",
   "Read(//T/factory/clients/**)",

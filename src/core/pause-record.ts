@@ -53,6 +53,8 @@ export const PauseRecord = z.object({
   workflowId: z.string(),
   by: z.string(),
   pausedAt: z.string(),
+  /** When gw pause last read everything back. */
+  verifiedAt: z.string(),
   /** Clay read back every start as stopped, and nothing else can start it that Greenware knows of. */
   proven: z.boolean(),
   /** What couldn't be stopped or proved, as the person was told. */
@@ -79,11 +81,11 @@ export function loadPause(f: Factory, ref: PlayRef): PauseRecord | null {
   try {
     raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   } catch (e) {
-    throw new FactoryError(`the pause record of ${refString(ref)} can't be read (${path}): ${(e as Error).message}. Resume its triggers in Clay, then move the file aside`);
+    throw new FactoryError(`the pause record of ${refString(ref)} can't be read (${path}): ${(e as Error).message}. Pause or resume its triggers in Clay, then move the file aside`);
   }
-  if (!verifyRecord(f.root, raw)) throw new FactoryError(`the pause record of ${refString(ref)} can't be trusted: ${unverifiedRecordProblem(f.root, path)}. Resume its triggers in Clay, then move the file aside`);
+  if (!verifyRecord(f.root, raw)) throw new FactoryError(`the pause record of ${refString(ref)} can't be trusted: ${unverifiedRecordProblem(f.root, path)}. Pause or resume its triggers in Clay, then move the file aside`);
   const rec = PauseRecord.safeParse(raw);
-  if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). Resume its triggers in Clay, then move the file aside`);
+  if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). Pause or resume its triggers in Clay, then move the file aside`);
   return rec.data;
 }
 

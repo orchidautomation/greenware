@@ -1,6 +1,7 @@
 import type { Factory } from "../core/factory.ts";
 import { UsageError } from "./args.ts";
 import { pausePlay, type PauseResult, previewResume, resumePlay, type ResumePreview, type ResumeResult, startName } from "../core/pause.ts";
+import { updateListCommand } from "../core/opt-outs.ts";
 import type { PlayRef } from "../core/play.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { cyan, dim, green, nextLine, red, termWidth, wrap, yellow } from "./format.ts";
@@ -60,9 +61,6 @@ export function previewLines(p: ResumePreview, width: number): string[] {
   return out;
 }
 
-/** The play that brings a live workflow's opt-out list up to date: a change to a live play is a new play. */
-export const updateListCommand = (client: string, ref: string, list: string) => `gw idea ${client} "change ${ref}: use the updated ${list} suppression list"`;
-
 function resumedLines(r: ResumeResult, width: number): string[] {
   const out = r.problems.length ? [red(`✗ ${r.ref} is only partly running again.`)] : [r.started.length ? `${green("✓")} Resumed ${r.ref}. Clay shows ${r.started.length === 1 ? "what starts it" : `all ${r.started.length} things that start it`} live again.` : `Nothing was started: ${r.ref} has nothing left that gw pause stopped.`];
   if (r.problems.length) out.push(...r.problems.flatMap((x) => bullet(x, width, red)), nextLine(`gw resume ${r.ref}`));
@@ -94,4 +92,31 @@ export async function resumeCommand(f: Factory, io: Out, ref: PlayRef, opts: { y
   if (io.json) io.emit({ command: "resume", ...r });
   else for (const l of ["", ...resumedLines(r, width)]) io.print(l);
   return r.problems.length ? 1 : 0;
+}
+
+/** After an opt-out list is saved: offer to pause the live plays that still send to people on it. Enter, or no answer, pauses none. */
+export async function pauseThese(refs: readonly PlayRef[], ask: () => Asker, pause: (ref: PlayRef) => Promise<number>): Promise<number> {
+  const asker = ask();
+  let yes: boolean;
+  try {
+    yes = yesOr(await asker.question(`\nPause ${refs.length === 1 ? "it" : `the ${refs.length} that send`} now, until updated? [y/N] › `), false);
+  } finally {
+    asker.close();
+  }
+  if (!yes) {
+    console.log("Not paused. To stop one later:");
+    for (const r of refs) console.log(`  gw pause ${r.client}/${r.id}`);
+    return 0;
+  }
+  let code = 0;
+  for (const r of refs) {
+    try {
+      code = Math.max(code, await pause(r));
+    } catch (e) {
+      // One that can't be paused must not leave the next one sending.
+      console.log(red(`✗ ${r.client}/${r.id} was not paused: ${(e as Error).message}`));
+      code = 1;
+    }
+  }
+  return code;
 }
