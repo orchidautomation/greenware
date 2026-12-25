@@ -185,6 +185,7 @@ export function showJson(f: Factory, play: PlayState) {
     statusMessage: play.statusMessage ?? null,
     idea: play.idea,
     blueprint: play.blueprint,
+    example: play.attempts.filter((a) => a.example).at(-1)?.example ?? null,
     dir,
     reading: loadReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),

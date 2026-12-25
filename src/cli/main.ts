@@ -22,6 +22,7 @@ import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold,
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { exampleLine, exampleStatus } from "../core/golden-examples.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
@@ -666,6 +667,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
         ["idea", play.idea],
         ["blueprint", play.blueprint ?? "(none yet)"],
+        ...(exampleLine(play) ? [["example", exampleLine(play)!] as [string, string]] : []),
         ...(stamp ? [["identity", formatStamp(stamp, play.attempts.some((a) => a.stage === "build" && a.outcome === "success" && a.stamp === stamp) ? "built by" : "ran on")] as [string, string]] : []),
         ["credits", `${estimate} · ${spent.total} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap)${spent.assumed ? `, ${spent.assumed} of them assumed for ${spent.runs} run${spent.runs === 1 ? "" : "s"} whose cost Clay hasn't shown` : ""} · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
         ...(others ? [["not counted", others] as [string, string]] : []),
@@ -1413,18 +1415,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       const blueprint = resolveBlueprints(f.root).find((b) => b.id === id) ?? null;
       const plays = blueprintUsage(f, id);
       const notCopied = blueprint ? undeclaredFiles(blueprint.dir) : [];
+      const example = exampleStatus(f, id);
       if (!blueprint && !plays.length) {
         const known = resolveBlueprints(f.root).map((b) => b.id);
         const s = closest(id, known);
         throw new UsageError(`No blueprint "${id}" and no play used one.${s ? ` Did you mean \`gw blueprint show ${s}\`?` : ""} See \`gw blueprints\`.`);
       }
       if (io.json) {
-        io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir), notCopied }, plays });
+        io.emit({ id, blueprint: blueprint && { ...blueprint, hash: blueprintHash(blueprint.dir), notCopied, example }, plays });
         return 0;
       }
       const { dim, nextLine, table, termWidth, truncate } = await import("./format.ts");
       console.log(blueprint ? `${id}: ${blueprint.title} (${blueprint.source}@${blueprintHash(blueprint.dir)})` : `${id}: no longer in this factory's blueprints`);
       if (notCopied.length) console.log(dim(`  not copied to plays (blueprint.md doesn't link to them): ${notCopied.join(", ")}`));
+      if (example.from) console.log(dim(`  finished example: ${example.from === "shipped" ? "shipped with Greenware" : "this factory's own"}`));
+      if (example.problems.length) console.log(dim(`  this factory's example isn't used: ${example.problems.join("; ")}`));
       if (!plays.length) {
         console.log("No play has used it yet.");
         const client = listClients(f)[0] ?? "<client>";
