@@ -8,7 +8,7 @@ import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, ho
 import { askLines, type Consents, type GateAList, gateAList, withConsents } from "../core/gate-asks.ts";
 import { gateSummary, plainText } from "../core/review.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
-import { gateReplan, replanLines, replanTo } from "../core/gate-replan.ts";
+import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
@@ -525,7 +525,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const gate = gateOf(row.play);
     const replan = (k === "a" || k === "x") && gate && row.play.status === "gate" ? gateReplan(f, row.play) : null;
     // Said before the prompt opens: typing approve would only be refused.
-    if (k === "a" && replan) return setNotice(replanLines(row.play, replan, "Press x").join("\n"));
+    if (replan && (k === "a" || !replanByReject(row.play, replan))) return setNotice(replanLines(row.play, replan, "Press x").join("\n"));
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");

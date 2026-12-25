@@ -8,7 +8,7 @@ import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, openGateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, numberedBlank, oneLine, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
-import { gateReplan, replanLines, replanTo } from "../core/gate-replan.ts";
+import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { isHeld } from "../core/hold.ts";
@@ -643,6 +643,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (creditWarning) say(creditWarning, bold);
       if (replan) {
         for (const l of replanLines(play, replan, "Reject it")) say(plainText(l), bold);
+        if (!replanByReject(play, replan)) {
+          leave();
+          refused = true; // the command stays on screen to be read
+          continue;
+        }
         const raw = ((await r.question("[r]eject · [s]kip › ")) ?? "").trim();
         const why = /^reject\s*[:,]?\s+(\S[\s\S]*)$/i.exec(raw)?.[1];
         if (why || ["r", "reject", "no", "n"].includes(word(raw))) await sendBack(why ?? ((await r.question("what should change? › ")) ?? "").trim());

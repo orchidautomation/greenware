@@ -329,6 +329,13 @@ Clients
   gw client standards <id> [--accept [--branch] [--not-a-secret]]
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
+  gw client icp <id> [--refresh] [--details] [--json]
+        [--set <key>=<value>...] [--accept --expect <hash>]
+      the client's ideal customer profile
+      beside the companies it won and lost (free Clay reads), as one
+      decision; --details shows every count. --set shows what a
+      correction would save. --accept approves what was printed with
+      that hash
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
         [--not-a-secret]
       record a client decision
@@ -2318,6 +2325,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       vouched,
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
+    const { approvalEnded, ICP_STANDARD } = await import("../core/icp.ts");
+    const ended = key === ICP_STANDARD ? approvalEnded(f, cid) : null;
+    if (ended) console.log(yellow(`  ${ended} gw client icp ${cid}`));
     const lines = constraintLines(s).trim();
     if (lines) console.log(`  Plan fails a plan that breaks these:\n${lines.split("\n").map((l) => `  ${l.replace(/ \(write it in.*\)$| \(quote the .*\)$|\. Plans start in dry run:.*$/, "")}`).join("\n")}`);
     return 0;
@@ -2337,7 +2347,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
       const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
+      const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
+      const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
+      if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
       console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));
       return 0;
@@ -2583,6 +2596,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     return 0;
   }
+  if (sub === "icp") return (await import("./client-icp.ts")).icpCommand(f, cid, p, io);
   throw unknownSubcommand("client", sub);
 }
 

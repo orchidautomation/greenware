@@ -1271,6 +1271,10 @@ Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies,
 
 ### A play at a gate says "replan needed"
 
+At Gate B, `the client's standards changed since Gate A was approved (icp.company.default)` means exactly that: Gate A approved a plan written under other rules, for example before you approved a new customer profile. Its approval no longer counts, and Publish would stop. Run the command it gives, which has the play planned again. Typing the old rule again with `gw client standard` doesn't clear it, because that makes a new version. If the change was a mistake, restore `clients/<id>/standards.json` from git instead.
+
+At either gate:
+
 The play is waiting at a gate, but approving it would be refused: its artifacts fail checks this `gw` runs at approval. Most often it was planned under an older release whose checks have since tightened (a `prereqs.json` from before `triggers` was required, a contract whose assertions name no `pathNode`). Greenware never changes a waiting play's artifacts, so it can't fix them; it says so before you spend a review on them:
 
 ```text
@@ -2269,6 +2273,63 @@ The published workflow, the plan, or the client's standards or decisions changed
 ### The twin sample play is missing its closed-won audience
 
 The sample play reuses a saved closed-won audience that only the seeded twin has. At Gate A (`plan.md reuses audseg_closedwon45d, which Clay doesn't have in this workspace`): `export GW_TWIN_WORKSPACE=seeded` and approve again. At Plan, with the play in `manual` (`plan.md "## Audiences" names audseg_closedwon45d, which isn't in the workspace (workspace.json)`), the client's workspace facts were read from the empty twin: `export GW_TWIN_WORKSPACE=seeded`, `gw client refresh <client>`, then `gw retry <client>/<play>`.
+
+### `gw client icp`: "Not saved: this isn't the profile you read"
+
+`--accept` saves only the profile whose hash you give with `--expect`. Between your reading and your yes, somebody took a new reading (`the deals were read again`), approved a profile (`… approved a profile on …`), or changed what the client states (`the profile stated for … changed since you read it`). Nothing was saved. The message shows the lines you read that are gone and what stands there now. When it says `The decision reads the same, and the counts or the filter behind it differ`, only `--details` shows the difference. Run `gw client icp <id>` again (with `--refresh` when the message says so), read it, and copy the command it prints.
+
+`say which profile you read, with --expect <hash>` and `--expect wants the 12-character hash` mean the hash is missing or cut short. Copy the whole command from `gw client icp <id>`.
+
+`--expect … says yes to size=…, and these corrections are others` means the hash belongs to another correction. Run the command with your `--set` and without `--accept` and `--expect`, read what it would save, and copy the command it prints.
+
+### `gw client icp`: "Not saved yet. With your corrections, every play would follow"
+
+Nothing is wrong. A correction is shown before it is saved. Copy the command under `To save exactly this`.
+
+### `gw client icp`: "gw couldn't tell what … rules in or out"
+
+The quoted words name something gw can't match, or put a word it doesn't know beside a market ("Canada is a stretch", "HVAC and construction contractors in the US"). They may be a limit, so gw targets nothing in them, and marks nothing `(recommended)` or `(suggested)` until they are settled. They are kept in the rule for every play to read. Say what you mean: `gw client icp <id> --set countries="United States, Canada"`, or reword the conditions with `--set also="never Canada"`.
+
+A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a count, not advice. The command under it shows the profile with that market in it, and saves nothing yet.
+
+### `gw client icp`: "Not saved: nothing here can be approved as it stands"
+
+gw couldn't read which sizes, countries or industries the client means, or it shows options and recommends none. In the first case approving would quietly target all of them, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second, copy the command of the option you want.
+
+A line that says gw doesn't know what "Tier 3" says is the same for a heading, a label or a table column. Rename it to something plain (`Target`, `Not a fit`) where the profile is stated, then `gw client icp <id> --refresh`.
+
+### `gw client icp`: "What was stated can't be kept as it is"
+
+The stated profile names a market and also rules it out, or no company in Clay matches it, so no play could run it and gw doesn't offer it. The line says which. Correct that part with `--set`.
+
+### `gw client icp`: "Not saved: it would target …, which the profile rules out"
+
+Your correction targets a country, industry or size that the client's own words exclude, and the message quotes them. Correct something else, or, if the exclusion no longer holds, give every condition that still does with `--set also="…"`, separated by `;`. When the words come from how the standard is applied, the message says `--set how="…"` instead.
+
+### "The profile … approved on … is no longer in force"
+
+Someone changed the rule, the filter or the "how to apply it" text of the `icp.company.default` standard after a profile was approved. Plays follow the standard as it is now, without the approval behind it, and Gate A no longer compares them with a profile. Run `gw client icp <id>` and approve one again.
+
+### "Nobody can say whether this play departs from …'s approved customer profile"
+
+The play's own copy of the approved profile, which the line names, is damaged. The client's profile is fine, and the rest of the Gate A review stands. A replan (`gw reject <client>/<play> --gate A --comment "…"`) writes the copy again.
+
+### `gw client icp`: "Not saved: a play couldn't run this profile"
+
+The message says why.
+
+- `Clay counts … companies for its filter and … for the same rule as a query`: Clay read the two forms differently, usually because a size field holds text such as `51-200`. gw won't give plays a filter it can't trust. If the client has a number field for size, map it with `gw client decide <id> fields.company_size "<field name>"`, then `gw client icp <id> --refresh`.
+- `it sets no size, country or industry limit`, or that gw reads none in it: give one, for example `--set rule="50-1,000 employees in the United States"`.
+- `no company in Clay has …`: use a value the message lists.
+- `what the profile says beyond size, country and industry is … characters`: every play reads those words whole, so gw won't shorten them. Shorten them yourself with `gw client standard <id> icp.company.default --rule "…"`.
+
+### `gw client icp`: "looks like it holds a password"
+
+The profile stated for the client, or what you gave with `--set`, holds something that looks like a password or key. It would be copied into the client's files and every play, so nothing was read or saved, and the last reading stays. Take it out where the message says it is, then run the command again. If it is no secret, say it in other words: `gw client icp` has no `--not-a-secret`.
+
+### `gw client icp`: "wins couldn't be read" or "Couldn't be read"
+
+With nothing read, there is no profile to show and the exit code is 1. The line under it gives Clay's reason. If Audiences isn't on the client's Clay plan, state the profile yourself with `gw client standard <id> icp.company.default --rule "…"`. A list headed `Couldn't be read` under a profile is what these counts miss, for example a country field under another name; the line gives the command that maps it. A failed `--refresh` keeps the last reading.
 
 ### "has no standards.proposed.json"
 

@@ -127,7 +127,7 @@ Updates this `gw` (`upgrade` is an alias): an installed copy reinstalls the newe
 gw recheck [--json]
 ```
 
-Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts (`gw reject … --to plan` or `--to spec`), and a play past Gate A whose contract has no `pathNode` or whose `golive.md` isn't edits (`gw reopen … --gate A`). Each line says where the play is, `replan needed (planned under <version>)` and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. A play that can't be read is listed as `damaged · couldn't be checked`, never counted as passing. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command, damaged?}]}`.
+Checks every play in flight against this `gw`'s rules and lists the ones it can't take forward as they stand: a play waiting at a gate whose approval would be refused on its artifacts, or at Gate B under standards that changed since Gate A (`gw reject … --to plan` or `--to spec`), and a play past Gate A whose contract has no `pathNode` or whose `golive.md` isn't edits (`gw reopen … --gate A`). Each line says where the play is, `replan needed (planned under <version>)` and the failing checks, then the command. It only reads; nothing is migrated or changed, and it exits 0 either way. A play that can't be read is listed as `damaged · couldn't be checked`, never counted as passing. `gw update` runs it for you. The version comes from the gw each stage attempt recorded (or, for attempts from before that, the stage's `stage.started` event). `--json`: `{version, plays:[{ref, where, summary, checks, command, damaged?}]}`.
 
 ### gw version
 
@@ -390,6 +390,38 @@ gw client standards <id> [--accept [--branch] [--not-a-secret]]
 ```
 
 Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`, or none of them when one looks like it holds a password, key or login: take it out of that file, or, when you have read it and it is no secret, add `--not-a-secret` ([what it lets through](#gw-answer)). A rule like that is listed without its text; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
+
+### gw client icp
+
+```bash
+gw client icp <id> [--refresh] [--details] [--set <key>=<value>...] [--accept --expect <hash>] [--json]
+```
+
+Shows the client's stated customer profile (ICP) beside the companies it won and lost in the last 12 months, and approves the profile every play follows. The first run reads Clay (free, read-only); later runs show that reading until `--refresh` takes a new one, or the stated profile changes. It prints one decision: the question, two lines of evidence, at most two options with what plays would target and what each costs, what they never target, what to check first, and the whole command for each option. `--details` adds every count behind it. How the counts are made, and the thresholds: [Customer profile](/concepts#customer-profile).
+
+`--accept` approves the profile you read and needs `--expect <hash>`, which the printed commands already carry. The 12-character hash covers everything shown: the options, every count and warning, the filter, the stated text and what the standard says about applying it. If any of them changed, because somebody took a new reading, answered first or edited the standard, nothing is saved, and gw prints the lines that differ. Without `--set`, it takes the recommended option; when none is, gw prints a command for each and a plain yes is refused.
+
+`--set` corrects a part, and can be repeated. It saves nothing by itself: gw prints the whole profile it would save, Clay's count of it and the command that saves exactly that. Adding it to a command that approves something else prints the same and exits 1. Two need no preview: `--set rule=<option>`, which picks an option you were shown, and `deal_type`.
+
+| Key | Value |
+| --- | --- |
+| `rule` | one of the options shown: `focus` (stop targeting what keeps losing), `wider` (also target where it wins) or `stated` (keep what was stated); or limits of your own: `"50-1,000 employees in the United States"`. The client's other conditions are kept beside them |
+| `size` | one range: `50-1,000`, `200+`, or `any` for no limit |
+| `countries`, `industries` | names separated by commas, as Clay holds them, or `any` |
+| `also` | every condition no filter can check, exclusions included, separated by `;`, or `none`. It replaces them all |
+| `how` | what the standard says about applying the profile, or `none`. Kept after the filter |
+| `deal_type` | the deal types that are new business, separated by commas, when gw can't tell. On its own: it changes every count, so gw reads again and you approve after |
+
+```bash
+gw client icp acme                                                     # look
+gw client icp acme --accept --expect <hash>                            # take option 1
+gw client icp acme --accept --expect <hash> --set rule=stated          # keep the stated profile
+gw client icp acme --set size=50-1,000 --set countries="United States, Canada"   # see what a correction saves
+```
+
+A corrected profile is counted by Clay when it is shown, and saved with that count. It is refused if Clay's filter and query disagree on the count, or if it would target something the client's own words rule out. Approving saves the profile as the `icp.company.default` [standard](#gw-client-standards), with its filter and, after it, whatever the standard already said about applying it. It needs a person outside a play stage, and names every play in flight that was planned for another profile, with the command that has it planned again. One waiting at Gate B says `replan needed` from then on, and Gate B can't be approved until it is. Changing that standard's rule or filter later with `gw client standard` ends the approval, and says so; `gw client standards --accept` doesn't, and keeps the approved profile.
+
+`--json`: `{client, decision, section, evidence, problems}`. `decision` is `{title, evidence, options: [{choice, label, targets, cost, rule, recommended, suggested}], targets, never, words, unchecked, how, checks, state, nameTypes, hash, restated, accept}`, with `accept` the command that takes the recommended option, or null. `targets` is what plays target when there is no choice between options, with a missing limit said (`any country`), and `never` is what they never do. `suggested` marks a recommendation the counts don't fully settle; `unchecked` is the part of `words` no filter keeps out. `section` is `{id, title, hash, facts: [{key, says, evidence, asOf, state, ask?}]}` with `state` one of `confirmed`, `proposed` or `gap`, `evidence` is the won and lost tables, and `problems` is what couldn't be read. After `--accept` there is also `replan`: `[{ref, at, next}]`. A correction that isn't saved yet prints `{client, saved: false, preview: {sentence, targets, never, how, count, filter, words, unchecked, hash}}` instead. Exits 1 when nothing could be read. See [Onboarding](/guides/onboarding#check-the-customer-profile-against-the-wins).
 
 ### gw client decide
 
