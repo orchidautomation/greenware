@@ -38,7 +38,7 @@ const FaultRule = z.object({
    * approval_required: how much of a held test its request shows. Which one live Clay does isn't recorded, so nothing may
    * depend on it. `all`: its typed inputs too. `least`: only the step or the trigger. Unset: everything but the inputs.
    */
-  shows: z.enum(["all", "least"]).optional(),
+  shows: z.enum(["all", "least", "null"]).optional(),
   rows: z.union([z.number().int().positive(), z.array(z.string())]).optional(),
   seen: z.number().default(0),
   fired: z.number().default(0),
@@ -51,7 +51,7 @@ const HeldRequest = z.object({
   cwd: z.string(),
   action: z.string(),
   workflowId: z.string().optional(),
-  shows: z.enum(["all", "least"]).optional(),
+  shows: z.enum(["all", "least", "null"]).optional(),
   decision: z.enum(["approved"]).nullable().default(null),
   result: z.unknown().optional(),
 });

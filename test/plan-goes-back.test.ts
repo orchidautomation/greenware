@@ -8,11 +8,11 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { decideGate, keptTables, keptWaiver, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { playItems } from "../src/core/inbox.ts";
 import { newPlanCommand } from "../src/core/made-guard.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -107,6 +107,56 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     writeFileSync(contract, readFileSync(contract, "utf8").replace("gold/closed_won.csv", "gold/other.csv"));
     expect(nextStep(t.f, now()).command).toContain("--waive-gold");
     expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow();
+  });
+
+  test("their reason for one check without gold data doesn't stand for another check with its id and file", async () => {
+    await approved();
+    await advance(t.f, play, { runner: new ScriptedRunner("lookalikes") });
+    expect(keptWaiver(t.f, now())).toBe(REASON);
+    const p = join(playDir(t.f, play), "contract.json");
+    const contract = JSON.parse(readFileSync(p, "utf8")) as { assertions: { kind: string; statement: string }[] };
+    contract.assertions.find((a) => a.kind === "holdout")!.statement = "No existing customer or do-not-contact company is ever messaged";
+    writeFileSync(p, JSON.stringify(contract));
+    expect(nextStep(t.f, now()).command).toContain("--waive-gold");
+    expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow("holdouts");
+  });
+
+  test("what the person said before is gone once they reject the new plan, or approve it and reopen the gate", async () => {
+    const again = () => advance(t.f, play, { runner: new ScriptedRunner("lookalikes") });
+    const askedAnew = () => {
+      expect(now()).toMatchObject({ stage: "gate_a", status: "gate", replanned: { unseen: false, kept: { gaps: [], todos: [], tables: [] } } });
+      expect([keptWaiver(t.f, now()), keptTables(t.f, now())]).toEqual([undefined, []]);
+      const { command, reason } = nextStep(t.f, now());
+      expect(command).toContain("--waive-gold");
+      expect(command).toContain("--allow-table");
+      expect(reason).toContain("supply missing holdouts");
+      expect(gateA().join("\n")).not.toContain("Kept from your earlier approval");
+      expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow();
+      expect(loadApproval(t.f, play, "A")?.decision).not.toBe("approved");
+    };
+    for (const way of ["reject", "reopen"] as const) {
+      await approved();
+      await again();
+      // The new plan reads a table the person had allowed.
+      const table = () => {
+        const p = join(playDir(t.f, play), "prereqs.json");
+        writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), existingTables: ["source:t_accounts"] }));
+      };
+      table();
+      const state = now();
+      savePlay(t.f, { ...state, replanned: { ...state.replanned!, kept: { ...state.replanned!.kept, tables: ["source:t_accounts"] } } });
+      expect(nextStep(t.f, now()).command).toBe("gw approve acme/old-plan --gate A");
+      expect(gateA().join("\n")).toContain(`Kept from your earlier approval: no gold data (your reason: ${REASON}); the table use source:t_accounts`);
+      if (way === "reject") decideGate(t.f, play, { gate: "A", decision: "rejected", comment: "Do not go without gold data, and do not read that table any more" });
+      else {
+        savePlay(t.f, { ...now(), stage: "build", status: "stopped" });
+        reopenGate(t.f, play, { gate: "A", comment: "Do not go without gold data, and do not read that table any more" });
+      }
+      await again();
+      table();
+      askedAnew();
+      t.cleanup();
+    }
   });
 });
 
