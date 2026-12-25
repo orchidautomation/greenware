@@ -188,7 +188,7 @@ What the client's fields mean
   known  Closed-won means the deal field "Stage" is "Closed Won".
   known  Closed-lost means the deal field "Stage" is "Rejected".
 
-Every line whole, with its key and evidence:
+With every line's key, evidence and full list of values:
   gw client sheet acme --all
 
 To fix lines while approving, add for each: --correct
@@ -198,9 +198,9 @@ next: gw client approve acme --expect 2825dc05a296
 
 - **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
 - A **guess** has its evidence under it. Read these.
-- A **known** line is one a person approved, or one the evidence leaves no doubt about (here, "Is Won" is on for exactly the deals in that stage).
-- A line that says who to **leave out** is always shown whole and saved whole.
-- A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest.
+- A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts.
+- Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
+- A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
 Fix lines and approve in one command. Name each line by its key:
 
@@ -209,18 +209,26 @@ gw client approve acme --expect 2825dc05a296 \
   --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
 ```
 
-The code ties your yes to the page you read, counts included. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays.
+What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes.
+
+The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
 
 `gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. A client you onboarded before the sheet existed keeps working; its next refresh or idea mentions the page once.
 
 ### What a play does with a field meaning
 
-Closed-won, closed-lost, new business, a customer and a do-not-contact flag are each recorded once: the field, the values that count, how many records hold each value, and the date. Two plays for one client then cut by the same closed-won, and neither asks. Text from the CRM is treated as data. A field name is shown on one line without marks or addresses, and a stored value that holds an address, a line break or more than 80 characters is neither used nor saved: the evidence says how many records hold one.
+Closed-won, closed-lost, new business, a customer and a do-not-contact flag are each recorded once: the field, the values that count, how many records hold each value, and the date. Two plays for one client then cut by the same closed-won, and neither asks. When a stage is renamed in the CRM and no deal holds the approved value any more, the next refresh asks about it. Text from the CRM is treated as data. A field name is shown on one line without marks or addresses, and a stored value that holds an address, a line break or more than 80 characters is neither used nor saved: the evidence says how many records hold one.
 
-A plan that uses only part of a meaning, or adds a value that isn't part of it, fails:
+A plan that uses only part of a meaning, adds a value that isn't part of it, or writes one in the wrong capitals, fails. That holds for what a cut leaves out too (`status != "Unsubscribed"` when "Never email" is a do-not-contact value as well):
 
 ```txt
-prereqs.json "[GREENWARE] won" leaves out "Contract Signed", but the client's closed-won is "Stage" = "Closed Won", "Contract Signed" (`stage`). Use it whole (`fields.closed_won` in client-facts.md), or say on its own line under "## Risks", naming `fields.closed_won`, why this play means something else
+prereqs.json "[GREENWARE] won" leaves out "Contract Signed", but the client's closed-won is "Stage" = "Closed Won", "Contract Signed" (`stage`). Use it whole (`fields.closed_won` in client-facts.md), or write this line under "## Risks", which the person approving is shown: - Departs from `fields.closed_won`: <why this play means something else>
+```
+
+That line is the only way for a play to mean something else, and you read it at Gate A next to what the cut leaves out. A saved segment or a search has no plan, so it gives the reason as `departsFrom` in `segment.json` or `search.json`. When gw can't tell what a cut does with a field, it refuses nothing and says so at Gate A:
+
+```txt
+prereqs.json "[GREENWARE] won" compares "Stage" in a way gw doesn't read (`stage contains "Won"`), so gw can't tell whether it uses the values a person approved: compare it with "Stage" in client-facts.md.
 ```
 
 ### The rules plays follow
@@ -229,8 +237,8 @@ The client's rules are its **standards**. Every plan for this client must map ea
 
 Research proposes them in `clients/acme/standards.proposed.json`, and approving the sheet adopts them with your corrections. The sheet says what each rule rests on:
 
-- `Checked: …` names what Plan holds a plan against. When a rule says a Clay function applies it, a plan that never calls that function fails with the rule's name, unless its `## Standards` row says `n/a` and why. `standards.md` has an example that passes and one that fails for each check.
-- `prose: a person checks it at Gate A` means nothing in the engine can check it.
+- `Checked: …` names what Plan holds a plan against. When a rule says a Clay function applies it, a plan that never calls that function fails with the rule's name, unless its `## Standards` row says `n/a` and why. A step that says it doesn't call the function doesn't count, and one that calls it after a step that seems to send is a line at Gate A. `standards.md` has an example that passes and one that fails for each check.
+- `prose: a person checks it at Gate A` means nothing in the engine can check it. If a rule's own words talk about checks, gw adds a line of its own saying what Plan does or doesn't hold a play to.
 
 To adopt the proposal as it is, without the rest of the sheet, use `gw client standards acme --accept`:
 
