@@ -5,7 +5,8 @@ import { join } from "node:path";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { quietLines } from "../src/cli/check-quiet.ts";
 import { pauseThese } from "../src/cli/pause.ts";
-import { liveListLines, sendingNow } from "../src/cli/suppression-save.ts";
+import { liveListLines, lostListLines, sendingNow } from "../src/cli/suppression-save.ts";
+import { lostPlays } from "../src/core/live-lists.ts";
 import { checkAll, checkClient } from "../src/core/check.ts";
 import { creditEstimate } from "../src/core/credits.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
@@ -166,8 +167,11 @@ test("a retired play holds an old list only while something can start it", () =>
   save(["b@optedout.example"]);
   unpublish(f, wf);
   savePlay(f, { ...loadPlay(f, ref), status: "retired" });
-  // Its draft still calls the trigger live; nothing of a draft runs.
-  expect(twinState(f).workflows[wf]!.triggers[0]!.status).toBe("live");
+  // Its draft still calls the trigger live, and nobody has tried whether that starts anything.
+  expect(listsNow(f, "acme")).toEqual([expect.objectContaining({ stopped: false, unpublished: true })]);
+  check();
+  expect(listInbox(f).map((x) => [x.kind, x.next])).toEqual([["opt-out", "gw pause acme/lookalikes"], ["off", "gw pause acme/lookalikes"]]);
+  editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "paused"));
   check();
   expect(items()).toEqual([]);
   expect(listsNow(f, "acme")).toEqual([]);
@@ -177,6 +181,7 @@ test("an unpublished play that a workflow still calls isn't said to be off for g
   holdsList();
   save(["b@optedout.example"]);
   unpublish(f, wf);
+  editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "paused"));
   expect(check().items).toEqual([expect.objectContaining({ kind: "off", stopped: true })]);
   addWorkflow(f, "wf_a", "Batch A", { calls: wf });
   const [off] = check().items;
@@ -184,6 +189,44 @@ test("an unpublished play that a workflow still calls isn't said to be off for g
   expect(off!.detail).toContain("It could still be started: the webhook trigger");
   expect(cron().out).toContain('contacting people on the new list: it still holds the old "customers" list');
 }, 60_000);
+
+test("an unpublished play whose trigger Clay still shows live is never called stopped, when a list is saved or by cron", () => {
+  holdsList();
+  unpublish(f, wf);
+  save(["b@optedout.example"]);
+  const said = () => liveListLines("customers", listsNow(f, "acme"), 600, false).join("\n");
+  expect(said()).toContain("unpublished; not confirmed that its live trigger can't start it");
+  expect(said()).not.toContain("stopped: Clay shows nothing");
+  expect(sendingNow("customers", listsNow(f, "acme"))).toHaveLength(1);
+  check();
+  expect(cron().out).toContain("may be contacting people on the new list: it still holds the old");
+  // A routine starts it too: named, and still there once the trigger is paused.
+  editTwin(f, (s) => {
+    s.routines[`workflow:${wf}`] = { id: `workflow:${wf}`, type: "workflow", name: "From the API", description: null };
+  });
+  expect(said()).toContain("registered as a Clay routine");
+  editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "paused"));
+  expect(said()).toContain("unpublished; not confirmed that nothing can start it");
+  expect(cron().out).toContain("may be contacting people on the new list");
+}, 60_000);
+
+test("a retired play still published, with its triggers paused and a routine that starts it, isn't a silent check", () => {
+  savePlay(f, { ...loadPlay(f, ref), status: "retired" });
+  editTwin(f, (s) => {
+    s.workflows[wf]!.triggers[0]!.status = "paused";
+    s.routines[`workflow:${wf}`] = { id: `workflow:${wf}`, type: "workflow", name: "From the API", description: null };
+  });
+  expect(check().items).toEqual([expect.objectContaining({ kind: "off", title: expect.stringContaining("not confirmed that nothing else can start it") })]);
+  expect(cron().out).toContain("not confirmed that nothing else can start it");
+}, 60_000);
+
+test("saving a list says it couldn't check a play whose publish record is damaged", () => {
+  holdsList();
+  save(["b@optedout.example"]);
+  expect(lostPlays(f, "acme")).toEqual([]);
+  writeFileSync(join(playDir(f, ref), "published.json"), '{"workflowId":');
+  expect(lostListLines("acme", "customers", lostPlays(f, "acme"), 400).join("\n")).toMatch(/Couldn't check whether acme\/lookalikes holds the old "customers" list: its publish record can't be read[^]*gw check acme/);
+});
 
 test("a play that sends nothing outside Clay isn't said to contact anyone", () => {
   holdsList();
@@ -336,7 +379,7 @@ test("an approval that can't be read is an error, a missing one an item: never '
   const path = join(playDir(f, ref), "snapshot.json");
   writeFileSync(path, readFileSync(path, "utf8").replace("trg_twin", "trg_other"));
   expect(check().unread).toEqual([expect.stringContaining("snapshot.json isn't as this factory signed it")]);
-  expect(cron()).toMatchObject({ code: 1, out: expect.stringContaining("couldn't check acme/lookalikes: snapshot.json isn't as this factory signed it") });
+  expect(cron()).toMatchObject({ code: 1, out: expect.stringContaining("couldn't check acme/lookalikes: its snapshot.json isn't as this factory signed it") });
   rmSync(path);
   expect(check().items).toEqual([expect.objectContaining({ key: "drift:acme/lookalikes:uncompared", title: expect.stringContaining("it has no signed snapshot") })]);
   expect(cron()).toMatchObject({ code: 0, out: expect.stringContaining("can't be compared with what Gate B approved") });

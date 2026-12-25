@@ -285,18 +285,20 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   const others = !state.publishedSnapshotId || (pausedAll && !record) ? startsNow(f, live, map, "gw check") : null;
   if (others?.unread.length) throw new Error(`its own triggers are off in Clay, and whether something else still starts it couldn't be read: ${others.unread[0]}`);
   const still = others ? [...others.live.map((x) => `the ${startName(x)} is live`), ...others.problems] : [];
-  const told = (what: string) => ({ detail: `${what}${still.length ? ` It could still be started: ${still.join("; ")}.` : ""}`, ...(still.length ? {} : { stopped: true as const }) });
+  // gw pause stops what it can and names the rest; a person who knows better acknowledges it.
+  const ack = (why: string) => `gw inbox ack off:${ref} --reason "<${why}>"`;
+  const told = (what: string, why: string) => ({ next: still.length ? `gw pause ${ref}` : ack(why), detail: `${what}${still.length ? ` It could still be started: ${still.join("; ")}. If you know it can't: ${ack(why)}` : ""}`, ...(still.length ? {} : { stopped: true as const }) });
   if (!state.publishedSnapshotId) {
     if (play.status === "retired" && !still.length) return done(null);
-    items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: unpublished since Greenware published it on ${day(live.publishedAt)}`, facts: "unpublished",
-      next: `gw inbox ack off:${ref} --reason "<why it is off>"`, ...told("Confirm it was meant to be turned off, or publish it again in Clay.") });
+    items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: unpublished since Greenware published it on ${day(live.publishedAt)}${still.length ? "; not confirmed that nothing can start it" : ""}`, facts: still.length ? `unpublished|${still.join("|")}` : "unpublished",
+      ...told("Confirm it was meant to be turned off, or publish it again in Clay.", "why it is off") });
     return done(null);
   }
   // Its own triggers aren't all that starts it: one a caller still starts does run, and what its runs do is checked below.
   if (others && !others.live.length) {
-    if (play.status === "retired") return done(null);
-    items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: ${paused.length === 1 ? "its trigger is" : `all ${paused.length} triggers are`} paused`, facts: `paused:${paused.map((t) => t.id).sort().join(",")}`,
-      next: `gw inbox ack off:${ref} --reason "<why it is paused>"`, ...told("Confirm it was meant to be paused, or resume the trigger in Clay.") });
+    if (play.status === "retired" && !still.length) return done(null);
+    items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: ${paused.length === 1 ? "its trigger is" : `all ${paused.length} triggers are`} paused${still.length ? "; not confirmed that nothing else can start it" : ""}`, facts: `paused:${paused.map((t) => t.id).sort().join(",")}`,
+      ...told("Confirm it was meant to be paused, or resume the trigger in Clay.", "why it is paused") });
     return done(null);
   }
   if (play.status === "retired") {

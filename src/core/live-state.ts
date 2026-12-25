@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { type ClayCallResult, clayx, clayxReads, notFound } from "../clay/clayx.ts";
@@ -12,7 +11,7 @@ import type { LivePlay } from "./live-plays.ts";
 import type { LiveState } from "./pause-record.ts";
 import { playDir } from "./play.ts";
 import { loadSetup } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { playSnapshot } from "./snapshot.ts";
 
 /**
  * What a published workflow is in Clay now, read whole: the version it serves, its budget and failure handling, every
@@ -104,12 +103,12 @@ function listed(raw: unknown, id: string): ListedTrigger[] {
 /**
  * Every trigger that is live or paused, from both lists Clay keeps: the published one holds triggers deleted in the
  * draft that still run, and the draft one holds a trigger the published list can't reconstruct. When either says a
- * trigger is live, it is. A workflow that isn't `published` runs nothing of its draft: only the published list counts.
+ * trigger is live, it is. Without `draftToo`: only what the published list says.
  */
-export function readTriggers(read: ReadJson, workflowId: string, published = true): ListedTrigger[] {
+export function readTriggers(read: ReadJson, workflowId: string, draftToo = true): ListedTrigger[] {
   const list = ["workflows", "triggers", "list", "--workflow-id", workflowId];
   const live = listed(read([...list, "--scope", "live"]), workflowId);
-  if (!published) return live;
+  if (!draftToo) return live;
   const draft = listed(read(list), workflowId);
   const out = new Map(live.map((t) => [t.id, t]));
   for (const t of draft) {
@@ -256,9 +255,9 @@ export function graphChanges(before: SnapshotGraph, after: SnapshotGraph): strin
  * `broken` which record is there and can't be used.
  */
 export function approvedState(f: Factory, live: LivePlay): { state: LiveState; gaps: string[] } | { gap: string } | { broken: string } {
-  const snap = snapshotOf(f, live.play);
+  const { snap, problem } = playSnapshot(f, live.play, live.kind === "workflow" ? live.workflowId : undefined);
   const lost = "so its triggers and settings can't be compared with what Gate B approved";
-  if (!snap && existsSync(join(playDir(f, live.play), "snapshot.json"))) return { broken: `snapshot.json isn't as this factory signed it, ${lost}` };
+  if (problem) return { broken: `${problem}, ${lost}` };
   if (!snap) return { gap: `it has no signed snapshot (snapshot.json), ${lost}` };
   if (snap.workflowId !== live.workflowId) return { broken: `the signed snapshot names ${snap.workflowId}, not the published ${live.workflowId}, ${lost}` };
   if (!snap.triggerSettings || !snap.workflowSettings) return { gap: `it was built before Greenware recorded trigger settings, ${lost}` };

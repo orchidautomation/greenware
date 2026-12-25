@@ -5,7 +5,7 @@ import type { Factory } from "./factory.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { playSnapshot } from "./snapshot.ts";
 
 /**
  * Every play Greenware put live, whatever its status now: one that stopped in Document, or was reopened, still runs in
@@ -49,7 +49,7 @@ export const targetOf = (x: LivePlay | UnreadLivePlay): LivePlay | null => (isUn
  * by itself to change something in Clay.
  */
 function signedTarget(f: Factory, play: PlayState): string | null {
-  if (!buildsFunction(play.deliverable)) return snapshotOf(f, play)?.workflowId ?? null;
+  if (!buildsFunction(play.deliverable)) return playSnapshot(f, play).snap?.workflowId ?? null;
   try {
     return Receipt.parse(JSON.parse(readFileSync(join(f.root, ".greenware", "function-publish", play.client, `${play.id}.json`), "utf8"))).receipt.workflow.id;
   } catch {
@@ -103,9 +103,8 @@ export function pauseTarget(f: Factory, play: PlayState): PauseTarget | string {
   const signed = signedTarget(f, play);
   if (live) {
     if (signed) return live;
-    const file = live.kind === "function" ? "Publish's receipt" : "snapshot.json";
-    const damaged = live.kind === "workflow" && existsSync(join(playDir(f, play), "snapshot.json"));
-    return { ...live, unsigned: damaged ? `${file} isn't as this factory signed it` : `it has no ${live.kind === "function" ? "publish receipt" : "signed snapshot"}: an older version of Greenware published it, or the file is gone` };
+    const problem = live.kind === "workflow" ? playSnapshot(f, play).problem : undefined;
+    return { ...live, unsigned: problem ?? `it has no ${live.kind === "function" ? "publish receipt" : "signed snapshot"}: an older version of Greenware published it, or the file is gone` };
   }
   // published.json is there and disagrees with the signed record: one of the two was changed, and neither is picked.
   if (got && isUnread(got) && got.problem.startsWith("published.json names")) return `${got.problem}. Nothing was changed: pause it in Clay`;

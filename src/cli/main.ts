@@ -2452,18 +2452,19 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const saved = saveSuppressionList(f, cid, list);
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
-    const { snapshotOf } = await import("../core/snapshot.ts");
+    const { playSnapshot } = await import("../core/snapshot.ts");
     const { suppressionListDrift } = await import("../core/suppression.ts");
-    const { liveListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
+    const { liveListLines, lostListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
     const { listsNow, oldLists } = await import("../core/opt-outs.ts");
+    const { lostPlays } = await import("../core/live-lists.ts");
     const live = new Set(oldLists(f, cid).map((x) => x.ref));
-    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
+    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, playSnapshot(f, pl).snap?.suppressionHashes).includes(list.name));
     console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
     // Only what Clay shows now says whether one of them is stopped, never an earlier pause or check.
     const old = listsNow(f, cid);
     const sending = sendingNow(list.name, old);
     const ask = sending.length > 0 && process.stdin.isTTY === true;
-    for (const l of liveListLines(list.name, old, termWidth(), ask)) console.log(l);
+    for (const l of [...lostListLines(cid, list.name, lostPlays(f, cid), termWidth()), ...liveListLines(list.name, old, termWidth(), ask)]) console.log(l);
     if (ask) {
       const { pauseCommand, pauseThese } = await import("./pause.ts");
       const { ttyAsker } = await import("./tty.ts");
