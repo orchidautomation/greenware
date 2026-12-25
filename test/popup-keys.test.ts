@@ -393,8 +393,9 @@ test("inbox: an answer given elsewhere while the popup waits for a person is kep
   p.type(`${"\u007f".repeat("<the segment>".length)}Health care\r`);
   await p.says("Q2 was answered meanwhile (Fintech); left as it is.");
   await p.says('Your words, not saved: "Health care"');
+  await p.says(ANSWER);
   p.type("\u001b");
-  await p.ended();
+  expect(await p.ended()).toBe(0);
   expect(answers().slice(0, 2)).toEqual(["EU only", "Fintech"]);
 });
 
