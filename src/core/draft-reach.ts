@@ -1,5 +1,5 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
-import { WRITE_WORDS } from "../clay/action-reach.ts";
+import { WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
@@ -31,7 +31,7 @@ const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Arra
 const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isRecord) : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** Reads Clay: the answer, or undefined when it couldn't be read. */
+/** Reads Clay: the answer, null when Clay says it doesn't show this, or undefined when it couldn't be read. */
 export type ReadJson = (args: string[]) => unknown;
 
 /**
@@ -110,9 +110,9 @@ type Finding = Omit<WriteStep, "name" | "id">;
 
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
-  const [, id = "", action = ""] = /^clay_action:([^/]*\/([^?]*))/.exec(tool) ?? [];
+  const [, id = "", pkg = "", action = ""] = /^clay_action:(([^/]*)\/([^?]*))/.exec(tool) ?? [];
   // An update needs a record that exists; every other write can add one.
-  if (/(?:^|-)audiences?(?:-|$)/.test(action) && WRITE_WORDS.test(action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
+  if (writesAudiences(pkg, action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     return onlyGets(body, action) ? { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" } : { why: `can send to a web address (${action}, with a method that isn't fixed at GET)`, kind: "sends" };
@@ -139,7 +139,9 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
   });
   if (nodeType === "agent") found.push(...agentWrites(body, facts));
-  else if (!tools.length && !nodeReach(nodeType, []).inside) found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
+  // What a step calls says nothing about the rest of it when its type is unknown.
+  else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
+    found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
   // One finding of a kind is enough to name the step.
   return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { id, name, ...x }])).values()];
 }
@@ -218,7 +220,7 @@ export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
   if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
   const id = ids[0];
   if (!id) {
-    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent|mcp/i.test(k));
+    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k, v]) => /claygent|mcp|browser/i.test(k) && v !== false);
     // Its own tools were judged as a step's are.
     return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
   }

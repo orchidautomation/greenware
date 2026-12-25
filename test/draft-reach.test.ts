@@ -3,7 +3,9 @@
  * and what a table function's columns and an agent's tools say. What the answers allow is tested in made-guard.test.ts.
  */
 import { describe, expect, test } from "bun:test";
+import catalog from "../src/clay/action-catalog.json" with { type: "json" };
 import { type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
+import { nodeFacts, nodeReach } from "../src/core/golive.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
 
 const lit = (value: unknown) => ({ type: "static", value });
@@ -179,7 +181,7 @@ describe("inside a table function", () => {
   const g = draft({ check: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
   const column = (name: string, type: string, actionKey?: string) => ({ id: `f_${name}`, name, type, settings: actionKey ? { actionPackageId: "pkg_clay", actionKey } : {} });
   const facts = (columns: unknown, declared = false) => {
-    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns : undefined);
+    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns ?? null : null);
     return factsOf({ readOnly: declared ? word("t_1", read) : [], read });
   };
 
@@ -246,10 +248,18 @@ describe("inside a table function", () => {
   });
 
   test("what `functions get` shows counts too when the columns can't be read", () => {
-    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : undefined);
+    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : null);
     const said = word("t_1", read("GET"));
     expect(whole(g, factsOf({ readOnly: said, read: read("GET") }))).toEqual([]);
     expect(whole(g, factsOf({ readOnly: said, read: read("POST") }))).toHaveLength(1);
+  });
+
+  test("while a read fails, no word given earlier counts", () => {
+    const shows: DraftFacts["read"] = (a) => (a[0] === "functions" ? { id: "t_1" } : null);
+    const said = word("t_1", shows);
+    const down = (which: string): DraftFacts["read"] => (a) => (a[0] === which ? undefined : shows(a));
+    expect(whole(g, factsOf({ readOnly: said, read: shows }))).toEqual([]);
+    for (const which of ["tables", "functions"]) expect(whole(g, factsOf({ readOnly: said, read: down(which) }))).toHaveLength(1);
   });
 
   test("a write beside an unclear column still decides", () => {
@@ -260,7 +270,7 @@ describe("inside a table function", () => {
 describe("an agent", () => {
   const agent = (over: object = {}) => draft({ research: { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [], ...over } });
   const facts = (over: object | null, declared: boolean | DraftFacts["readOnly"] = false) => {
-    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : undefined);
+    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : null);
     return factsOf({ readOnly: Array.isArray(declared) ? declared : declared ? word("c_1", read) : [], read });
   };
   const kinds = (g: unknown, f: DraftFacts) => whole(g, f).map((w) => w.kind);
@@ -314,6 +324,8 @@ describe("an agent", () => {
     expect(kinds(agent({ agentClaygentId: undefined, tools: TASK.tools }), factsOf())).toEqual(["sends"]);
     expect(kinds(agent({ agentClaygentId: undefined, tools: undefined }), factsOf())).toEqual(["unproven"]);
     expect(kinds(agent({ agentClaygentId: undefined, mcpServers: ["x"] }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(agent({ agentClaygentId: undefined, browserEnabled: true }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(agent({ agentClaygentId: undefined, browserEnabled: false }), factsOf())).toEqual([]);
   });
 });
 
@@ -321,4 +333,34 @@ test("only a write to Audiences is known to stay in Clay; what Greenware can't t
   const g = draft({ Save: action("upsert-audiences-record"), set: action("update-audiences-record"), task: TASK, odd: { nodeType: "teleport" }, fn: { nodeType: "subworkflow_call", subworkflowId: "wf_x" }, get: action("http-api", { method: ref("{{m}}") }) });
   expect(whole(g).filter((w) => !leavesClay(w)).map((w) => w.name)).toEqual(["Save", "set"]);
   expect(whole(g)).toHaveLength(6);
+});
+
+/**
+ * Before ORCHID-752 a test of a step and what follows it ran only when the go-live rule (nodeReach) said that each step
+ * stays inside Clay. Whatever passes here beyond that is a decision, so each is named: a function read in Clay, and an
+ * agent that can only search the web and read documents.
+ */
+test("a step the go-live rule keeps from a test still leaves Clay here, but for functions and agents that were read", () => {
+  const act = (actionPackageId: string, actionKey: string) => ({ toolType: "clay_action", actionPackageId, actionKey });
+  const passes = (body: Body) => stepWrites(draft({ n: body }), "n", true, factsOf())?.every((w) => !leavesClay(w)) === true;
+  const inside = (nodeType: unknown, tools: string[]) => nodeReach(nodeType as string, tools).inside;
+  const before = (body: Body) => inside(body.nodeType, nodeFacts(body).tools ?? []);
+  /** An agent that has only its own tools, each of which the same rule keeps in Clay as a step. */
+  const readAgent = (body: Body) => body.nodeType === "agent" && Array.isArray(body.tools) && (nodeFacts(body).tools ?? []).every((x) => x.startsWith("document_source:") || inside("tool", [x]));
+  // One an ad platform could add tomorrow: "audience" in a name doesn't make it Clay's own Audiences.
+  const unlisted = ["add-to-custom-audience", "linkedin-upload-audience", "upsert-audiences-record", "update-audience", "use-ai", "http-api"].map((key) => act("pkg_new", key));
+  const tools = [...(catalog.actions as { package: string; key: string }[]).map((a) => act(a.package, a.key)), ...unlisted, { toolType: "mcp_server" }, { toolType: "document_source" }];
+  const types = ["tool", "waterfall", "code", "map", "subworkflow_call", "teleport"];
+  const bodies: Body[] = [...types, "agent"].flatMap((nodeType) => [
+    ...tools.map((x) => ({ nodeType, agentPrompt: "x", tools: [x] })), { nodeType }, { nodeType, tools: [] }, { nodeType, message: { text: "Hi" } }, { nodeType, repTask: { title: "Call" } },
+  ]);
+  expect(bodies.length).toBeGreaterThan(5_000);
+  expect(bodies.filter((b) => passes(b) && !before(b) && !readAgent(b))).toEqual([]);
+  expect(bodies.filter((b) => !passes(b) && before(b))).toEqual([]);
+});
+
+test("a function that only reads doesn't clear a step of a type Greenware doesn't know", () => {
+  const read: DraftFacts["read"] = () => ({ data: [{ type: "basic", id: "f_1", name: "Domain" }] });
+  const kinds = (nodeType: string) => whole(draft({ n: { nodeType, tools: [{ toolType: "clay_function", tableId: "t_1", functionName: "f" }] } }), factsOf({ read })).map((w) => w.kind);
+  expect([kinds("tool"), kinds("teleport")]).toEqual([[], ["unsure"]]);
 });

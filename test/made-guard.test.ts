@@ -21,6 +21,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { readLedger } from "../src/core/ledger.ts";
+import { readToDeclare } from "../src/core/declarations.ts";
 import { declareReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -51,7 +52,7 @@ const functions = (byId: Record<string, { graph: unknown; published?: string }>)
 };
 const none = () => undefined;
 /** Clay names a table function and shows none of its columns. */
-const hidden = (args: string[]) => (args[0] === "functions" ? { id: args[2] } : undefined);
+const hidden = (args: string[]) => (args[0] === "functions" ? { id: args[2] } : null);
 const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, read).seen })), client: "acme", play: "p" });
 const rule = (graph: unknown, switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none) => eventRule(graph, ["trg_1", "tn"], factsOf(switches, read));
 
@@ -70,6 +71,18 @@ describe("what a signal event may be made from", () => {
 
   test("a direct write to Audiences: no event at all, with the step named", () => {
     expect(rule(draft({ look: READ, "Write status": { from: "look", ...UPSERT } }))).toEqual({ use: "none", why: 'The step "Write status" writes to Audiences, and the tested draft doesn\'t hold it off, so a test would save a made-up person or company' });
+  });
+
+  test("only Clay's own Audiences stay in Clay, by package: an ad platform's audience, or an action with no package, gets no event", () => {
+    const act = (actionKey: string, actionPackageId?: string) => draft({ add: { nodeType: "tool", tools: [{ toolType: "clay_action", ...(actionPackageId === undefined ? {} : { actionPackageId }), actionKey }] } });
+    const CLAY = "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1";
+    for (const g of [act("add-to-custom-audience", "pkg_ads"), act("update-custom-audience", "pkg_ads"), act("update-audiences-record", "pkg_ads"), act("update-audiences-record"), act("update-audiences-record", "")]) {
+      expect(rule(g)).toMatchObject({ use: "none", why: expect.stringContaining("writes or sends outside Clay") });
+      expect(ungatedWrites(g, factsOf(), false)).toHaveLength(1);
+    }
+    expect(rule(act("update-audiences-record", CLAY))).toMatchObject({ use: "sample", why: expect.stringContaining('"add" writes to Audiences') });
+    expect(rule(act("upsert-audiences-record", CLAY))).toMatchObject({ use: "none", why: expect.stringContaining('"add" writes to Audiences') });
+    expect(ungatedWrites(act("update-audiences-record", CLAY), factsOf(), false)).toEqual([]);
   });
 
   test("an update can't add the made-up record, so the sample may run and no real record may", () => {
@@ -376,10 +389,7 @@ const twin = (args: string[]) => {
 };
 const verifyCall = (play: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "verify", mode: "twin" });
 /** What Clay shows a person, as `gw client read-only` reads it. */
-const asPerson = (args: string[]): unknown => {
-  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
-  return r.exitCode === 0 ? r.json : undefined;
-};
+const asPerson = (args: string[]): unknown => readToDeclare(t.f, "acme", "t_suppress")(args);
 const refused = (r: { stderr: string }) => (JSON.parse(r.stderr) as { error: { code: string; message: string } }).error;
 const WRITE = (from: string) => JSON.stringify({ nodeType: "tool", name: "Save the new employer", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record", inputMappingConfig: {
   entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["domain"]), "recordFields|domain": ref("{{domain}}"),

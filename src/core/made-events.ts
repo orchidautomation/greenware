@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ClayCallResult, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, type ClayCallResult, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalCreateArgs, signalNow } from "./engine-signals.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -229,7 +229,7 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
   };
   const tryRead: ReadJson = (args) => {
     const r = send(args);
-    return r.exitCode === 0 ? r.json : undefined;
+    return answerOf(r);
   };
   const dir = playDir(f, play);
   /** What an event may be made from, for the draft as Clay returns it now. One that can't be read allows no real record. */
@@ -520,7 +520,7 @@ const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
   return (args) => {
     try {
       const r = clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay });
-      return r.exitCode === 0 ? r.json : undefined;
+      return answerOf(r);
     } catch {
       return undefined; // unread: the list then says so itself
     }
@@ -632,7 +632,7 @@ export function noteDraftSteps(f: Factory, play: PlayState): void {
   const line = (x: Told): Told => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why) });
   const told = (all: readonly ToldStep[]): Told[] => all.map((x) => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why), ...(x.id && ran.has(x.id) ? { ran: ran.get(x.id)! } : {}) }));
   const steps: DraftSteps = { unjudged: told(open), gated: told(gated), off: told(staysOff(graph, facts, edits)), before: before.map(line), maybe: maybe.map(line), unknownRuns };
-  appendEvent(f, play, "note", { draftSteps: { ...steps, key: draftStepsKey(f, play), ...(graph === undefined || again ? { again: true } : {}) } });
+  appendEvent(f, play, "note", { draftSteps: { ...steps, key: draftStepsKey(f, play), ...(!isRecord(graph) || again ? { again: true } : {}) } });
 }
 
 /** How long a list that couldn't be read in full stands before Gate B asks Clay again. */

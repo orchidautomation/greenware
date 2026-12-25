@@ -59,7 +59,7 @@ export function loadReadOnly(f: Factory, clientId: string): { functions: ReadOnl
 
 /** What Clay shows of a table function or a Claygent now. */
 export interface Shown {
-  /** Clay answered nothing about it, so nobody can say what it is now: it can't be declared, and no earlier answer covers it. */
+  /** A read of it failed, so nobody can say what it is now: it can't be declared, and no earlier answer covers it. Clay saying that it doesn't show something is an answer. */
   unread: boolean;
   /** Its fingerprint: another one means it isn't what was declared. */
   seen: string;
@@ -90,7 +90,7 @@ function showsItself(column: Raw): boolean {
   return inputs && typeof settings.actionKey === "string" && !/subroutine|claygent|agent|routine|mcp|(?:^|[^A-Za-z0-9])(?:t|c|wf)_[A-Za-z0-9]{3}/i.test(JSON.stringify(settings));
 }
 
-/** Read what Clay shows of it. A part that can't be read is in the fingerprint, so an answer given then never fits a later, fuller one. */
+/** Read what Clay shows of it. A part Clay doesn't show is in the fingerprint, so an answer given then never fits a later, fuller one. */
 export function whatClayShows(id: string, read: (args: string[]) => unknown): Shown {
   if (id.startsWith("c_")) {
     const agent = read(["claygents", "get", id]);
@@ -99,7 +99,7 @@ export function whatClayShows(id: string, read: (args: string[]) => unknown): Sh
     const whole = a.id === id && typeof version.id === "string" && typeof version.number === "number" && Array.isArray(a.tools) && typeof a.prompt === "string" && a.prompt.trim() !== "";
     const has = Array.isArray(a.tools) ? (a.tools.length ? `the ${a.tools.length} tool${a.tools.length === 1 ? "" : "s"} it has now` : "no tools now") : "tools Clay doesn't show";
     return {
-      unread: !isRecord(agent), seen: sha256([canonical(without(agent ?? null, COUNTS))]), whole,
+      unread: agent === undefined, seen: sha256([canonical(without(agent ?? null, COUNTS))]), whole,
       vouch: `this agent sends nothing and changes nothing, with ${has}${typeof version.number === "number" ? `, at version ${version.number}${version.number > 1 ? " and at the older ones a step may still use" : ""}` : ""}`,
     };
   }
@@ -109,9 +109,9 @@ export function whatClayShows(id: string, read: (args: string[]) => unknown): Sh
   const does = (data ?? []).filter((c) => c.type !== "basic" && c.type !== "source");
   const names = does.slice(0, 5).map((c) => `"${plain(c.name) || plain(c.id)}"${isRecord(c.settings) && plain(c.settings.actionKey) ? ` (${plain(c.settings.actionKey)})` : ""}`);
   // Shown in full, only what decides counts. Otherwise everything Clay shows does, and when it was last edited.
-  const itself = whole ? undefined : read(["functions", "get", id]);
+  const itself = whole ? null : read(["functions", "get", id]);
   return {
-    unread: !isRecord(columns) && !isRecord(itself),
+    unread: columns === undefined || itself === undefined,
     seen: whole ? sha256([canonical(without(data, new Set([...COUNTS, "updatedAt"])))]) : sha256([canonical(without([columns ?? null, itself ?? null], COUNTS))]),
     whole,
     vouch: names.length

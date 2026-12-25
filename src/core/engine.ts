@@ -3,7 +3,7 @@ import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayBinEnv } from "../clay/bin.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
-import { clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { harnessProblem, sweepHarnessFiles } from "../runner/harness.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
@@ -1152,7 +1152,7 @@ function draftErrors(f: Factory, play: PlayState): string[] {
   }
   const facts = draftFacts(f, play, (args) => {
     const r = read(args);
-    return r.exitCode === 0 ? r.json : undefined;
+    return answerOf(r);
   });
   const edits = goLiveEdits(f, play);
   const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error

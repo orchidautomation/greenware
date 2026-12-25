@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { checkDeclarations, openDeclarations, readToDeclare } from "../src/core/declarations.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { covers, declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
-import { clayx } from "../src/clay/clayx.ts";
+import { answerOf, clayx } from "../src/clay/clayx.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -14,8 +14,7 @@ let t: TempFactory;
 afterEach(() => t?.cleanup());
 /** Clay as a person's login reads it. */
 const read = (args: string[]): unknown => {
-  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: t.f.config.clay });
-  return r.exitCode === 0 ? r.json : undefined;
+  return answerOf(clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: t.f.config.clay }));
 };
 /** A table shown in full: one HTTP column with this method. */
 const table = (method: string, more: object[] = []) => () => ({ data: [{ id: "f_1", type: "action", name: "Partner list", updatedAt: "1", settings: { actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputsBinding: [{ name: "method", formulaText: method }] } }, ...more] });
@@ -53,7 +52,7 @@ test("declared of one Clay doesn't show in full, it holds for the play it names,
   t = tempFactory();
   catalog();
   // Clay names the function and shows none of its columns.
-  const hidden = (args: string[]) => (args[0] === "functions" ? { id: "t_suppress", name: "Suppression check" } : undefined);
+  const hidden = (args: string[]) => (args[0] === "functions" ? { id: "t_suppress", name: "Suppression check" } : null);
   expect(() => declareReadOnly(t.f, "acme", "t_suppress", { read: hidden })).toThrow("gw client read-only acme t_suppress --play <play>");
   expect(declareReadOnly(t.f, "acme", "t_suppress", { read: hidden, play: "one" })).toMatchObject({ play: "one", changed: true });
   const mine = createPlay(t.f, "acme", "lookalikes", { id: "one" });

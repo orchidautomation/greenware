@@ -788,17 +788,21 @@ const NEVER_ANSWERS = new Set(["plan_upgrade_required", "twin_unsupported"]);
 /** Whether a failed read is Clay's own standing answer (there is no such thing, or not on this plan), and not a moment's trouble reaching it. */
 export const standingNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => [2, 6].includes(r.exitCode) || NEVER_ANSWERS.has(clayErrorCode(r.stderr) ?? "");
 
+/** What a read of the draft found (ReadJson): the answer, null when Clay says it doesn't show this, undefined when it couldn't be read. */
+export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? r.json : standingNo(r) ? null : undefined);
+
 /**
  * A metering read. A busy or unreachable Clay is asked again before the agent sees an error. Undefined when it still
  * fails, null when Clay says there is no such thing.
  */
-function meterRead(args: string[], o: ClayCallOptions, deadline: number): unknown {
+function meterRead(args: string[], o: ClayCallOptions, deadline: number, asked?: { no?: boolean }): unknown {
   for (let i = 0; ; i++) {
     const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
     if (timeout <= 0) return undefined;
     const r = exec(args, o, timeout);
     const json = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
     if (json && typeof json === "object") return json;
+    if (asked) asked.no = standingNo(r);
     if (r.exitCode === 6) return null;
     const wait = METER_RETRY_MS[i];
     // An invalid or unauthorized request answers the same every time.
@@ -1965,7 +1969,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         };
         const answers = new Map<string, unknown>();
         const read = (args: string[]) => {
-          const answer = meterRead(args, o, deadline) ?? undefined;
+          const asked: { no?: boolean } = {};
+          const answer = meterRead(args, o, deadline, asked) ?? (asked.no ? null : undefined);
           answers.set(args.join(" "), answer);
           return answer;
         };

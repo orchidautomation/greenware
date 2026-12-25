@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, standingNo } from "../clay/clayx.ts";
+import { answerOf, clayx } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { claygentWrites, draftFacts, tableWrites } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
@@ -43,14 +43,14 @@ function reused(f: Factory, play: PlayRef): string[] {
 }
 
 /**
- * Reads Clay for a person's declaration. Undefined only when Clay itself says that it doesn't show this. Any other
- * failure refuses the declaration: what a moment's outage hides isn't what the person vouches for.
+ * Reads Clay for a person's declaration. Null when Clay itself says that it doesn't show this. Any other failure
+ * refuses the declaration: what a moment's outage hides isn't what the person vouches for.
  */
 export const readToDeclare = (f: Factory, client: string, id: string, play?: PlayState) => (args: string[]): unknown => {
   const r = clayx(args, { factory: f, client: loadClient(f, client), stage: "human", ...(play ? { play } : {}), mode: f.config.clay });
-  if (r.exitCode === 0) return r.json;
-  if (standingNo(r)) return undefined;
-  throw noAnswer(id);
+  const answer = answerOf(r);
+  if (answer === undefined) throw noAnswer(id);
+  return answer;
 };
 
 /** Ask Clay what each does, and keep the ones it doesn't show in full. Called when a play reaches Gate A. */
@@ -61,7 +61,7 @@ export function checkDeclarations(f: Factory, play: PlayState): void {
   const facts = draftFacts(f, play, (args) => {
     try {
       const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
-      return r.exitCode === 0 ? r.json : undefined;
+      return answerOf(r);
     } catch {
       return undefined; // unread, so it is asked about
     }
