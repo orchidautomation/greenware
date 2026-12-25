@@ -227,8 +227,8 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   if (!nodeType) return [{ id, name, why: "is of a type Greenware doesn't know", kind: "unsure" }];
   const found: Finding[] = tools.flatMap((tool): Finding[] => {
     const fn = FUNCTION.exec(tool);
-    // A function a declared switch holds in dry run, in every place the step holds its input.
-    if (fn && isDryRun(body, tool, facts.switches) && switchedOff(body, [tool], facts.switches)) return [];
+    // A function a declared switch holds in dry run, in every place the step holds its input. An agent picks the inputs itself.
+    if (fn && nodeType !== "agent" && isDryRun(body, tool, facts.switches) && switchedOff(body, [tool], facts.switches)) return [];
     if (fn) return functionWrites((fn[1] ?? fn[2])!, facts, inputs, seen);
     if (tool === "message") return [{ why: "sends a message", kind: "sends" }];
     if (tool === "rep_task") return [{ why: "creates a rep task", kind: "sends" }];
@@ -901,6 +901,9 @@ function fixedInput(node: Raw, input: string, draft: Draft, depth = 0): unknown 
   return elsewhere ? undefined : agreed([...mapped.map((m) => settle(node, m)), ...pins.map(pinned)]);
 }
 
+/** What a step fixes on the inputs of a function it calls. An agent picks them itself, so what its step holds fixes none. */
+const givenBy = (n: Raw, draft: Draft): Given => (n.nodeType === "agent" ? NOTHING_FIXED : (path) => (path.includes(".") ? undefined : fixedInput(n, path, draft)));
+
 type Held = string | number | boolean;
 /** Whether Clay could take two values for the same one: case, spaces and the type they are written in are ignored. */
 const alike = (a: Held, b: Held) => {
@@ -1069,7 +1072,7 @@ function reached(graph: unknown, start: readonly string[] | null, facts: DraftFa
   if (!way) return [UNREAD];
   const run = way.routes ? way.run((e) => !way.blocked(e)) : null;
   const steps = way.steps.filter((n) => !run || run.has(idOf(n)));
-  const writes = steps.flatMap((n) => writesOf(n, facts, (path) => (path.includes(".") ? undefined : fixedInput(n, path, way.draft)), seen));
+  const writes = steps.flatMap((n) => writesOf(n, facts, givenBy(n, way.draft), seen));
   return [...(!run || way.missing(run) ? [UNREAD] : []), ...writes];
 }
 
@@ -1170,7 +1173,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
       const fn = /^wf_[A-Za-z0-9_-]+$/.exec(FUNCTION.exec(tool)?.[1] ?? FUNCTION.exec(tool)?.[2] ?? "")?.[0];
       if (!fn || !was || seen.includes(fn) || seen.length >= MAX_DEPTH) return [];
       const graph = publishedGraph(fn, facts);
-      const as = (node: Raw, way: Way) => wayThrough(graph, null, (path) => (path.includes(".") ? undefined : fixedInput(node, path, way.draft)));
+      const as = (node: Raw, way: Way) => wayThrough(graph, null, givenBy(node, way.draft));
       return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n) }));
     });
   });
