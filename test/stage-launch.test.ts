@@ -105,7 +105,7 @@ for (const stage of STAGES)
     const settings = `${JSON.stringify(
       {
         apiKeyHelper: "/opt/key-helper",
-        env: { HTTPS_PROXY: "http://proxy.example" },
+        env: { HTTPS_PROXY: "http://proxy.example", GW_SLACK_WEBHOOK_URL: "" },
         disableAllHooks: true,
         permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [], allow: ALLOW, deny },
       },

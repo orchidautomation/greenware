@@ -1,6 +1,6 @@
 import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
@@ -9,13 +9,18 @@ import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
-import { holdsSecret } from "../core/secrets.ts";
+import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
+import { inOnePass } from "../core/hold.ts";
+import { findSecrets, holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
-import { clientLines } from "./now.ts";
+import { Changes, seeBoard } from "../core/changes.ts";
+import { inspectRun } from "../core/lease.ts";
+import { keepItems, keepModel } from "./keep.ts";
+import { clientLines, detailLines, readBoard, readInbox, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -102,7 +107,7 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean; open: string[] } } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean; open: string[] } } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -160,16 +165,29 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
+  /** Why some play's row may be out of date, or "". */
+  let unread = "";
   const refresh = () => {
-    setModel(loadBoard(f, Date.now(), props.client));
+    const read = readBoard(f, props.client, model());
+    setModel((was) => keepModel(was, read.model));
     setTick((n) => n + 1);
     startCursors();
+    // Named once, where it stays until the next key; `a` names it again.
+    if (read.unread === unread) return;
+    if (notice() === unread) setNotice("");
+    unread = read.unread;
+    if (!notice()) setNotice(unread);
   };
-  const timer = setInterval(refresh, props.refreshMs ?? 1000);
+  /** Looks at the files' times every second, and reads and draws only when one moved. */
+  const inPanel = () => (view() === "client" ? null : shown());
+  // The client panel names runs whose process died, which moves no file.
+  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
+  const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => (view() === "client" ? runs() : inPanel() ? shownRef() : ""));
+  const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const inbox = createMemo(() => (tick(), inboxItems(f, props.client)));
+  const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, readInbox(f, props.client))));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -187,12 +205,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const r = view() === "gates" ? gates()[plays.index()] : current();
     return r?.play ?? null;
   };
-  const detail = createMemo((): DetailLine[] => {
-    tick();
+  const shownLines = (): DetailLine[] => {
     if (view() === "client" && props.client) return clientLines(f, props.client);
     const play = shown();
     return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: !rows().length ? "No plays yet. Press n to drop in a raw idea." : (view() === "inbox" ? inbox() : view() === "gates" ? gates() : rows()).length ? GONE : "Nothing here needs you.", tone: "dim" as const }];
+  };
+  const detail = createMemo((): DetailLine[] => {
+    tick();
+    try {
+      return inOnePass(f, shownLines);
+    } catch (e) {
+      // A file went bad under the board: say which, and keep the rest of the board up.
+      return [{ text: `Can't be read: ${(e as Error).message.split("\n")[0]}`, tone: "bad" }, { text: "next: gw doctor", tone: "id" }];
+    }
   });
+  const detailKept = createMemo((was: DetailLine[] | undefined) => keepItems(was, detail()));
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;
   let questionList: ScrollBoxRenderable | undefined;
@@ -203,6 +230,35 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     setFlash(msg);
     setTimeout(() => setFlash(""), 4000);
   };
+  /** The version of the review `a` is opening, until its prompt has been checked. */
+  let opening = "";
+  /** `a`: read everything again, with the play's review in the panel. False, with the reason, when that can't be read. */
+  const readAgain = (): boolean => {
+    refresh();
+    setNotice(unread);
+    if (shown()?.status !== "gate") return true;
+    if (view() === "client") setView("board");
+    setTab("Review");
+    const { version, problem } = reviewOnDisk(f, shown()!);
+    opening = version;
+    if (problem) setNotice(`Not opened. ${problem}`);
+    return !problem;
+  };
+  // `opening` was taken before the prompt's summary and its hash, which binds the approval. Everything is drawn again
+  // after them, and the files must still be that version: so all three are the same one, whenever a file is rewritten.
+  createEffect(
+    on(mode, (m) => {
+      const was = opening;
+      opening = "";
+      if (m.kind !== "approve" || !was) return;
+      refresh();
+      const [client, id] = m.ref.split("/") as [string, string];
+      const { version, problem } = reviewOnDisk(f, { client, id });
+      if (m.hash && version === was) return;
+      setMode({ kind: "normal" });
+      setNotice(`Not opened. ${problem || `${m.ref} changed just now: press a again.`}`);
+    }),
+  );
   /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
   const act = (fn: (report: (line: string) => void) => void, ok: string) => {
     const lines: string[] = [];
@@ -314,11 +370,19 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
       reject(m.ref, m.gate, text);
     }
+    const start = (client: string, idea: string) => act(() => props.actions.kick(createPlay(f, client, idea)), `New play for ${client}`);
     if (m.kind === "idea" && text) {
-      act(() => {
-        const p = createPlay(f, m.client, text);
-        props.actions.kick(p);
-      }, `New play for ${m.client}`);
+      const others = otherClientsNamed(f, m.client, text);
+      // A secret is refused before anything of the idea is asked about.
+      if (!others.length || findSecrets(text).length) return start(m.client, text);
+      setNotice(namesOthers(others));
+      setMode({ kind: "whose", client: m.client, idea: text, others });
+    }
+    if (m.kind === "whose") {
+      const client = pickedClient(text, m.client, m.others);
+      if (client) return start(client, m.idea);
+      setNotice(`${namesOthers(m.others)} ${pickOne(m.client, m.others)}`);
+      setMode(m);
     }
   };
 
@@ -336,12 +400,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (mode().kind !== "normal") {
       if (key.name === "escape") {
+        if (mode().kind === "whose") setNotice("Nothing was started.");
         setMode({ kind: "normal" });
         setDraft("");
       }
       return;
     }
     const k = key.name;
+    // The key that opens a prompt isn't part of what is typed in it: without this "n" starts the idea.
+    const ask = (m: Mode) => {
+      key.preventDefault();
+      setMode(m);
+    };
     if (k === "q" || (key.ctrl && k === "c")) return props.actions.quit();
     if (k === "1") return setView("board");
     if (k === "2") return setView("inbox");
@@ -357,16 +427,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "n") {
       const client = props.client ?? plays.key()?.split("/")[0] ?? listClients(f)[0];
       if (!client) return say("No clients yet: gw client add <id>");
-      return setMode({ kind: "idea", client });
+      return ask({ kind: "idea", client });
     }
     if (view() === "inbox") {
       const acts = k === "return" || k === "enter" || k === "d";
       const item = inbox()[questions.index()];
       if (!item) return acts && inbox().length ? say(GONE) : undefined;
       if (k === "d") return answer(item.ref, item.question.id, null, `Accepted the default for ${item.question.id}`);
-      if (acts) return setMode({ kind: "answer", ref: item.ref, qid: item.question.id });
+      if (acts) return ask({ kind: "answer", ref: item.ref, qid: item.question.id });
       return;
     }
+    // What a person is about to approve is read now, not when a file was last seen to move.
+    if (k === "a" && !readAgain()) return;
     const row = view() === "gates" ? gates()[plays.index()] : current();
     if (!row) return ["a", "x", "r"].includes(k) && (view() === "gates" ? gates() : rows()).length ? say(GONE) : undefined;
     const gate = gateOf(row.play);
@@ -375,7 +447,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setTab("Review");
       return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate), hash: recordGatePreview(f, row.play, gate) });
     }
-    if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
+    if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });
 
@@ -422,6 +494,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
     if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? `${m.refused.words ? "as is · " : ""}approve · ` : m.refused.open.length ? `your ruling on ${m.refused.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
+    if (m.kind === "whose") return `${askWhich(m.client, m.others)} enter = ${m.client} ›`;
     return "";
   };
 
@@ -460,6 +533,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <box flexGrow={1} />
         <text fg={C.dim} wrapMode="none">{header().credits}</text>
       </box>
+      <Show when={model().damaged.length}>
+        <text fg={C.bad} wrapMode="word" flexShrink={0}>{` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. next: gw doctor`}</text>
+      </Show>
       <box flexDirection="row" height={1}>
         <For each={tabBar(view())}>{(t) => <text fg={t.on ? C.fg : C.dim} attributes={t.on ? BADGE : 0}>{t.label}</text>}</For>
         <box flexGrow={1} />
@@ -561,7 +637,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
               <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
             </box>
             <scrollbox flexGrow={1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
-              <For each={detail()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
+              <For each={detailKept()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
             </scrollbox>
           </box>
         </Show>
