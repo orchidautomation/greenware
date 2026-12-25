@@ -147,6 +147,26 @@ test("a on the board reads the play again before it asks for the word, so the re
   expect(s.captureCharFrame()).toContain("Stopped elsewhere");
 });
 
+test("a play window whose terminal closed exits, even when the hangup signal is ignored", async () => {
+  t = await factoryAtGateA();
+  const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
+  let drawn = "";
+  const proc = Bun.spawn(["sh", "-c", 'trap "" HUP; exec "$0" "$@"', process.execPath, main, "watch", "acme/p-01"], {
+    cwd: t.f.root,
+    env: { ...process.env, GW_NO_UPDATE_CHECK: "1" },
+    terminal: { cols: 120, rows: 40, data: (_, d) => void (drawn += new TextDecoder().decode(d)) },
+  });
+  try {
+    for (const end = Date.now() + 20_000; !drawn.includes("Activity") && Date.now() < end; ) await Bun.sleep(50);
+    expect(drawn).toContain("Activity");
+    expect(proc.exitCode).toBeNull();
+    proc.terminal!.close();
+    expect(await Promise.race([proc.exited, Bun.sleep(10_000).then(() => "still running")])).toBe(0);
+  } finally {
+    proc.kill("SIGKILL");
+  }
+});
+
 test("everything is read again after the slow poll's time, or when the clock was set back", () => {
   let key = "a";
   const c = new Changes(() => [], () => key, 1000);

@@ -10,7 +10,7 @@ import { type PlayRef, playDir } from "./play.ts";
  */
 
 /** Everything is read again this often, whatever the times say: for a disk that keeps coarse ones, and for "9m" on screen. */
-export const FULL_READ_MS = 30_000;
+export const FULL_READ_MS = 60_000;
 
 /** Numbers kept per path: a replaced file has a new inode, an edited one a new time or size. */
 const PER_PATH = 4;
