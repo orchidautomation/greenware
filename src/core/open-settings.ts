@@ -247,7 +247,7 @@ export function settingsOutputs(settings: readonly OwedSetting[]): Record<string
   return Object.fromEntries(settings.flatMap((s) => [[s.name, "string" as const], [missingOutput(s.name), "string" as const]]));
 }
 
-interface BuiltNode {
+export interface BuiltNode {
   id: string;
   name: string;
   type: string;
@@ -317,6 +317,55 @@ function madeUpValue(node: Raw, name: string): string | null {
   return found;
 }
 
+/** Every node of `workflows graph get --mode full`. */
+export function builtNodes(graph: unknown): BuiltNode[] {
+  return list((graph as { nodes?: unknown } | null)?.nodes).flatMap((raw) => {
+    const id = str(raw.id) ?? str(raw.nodeId);
+    return id ? [{ id, name: str(raw.name) ?? id, type: str(raw.nodeType) ?? "", raw }] : [];
+  });
+}
+
+/**
+ * Who reads a generated step's outputs, and whether a row it gave no value can still reach them. `<name>_missing` is the
+ * step's reason for having no `<name>`: a reader is held by it when it is code that acts on the reason, or when every
+ * path from the step to it passes a conditional that reads the reason.
+ */
+export function readersOf(graph: unknown, stepId: string): { has: (id: string, output: string) => boolean; open: (reader: BuiltNode, name: string) => boolean } {
+  const nodes = builtNodes(graph);
+  const into = new Map<string, string[]>();
+  const wire = (from: string | null, to: string | null) => {
+    if (from && to) into.set(to, [...(into.get(to) ?? []), from]);
+  };
+  for (const n of nodes) {
+    for (const e of Array.isArray(n.raw.incomingEdges) ? n.raw.incomingEdges : []) wire(edgeSource(e), n.id);
+    for (const e of Array.isArray(n.raw.outgoingEdges) ? n.raw.outgoingEdges : []) wire(n.id, edgeTarget(e));
+  }
+  const edges = (graph as { summary?: { edges?: unknown } } | null)?.summary?.edges;
+  for (const e of Array.isArray(edges) ? edges : []) wire(edgeSource(e), edgeTarget(e));
+
+  const reads = new Map(nodes.map((n) => [n.id, readsFrom(n.raw, stepId)]));
+  const has = (id: string, output: string) => reads.get(id)!.has(output) || reads.get(id)!.has("$");
+  const open = (reader: BuiltNode, name: string): boolean => {
+    // Only code can act on the reason itself: a tool or an agent that pins it still runs.
+    if (nodeKind(reader.type) === "code" && has(reader.id, missingOutput(name)) && usesReason(reader.raw, stepId, name)) return false;
+    // With the conditionals that read the reason taken out, no path from the step may still reach the reader.
+    const holds = new Set(nodes.filter((n) => nodeKind(n.type) === "conditional" && has(n.id, missingOutput(name))).map((n) => n.id));
+    const seen = new Set<string>();
+    const queue = [reader.id];
+    while (queue.length) {
+      for (const from of into.get(queue.pop()!) ?? []) {
+        if (from === stepId) return true;
+        if (!holds.has(from) && !seen.has(from)) {
+          seen.add(from);
+          queue.push(from);
+        }
+      }
+    }
+    return !holds.size;
+  };
+  return { has, open };
+}
+
 /**
  * Why a built workflow (`workflows graph get --mode full`) doesn't hold what is owed as settings: the one settings
  * step with the generated code, each required setting read by a step, a hold in front of every step that uses one,
@@ -324,11 +373,7 @@ function madeUpValue(node: Raw, name: string): string | null {
  */
 export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetting[]): string[] {
   if (!settings.length) return [];
-  const body = graph as { nodes?: unknown; summary?: { edges?: unknown } } | null;
-  const nodes: BuiltNode[] = list(body?.nodes).flatMap((raw) => {
-    const id = str(raw.id) ?? str(raw.nodeId);
-    return id ? [{ id, name: str(raw.name) ?? id, type: str(raw.nodeType) ?? "", raw }] : [];
-  });
+  const nodes = builtNodes(graph);
   const names = settings.map((s) => s.name).join(", ");
   const steps = nodes.filter((n) => oneLineOf(n.name).toLowerCase() === SETTINGS_NODE.toLowerCase());
   if (steps.length !== 1 || steps[0]!.name !== SETTINGS_NODE || nodeKind(steps[0]!.type) !== "code") {
@@ -342,18 +387,7 @@ export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetti
     errors.push(`"${SETTINGS_NODE}" doesn't hold settings.py as Greenware wrote it${absent.length ? ` (missing: ${absent.map((s) => s.name).join(", ")})` : ""}. Copy settings.py into the step unchanged: a value only a person has is never filled in by Build`);
   }
 
-  const into = new Map<string, string[]>();
-  const wire = (from: string | null, to: string | null) => {
-    if (from && to) into.set(to, [...(into.get(to) ?? []), from]);
-  };
-  for (const n of nodes) {
-    for (const e of Array.isArray(n.raw.incomingEdges) ? n.raw.incomingEdges : []) wire(edgeSource(e), n.id);
-    for (const e of Array.isArray(n.raw.outgoingEdges) ? n.raw.outgoingEdges : []) wire(n.id, edgeTarget(e));
-  }
-  for (const e of Array.isArray(body?.summary?.edges) ? body.summary.edges : []) wire(edgeSource(e), edgeTarget(e));
-
-  const reads = new Map(nodes.map((n) => [n.id, readsFrom(n.raw, step.id)]));
-  const has = (id: string, output: string) => reads.get(id)!.has(output) || reads.get(id)!.has("$");
+  const { has, open } = readersOf(graph, step.id);
   for (const s of settings) {
     const readers = nodes.filter((n) => n.id !== step.id && has(n.id, s.name));
     for (const n of nodes) {
@@ -365,24 +399,8 @@ export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetti
       errors.push(`no step reads ${s.name} from "${SETTINGS_NODE}": pin $.${s.name} in the step that needs it, so an empty value holds the row instead of being worked around`);
       continue;
     }
-    // A hold is a conditional that reads the reason: with those taken out, no path from the settings step may still reach a reader.
-    const holds = new Set(nodes.filter((n) => nodeKind(n.type) === "conditional" && has(n.id, missingOutput(s.name))).map((n) => n.id));
     for (const reader of readers) {
-      // Only code can act on the reason itself: a tool or an agent that pins it still runs.
-      if (nodeKind(reader.type) === "code" && has(reader.id, missingOutput(s.name)) && usesReason(reader.raw, step.id, s.name)) continue;
-      const seen = new Set<string>();
-      const queue = [reader.id];
-      let open = false;
-      while (queue.length && !open) {
-        for (const from of into.get(queue.pop()!) ?? []) {
-          if (from === step.id) open = true;
-          else if (!holds.has(from) && !seen.has(from)) {
-            seen.add(from);
-            queue.push(from);
-          }
-        }
-      }
-      if (open || !holds.size) {
+      if (open(reader, s.name)) {
         errors.push(`"${reader.name}" uses ${s.name} with nothing to hold a row while it is empty: ${nodeKind(reader.type) === "code" ? `also pin $.${missingOutput(s.name)} there and return held when it isn't empty, or` : ""} put a conditional on it before "${reader.name}", and end the row as held with that text as the reason`);
       }
     }
