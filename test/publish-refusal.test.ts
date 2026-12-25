@@ -815,5 +815,10 @@ test("which publishes may still go live: one with no clear answer, whenever and 
   // A second publish Clay holds on the same request is another call: the answer to the first says nothing about it.
   call("held again", { exitCode: 1, heldRequest: "aar_1", ts: new Date().toISOString() });
   expect(now().held).toMatchObject([{ id: "aar_1", settled: false, ask: [{ callId: "held again" }] }]);
+  // Nor does an answer to the last call say what became of one before it.
+  const later = (n: number) => new Date(Date.now() + n * 1000).toISOString();
+  call("lost approval", { args: ["approvals", "approve", "aar_1"], exitCode: 81, ts: later(1) });
+  call("refused approval", { args: ["approvals", "approve", "aar_1"], exitCode: 0, refused: true, ts: later(2) });
+  expect(now().held).toMatchObject([{ id: "aar_1", settled: false, ask: [{ callId: "lost approval" }] }]);
   expect(() => resolveInterruptedCall(t.f, "acme", "refused", "did-not-happen", { by: "pat" })).toThrow("has an answer from Clay");
 }, 60_000);
