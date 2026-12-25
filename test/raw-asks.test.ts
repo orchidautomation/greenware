@@ -627,6 +627,27 @@ describe("7. slips on the command line", () => {
     "gw new play acme lookalikes": "gw idea acme lookalikes",
     "gw create workflow acme lookalikes": "gw idea acme lookalikes",
   };
+  /** Where the client isn't the first word, in a factory with the clients acme and globex. */
+  const SENTENCES: Record<string, string> = {
+    "gw new workflow for acme that scores": "gw idea acme workflow for acme that scores",
+    "gw create a play for Acme": "gw idea acme a play for Acme",
+    "gw new workflow Acme lookalikes": "gw idea Acme lookalikes",
+    "gw new workflow for (globex)": 'gw idea globex workflow for "(globex)"',
+    "gw new workflow that scores": 'gw idea <client> "<raw idea>"',
+    "gw new workflow score leads": 'gw idea <client> "<raw idea>"',
+    "gw new workflow for acme and globex": 'gw idea <client> "<raw idea>"',
+  };
+  test("gw new with the client further on: the client goes first and every word stays, or it is a blank", () => {
+    for (const [typed, to] of Object.entries(SENTENCES)) expect([typed, otherWordCommand(typed.split(" ").slice(1), ["acme", "globex"])]).toEqual([typed, to]);
+    expect(otherWordCommand(["new", "workflow for acme that scores"], ["acme"])).toBe('gw idea acme "workflow for acme that scores"');
+    // With no factory to ask, a word that only goes on with the sentence is no client.
+    expect(otherWordCommand(["new", "workflow", "for", "acme"])).toBe('gw idea <client> "<raw idea>"');
+    const f = factory("acme");
+    expect(gw(f.root, ["new", "workflow", "for", "acme", "that", "scores"]).err).toContain("next: gw idea acme workflow for acme that scores\n");
+    expect(gw(f.root, ["idea", "acme", "workflow", "for", "acme", "that", "scores", "--no-run"]).code).toBe(0);
+    expect(gw(f.root, ["new", "workflow", "that", "scores"]).err).toContain('next: gw idea <client> "<raw idea>"\n');
+  });
+
   test("what a word gw doesn't have is corrected to is always a command gw takes as it stands", () => {
     for (const [typed, to] of Object.entries(SLIPS)) {
       const next = otherWordCommand(typed.split(" ").slice(1))!;

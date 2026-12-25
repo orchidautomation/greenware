@@ -187,6 +187,16 @@ const PLACEHOLDER = /^(?:[<[{(].*|[*•x.…_-]+|\$.*|%.*%|redacted|your[_-].*)$
 /** Stand-ins in a copied command: `user:password`, `USER:API_TOKEN`. */
 const STAND_IN = /^(?:(?:my|your|the)?[-_]?(?:pass(?:word|wd)?|pwd|secret|token|api[-_]?key)|[A-Z]+(?:_[A-Z]+)+)$/i;
 
+/** One word in one pair of brackets: `<hunter2>`. Two pairs, `{{…}}`, are a merge tag. */
+const IN_BRACKETS = /^([<[{(])(?!\1)([^\s<>[\]{}()]+)[>\]})]/;
+/** A stand-in with a number: `<password1>`, `<api_key_2>`, `<value-12>`. */
+const NUMBERED = /(?:^|[-_])(?:pass(?:word|wd|phrase|code)?|pwd|secret|token|key|value|field|string|text|name|user(?:name)?|login|account|client|option|step|version|var|variable|param|placeholder|example|sample|column|input|output|node|line|number|code|chars?)[-_]?\d{1,2}$/i;
+/** A value as the rules read it. Brackets make a stand-in of a word, and hide nothing of a password: `<your password>`, but not `<Summer2026!>`. */
+function unbracketed(raw: string): string {
+  const inner = IN_BRACKETS.exec(raw)?.[2];
+  return inner && !NUMBERED.test(inner) && (strength(inner) > 0 || looksGenerated(inner)) ? inner : raw;
+}
+
 /** What follows "password:" when it says something about passwords and doesn't give one away. */
 const NOT_A_PASSWORD = new Set(
   (
@@ -226,16 +236,19 @@ function looksGenerated(value: string, mixed = 10): boolean {
 }
 
 /** After "api key" and the like, an id-shaped value is the key. */
-const isNamedKey = (value: string) => looksGenerated(value) || UUID.test(value);
+const isNamedKey = (raw: string) => {
+  const value = unbracketed(raw);
+  return looksGenerated(value) || UUID.test(value);
+};
 /**
  * After a bare "key" or "token": longer than a Salesforce id (18 characters), and no plain UUID or Clay id, because
  * those are records. `0x…` is an address on a blockchain.
  */
-const isBareKey = (value: string) => !CLAY_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, 20) || (UUID.test(value) && /^[_-][A-Za-z0-9]{4}/.test(value.slice(36))));
+const isBareKey = (raw: string, value = unbracketed(raw)) => !CLAY_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, 20) || (UUID.test(value) && /^[_-][A-Za-z0-9]{4}/.test(value.slice(36))));
 
 /** How much a value looks like a password by itself: 3 `Summer2026!`, 2 `Winter2026`, 1 `hunter2`, 0 anything else. */
 function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
-  const value = raw.replace(/[.,;:?)\]'"’]+$/, "");
+  const value = unbracketed(raw).replace(/[.,;:?)\]'"’]+$/, "");
   const bare = value.replace(/!+$/, "");
   if (value.length < 6 || !/[0-9]/.test(value) || !/\p{L}/u.test(value)) return 0;
   if (PLACEHOLDER.test(value) || STAND_IN.test(value) || EMAIL_OR_LINK.test(value) || DESCRIBES.test(value) || QUANTITY.test(bare) || isName(bare, wordFollows)) return 0;
@@ -247,7 +260,8 @@ function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
 
 /** Whether the value after a word for password is one. `elsewhere`: the word wasn't English, so no plain word counts. */
 function isPassword(g: Record<string, string | undefined>, elsewhere = false): boolean {
-  const { value: raw = "", after = "", quote } = g;
+  const { after = "", quote } = g;
+  const raw = unbracketed(g.value ?? "");
   if (PLACEHOLDER.test(raw) || STAND_IN.test(raw)) return false;
   const value = raw.replace(/[.,;:)\]'’]+$/, "");
   const bare = value.replace(/[!?]+$/, "").replace(/^[#@&]/, "");
@@ -430,6 +444,8 @@ export interface Vouched {
   /** `--not-a-secret`: they read the line, and it holds none. */
   notASecret?: boolean;
   goOn?: string;
+  /** The words weren't typed: they are in a file, which `what` names, and stay there. What a person does next. */
+  inFile?: string;
   /** Told which words `--not-a-secret` let through ("--comment"), for the play's record. Never the words. */
   used?: (what: string) => void;
 }
@@ -452,6 +468,7 @@ export function refuseSecrets(text: string | null | undefined, what: string, opt
   // In one line of text its number says nothing, except where the person is asked to read it again.
   const holds = certain.length && !plain(text!).includes("\n") ? inWords([...new Set(told.map((x) => x.kind))]) : whatAndWhere(told);
   const onward = certain.length ? "" : opts.goOn ? ` If you have read it there and it is no secret, go on with ${NOT_A_SECRET}.\nnext: ${opts.goOn}` : " If it is no secret, say it in other words.";
+  if (opts.inFile) throw new SecretError(`${what} looks like it holds ${holds}, so nothing was accepted. ${opts.inFile}${onward}`);
   throw new SecretError(`${what} looks like it holds ${holds}, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login.${onward}`);
 }
 

@@ -311,6 +311,19 @@ describe("passwords as chat apps and documents write them", () => {
     for (const text of [`API key — ${hex(32)}`, `API key #2: ${hex(32)}`, `api key: # ${hex(32)}`, `api key #3: ${V}`, `api key # 3: ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
   });
 
+  test("brackets around a password or a key don't hide it, and a stand-in is still one", () => {
+    const likely = j("hunt", "er22", "abc");
+    for (const v of [likely, V, T, j("Winter", "2026")]) {
+      for (const text of [`password: <${v}>`, `password: “<${v}>”`, `password: "<${v}>"`, `password: '<${v}>'`, `password is [${v}]`, `pwd = {${v}}, user: ops`, `Password:\n<${v}>`, `Contraseña: <${v}>`]) expect([text, secretKinds(text)]).toEqual([text, ["a password"]]);
+      expect(message(() => refuseSecrets(`password: “<${v}>”`, "This idea"))).not.toContain(v);
+    }
+    for (const text of [`API key: <${hex(32)}>`, `token: [${hex(32)}]`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
+    for (const text of [
+      "password: <password>", "password: <your password>", "password: <password1>", "password: “<the password>”", "password: <PASSWORD_2>", "password: <new-password-2>", "password: [redacted]", "password: <12-character>",
+      "password: {{password1}}", "password: {{contact.password1}}", "password: {{hs_token22abc}}", "api key: <your-api-key-2>", "api key: {{HUBSPOT_TOKEN_2026}}", "passwords (SOC2, 2FA) are the hook", "password: <SSO/2FA>", "token: [audseg_0t8xk2m4n6p8q0r2s4t6]", "ops@acme.com <Q3 2026>", "login: <user1>",
+    ]) expect([text, secretKinds(text)]).toEqual([text, []]);
+  });
+
   test("the saved idea keeps the characters the check reads past", () => {
     const f = factory(["acme"]);
     const text = "Lookalikes\u00a0— “closed\u200b won”, 50–200 people\r\nＡＢＣ list";

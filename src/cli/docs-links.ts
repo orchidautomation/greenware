@@ -12,7 +12,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^HOME isn't set\b/, "home-isnt-set"],
   [/^Unknown client .*: that isn't a valid client id\b/, "unknown-client--that-isnt-a-valid-client-id"],
   [/^(Unknown client|Name the client before the idea|The client goes first)\b/, "unknown-client--did-you-mean-"],
-  [/looks like it holds .* so nothing was saved/, "this-idea-looks-like-it-holds--so-nothing-was-saved"],
+  [/looks like it holds .* so nothing was (saved|accepted)/, "this-idea-looks-like-it-holds--so-nothing-was-saved"],
   [/would put .* Clay login in .* where git would commit it/, "-would-put-s-clay-login-in--where-git-would-commit-it"],
   [/(is|are) left from an earlier client\b/, "gw-client-add-says-an-id-still-has-an-earlier-clients-files"],
   [/^factory\.yaml in .* is invalid\b/, "factoryyaml--is-invalid"],

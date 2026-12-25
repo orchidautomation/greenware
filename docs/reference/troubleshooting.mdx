@@ -176,7 +176,7 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
-`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw new workflow for acme that …` → `gw idea acme workflow for acme that …`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
 
 ### "No gw command removes a client"
 
@@ -260,7 +260,7 @@ The idea has something shaped like a password, an API key, a token, a private ke
 
 A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
-A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` or `yes` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
+A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Brackets around the value change nothing, but a stand-in such as `<your password>`, `<password1>` or `{{token}}` is fine. Read the line gw names. If it holds no secret, answer `y` or `yes` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
 
 ```text
 gw: This idea looks like it holds a password on line 1, so nothing was saved. …
@@ -269,6 +269,8 @@ next: gw idea acme - --not-a-secret
 gw: This answer looks like it holds a password on line 1, so nothing was saved. …
 next: gw answer acme/lookalikes-01 Q1 "<the same words>" --not-a-secret
 ```
+
+"The proposed … looks like it holds …, so nothing was accepted" is about a file, not about something you typed. Research wrote the text to `clients/<id>/standards.proposed.json`, and it is still there. Open the file, edit the password or key out of the rule, save it, and run `gw client standards <id> --accept`. If it was a real one, replace it in the tool it is for, above all when the factory is in git and the file was committed. If it is a false alarm, use the command in `next:`.
 
 ### "The idea names …, another client here, so it is saved and not started"
 
@@ -1205,6 +1207,7 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
+- "… only its idea was saved": `gw idea` was stopped before the play was written, so git has nothing to restore. Run `gw idea <client>` with the same words, which are in the play's `idea.md`. It finishes that play and doesn't start a second one.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
 - A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
 - The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
@@ -1412,7 +1415,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 

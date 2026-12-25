@@ -2485,7 +2485,7 @@ function reportError(e: unknown, io: Io): number {
   // Added here, not in the message, which other lines quote mid-sentence.
   if (c.exit === 1 && LOST_FILE.test(c.message) && !c.message.includes("\nnext: ")) c.message += "\nnext: gw doctor";
   if (c.exit === 2 && !io.json) {
-    const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);
+    const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands, knownClients);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));
   } else {
     console.error(`gw: ${c.message}`);

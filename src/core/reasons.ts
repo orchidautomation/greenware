@@ -64,8 +64,11 @@ const OWN_BLANK = /<\s*(?:the same [\p{L} ]+|your answer)\s*>/iu;
 
 /** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else but quotes around it: a printed command pasted without filling it in. */
 export function isPlaceholder(text: string): boolean {
-  return ONLY_BLANK.test(text);
+  return ONLY_BLANK.test(text) || holdsOnlyKeys(text);
 }
+
+/** Text made only of what a key leaves behind (Esc, an arrow) or can't be seen: nobody's words. */
+export const holdsOnlyKeys = (text: string): boolean => text.trim() !== "" && !visible(text).replace(/[\u200c\u200d]/g, "").trim();
 
 /**
  * An unfilled blank in curly quotes somewhere in `args`: one the shell split at its spaces, or one only gw prints. Any
@@ -78,8 +81,20 @@ export function curlyBlank(args: readonly string[]): string | undefined {
   return undefined;
 }
 
+const NUMBERED_BLANK = new RegExp(`(?<![\\p{L}\\p{N}_])(\\p{L}{0,2})\\d{1,3}[*_]{0,2}\\s*[:=][*_]{0,2}\\s*(${QUOTE}\\s*${BLANK}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;,\\n]))`, "mu");
+
+/**
+ * A numbered question or decision whose whole answer is a blank, in any quotes: `D1: “<your ruling>”`. `asked`: leaves
+ * out a plain `1: <your ruling>`, which an approval refuses itself, naming the question that is still open.
+ */
+export function numberedBlank(text: string, asked = false): string | undefined {
+  const [, letters, blank] = NUMBERED_BLANK.exec(text) ?? [];
+  return asked && !letters && blank?.startsWith("<") ? undefined : blank?.trim();
+}
+
 /** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */
 export function rejectPlaceholder(text: string | undefined, what: string, by = "your reason"): void {
+  if (text !== undefined && holdsOnlyKeys(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. It holds only control characters, which a key such as Esc or an arrow types. Give ${by}.`);
   if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
 }
 
