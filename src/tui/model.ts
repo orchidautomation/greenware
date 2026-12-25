@@ -4,7 +4,7 @@ import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { inspectRun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
-import type { PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -28,8 +28,8 @@ export interface BoardRow {
   dead: boolean;
   /** Minutes the play has been waiting on a human (questions, gate, manual, blocked, a run that died), else null. */
   waitingMin: number | null;
-  /** What the play costs and has spent; null until its files could be read. */
-  credits: { perRun: number; atLeast: boolean; spent: number } | null;
+  /** What the play costs and has spent. */
+  credits: { perRun: number; atLeast: boolean; spent: number };
 }
 
 export interface BoardModel {
@@ -57,7 +57,7 @@ function waitingSince(f: Factory, play: PlayState, dead: boolean): string | null
 export const runDied = (f: Factory, play: PlayState): boolean => play.status === "running" && inspectRun(f, play).state === "stale";
 
 /** One play's row. Throws when one of the files it's made from can't be read. */
-export function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
+function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
   const dead = runDied(f, play);
   const since = waitingSince(f, play, dead);
   const estimate = creditEstimate(f, play);
@@ -72,10 +72,10 @@ export function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRo
 }
 
 /** The board's totals over its rows. */
-export function boardModel(rows: BoardRow[], questions: number, damaged: PlayDamage[] = []): BoardModel {
+function boardModel(rows: BoardRow[], questions: number, damaged: PlayDamage[]): BoardModel {
   const by = (...statuses: string[]) => rows.filter((r) => !r.dead && statuses.includes(r.play.status)).length;
   const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
-  const sum = (of: (c: NonNullable<BoardRow["credits"]>) => number) => Math.round(rows.reduce((n, r) => n + (r.credits ? of(r.credits) : 0), 0) * 10) / 10;
+  const sum = (of: (c: BoardRow["credits"]) => number) => Math.round(rows.reduce((n, r) => n + of(r.credits), 0) * 10) / 10;
   return {
     rows,
     damaged,
@@ -83,7 +83,7 @@ export function boardModel(rows: BoardRow[], questions: number, damaged: PlayDam
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
     creditsSpent: sum((c) => c.spent),
     creditsEstimatedPerRun: sum((c) => c.perRun),
-    creditsAtLeast: rows.some((r) => r.credits?.atLeast),
+    creditsAtLeast: rows.some((r) => r.credits.atLeast),
   };
 }
 
@@ -94,8 +94,18 @@ export function boardModel(rows: BoardRow[], questions: number, damaged: PlayDam
 export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
   const damaged = damagedPlays(f, client);
   const bad = new Set(damaged.map((d) => d.ref));
-  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f).map((play) => boardRow(f, play, now));
-  return boardModel(rows, rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0), damaged);
+  let questions = 0;
+  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f).flatMap((play) => {
+    try {
+      const row = boardRow(f, play, now);
+      if (play.status === "waiting_human") questions += openQuestions(loadQuestions(f, play)).length;
+      return [row];
+    } catch (e) {
+      damaged.push(damageFrom(f, play, e)); // a file went bad since damagedPlays looked
+      return [];
+    }
+  });
+  return boardModel(rows, questions, damaged);
 }
 
 /**

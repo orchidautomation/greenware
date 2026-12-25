@@ -1,16 +1,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
-import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom } from "../core/gate-replan.ts";
 import { gateHash } from "../core/gates.ts";
 import { type InboxItem as StoppedItem, playItems } from "../core/inbox.ts";
 import { activeAck, loadAcks } from "../core/inbox-acks.ts";
-import { listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
-import { loadQuestions, openQuestions } from "../core/questions.ts";
-import type { PlayState } from "../core/schemas.ts";
+import { loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { clientLines as readClient } from "./now.ts";
-import { boardModel, type BoardModel, boardRow, type BoardRow, type DetailLine, detailLines as readDetail, gateOf, type InboxItem, inboxItems, loadBoard, runDied } from "./model.ts";
+import { type BoardRow, type DetailLine, detailLines as readDetail, gateOf } from "./model.ts";
 
 /**
  * The detail panel's lines, or which file couldn't be read. The panel must not throw: the board's framework then stops
@@ -50,12 +47,6 @@ function cantRead(f: Factory, ref: PlayRef, e: unknown): string {
   return `Can't read ${file ?? unreadableFile(f, ref) ?? `a file of ${refString(ref)} (${problem})`}. next: gw doctor`;
 }
 
-/** "Can't read plays/acme/p-02/plan.md. ", for the damaged plays (no row on the board) whose file can be named, or "". */
-export function damagedFiles(f: Factory, damaged: PlayDamage[]): string {
-  const files = damaged.slice(0, 3).flatMap((d) => d.file ?? unreadableFile(f, d) ?? []);
-  return files.length ? `Can't read ${files.join(", ")}. ` : "";
-}
-
 /** Which version of a play's review is on disk (its gate's hash), or why it can't be shown. One of the two is "". */
 export function reviewOnDisk(f: Factory, ref: PlayRef): { version: string; problem: string } {
   try {
@@ -69,45 +60,6 @@ export function reviewOnDisk(f: Factory, ref: PlayRef): { version: string; probl
   }
 }
 
-/** The error reading what a play's row and questions are made from, or "". */
-function rowProblem(f: Factory, play: PlayState): string {
-  try {
-    boardRow(f, play);
-    loadQuestions(f, play);
-    return "";
-  } catch (e) {
-    return cantRead(f, play, e);
-  }
-}
-
-/** A board that has read nothing yet. */
-const NO_ROWS = boardModel([], 0);
-
-/**
- * The board's model, whatever one play's files do: when a file can't be read, `unread` names it, every play's own state
- * is still read, and only what the file is needed for (that play's waiting time and credits) stays as it `was`.
- */
-export function readBoard(f: Factory, client: string | undefined, was: BoardModel = NO_ROWS): { model: BoardModel; unread: string } {
-  try {
-    return { model: loadBoard(f, Date.now(), client), unread: "" };
-  } catch (e) {
-    let unread = "";
-    const rows = boardOrder(listPlays(f, client), f).map((play): BoardRow => {
-      try {
-        const row = boardRow(f, play);
-        loadQuestions(f, play);
-        return row;
-      } catch (problem) {
-        unread ||= cantRead(f, play, problem);
-        const old = was.rows.find((r) => r.ref === refString(play));
-        const dead = runDied(f, play);
-        return { ref: refString(play), play, dead, cells: stageCells(play, dead), waitingMin: old?.play.status === play.status ? old.waitingMin : null, credits: old?.credits ?? null };
-      }
-    });
-    return { model: boardModel(rows, readInbox(f, client).length, was.damaged), unread: unread || `Can't read everything: ${(e as Error).message.split("\n")[0]}. next: gw doctor` };
-  }
-}
-
 /** The plays that stopped and wait for a person, as `gw inbox` lists them: the board's inbox names them above the questions. */
 export function readStopped(f: Factory, rows: BoardRow[]): StoppedItem[] {
   return rows
@@ -116,18 +68,7 @@ export function readStopped(f: Factory, rows: BoardRow[]): StoppedItem[] {
       try {
         return playItems(f, r.play).filter((x) => !activeAck(loadAcks(f, x.client), x));
       } catch {
-        return []; // readBoard names the file that can't be read
+        return []; // a file went bad just now: the next look finds the play damaged
       }
     });
-}
-
-/** The open questions, without those of a play whose questions can't be read (readBoard names it). */
-export function readInbox(f: Factory, client: string | undefined): InboxItem[] {
-  try {
-    return inboxItems(f, client);
-  } catch {
-    return listPlays(f, client)
-      .filter((p) => p.status === "waiting_human" && !rowProblem(f, p))
-      .flatMap((play) => openQuestions(loadQuestions(f, play)).map((question) => ({ ref: refString(play), play, question })));
-  }
 }

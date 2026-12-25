@@ -274,7 +274,7 @@ function interrupted(f: Factory, play: PlayState, reason: string): DetailLine[] 
   return [
     { text: `✗ ${stageDef(play.stage, play.deliverable).title} stopped partway: ${reason}.`, tone: "bad" },
     { text: "" },
-    { text: "Nothing is running it now. Press r to run this stage again.", tone: "dim" },
+    { text: "It no longer runs. Press r to run this stage again.", tone: "dim" },
     ...nextLines(f, play),
   ];
 }
