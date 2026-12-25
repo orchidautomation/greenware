@@ -8,6 +8,7 @@ import { showJson } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { DECISION_ACTIONS, decisionErrors, decisionsText, gateDecisions, plannerText, renderDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, gateHash, isGateApproved, openDecisions, pendingRulings } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
@@ -159,30 +160,99 @@ describe("a person's answer", () => {
   });
 });
 
-describe("a recommendation that says the opposite of its action", () => {
-  const against = (what: string): Raw => ({ ...mail, options: [{ id: "hold-them", action: "approve", what }, mail.options[1]] });
-  const SAYS_NO = ["Don't build this", "Do not approve yet", "Reject this version", "Hold off until legal has signed", "Wait for the client", "Only once the client agrees", "do\u200bn't approve"];
+/** What a team says when it means go ahead. Every one is a fine option, whatever words it uses. */
+const EVERYDAY = [
+  "Send it to everyone", "Send it to the AE who owns the account", "Send it by email every Monday", "Send this to #sales", "Send the weekly digest to AEs",
+  "Reject leads under 50 employees", "Reject personal email signups", "Reject rows with no domain", "Reject anyone who opted out",
+  "Hold out 10% of accounts", "Hold them for review", "Don't email existing customers", "Wait 3 days between touches", "Stop after 5 touches", "Only US accounts for now",
+  "Pause the sequence when they reply", "Drop leads for now", "Keep customers out", "No, everyone but customers",
+  "Send only after the lead has a verified email", "Enrich only when the domain is known", "Send the draft to the AE for approval",
+  "Send only if the account has an owner", "Ask the AE for approval before each send", "Route to the AE once the lead is scored", "Stop when they book a meeting", "Hold new leads until Monday",
+  "Skip accounts with an open deal", "Never email a customer", "Alert the owner when a deal goes quiet", "Wait for a reply before the next touch", "Not in EMEA", "Watch every account weekly",
+  "Post in #revops with the reason", "Score on fit and intent", "Use the CRM owner", "Cap at 25 per seed", "Enrich with Clay's own data", "Match on domain, then on name", "Send nothing on weekends",
+];
+/** What says not to go on yet. gw's word check catches these, and it misses others, so it only decides what is shown once more. */
+const DONT_BUILD = [
+  "Don't build this", "Do not approve yet", "Reject this version", "Hold off until legal has signed", "Wait for the client", "Only once the client agrees", "do\u200bn't approve",
+  "Don't build until legal signs", "Wait for legal", "Hold the build", "Get legal's sign-off first",
+  "Send the plan back", "Send it back", "Send it", "Send it back to the AE", "Send this version back", "Send it to legal first", "Send it to the planner", "Send the build to legal",
+  "Reject", "Reject it", "Reject the plan", "Reject v1", "Reject the leads plan", "Reject it and load accounts", "Reject until leads are loaded", "Reject to Plan and load the list", "Reject everything",
+  "No, stop here", "Stop here", "No. Stop here.", "Email weekly, then stop here", "Everyone. Reject it.", "Yes, reject the plan", "No, cancel this version", "Well, hold it", "Please wait for the list",
+];
 
-  test("fails Plan, and Spec for a function", () => {
-    for (const what of SAYS_NO) {
-      expect([what, decisionErrors(folder([against(what)]), "workflow")]).toEqual([what, [expect.stringContaining('recommends "hold-them" with action "approve", but its text reads as a no, a wait or a condition')]]);
-      expect([what, decisionErrors(folder([against(what)], {}, "contract.json"), "function").length]).toEqual([what, 1]);
+describe("an option whose text could mean a no (ORCHID-775)", () => {
+  const against = (what: string): Raw => ({ ...mail, options: [{ id: "hold-them", action: "approve", what }, mail.options[1]] });
+  /** One decision for each text: the text is the recommendation of the first, and another option of the second. */
+  const each = (texts: string[]): Raw[] => texts.map((what, i) => ({ id: `ask-${i}`, question: "Which one?", recommended: i % 2 ? "plain-one" : "x-one", options: [{ id: "x-one", action: "approve", what }, { id: "plain-one", action: "approve", what: "Everyone" }] }));
+  const pickAll = (texts: string[]) => texts.map((_, i) => `${i + 1}: x-one`).join("; ");
+
+  test("is never a plan error, recommended or not", () => {
+    expect(EVERYDAY).toHaveLength(40);
+    const doubted = (texts: string[]) => gateDecisions(folder(each(texts)), "workflow").flatMap((d, i) => (d.options[0]!.doubted ? [texts[i]] : []));
+    // Most aren't even asked about again.
+    expect(doubted(EVERYDAY.slice(0, 19))).toEqual([]);
+    expect(doubted(DONT_BUILD)).toEqual(DONT_BUILD);
+    for (const what of [...EVERYDAY, ...DONT_BUILD]) {
+      expect([what, decisionErrors(folder(each([what, what])), "workflow")]).toEqual([what, []]);
+      expect([what, decisionErrors(folder([against(what)], {}, "contract.json"), "function")]).toEqual([what, []]);
     }
-    expect(decisionErrors(folder([scope, mail]), "workflow")).toEqual([]);
   });
 
-  test("is asked at Gate A when it gets there anyway, and never settled by all as recommended", async () => {
-    await atGateA(scope, against("Don't build this"));
-    const said = refusal(() => say("all as recommended"));
-    expect(said).toContain("Still open: 2. What happens to a personal email? (recommended: Don't build this)");
-    expect(said).toContain('--comment "1 as recommended; 2: <your ruling>"');
-    expect(refusal(() => say("1: hold-them; 2 as recommended"))).toContain('"2 as recommended" takes a recommendation that says no, waits or sets a condition');
-    // An answer that leaves this version on that recommendation is no answer either.
-    t!.cleanup();
-    await atGateA({ ...against("Don't build this"), options: [...against("Don't build this").options, { id: "enrich", action: "later", what: "Look up the company" }] });
-    expect(refusal(() => say("1: enrich"))).toContain("Nothing was approved");
+  test("every everyday text can be picked, and one the check doubts takes one more yes in the same visit", async () => {
+    await atGateA(...each(EVERYDAY));
+    const said = refusal(() => say(pickAll(EVERYDAY)));
+    expect(said).toContain('→ x-one (Send the draft to the AE for approval) (this builds this version, whatever its text says)');
+    expect(said).not.toContain("(Reject leads under 50 employees)");
+    say(pickAll(EVERYDAY), true);
+    expect(loadPlay(t!.f, REF).stage).toBe("build");
+    for (const [i, what] of EVERYDAY.entries()) expect(settled(`decision.ask-${i}`)).toContain(what);
+  });
+
+  test("a text that says don't build is shown back, by its name and by as recommended, and builds once confirmed", async () => {
+    await atGateA(...each(DONT_BUILD));
+    const byName = refusal(() => say(pickAll(DONT_BUILD)));
+    for (const i of DONT_BUILD.keys()) expect([DONT_BUILD[i], byName]).toEqual([DONT_BUILD[i], expect.stringContaining(`${i + 1}. Which one? → `)]);
+    expect(byName.match(/this builds this version, whatever its text says/g)).toHaveLength(DONT_BUILD.length);
+    // Only the recommended ones are doubted here: the others recommend "Everyone".
+    const all = refusal(() => say("all as recommended"));
+    expect(all.match(/this builds this version, whatever its text says/g)).toHaveLength(Math.ceil(DONT_BUILD.length / 2));
+    for (const [i, what] of DONT_BUILD.entries()) if (i % 2 === 0) expect([what, all]).toEqual([what, expect.stringContaining(`${i + 1}. Which one? → as recommended: `)]);
+    say("all as recommended", true);
+    expect(loadPlay(t!.f, REF).stage).toBe("build");
+  });
+
+  test("the list says it builds, whatever its text says, and it is never out of reach", async () => {
+    const legal = { id: "legal-gate", action: "approve", what: "Don't build until legal signs" };
+    const dir = await atGateA(scope, { ...mail, options: [...mail.options, legal] });
+    expect(decisionsText(gateDecisions(dir, "workflow"))).toContain("- Or (builds this version, whatever its text says): `legal-gate` Don't build until legal signs");
+    const said = refusal(() => say("1: everyone; 2: legal-gate"));
+    expect(said).toContain(`Nothing was approved yet: Build would be told exactly this, and would start right away: 2. What happens to a personal email? → legal-gate (Don't build until legal signs) (this builds this version, whatever its text says).`);
+    expect(said).toContain(`--comment "1: everyone; 2: legal-gate" --expect ${gateHash(t!.f, REF, "A")} --as-is`);
+    say("1: everyone; 2: legal-gate", true);
+    expect(settled("decision.personal-email")).toContain("legal-gate (Don't build until legal signs)");
+  });
+
+  test("an option for after go-live leaves this version on the recommendation, so its doubt counts there too", async () => {
+    const plan = against("Don't build this");
+    await atGateA({ ...plan, options: [...plan.options, { id: "enrich", action: "later", what: "Look up the company" }] });
+    expect(refusal(() => say("1: enrich"))).toContain("This version, as recommended: Don't build this (this builds this version, whatever its text says)");
     say("1: drop");
     expect(loadPlay(t!.f, REF).stage).toBe("build");
+  });
+
+  test("a clear plan still takes one visit and one command", async () => {
+    await atGateA(scope, mail);
+    say("all as recommended");
+    expect(loadPlay(t!.f, REF).stage).toBe("build");
+  });
+
+  test("a standing approval doesn't cover one, as is or not", async () => {
+    await atGateA(scope, against("Send it back"));
+    for (const answer of ["1: everyone; 2: hold-them", "1: everyone; 2 as recommended", "all as recommended"]) {
+      for (const asIs of [undefined, true] as const) {
+        expect([answer, refusal(() => decideGate(t!.f, REF, { gate: "A", decision: "rejected", approveReplan: true, comment: `Plan limit: cap 25 -> 10\n${answer}`, asIs }))]).toEqual([answer, expect.stringContaining("would be shown back to you at the gate before it counts")]);
+      }
+    }
   });
 
   test("a recommended action other than approve is never settled either", async () => {
@@ -297,50 +367,111 @@ describe("what a new plan is held to", () => {
     for (const typed of ["1: keep", "1: Keep", "1: KEEP"]) for (const asIs of [undefined, true] as const) expect([typed, refusal(() => say(typed, asIs))]).toEqual([typed, expect.stringContaining("stops here: gw stop acme/p-01")]);
   });
 
-  test("an option that approves can't be named, or worded, like a no or a wait", async () => {
+  test("an option that approves can't be named like a no or a wait", async () => {
     for (const id of ["not-yet", "on-hold", "no-go", "nah", "wait-for-legal", "dont-build"]) {
       expect([id, withOption({ id, action: "approve", what: "Keep them" })]).toEqual([id, expect.stringContaining("its name reads as a no or a wait")]);
       expect([id, withOption({ id, action: "wait", what: "Legal signs" }).includes("reads as")]).toEqual([id, false]);
     }
     for (const id of ["hold-for-review", "no-eu-contacts", "not-gmail"]) expect([id, withOption({ id, action: "approve", what: "Keep them" })]).toEqual([id, ""]);
-    const legal = { id: "legal-gate", action: "approve", what: "Don't build until legal signs" };
-    expect(withOption(legal)).toContain('option "legal-gate" has action "approve", but its text reads as a no, a wait or a condition');
-    // Not the recommended one, and at Gate A anyway: it shows that it can't be picked, and it can't.
-    const dir = await atGateA({ ...mail, options: [...mail.options, legal, { id: "nah", action: "approve", what: "Keep them" }] });
-    expect(decisionsText(gateDecisions(dir, "workflow"))).toContain("- Or (its text says otherwise, so it can't be picked): `legal-gate` Don't build until legal signs");
-    for (const asIs of [undefined, true] as const) expect(refusal(() => say("1: legal-gate", asIs))).toContain("has a text that says otherwise, so it can't be picked");
+    await atGateA({ ...mail, options: [...mail.options, { id: "nah", action: "approve", what: "Keep them" }] });
     expect(refusal(() => say("1: nah"))).toContain(SHOWN_BACK);
   });
 
-  test("everyday options pass, and one that stops, waits or sends the plan back doesn't (ORCHID-775)", () => {
-    const says = (what: string) => withOption({ id: "x-1", action: "approve", what });
-    for (const what of [
-      "Send it to everyone", "Send it to the AE who owns the account", "Send it by email every Monday", "Send this to #sales", "Send the weekly digest to AEs",
-      "Reject leads under 50 employees", "Reject personal email signups", "Reject rows with no domain", "Reject anyone who opted out",
-      "Hold out 10% of accounts", "Hold them for review", "Don't email existing customers", "Wait 3 days between touches", "Stop after 5 touches", "Only US accounts for now",
-      "Pause the sequence when they reply", "Drop leads for now", "Keep customers out", "No, everyone but customers",
-    ]) expect([what, says(what)]).toEqual([what, ""]);
-    for (const what of [
-      "Don't build until legal signs", "Wait for legal", "Hold the build", "Get legal's sign-off first",
-      "Send the plan back", "Send it back", "Send it", "Send it back to the AE", "Send this version back", "Send it to legal first", "Send it to the planner", "Send the build to legal",
-      "Reject", "Reject it", "Reject this version", "Reject the plan", "Reject v1", "Reject the leads plan", "Reject it and load accounts", "Reject until leads are loaded", "Reject to Plan and load the list", "Reject everything",
-      "No, stop here", "Stop here", "No. Stop here.", "Email weekly, then stop here", "Everyone. Reject it.", "Yes, reject the plan", "No, cancel this version", "Well, hold it", "Please wait for the list",
-    ]) expect([what, says(what)]).toEqual([what, expect.stringContaining("reads as a no, a wait or a condition")]);
-  });
-
-  test("yes names the option a plain yes means: one of its options, and never one that says no", async () => {
-    const asks = (yes: string, options: Raw[] = []) => decisionErrors(folder([{ ...mail, yes, options: [...mail.options, ...options] }]), "workflow").join("\n");
-    expect(asks(String(mail.recommended))).toBe("");
-    expect(asks("someone")).toContain('yes is "someone", which isn\'t one of its options');
+  test("yes names one of the options, and one that isn't the recommendation is shown back in its own words", async () => {
     const no = { id: "nobody-new", action: "approve", what: "Don't email anyone new" };
-    expect(asks("nobody-new", [no])).toContain("but that option says no");
-    // One that gets to Gate A anyway is shown back like a yes the plan says nothing about, and one that needs a new plan is never given.
-    const options = [{ id: "everyone", action: "approve", what: "Everyone" }, no, { id: "one-territory", action: "replan", what: "One territory" }];
-    await atGateA({ ...scope, recommended: "everyone", yes: "nobody-new", options });
-    expect(refusal(() => say("1: yes"))).toContain('yes → "Everyone" (the recommended option, `everyone`)');
-    t!.cleanup();
+    const asks = (yes: string) => decisionErrors(folder([{ ...mail, yes, options: [...mail.options, no] }]), "workflow").join("\n");
+    expect([asks(String(mail.recommended)), asks("nobody-new")]).toEqual(["", ""]);
+    expect(asks("someone")).toContain('yes is "someone", which isn\'t one of its options');
+    const options = [{ id: "everyone", action: "approve", what: "Everyone" }, no, { id: "one-territory", action: "replan", what: "One territory" }, { id: "champions", action: "later", what: "Only champions" }];
+    for (const [yes, recommended, picks] of [
+      ["nobody-new", "everyone", 'yes → "Don\'t email anyone new" (not the recommended option, `nobody-new`)'],
+      ["champions", "everyone", 'yes → "Only champions" (for after go-live, `champions`)'],
+      [undefined, "everyone", 'yes → "Everyone" (the recommended option, `everyone`)'],
+      // The recommendation itself, and it opens with a no: "Email anyone new? Yes" can't be told from it.
+      ["nobody-new", "nobody-new", 'yes → "Don\'t email anyone new" (the recommended option, `nobody-new`)'],
+    ] as const) {
+      await atGateA({ ...scope, recommended, yes, options });
+      expect([yes, refusal(() => say("1: yes"))]).toEqual([yes, expect.stringContaining(picks)]);
+      t!.cleanup();
+    }
     await atGateA({ ...scope, recommended: "everyone", yes: "one-territory", options });
     expect(refusal(() => say("1: yes", true))).toContain("names `one-territory`, which this version can't give");
+    t!.cleanup();
+    await atGateA({ ...scope, recommended: "everyone", yes: "everyone", options });
+    say("1: yes");
+    expect(settled("decision.watch-scope")).toContain("as recommended: Everyone");
+  });
+
+  test("two different answers to one decision are refused, whatever stands, and both are quoted", async () => {
+    await atGateA(scope, mail);
+    for (const [comment, first, second, asked, command] of [
+      ["1: no, stop here; 1: everyone; 2: drop", "1: no, stop here", "1: everyone", "question 1", "2: drop; 1: <your ruling>"],
+      ["1: everyone; 1: no, stop here; 2: drop", "1: everyone", "1: no, stop here", "question 1", "2: drop; 1: <your ruling>"],
+      ["1: wait for legal; 1: everyone; 2: drop", "1: wait for legal", "1: everyone", "question 1", "2: drop; 1: <your ruling>"],
+      ["1: everyone; 2: wait for legal; 2: yes", "2: wait for legal", "2: yes", "question 2", "1: everyone; 2: <your ruling>"],
+      ["1-2: go ahead; 2: drop", "1-2: go ahead", "2: drop", "question 2", "1: go ahead; 2: <your ruling>"],
+      ["1, 2: as recommended; 2: drop", "1, 2: as recommended", "2: drop", "question 2", "1 as recommended; 2: <your ruling>"],
+      ["all as recommended; 2: wait", "all as recommended", "2: wait", "question 2", "1 as recommended; 2: <your ruling>"],
+      ["2: wait for legal; all as recommended", "2: wait for legal", "all as recommended", "question 2", "1 as recommended; 2: <your ruling>"],
+      ["1: everyone; personal-email: drop; 2: hold-them", "personal-email: drop", "2: hold-them", "question 2", "1: everyone; 2: <your ruling>"],
+      ["1: ?; 1: everyone; 2: drop", "1: ?", "1: everyone", "question 1", "2: drop; 1: <your ruling>"],
+    ] as const) {
+      for (const asIs of [undefined, true] as const) {
+        const said = refusal(() => say(comment, asIs));
+        expect([comment, said]).toEqual([comment, expect.stringContaining(`Nothing was approved: "${first}" and "${second}" are different answers to ${asked} (give one), so ${asked} still needs your decision`)]);
+        expect([comment, said]).toEqual([comment, expect.stringContaining(`--comment "${command}"`)]);
+      }
+    }
+  });
+
+  test("an approval an older gw took with two answers still stands on the last one", async () => {
+    const dir = await atGateA(scope, mail);
+    say("1: everyone; 2: drop");
+    const p = join(dir, "approvals", "A.json");
+    const { mac: _, ...was } = JSON.parse(readFileSync(p, "utf8"));
+    writeFileSync(p, JSON.stringify(signRecord(t!.f.root, { ...was, comment: "1: everyone; 1: only the CFO; 2: drop" })));
+    expect(settled("decision.watch-scope")).toBe("Who is watched?: only the CFO");
+  });
+
+  test("the same answer twice, and a specific pick beside the rest, are one answer", async () => {
+    for (const [comment, first, second] of [
+      ["1: everyone; 1: Everyone.; 2: drop", "everyone (Everyone at customer accounts)", "drop (Drop them)"],
+      ["1: everyone; 1 as recommended; 2: drop", "as recommended: Everyone at customer accounts", "drop (Drop them)"],
+      ["all as recommended; 2: hold-them", "as recommended: Everyone at customer accounts", "hold-them (Hold them for review)"],
+      ["2: drop; rest as recommended", "as recommended: Everyone at customer accounts", "drop (Drop them)"],
+      ["rest as recommended; 2: drop", "as recommended: Everyone at customer accounts", "drop (Drop them)"],
+      ["2: drop; everything else as recommended", "as recommended: Everyone at customer accounts", "drop (Drop them)"],
+      ["2: drop; all the rest as recommended", "as recommended: Everyone at customer accounts", "drop (Drop them)"],
+    ] as const) {
+      await atGateA(scope, mail);
+      say(comment);
+      expect([comment, settled("decision.watch-scope"), settled("decision.personal-email")]).toEqual([comment, `Who is watched?: ${first}`, `What happens to a personal email?: ${second}`]);
+      t!.cleanup();
+    }
+  });
+
+  test("another decision's option is meant only when its name is the whole answer", async () => {
+    const list = { id: "load-list", question: "Load the list?", recommended: "as-is-now", options: [{ id: "as-is-now", action: "approve", what: "Take it as it stands" }, { id: "all", action: "wait", what: "Load every account" }, { id: "weekly", action: "replan", what: "Load it weekly" }] };
+    await atGateA(list, mail, scope);
+    for (const own of ["drop them all", "daily, not weekly"]) expect(refusal(() => say(`1: as-is-now; 2: hold-them; 3: ${own}`))).toContain(`3. Who is watched? → "${own}"`);
+    for (const asIs of [undefined, true] as const) for (const whole of ["all", "Weekly."]) expect([whole, refusal(() => say(`1: as-is-now; 2: hold-them; 3: ${whole}`, asIs))]).toEqual([whole, expect.stringContaining("which this version can't give")]);
+    // In its own decision it is refused wherever it stands.
+    expect(refusal(() => say("1: daily, not weekly; 2: hold-them; 3: everyone", true))).toContain("names `weekly`, which this version can't give");
+    say("1: as-is-now; 2: hold-them; 3: drop them all", true);
+    expect(settled("decision.watch-scope")).toBe("Who is watched?: drop them all");
+  });
+
+  test("the command printed after answers are shown back is refused once the plan has changed", async () => {
+    const dir = await atGateA(scope, mail);
+    const shown = gateHash(t!.f, REF, "A");
+    for (const comment of ["1: only the CFO; 2: drop", "1: ?; 2: drop", "2: drop", "yes"]) expect([comment, refusal(() => say(comment))]).toEqual([comment, expect.stringContaining(`--expect ${shown}`)]);
+    const p = join(dir, "prereqs.json");
+    writeFileSync(p, readFileSync(p, "utf8").replace("Drop them", "Send them on"));
+    const run = (expectedArtifactHash: string) => decideGate(t!.f, REF, { gate: "A", decision: "approved", comment: "1: only the CFO; 2: drop", asIs: true, expectedArtifactHash });
+    expect(refusal(() => run(shown))).toContain("Gate A changed since you reviewed it");
+    expect(refusal(() => run(shown))).toContain("Changed: prereqs.json");
+    run(gateHash(t!.f, REF, "A"));
+    expect(loadPlay(t!.f, REF).stage).toBe("build");
   });
 
   test("what picking each option does stands beside it, before the planner's words", () => {
@@ -411,12 +542,12 @@ test("a function's and a routine's decisions are in contract.json, bound to the 
       const r = await fn.runStage(ctx);
       if (ctx.stage !== "spec") return r;
       const p = join(ctx.dir, "contract.json");
-      const again = { ...mail, options: [{ ...mail.options[0], what: first ? "Don't build this" : "Hold them for review" }, mail.options[1]] };
+      const again = { ...mail, options: [{ ...mail.options[0], ...(first ? { action: "wait" } : {}) }, mail.options[1]] };
       writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), decisions: [again] }));
       first = false;
       return r;
     } };
-    // The first Spec recommends the opposite of its action, so it is sent back once.
+    // The first Spec recommends something that has to be done first, so it is sent back once.
     expect(await advance(t.f, REF, { runner })).toMatchObject({ stage: "gate_a", status: "gate" });
     expect(loadPlay(t.f, REF).attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["flawed", "success"]);
     expect(nextStep(t.f, loadPlay(t.f, REF))).toMatchObject({ action: "rule", command: expect.stringContaining('--comment "<the user\'s rulings>"') });
@@ -489,7 +620,7 @@ test("a standing approval waits for every open decision, and takes the ones answ
   // Any other answer than the recommended one asks for a plan the approval doesn't cover, and nothing would hold the replan to it.
   expect(refusal(() => send(`${LIMIT}\n1: everyone; 2: drop`))).toContain("your answer to 2 is another one");
   expect(refusal(() => send(`${LIMIT}\n1: only the CFO; 2: hold-them`, true))).toContain("your answer to 1 is another one");
-  expect(refusal(() => send(`${LIMIT}\n1: everyone; 2: yes`))).toContain('"2: yes" isn\'t an option\'s name or "as recommended"');
+  expect(refusal(() => send(`${LIMIT}\n1: everyone; 2: yes`))).toContain('"2: yes" would be shown back to you at the gate');
   send(`${LIMIT}\n1: everyone; 2: as recommended`);
   expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "plan", autoApprove: { comment: LIMIT } });
 });

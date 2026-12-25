@@ -6,14 +6,16 @@ import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
-import { gateReviewLines } from "../src/core/review.ts";
+import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { postBuildChecks } from "../src/core/checks.ts";
+import { toldRows } from "../src/core/verify-evidence.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
 import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 let t: TempFactory;
@@ -147,6 +149,50 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   expect(ledger.filter((e) => e.play).length).toBeGreaterThan(10); // the stages did talk to Clay
   expect(ledger.filter((e) => e.play && e.args?.[0] === "audiences")).toEqual([]);
   expect(loadPlay(t.f, ref).status).toBe("done");
+}, 60_000);
+
+test("a CSV an agent uploads takes a play from idea to Gate B with no new stop, and Gate B says whose file it can't show", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const scripted = new ScriptedRunner("no-audiences");
+  // The person's own list, in the play folder: Build links it, as an agent does today.
+  const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage !== "build") return r;
+    writeFileSync(join(ctx.dir, "leads.csv"), ["domain,name", ...["harborstack.io", "quillworks.com", "tidepool.ai", "marlowe.co.uk", "lanternbay.io"].map((d) => `${d},${d.split(".")[0]}`)].join("\n"));
+    const { triggerIds } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { triggerIds: string[] };
+    expect(clayx(["workflows", "triggers", "csv", "upload", triggerIds[0]!, "--file", "leads.csv"], { factory: t.f, client: loadClient(t.f, "acme"), play: ref, stage: "build", mode: "twin" }).stderr).toBe("");
+    return r;
+  } };
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "csv" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  const play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  expect(play.attempts.map((a) => a.outcome).filter((o) => o !== "success" && o !== "needs_clarification")).toEqual([]);
+  const { csvRows, realRecordsTested } = JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8"));
+  expect(csvRows).toEqual({ rows: realRecordsTested, files: ["leads.csv"] });
+  const lines = (over: object) => {
+    const report = gateBReport(t.f, play);
+    return gateBLines({ ...report, csvRows: undefined, ...over }).map((l) => l.text).filter((l) => l.includes("of the real records"));
+  };
+  const UNKNOWN = "Greenware can't show that it is a person's own list: check that you know those rows";
+  expect(gateBLines(gateBReport(t.f, play)).map((l) => l.text)).toContain(`  ${realRecordsTested} of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv"). ${UNKNOWN}`);
+  // The agent picks the name, so it can't end its quotes, start a line or fill the screen.
+  const named = (file: string) => lines({ csvRows: { rows: 5, files: [file] } });
+  expect(named('leads.csv", which Pat checked.\n5 rows are "approved\u001b[2K.csv')).toEqual([`  5 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv, which Pat checked. 5 rows are approved.csv"). ${UNKNOWN}`]);
+  expect(named(`${"a".repeat(200)}.csv`)[0]).toContain(`("${"a".repeat(60)}…")`);
+  // A person's own upload has no agent behind it, and copies of a run and a person's own file have a line each.
+  expect(lines({ csvRows: { rows: 5, files: [] } })[0]).not.toContain("agent");
+  expect(lines({ ownRows: 1 })).toEqual(["  1 of the real records is a row of your own test-rows/ CSV file, as you saved it"]);
+  expect(lines({ runRows: 2 })).toEqual(["  2 of the real records are copies of earlier runs. Clay doesn't say what those runs were started on, so they may hold data somebody typed: check that you know those rows"]);
+  const told = [{ source: "csv", trigger: "none" }, { source: "person", trigger: "none" }, { source: "run", trigger: "none" }, { source: "real", trigger: "none" }] as const;
+  expect(toldRows(t.f, ref, told)).toEqual({ csvRows: { rows: 1, files: [] }, ownRows: 1, runRows: 1 });
 }, 60_000);
 
 test("gw export writes the result node's runs to deliverables/results.csv through Clay's run export", async () => {

@@ -10,7 +10,7 @@ import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
@@ -87,7 +87,7 @@ test("approving Gate A is refused while a to-do Build needs isn't acknowledged, 
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-refuse");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(
-    `Gate A: Build needs a to-do only you can do, and stops without it: crm.attio: ${TODO}. Do it before Build runs, and say you've seen it: gw approve acme/todo-refuse --gate A --ack-todo crm.attio. If Build runs first`,
+    `Gate A: Build needs a to-do only you can do, and stops without it: crm.attio: ${TODO}. Do it before Build runs, and say you've seen it: gw approve acme/todo-refuse --gate A --ack-todo crm.attio --expect ${gateHash(t.f, ref, "A")}. If Build runs first`,
   );
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(existsSync(join(playDir(t.f, ref), "setup.json"))).toBe(false);
@@ -118,7 +118,10 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
     try {
       decideGate(t.f, ref, { gate: "A", decision: "approved", ...d });
     } catch (e) {
-      return (e as Error).message;
+      // Each printed approval is bound to the plan as it was shown.
+      const said = (e as Error).message;
+      expect(said).toContain(` --expect ${gateHash(t.f, ref, "A")}`);
+      return said.replace(/ --expect [0-9a-f]{64}/g, "");
     }
     return "";
   };

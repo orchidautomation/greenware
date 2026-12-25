@@ -84,10 +84,12 @@ async function whatIsWrong(r: Asker, reply: string, rejecting = false): Promise<
  * with them on record, send the play back with them, or leave it. `approve` alone approves too, and the record says the
  * words were set aside. One key never approves, here either.
  */
-async function chooseFor(r: Asker, e: WordsRefused, { settled, waiting }: HeldWords, rejection: boolean): Promise<"as-is" | "set-aside" | "reject" | "cancel" | { more: string }> {
+async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, waiting }: HeldWords, rejection: boolean): Promise<"as-is" | "set-aside" | "reject" | "cancel" | { more: string }> {
   say(e.why, red);
   const { asked, open } = e.parts;
   if (settled.length) say(`Your rulings so far: "${settled.join("; ")}"`, bold);
+  if (means.length) say(`That is: ${means.join("; ")}`);
+  if (replaced.length) say(`Replaced, and only on record: "${oneLine(replaced.join("; "))}"`, dim);
   if (waiting.length) say(`Your words: "${oneLine(waiting.join("; "))}"`, bold);
   // What is still open is asked for on its own: the rulings that hold don't have to be typed again.
   const again = !rejection && (open.length > 0 || asked.length > 0);
@@ -305,30 +307,40 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           refused = true;
           return;
         }
+        /** Words gw wouldn't take as they are, with what was typed before them. */
+        const onWords = async (e: WordsRefused, before?: HeldWords): Promise<void> => {
+          const held = holdWords(e, before);
+          const choice = await chooseFor(r, e, held, d.decision === "rejected");
+          const stood = Array.isArray(d.asIs) ? d.asIs : [];
+          // A reason in doubt is a flag's, not the comment's: it stands or it doesn't, and the comment stays as it was.
+          if (choice === "as-is" && (d.decision === "rejected" || (e.isReason && !e.parts.asked.length))) return decide({ ...d, asIs: [...stood, e.words] }, before);
+          const go = (how: "as is" | "approve", x: HeldWords) => {
+            const { comment, asIs = [] } = approveWith(x, how);
+            return decide({ ...d, comment, asIs: [...stood, ...asIs] }, x);
+          };
+          if (choice === "as-is") return go("as is", held);
+          if (choice === "set-aside") return go("approve", held);
+          if (typeof choice === "object") {
+            // Read with the answers before it, as on the board: it replaces an earlier one to the same decision. What still doesn't hold is refused again.
+            const now = approvalWords(f, play, gate, choice.more, held);
+            if (now && "refused" in now) return onWords(now.refused, now.before);
+            if (now && "refusal" in now) {
+              refused = true;
+              return say(`Nothing decided: ${now.refusal}`, red);
+            }
+            if (!now) return go("approve", { ...held, settled: linesOf(joinWords(held.answers, choice.more)) });
+            // approve was typed before these, so what they pick is said now.
+            if (now.means.length) say(`That is: ${now.means.join("; ")}`);
+            return go("approve", holdRulings(now, now.before));
+          }
+          if (choice === "reject") return d.decision === "rejected" ? decide({ ...d, approveReplan: false }) : sendBack(held.said);
+          return leave();
+        };
         try {
           decideGate(f, play, { report: (line) => say(line), ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
-          if (e instanceof WordsRefused) {
-            const held = holdWords(e, before);
-            const choice = await chooseFor(r, e, held, d.decision === "rejected");
-            const stood = Array.isArray(d.asIs) ? d.asIs : [];
-            // A reason in doubt is a flag's, not the comment's: it stands or it doesn't, and the comment stays as it was.
-            if (choice === "as-is" && (d.decision === "rejected" || (e.isReason && !e.parts.asked.length))) return decide({ ...d, asIs: [...stood, e.words] }, before);
-            const go = (how: "as is" | "approve", x: HeldWords) => {
-              const { comment, asIs = [] } = approveWith(x, how);
-              return decide({ ...d, comment, asIs: [...stood, ...asIs] }, x);
-            };
-            if (choice === "as-is") return go("as is", held);
-            if (choice === "set-aside") return go("approve", held);
-            if (typeof choice === "object") {
-              // Read with the answers before it, as on the board: it replaces an earlier one to the same decision. What still doesn't hold is refused again.
-              const now = approvalWords(f, play, gate, choice.more, held.answers);
-              return go("approve", now && "comment" in now ? holdRulings(now, held) : { ...held, settled: linesOf(joinWords(held.answers, choice.more)) });
-            }
-            if (choice === "reject") return d.decision === "rejected" ? decide({ ...d, approveReplan: false }) : sendBack(held.said);
-            return leave();
-          }
+          if (e instanceof WordsRefused) return onWords(e, before);
           say(`Nothing decided: ${e.message}`, red);
           refused = true;
           return;
@@ -417,10 +429,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           reply = { ...reply, d: "approve" };
           break;
         }
-        const words = approvalWords(f, play, gate, reply.raw, held?.answers);
+        const words = approvalWords(f, play, gate, reply.raw, held);
         if (words && "refused" in words) {
           const e = words.refused;
-          held = holdWords(e, held);
+          held = holdWords(e, words.before);
           const choice = await chooseFor(r, e, held, false);
           if (typeof choice === "object") {
             reply = { ...reply, raw: choice.more };
@@ -434,7 +446,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         } else {
           // Say why it did nothing, then take the reply once more; a second one that is neither a ruling nor a choice leaves the gate as it is.
           say(!words ? "Type approve in full to approve. Nothing was approved." : "refusal" in words ? words.refusal : words.say);
-          if (words && "comment" in words) held = holdRulings(words, held);
+          if (words && "comment" in words) held = holdRulings(words, words.before);
           else if (again) break;
           again = true;
           reply = await ask();

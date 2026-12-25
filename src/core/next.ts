@@ -4,9 +4,10 @@ import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, sto
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
-import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos, keptWaiver, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
+import { newPlanCommand } from "./made-guard.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
@@ -166,6 +167,12 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     };
   }
 
+  // No Build can finish on this plan, and going back by itself was already tried: the one command that settles it.
+  const newPlan = play.status === "manual" && play.stage === "build" ? newPlanCommand(refString(play), play.attempts.at(-1)?.errors ?? []) : null;
+  if (newPlan) {
+    return { action: "reopen", command: newPlan, needsHuman: true, reason: `${msg} The user reopens Gate A so Plan writes it, then approves again`, review: existing(f, play, ["golive.md", "plan.md"]) };
+  }
+
   switch (play.status) {
     case "ready": {
       const r = run ?? inspectRun(f, play);
@@ -256,20 +263,21 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       if (gate === "A") {
         const pending = pendingRulings(f, play);
-        const gold = existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
+        const gold = existsSync(join(playDir(f, play), "contract.json")) && !keptWaiver(f, play) ? missingGold(f, play) : [];
         const waiver = gold.length ? ' --waive-gold "<the user\'s reason>"' : "";
         const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
         const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
-        const tables = loadPrereqs(playDir(f, play))?.existingTables ?? [];
+        const tables = (loadPrereqs(playDir(f, play))?.existingTables ?? []).filter((u) => !keptTables(f, play).includes(u));
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
         const tableNote = tables.length ? `; the plan asks to use ${tables.map((u) => `${u} (${u.startsWith("source:") ? "reads its rows" : "a CSV they import by hand"})`).join(", ")}: ask the user about each exact use, and put only the ones they approve in --allow-table` : "";
         // A to-do Build needs is the person's to acknowledge, one by one: placeholders, never the keys filled in for them.
-        const todos = pendingBuildTodos(f, play);
+        const todos = pendingBuildTodos(f, play).filter((x, _, all) => !keptTodos(play, all).includes(x.key));
         const todoFlags = todos.map((_, i) => ` --ack-todo "<to-do ${i + 1}, once the user has seen it>"`).join("");
         const todoNote = todos.length ? `; Build needs ${todos.map((x) => `${x.key} (${cut(x.what, 120)})`).join(", ")}, which only the user can do: show them, and put each in --ack-todo only once they've seen it (Build stops on it until it's done)` : "";
         const review = gateReviewFiles(f, play, "A");
+        const replanned = play.replanned?.unseen ? `${play.replanned.why} ` : "";
         // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
         // the waivers or rulings: lead with the replan instead of a command that can only be refused.
         const missing = missingAudiences(loadCutCounts(playDir(f, play)));
@@ -319,7 +327,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "approve_gate",
           command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}`,
+          reason: `${replanned}Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}`,
           review,
           alternatives: [reject],
         };

@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
-import { sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { writeArtifact } from "./artifacts.ts";
+import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, readersOf } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
@@ -154,7 +155,7 @@ export async function askForReps(f: Factory, play: PlayState): Promise<void> {
   }
   // First, because without an answer nothing may be handed off.
   const decisions = decision ? [decision, ...others] : others;
-  if (canonical(decisions) !== canonical(raw.decisions ?? [])) writeJson(join(dir, "prereqs.json"), { ...raw, decisions });
+  if (canonical(decisions) !== canonical(raw.decisions ?? [])) writeArtifact(dir, "prereqs.json", { ...raw, decisions });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
