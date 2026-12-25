@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, decideGate, joinWords, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, recordGatePreview, WordsRefused } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
@@ -13,7 +13,7 @@ import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClien
 import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
-import { linesOf, oneLine } from "../core/reasons.ts";
+import { oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -107,7 +107,7 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean; open: string[] } } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -310,16 +310,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
-  const holdWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused) => {
-    // The rulings that hold are kept as rulings, so none of them is set aside with the words that don't.
-    const { settled, left, open } = e.parts;
-    const words = [...new Set([...linesOf(m.refused?.words ?? ""), ...left])].join("; ");
-    setMode({ ...m, comment: joinWords(...settled) || undefined, refused: { words, canStand: e.canStand, open } });
+  const keepWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused, before = m.held) => {
+    const held = holdWords(e, before);
+    const { settled, means, replaced, canStand, open } = held;
+    const words = held.waiting.join("; ");
+    setMode({ ...m, held });
     setNotice([
       e.why,
       settled.length ? `Your rulings so far: "${settled.join("; ")}"` : "",
+      means.length ? `That is: ${means.join("; ")}` : "",
+      replaced.length ? `Replaced, and only on record: "${oneLine(replaced.join("; "))}"` : "",
       words ? `Your words: "${oneLine(words)}"` : "",
-      `${e.canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
+      `${canStand && held.needed ? "Type as is to approve with exactly these words, or another answer to replace them; " : canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
     ].filter(Boolean).join("\n"));
   };
 
@@ -334,49 +336,44 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (m.kind === "approve") {
       const [client, id] = m.ref.split("/") as [string, string];
       const typed = text.toLowerCase();
-      const held = m.refused;
-      if (held && ["r", "reject"].includes(typed)) return joinWords(m.comment, held.words) ? reject(m.ref, m.gate, joinWords(m.comment, held.words)) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
+      const { held } = m;
+      if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
       // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
-      if (held && !held.canStand && !held.open.length && typed === "approve") {
+      if (held && !held.open.length && (!held.canStand || held.needed) && typed === "approve") {
         setMode(m);
-        return say("Not approved: your words leave a decision open. Type your ruling, or reject or cancel.");
+        return say(held.canStand ? "Not approved: approve alone doesn't answer that. Type as is to approve with exactly those words, another answer, or reject or cancel." : "Not approved: your words leave a decision open. Type your ruling, or reject or cancel.");
       }
-      const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
+      const stands = held?.canStand && (held.needed || held.aside.length > 0) && /^(approve )?as[ -]is$/.test(typed);
       if (!stands && typed !== "approve") {
         // With the words before it: "use the password:" and then the password alone.
-        if (held && holdsSecret([held.words, text])) {
+        if (held && holdsSecret([held.said, text])) {
           setMode(m);
           return setNotice("That looks like it holds a password or key, so nothing was saved. Take it out and type the rest again.");
         }
-        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, m.comment);
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, held);
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
-        if (words && "refused" in words) return holdWords(m, words.refused);
+        if (words && "refused" in words) return keepWords(m, words.refused, words.before);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
         // Rulings typed in several goes add up. Words before them that aren't rulings stay on record as set aside.
-        if (words && "comment" in words) {
-          // Typed again once it could stand, a ruling isn't set aside any more.
-          const aside = linesOf(held?.words ?? "").filter((w) => !linesOf(words.comment).includes(w)).join("; ");
-          return void setMode({ ...m, comment: words.comment, refused: aside || words.open.length ? { words: aside, canStand: !words.open.length, open: words.open } : undefined });
-        }
+        if (words && "comment" in words) return void setMode({ ...m, held: holdRulings(words, words.before) });
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
       // Bound to the review shown when the confirm step opened, as the popup's approval is.
-      const kept = held?.words ? (stands ? held.words : setAside(held.words)) : undefined;
-      const comment = joinWords(m.comment, kept) || undefined;
+      const { comment, asIs } = approveWith(held, stands ? "as is" : "approve");
       let refused: WordsRefused | undefined;
       act((report) => {
         if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
         try {
-          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs: kept ? [kept] : undefined, expectedArtifactHash: m.hash, report });
+          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs, expectedArtifactHash: m.hash, report });
         } catch (e) {
           if (e instanceof WordsRefused) refused = e;
           throw e;
         }
         props.actions.kick({ client, id });
       }, `Approved Gate ${m.gate} for ${m.ref}`);
-      if (refused) holdWords(m, refused);
+      if (refused) keepWords(m, refused);
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
@@ -504,7 +501,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
-    if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? `${m.refused.words ? "as is · " : ""}approve · ` : m.refused.open.length ? `your ruling on ${m.refused.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "approve") return m.held && (m.held.needed || m.held.aside.length || m.held.open.length) ? `${m.held.canStand ? `${m.held.needed || m.held.aside.length ? "as is · " : ""}${m.held.needed ? "" : "approve · "}` : m.held.open.length ? `your ruling on ${m.held.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     if (m.kind === "whose") return `${askWhich(m.client, m.others)} enter = ${m.client} ›`;
     return "";

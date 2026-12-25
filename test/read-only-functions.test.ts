@@ -163,6 +163,15 @@ test("a record from an earlier version is called that, declares nothing, and is 
   expect(loadReadOnly(t.f, "acme").problem).toContain("edited by hand");
 });
 
+test("a note, a play or --revoke without the id it is about is refused, never dropped", () => {
+  t = tempFactory();
+  catalog();
+  for (const lost of [["--note", "a lookup"], ["--play", "asks"], ["--revoke"]]) {
+    expect(cli(["client", "read-only", "acme", ...lost], t.f.root)).toContain(`gw client read-only acme with ${lost[0]} needs the function or agent it is about, so nothing was saved`);
+  }
+  expect(cli(["client", "read-only", "acme"], t.f.root)).not.toContain("nothing was saved");
+});
+
 test("a saved Claygent is declared by its own id, which no catalog holds", () => {
   t = tempFactory();
   catalog();

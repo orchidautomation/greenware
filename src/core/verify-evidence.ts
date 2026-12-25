@@ -75,13 +75,18 @@ export function readTriggerType(f: Factory, play: PlayState, trigger: string): s
   return typeof type === "string" ? type : undefined;
 }
 
+/** The draft's test rows with their inputs. Throws when Clay can't list them: a failed read must never pass for a draft without rows. */
+export function datasetRows(f: Factory, play: PlayState): { id: string; origin: string; inputs?: unknown }[] {
+  return Array.from(readDataset(f, play).rows, ([id, { origin, inputs }]) => ({ id, origin, inputs }));
+}
+
 export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
   return new Map([...readDataset(f, play).rows].map(([id, row]) => [id, row.origin]));
 }
 
 interface Dataset {
-  /** Each test row's origin, and the trigger whose dataset holds it. */
-  rows: Map<string, { origin: string; trigger: string; source: RowSource }>;
+  /** Each test row's origin and inputs, and the trigger whose dataset holds it. */
+  rows: Map<string, { origin: string; trigger: string; source: RowSource; inputs?: unknown }>;
   triggers: Array<{ id: string; nodeId?: string; type: string }>;
 }
 
@@ -102,13 +107,13 @@ function readDataset(f: Factory, play: PlayState): Dataset {
     // (ORCHID-410). A type the engine doesn't know is still read, never silently dropped.
     if (triggerType && lacksTestDataset(triggerType)) continue;
     const what = `the test dataset of trigger ${trigger} (${triggerType ?? "type unknown"})`;
-    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger], what) as { data?: { id: string; origin: string }[] } | undefined;
+    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger], what) as { data?: { id: string; origin: string; inputs?: unknown }[] } | undefined;
     if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read ${what}`);
     for (const r of result.data) {
       if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
       // A row an agent typed counts as typed, whatever it said of itself.
       const source = sourceOf(r);
-      rows.set(r.id, { origin: isRealOrigin(r.origin) && source === "typed" ? "manual" : r.origin, trigger, source });
+      rows.set(r.id, { origin: isRealOrigin(r.origin) && source === "typed" ? "manual" : r.origin, trigger, source, inputs: r.inputs });
     }
   }
   return { rows, triggers };

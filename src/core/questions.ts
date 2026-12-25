@@ -5,6 +5,7 @@ import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { isHeld } from "./hold.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
@@ -153,6 +154,8 @@ export function changeCommand(play: PlayState, words = "<what to change>", opts:
     if (!opts.running && play.status === "gate" && !opts.answers) return `To change it: gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to plan" : ""}${kept} ${comment}`;
     return `${play.status === "running" || opts.running ? "Stop it first" : "To change it, stop it first"}: ${stop} && ${reopen}`;
   }
+  // Retrying doesn't start a held play: only the person saying which client it is for does.
+  if (isHeld(play)) return `It waits for you to say which client it is for, and hasn't started: gw show ${ref} has the commands`;
   const reject = `gw reject ${ref} --gate A${opts.answers && order.includes("research") ? " --to research" : ""}${kept} ${comment}`;
   if (play.stage === "gate_a" && play.status === "gate") return `To change it: ${reject}`;
   if (play.stage === "gate_a" && play.status === "stopped") return `Put it back at the gate first: gw retry ${ref} && ${reject}`;

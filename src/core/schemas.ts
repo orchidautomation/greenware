@@ -326,6 +326,8 @@ export const Contract = z.object({
   schema: z.literal("greenware.contract/v1"),
   play: z.string(),
   assertions: z.array(Assertion).min(3),
+  /** What a function's or routine's spec leaves to the person at Gate A. Read by gate-decisions.ts, which says what is wrong with one. */
+  decisions: z.unknown().optional(),
 });
 export type Contract = z.infer<typeof Contract>;
 

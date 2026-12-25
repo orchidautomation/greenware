@@ -951,6 +951,12 @@ These never stop a plan. Each is one line about the plan's lookups and messages:
 
 `neededBy` is one of `gate_a`, `build`, `verify`, `gate_b`, `launch` or `after_launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `after_launch` is for what can only be done once the workflow is live, like resuming its signal, and is the only one that doesn't hold the publish. `build` needs a `reason`, below.
 
+```txt
+prereqs.json: to-do slack.connect says neededBy "after_launch", but the workflow uses the slack connection, so it is due before go-live. Set neededBy "launch", or "required": false when the workflow does its job without it
+```
+
+This is refused when the plan's own fields say the workflow needs it to run: a required `setting`, a `connection` or a `reason`. Greenware never judges the to-do's words. Gate A and Gate B show every one of these as `after go-live`, so you can see one that belongs earlier and send the plan back.
+
 ### Plan fails: "says neededBy \"build\", but …"
 
 ```txt
@@ -961,7 +967,21 @@ Build stops for a person only when Clay has no connection for an app the workflo
 
 ### Plan fails: "decision … recommends …, whose action is replan"
 
-Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`. `you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware keeps all of that text in `planner-questions.md`, writes the file again, and gives the text to the next attempt, which puts its questions in `decisions`. You have nothing to clean up, and Plan doesn't fail over it again. At Gate A you see the whole text under one more question, [The planner also wrote this](/guides/running-plays#when-the-planner-needs-a-ruling), and answer it yourself. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
+Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`.
+
+- `option … has action "approve", but its name reads as a no or a wait`: an option called `not-yet` or `on-hold` can't be one that starts Build.
+- `yes is …, which isn't one of its options`: `yes` names the option a plain yes to the question means.
+- `options … differ only in case or punctuation`, or the same about two decisions: nobody could say which one they meant.
+- `contract.json: a workflow's decisions go in prereqs.json`: a workflow's questions are asked from `prereqs.json` only, so the ones in `contract.json` would never reach you.
+- `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
+
+A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. Text under a heading such as `## Decisions` or `## Rulings` that only states what was settled is fine. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
+
+`you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware keeps all of that text in `planner-questions.md`, writes the file again, and gives the text to the next attempt, which puts its questions in `decisions`. You have nothing to clean up, and Plan doesn't fail over it again. At Gate A you see the whole text under one more question, [The planner also wrote this](/guides/running-plays#when-the-planner-needs-a-ruling), and answer it yourself. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
+
+### "decisions were changed by this stage and have been put back"
+
+You ruled on the plan's decisions at Gate A, and a later stage's agent changed or dropped one in `prereqs.json` or `contract.json`. Greenware puts them back and runs the stage once more. If it lands in `manual`, `gw retry <client>/<play>`. A change made outside a stage stops the play with `the approved spec, contract or plan changed since`: undo it, or review and approve Gate A again.
 
 ### Plan fails on `testCases`
 
@@ -1528,16 +1548,16 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
+The planner has questions for you (the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
 
-`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
+`Still open:` lists them with their recommendations, and `for example "2: as recommended"` is an answer that works. `2 yes`, `2 - yes`, the name a question is printed with, "yes to all" and "go with your recommendations" work too. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "1: named; rest as recommended"
 gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
 
-If the planner listed its questions without numbers, or used a number twice, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
+If an older plan listed its questions without numbers, or used a number twice, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
 
 ### "Nothing was approved: … isn't a plain yes"
 
@@ -1546,9 +1566,27 @@ Your approval comment says more than yes, and approving starts Build, publishes,
 - `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
 - `gw reject … --comment "…"` sends the play back with your words, so the change is made.
 
-To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`). A line that rules on a number the file doesn't have (`7: weekly`) is refused too; with `--as-is` it goes to Build as you typed it, and answers nothing that is open.
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag.
+
+While decisions are open at Gate A, the message has no `--as-is` command, because it would answer none of them. It says which are open and gives an answer that works; the command leaves out the words that answer nothing, and says so.
+
+`… starts with a number that no open decision has (they are 1, 2)`: the numbers in the brackets are the ones to use. Write your answer under the right one, or run the command, which leaves it out.
 
 `… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+
+### "Nothing was approved yet: Build would be told exactly this"
+
+Your answer to one of the plan's decisions isn't an option's name or `as recommended`, so it is your own words. Build follows them as you typed them, and `gw` doesn't judge whether "none of it" is an instruction or a no. It shows them next to the question and approves nothing yet. If they say what should happen, run the command it prints, which adds `--as-is` (`as is` in the popup and on the board). If you meant an option, type its name. If you meant no, run the `gw reject` command.
+
+`yes → "…" (the recommended option …)` or `(not the recommended option …)` is the same for a plain yes. It goes through at once only when the plan says a yes means the option it recommends. Otherwise the option can say the opposite of what you meant. Read it, then run the command, or type the name of the one you want.
+
+`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open.
+
+The command ends in `--expect <hash> --as-is`. If it says `Gate A changed since you reviewed it`, the plan changed in between: read it again with `gw show`.
+
+### "Nothing was approved. … names …, which this version can't give"
+
+You picked an option that doesn't start Build, or used its name in your own words. The message says what the option does and how to get it: `gw reject` for one that sends the plan back, `gw stop` for one that stops here, and nothing at all for one that waits: leave the gate open, and approve once it's done. `--as-is` doesn't get past it. Another decision's option counts only when its name is your whole answer: "drop them all" isn't another question's `all`.
 
 ### "Nothing was approved: … still needs your decision"
 
@@ -1558,8 +1596,10 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
 - `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
-- `… is a second answer to a number the file uses more than once`: the file's sections each start at 1, so `gw` can't tell which question you mean. Use the numbers after `Still open:`.
-- `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
+- `"…" and "…" are different answers to question 1 (give one)`: the comment answers one decision twice. `all as recommended` answers every one; write `rest as recommended` beside an answer of your own. If an older plan's sections each start at 1, use the numbers after `Still open:`.
+- `… runs several numbers together`: in `1: opted in 2: no` or `1. cap at 2. Then weekly`, the `2` could belong to the first answer. Put `;` between them. `1. yes 2. no` is clear, and works.
+- `… could be an answer or an amount`: `2 weeks is too long` may be about question 2 or about two weeks. If it is the answer, put a colon after the number.
+- `… could mean a yes to the question or the recommendation`: "yes to all" while question 2 recommends a no. Answer that one by its number; "go with your recommendations" takes the no.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
@@ -1623,7 +1663,7 @@ gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed
 ### "Gate A: Build needs a to-do only you can do"
 
 ```txt
-gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
+gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot --expect 4bdb7d13…. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
 ```
 
 The workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). Nothing was approved or created. Do it, then run the command the error prints: it keeps the comment you typed and has `--ack-todo <key>` for each to-do. When your approval also left a decision open, one message names both and its one command settles both, so read each to-do it names before you run it. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.

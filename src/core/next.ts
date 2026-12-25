@@ -250,12 +250,13 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable !== "workflow") {
         const fn = buildsFunction(play.deliverable);
         const gold = fn && gate === "A" && existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
+        const asks = fn && gate === "A" ? openDecisions(f, play).filter((d) => d.asked).map((d) => d.name) : [];
         const coverage = fn && gate === "B" && existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
         return {
-          action: "approve_gate",
-          command: `gw approve ${ref} --gate ${gate}${gold.length ? ' --waive-gold "<the user\'s reason>"' : ""}${acceptFlags(coverage)}`,
+          action: asks.length ? "rule" : "approve_gate",
+          command: `gw approve ${ref} --gate ${gate}${asks.length ? ' --comment "<the user\'s rulings>"' : ""}${gold.length ? ' --waive-gold "<the user\'s reason>"' : ""}${acceptFlags(coverage)}`,
           needsHuman: true,
-          reason: msg || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : ""}`,
+          reason: `${asks.length ? `Gate A needs the user's rulings on its open decisions (${asks.join(", ")}): show them, then pass their words. ` : ""}${msg}` || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : ""}`,
           review: gateReviewFiles(f, play, gate),
           alternatives: [reject],
         };

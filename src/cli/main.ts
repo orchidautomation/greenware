@@ -12,7 +12,8 @@ import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
-import { gateReviewLines } from "../core/review.ts";
+import { readinessWarning } from "../core/readiness.ts";
+import { gateReviewLines, laterLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -680,7 +681,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
-    const owed = owedLines(f, play);
+    const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
   }
@@ -2283,6 +2284,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "read-only") {
     const { declareReadOnly, loadReadOnly, overNow, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
     const given = p.positional[1];
+    // Without an id the command only lists: a note, a play or --revoke with it was meant for one, and would be dropped unsaid.
+    const lost = given ? [] : [...(["note", "play"] as const).filter((k) => p.str(k) !== undefined), ...(p.bool("revoke") ? ["revoke"] : [])];
+    if (lost.length) throw new UsageError(`gw client read-only ${cid} with ${lost.map((k) => `--${k}`).join(" and ")} needs the function or agent it is about, so nothing was saved: gw client read-only ${cid} <function-or-agent-id>. gw client read-only ${cid} alone lists what is declared.`);
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);

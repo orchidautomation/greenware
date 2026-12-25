@@ -8,11 +8,13 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FactoryError } from "../src/core/factory.ts";
 import { decideGate, openDecisions } from "../src/core/gates.ts";
-import { renderDecisions } from "../src/core/open-settings.ts";
+import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
+/** "yes to all" means "all as recommended" (ORCHID-775), which `main` refused. These are the questions where it could also mean something else, so it still settles nothing. */
+const YES_COULD_BE_EITHER = ["recommends in the question", "a yes, after another recommendation", "a no", "two, both name it"];
 const REF: PlayRef = { client: "acme", id: "p-01" };
 let t: TempFactory;
 const kept = () => join(t.f.root, "at-gate-a");
@@ -65,21 +67,21 @@ const MAIN_APPROVES: Record<string, Record<string, number[]>> = {
   "a no": { "a default": [6], "a yes": [6] },
 };
 
-function decide(questions: string, recommendation: string, comment: string): string | null {
+function decide(questions: string, recommendation: string, comment: string, settles?: string, asIs?: true): string | null {
   const dir = playDir(t.f, REF);
   rmSync(dir, { recursive: true, force: true });
   cpSync(kept(), dir, { recursive: true });
   const file = join(dir, "prereqs.json");
-  const decisions = QUESTIONS[questions]!.map(([question, what], i) => ({ id: `d-${i + 1}`, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "other", action: "later", what: "Ask again next month" }] }));
+  const decisions = QUESTIONS[questions]!.map(([question, what], i) => ({ id: `d-${i + 1}`, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "other", action: "later", what: "Ask again next month" }], ...(settles && i === 0 ? { settles } : {}) }));
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions }));
-  renderDecisions(dir, null);
+  renderDecisions(dir, "workflow");
   const reqs = join(dir, "requirements.json");
   const all = JSON.parse(readFileSync(reqs, "utf8"));
   all.requirements.push({ key: "consent.eu", decisions: [all.decisions[0].id], need: "Legal basis for EU contacts", status: "blocked", answer: "", source: "none", evidence: "", recommendation: RECOMMENDED[recommendation] || "ask" });
   if (!RECOMMENDED[recommendation]) all.requirements.at(-1).recommendation = "";
   writeFileSync(reqs, JSON.stringify(all));
   try {
-    decideGate(t.f, REF, { gate: "A", decision: "approved", comment: comment || undefined });
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment: comment || undefined, asIs });
     return null;
   } catch (e) {
     if (!(e instanceof FactoryError)) throw e;
@@ -94,14 +96,30 @@ test("a question that mentions a blocked requirement after its first sentence do
   expect(loadPlay(t.f, REF).stage).toBe("gate_a");
 });
 
-test("whatever main refuses, this refuses", () => {
+/** Whether it approves, at once or after the person has seen their own words shown back. */
+const approves = (q: string, r: string, w: string, settles?: string): boolean => {
+  const refused = decide(q, r, w, settles);
+  return refused === null || (refused.includes("Build would be told exactly this, in your words") && decide(q, r, w, settles, true) === null);
+};
+
+test("whatever main refuses, this refuses, but for a yes to all where main takes all as recommended", () => {
   const looser: string[] = [];
   const stricter: string[] = [];
   for (const q of Object.keys(QUESTIONS)) for (const r of Object.keys(RECOMMENDED)) for (const [i, w] of WORDS.entries()) {
     const approved = decide(q, r, w) === null;
     const onMain = MAIN_APPROVES[q]?.[r]?.includes(i) ?? false;
-    if (approved !== onMain) (approved ? looser : stricter).push([q, r, w].join(" | "));
+    if (approved && !onMain) looser.push([q, r, w].join(" | "));
+    if (onMain && !approves(q, r, w)) stricter.push([q, r, w].join(" | "));
   }
-  expect(looser).toEqual([]);
-  expect(stricter).toEqual([]);
+  const all = Object.keys(QUESTIONS).filter((q) => !YES_COULD_BE_EITHER.includes(q)).flatMap((q) => Object.keys(RECOMMENDED).filter((r) => MAIN_APPROVES[q]?.[r]?.includes(2) && !MAIN_APPROVES[q]![r]!.includes(3)).map((r) => [q, r, "yes to all"].join(" | ")));
+  // A question that names the requirement in passing doesn't answer it any more, so its own recommendation counts too: a no or a wait is refused.
+  expect(looser).toEqual(all.filter((x) => !stricter.includes(x.replace("yes to all", "all as recommended"))));
+  // main took a requirement's key in a question's title as its answer. The plan now says so itself, in `settles`.
+  expect([...new Set(stricter.map((x) => x.split(" | ")[0]))]).toEqual(["named first", "named in brackets", "two, both name it"]);
+});
+
+test("a question that settles the requirement answers it, on the same words as main and on a yes to all", () => {
+  for (const r of Object.keys(RECOMMENDED).filter((x) => MAIN_APPROVES["named first"]![x])) {
+    expect([r, WORDS.flatMap((w, i) => (approves("named first", r, w, "consent.eu") ? [i] : []))]).toEqual([r, [...MAIN_APPROVES["named first"]![r]!, 3].sort()]);
+  }
 });

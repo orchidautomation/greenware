@@ -62,7 +62,7 @@ function read(): string {
   const dir = join(playDir(t.f, REF), "feedback");
   return readdirSync(dir).filter((n) => n.startsWith("gate-A-rulings-")).map((n) => readFileSync(join(dir, n), "utf8")).join("\n");
 }
-const rulingsRead = () => personsWords(read()).split("\n\n").slice(2).join("\n").trim().split("\n");
+const rulingsRead = () => personsWords("gate-A-rulings-1.md", read()).split("\n\n").slice(2).join("\n").trim().split("\n");
 
 const QUESTIONS = ["Keep the 25 cap? Recommended: yes.", "Mail EU contacts? Recommended: no."];
 /** How a file marks its first and second question, and the numbers those have. */
@@ -128,6 +128,11 @@ test.each<[string, (names: [string, string]) => string, string[]]>([
     ask(text);
     let refused = approve(words);
     if (refused !== null) {
+      // Numbers of another list: gw doesn't guess which question each is for. It says it leaves them out, and asks.
+      if (refused.includes("no open decision has") && refused.includes("It leaves out ")) {
+        expect([style, words, refused.includes("--as-is"), /<your ruling>/.test(refused)]).toEqual([style, words, false, true]);
+        continue;
+      }
       const command = printed(refused);
       refused = approve(command.comment, command.asIs);
     }
@@ -252,15 +257,15 @@ test("a number is the same with or without its zero, bracket or word, on both si
   }
 });
 
-test("a ruling on a number gw doesn't know waits for --as-is, then goes to Build; nothing else is filled in beside it", () => {
+test("a ruling on a number gw doesn't know is named and left out of the command; as is, it goes to Build, and nothing else is filled in beside it", () => {
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: no.\n");
   const one = approve("1: no; 2: yes; 7: weekly")!;
-  expect(one).toContain(`"7: weekly" isn't a plain yes or a ruling that starts with the number or key of an open decision`);
-  expect(one).toContain(`with your rulings going to Build and any other words only on record: gw approve acme/p-01 --gate A --comment "1: no; 2: yes; 7: weekly" --as-is.`);
+  expect(one).toContain(`"7: weekly" starts with a number that no open decision has (they are 1, 2)`);
+  expect(one).toMatch(/keeping your rulings: gw approve acme\/p-01 --gate A --comment "1: no; 2: yes" --expect [0-9a-f]{64}\. It leaves out "7: weekly"\./);
   expect(approve("1: no; 2: yes; 7: weekly", true)).toBeNull();
   expect(rulingsRead()).toEqual(["1: no", "2: yes", "7: weekly"]);
   ask("- Q3: Keep 25? Recommended: yes.\n- Q5: Mail EU? Recommended: no.\n");
-  expect(approve("1: yes; 2: yes")).toContain(`--comment "1: yes; 2: yes; Q3: <your ruling>; Q5: <your ruling>" --as-is.`);
+  expect(approve("1: yes; 2: yes")).toMatch(/--comment "Q3: <your ruling>; Q5: <your ruling>" --expect [0-9a-f]{64}\. It leaves out "1: yes; 2: yes"\./);
   // Undecided is no ruling, and a clock time isn't one either.
   ask("1. Keep 25? Recommended: yes.\n");
   expect(approve("1: no; 7: ?; 10:00 Monday", true)).toBeNull();
@@ -280,7 +285,7 @@ test("numbers that start again are numbered by gw: at Gate A, in the commands an
   expect(refused).toContain(`--comment "1: DACH; 3: yes; rest as recommended"`);
   // Both sections' own numbers: gw can't tell a second answer from a change of mind, so neither is dropped quietly.
   const twice = approve("1: DACH; 2: no; 1: yes; 2: large")!;
-  expect(twice).toContain(`"1: yes" is a second answer to a number the file uses more than once`);
+  expect(twice).toContain(`"1: DACH" and "1: yes" are different answers to question 1 (give one), "2: no" and "2: large" are different answers to question 2 (give one)`);
   expect(twice).toContain(`--comment "1: <your ruling>; 2: <your ruling>; rest as recommended"`);
   expect(approve("1: DACH; 3: yes; rest as recommended")).toBeNull();
   expect(rulingsRead()).toEqual(["1: DACH", "3: yes", "rest as recommended"]);
@@ -335,12 +340,26 @@ test("a repeated number hides no question, and a file whose own numbers name eac
   expect(read()).toEndWith("\n\n1: DACH\n2: 200\n");
 });
 
+test("only an approval's rulings hold the planner's questions: the same heading in a rejection is the person's own", () => {
+  const theirs = "Rejected.\n\n## Which question each number is\n\nSay geo.other out loud.";
+  expect(personsWords("gate-A-1782560000000.md", theirs)).toBe(theirs);
+  expect(personsWords("gate-A-rulings-1782560000000.md", theirs)).toBe("Rejected.\n");
+  // Through a check that looks for the requirement they named.
+  const dir = playDir(t.f, REF);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({ decisions: [{ id: "D1", title: "Who" }], requirements: [{ key: "geo.other", decisions: ["D1"], need: "x", status: "verified", answer: "US", source: "client", evidence: "e", recommendation: "" }] }));
+  savePlay(t.f, { ...loadPlay(t.f, REF), blockedAtResearch: ["geo.other"] });
+  expect(keysLeftBlockedWithoutRuling(t.f, REF)).toEqual(["geo.other"]);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  writeFileSync(join(dir, "feedback", "gate-A-1782560000000.md"), theirs);
+  expect(keysLeftBlockedWithoutRuling(t.f, REF)).toEqual([]);
+});
+
 test("the planner's words beside the rulings never count as the person's", () => {
   const dir = playDir(t.f, REF);
   ask("- Mail EU contacts? (`geo.other` waits.) Recommended: no.\n- Keep 25? Recommended: yes.\n");
   expect(approve("1: no; 2: yes")).toBeNull();
   expect(read()).toContain("geo.other");
-  expect(personsWords(read())).not.toContain("geo.other");
+  expect(personsWords("gate-A-rulings-1.md", read())).not.toContain("geo.other");
   writeFileSync(join(dir, "requirements.json"), JSON.stringify({ decisions: [{ id: "D1", title: "Who" }], requirements: [{ key: "geo.other", decisions: ["D1"], need: "x", status: "verified", answer: "US", source: "client", evidence: "e", recommendation: "" }] }));
   savePlay(t.f, { ...loadPlay(t.f, REF), blockedAtResearch: ["geo.other"] });
   expect(keysLeftBlockedWithoutRuling(t.f, REF)).toEqual(["geo.other"]);
@@ -471,20 +490,20 @@ test("a number inside a ruling doesn't cut it off", () => {
   }
   // Where it could be 2's answer, gw asks, and never fills a recommendation in over it.
   ask("1. Raise the cap? Recommended: no.\n2. When does it run? Recommended: 9am.\n3. Post? Recommended: yes.\n");
-  for (const words of ["1: only opted in 2: 10am", "1. yes 2. 10am"]) {
+  for (const words of ["1: only opted in 2: 10am", "1. only opted in 2. 10am"]) {
     const refused = approve(words)!;
     expect(refused).toContain("runs several numbers together (put ; between them), so question 1 still needs");
     expect(refused).toContain('--comment "1: <your ruling>; 2: <your ruling>; rest as recommended"');
   }
 });
 
-test("more ways to take every recommendation; yes to all only where each one is a yes", () => {
+test("more ways to take every recommendation; yes to all only where none is a no", () => {
   for (const words of ["yes, all as recommended", "all recommended", "All recommended.", "rest recommended"]) {
     ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: no.\n");
     expect([words, approve(words)]).toEqual([words, null]);
   }
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: no.\n");
-  expect(approve("yes to all")).toContain("isn't a plain yes");
+  expect(approve("yes to all")).toContain("so question 2 still needs your decision");
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: yes, with an opt-out.\n");
   expect(approve("yes to all")).toBeNull();
 });

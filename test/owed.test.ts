@@ -224,6 +224,11 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
     { key: "crm.optional", what: "Connect HubSpot in Clay", neededBy: "launch", required: false },
   ] }));
   expect(owedTodos(t.f, ref).map((x) => [x.key, x.holds])).toEqual([["legal.eu", true], ["crm.webhook", true], ["table.leads", true], ["kill.switch", true], ["gold.moves", true], ["note.owner", true], ["signal.job_change.resume", false], ["form.webhook", false], ["table.accounts", false], ["crm.optional", false]]);
+  // Gate B says which ones the plan leaves for after go-live, the one it can't leave included.
+  const shown = owedLines(t.f, loadPlay(t.f, ref)).map((l) => l.text);
+  expect(shown).toContain("  signal.job_change.resume (after go-live): Decide whether to resume the signal");
+  expect(shown).toContain("  table.leads (after go-live, says the plan, but the workflow needs it to run): The table id");
+  expect(shown.filter((l) => l.includes("(after go-live"))).toHaveLength(4);
   const of = (key: string) => owedTodos(t.f, ref).find((x) => x.key === key)!;
   expect(["crm.webhook", "table.leads"].map((key) => of(key).needsValue)).toEqual([true, true]);
   expect(of("note.owner").without).toBe("Every handoff holds as owner_left");
@@ -231,7 +236,7 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
 });
 
 test("the section in ops.md and the README is replaced, never repeated, and leaves the rest as it was", () => {
-  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, needsValue: false, acknowledged: false, command: "gw todo done acme/p a" }];
+  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, afterGoLive: false, needsValue: false, acknowledged: false, command: "gw todo done acme/p a" }];
   const once = withOwedSection("# Operations\n\ntext\n", owed);
   expect(withOwedSection(once, owed)).toBe(once);
   expect(withOwedSection(once, [])).toBe("# Operations\n\ntext\n");

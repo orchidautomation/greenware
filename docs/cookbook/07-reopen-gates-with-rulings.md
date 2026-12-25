@@ -20,15 +20,19 @@ This page covers the five moves, from the lightest to the heaviest. To practice 
 
 ## 1. Rulings at Gate A
 
-When the planner hits a decision that's yours, it writes `needs-ruling.md` instead of guessing. Requirements Research couldn't resolve show as **blocked** in `gw show`. Either way, the gate tells you:
+When the planner hits a decision that's yours, it asks instead of guessing. Requirements Research couldn't resolve show as **blocked** in `gw show`. Either way, the gate tells you:
 
 ```text
 $ gw show acme/rule-01
 …
 the planner needs your ruling (needs-ruling.md):
-  # Needs your ruling
+  # Decisions at Gate A
 
-  1. The seed AE or the candidate territory owner approves? Recommended: seed AE.
+  Answer each by its number, with an option's name or your own words, like `1: seed-ae`. `1: as recommended` takes the recommendation. Greenware shows you some answers once more before they count: your own words, a plain yes the plan doesn't tie to its recommendation, and an option whose text could mean a no or a wait. The questions and options are the planner's words.
+
+  1. Who approves a candidate? (`approver`)
+     - Recommended (builds this version): `seed-ae` The AE of the seed account
+     - Or (builds this version): `territory-owner` The owner of the candidate's territory
 …
 next: gw approve acme/rule-01 --gate A --comment "<your rulings>"
 ```
@@ -37,20 +41,20 @@ A plain approval is refused, because approving past an open question would drop 
 
 ```text
 $ gw approve acme/rule-01 --gate A
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. The seed AE or the candidate territory owner approves? (recommended: seed AE). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. Who approves a candidate? (recommended: The AE of the seed account). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended" --expect 4bdb7d13…. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
 ```
 
-Every question needs an answer. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
+Every question needs an answer: an option's name, `as recommended`, or your own words, which `gw` shows back and takes only with `--as-is`. It does the same with a plain `yes` unless the plan says that means its recommendation, and with an option whose text could mean a no or a wait. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
 
 ```bash
 # The plan is right once your rulings are applied: approve with them. Build follows the rulings where they differ from plan.md.
-gw approve acme/rule-01 --gate A --comment "1: seed AE approves, as recommended"
+gw approve acme/rule-01 --gate A --comment "1: territory-owner"
 
 # The rulings change the plan: replan, and review the new plan at Gate A.
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"
 ```
 
-`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (an `Estimate:` line, when the plan has one, may change with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when the plan needs a decision of its own from you: gold data is missing, a requirement is still blocked, or the plan asks for extra fields, a field-map exception, an existing table, a new signal or a to-do only you can do. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
+`--approve` takes one kind of ruling: an exact numeric limit change, written as its own comment line (`Plan limit: cap 25 -> 10`; `max` and `batch size` also work). The replan is approved in your name, citing the ruling, only if it makes exactly that change (an `Estimate:` line, when the plan has one, may change with it) and nothing else. A prose ruling asks for a change, so a replan that left the plan as it was has ignored it: `gw reject … --approve` with a prose ruling is refused up front, and nothing changes. `--approve` is refused the same way when the plan needs a decision of its own from you: a question at Gate A has no answer yet or one other than the recommendation, gold data is missing, a requirement is still blocked, or the plan asks for extra fields, a field-map exception, an existing table, a new signal or a to-do only you can do. Any other change, validation retry, new ruling, and new fields, audiences or assertions require a fresh Gate A decision, and the gate's status says why your `--approve` didn't apply. If Clay is unavailable while it is applied, it stays standing and `gw run <play>` tries it again. A numeric limit change approved this way looks like:
 
 ```bash
 gw reject acme/rule-01 --gate A --comment "Plan limit: cap 25 -> 10" --approve
@@ -130,7 +134,9 @@ The limit is on what Clay metered, checked before each spend-class call, so the 
 | `… hasn't passed Gate A yet: …` | Nothing to void, also when you stopped the play at Gate A | Answer the questions, or `gw retry <play>`, then rule at the gate |
 | `Reopening a gate needs a comment` | Rulings are the point | `--comment "<rulings>"` |
 | `Nothing was approved: … isn't a plain yes` | The comment is neither a yes nor a ruling that starts with a number or key | Start each ruling with what it answers (`1: …`), or pick one of the two commands it prints |
-| `--approve can't apply: …` | The ruling has no `Plan limit:` line, Gate A's approval no longer covers the current artifacts, or the plan needs a decision of its own from you (gold data, a blocked requirement, a new signal and the rest listed in [section 1](#1-rulings-at-gate-a)) | Reopen without `--approve`, then approve the replan at the gate |
+| `Nothing was approved yet: Build would be told exactly this …` | Your answer is your own words, a yes that isn't plainly the recommendation, or an option whose text could mean a no or a wait | Run the command it prints, with `--as-is`, if that says what you mean |
+| `… names … which this version can't give` | That option sends the plan back, stops the play or waits | Run the command the message gives for it, or pick another option |
+| `--approve can't apply: …` | The ruling has no `Plan limit:` line, Gate A's approval no longer covers the current artifacts, or the plan needs a decision of its own from you (an open question, gold data, a blocked requirement, a new signal and the rest listed in [section 1](#1-rulings-at-gate-a)) | Reopen without `--approve`, then approve the replan at the gate |
 
 ## 5. Stopping and resuming
 

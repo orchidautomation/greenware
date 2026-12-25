@@ -53,22 +53,37 @@ const SAVE_ALL_LISTS = new Set(["suppression.save", "suppression.lists"]);
 
 /**
  * The lists that satisfy a to-do about saving suppression lists, when they are all saved: `suppression.save`
- * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one. Anything else
- * (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
- * saved lists applies none, or a list it names is not saved yet.
+ * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one, and its text can name more.
+ * Anything else (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
+ * saved lists applies none, its text asks for more than saving, or a list it names is not saved yet.
  */
-function listsSavedFor(key: string, lists: { needed: string[]; missing: string[] }): string[] | null {
-  if (!lists.needed.length) return null;
-  const named = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
-  return named.length && named.every((n) => !lists.missing.includes(n)) ? named : null;
+function listsSavedFor({ key, what }: Pick<Prereqs["external"][number], "key" | "what">, lists: { needed: string[]; missing: string[] }): string[] | null {
+  const byKey = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
+  const byText = byKey.length ? listsToSave(what, lists.needed) : null;
+  if (!byText) return null;
+  const named = lists.needed.filter((n) => byKey.includes(n) || byText.includes(n));
+  return named.every((n) => !lists.missing.includes(n)) ? named : null;
 }
 
-const SAVE_WORDS = new Set("save saved the your this all both of for as and a an client client's play play's plan plan's suppression list lists csv file files gw --csv".split(" "));
-/** Whether a to-do asks for nothing but saving the lists: that they are saved proves only that (as readProvesIt, owed.ts). */
-const asksOnlyToSave = (what: string, names: readonly string[]): boolean => {
-  const words = what.toLowerCase().split(/[^\w'’-]+/).filter(Boolean).map((w) => w.replace("’", "'"));
-  return words.includes("save") && words.every((w) => SAVE_WORDS.has(w) || names.includes(w));
-};
+/**
+ * The lists a to-do asks to save, when saving them is all it asks: that they are saved proves only that (as readProvesIt,
+ * owed.ts). Read as one whole sentence, "Save <these lists> [as CSV] [for this client]". Null for any other: one more
+ * word, in any script, may ask for something the engine can't see.
+ */
+function listsToSave(what: string, needed: readonly string[]): string[] | null {
+  const text = what.toLowerCase().replaceAll("’", "'").replace(/\s+/g, " ").replace(/\.$/, "").trim();
+  const m = /^save ((?:(?:the|your|this|all|both|a) )*)((?:client's|play's|plan's) )?(.*?)(?: as (?:a )?csv(?: files?)?)?(?: for (?:the|this|your) (?:client|play|plan))?$/.exec(text);
+  if (!m) return null;
+  const said = m[3]!.replace(/ ?\b(?:csv )?(?:lists?|files?)$/, "").replace(/ ?\bsuppression$/, "").replace(/^suppression\b ?/, "");
+  const named = said ? said.split(/, and |, | and /).map((n) => n.replace(/^the /, "")) : [];
+  if (!named.every((n) => needed.includes(n))) return null;
+  if (named.length) return / both /.test(` ${m[1]}`) && named.length !== 2 ? null : named;
+  // "the lists" is every list. What names none of them has to say "lists": "Save the file" could be any file.
+  if (!/\blists?$/.test(m[3]!) && !/\bsuppression (?:csv )?files?$/.test(m[3]!)) return null;
+  if (/ both /.test(` ${m[1]}`) && needed.length !== 2) return null;
+  // One list, named by nothing but the to-do's key.
+  return /\b(?:lists|files)$/.test(m[3]!) || / (?:all|both) /.test(` ${m[1]}`) ? [...needed] : [];
+}
 
 type Recorded = SetupRecord["external"][number];
 type Asked = Pick<Prereqs["external"][number], "key" | "what">;
@@ -171,7 +186,7 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
     const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
-    const savedLists = !todo.setting && asksOnlyToSave(x.what, lists.needed) ? listsSavedFor(x.key, lists) : null;
+    const savedLists = todo.setting ? null : listsSavedFor(x, lists);
     const due = dueBy(todo, raw);
     const { reason, connection, setting, required } = todo;
     return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
