@@ -40,6 +40,7 @@ One company you build for. **One client, one Clay login, one workspace.** The cl
 | `resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage; entries retire in place and a create that timed out is held as pending until it is read back by name |
 | `gold/` | holdouts: labeled records only the Verify stage reads |
 | `suppression/` | factory-held suppression lists, for [workspaces without Audiences](/guides/no-audiences) |
+| `reps/` | the client's sales reps, confirmed once by a person: CRM owner ID, name, work email, who left and who takes over. `reps.json` is engine-signed; `reps.py` is the workflow step made from it. Kept out of git, and never in a blueprint, an event or another client's play. See [Hand each account to its rep](/cookbook/route-to-reps#the-clients-rep-list) |
 | `ledger.jsonl` | every Clay call, with its class and result, and what each test run cost, which a play's spend is summed from, with the steps that test could run that may leave Clay; append-only. A call that never answered stays here as a `started` line until a person records what it did with `gw client resolve-call` |
 
 See [Onboarding a client](/guides/onboarding).

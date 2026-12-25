@@ -1,6 +1,6 @@
 ---
 title: Hand each account to its rep
-description: A Salesforce task for the account's active owner, a lead when the CRM has no account, and a message to the team when anything is unclear. The workflow looks the rep up when it runs, so nobody keeps a list.
+description: A Salesforce task for the account's active owner, a lead when the CRM has no account, and a message to the team when anything is unclear. You confirm who the client's reps are once, and every play uses that list.
 ---
 
 Works with any play that ends at a person: lookalikes, signals, inbound, renewals. The steps below are the ones to look for in the plan at Gate A.
@@ -13,7 +13,71 @@ Works with any play that ends at a person: lookalikes, signals, inbound, renewal
 gw idea acme "lookalikes off last 45 days of closed-won; give each one to the account's owner as a Salesforce task" --id reps-01
 ```
 
-You don't need to give Greenware your reps' emails or user ids. The workflow finds the owner, their name and email, and whether they still work there, each time it runs.
+You don't put your reps' emails or user ids in the idea. The workflow finds the owner of each record when it runs. Who that owner is, and who takes over for someone who left, comes from the client's one rep list.
+
+## The client's rep list
+
+Each client has one list: CRM owner ID, name, work email, whether they left, and who takes over. A person confirms it once and every play that hands work to a rep uses it.
+
+```bash
+gw client reps acme
+```
+
+The first time, Greenware reads who owns the client's won and open deals. The read is free and changes nothing.
+
+```text
+OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
+005SIM000000001AAA  ?     ?           held  26 won and 15 open deals  no
+005SIM000000002AAA  ?     ?           held  17 won and 8 open deals   no
+
+Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
+! Clay's users couldn't be read, so no name or email is proposed.
+next: gw client reps acme --rep '005SIM000000001AAA = <name>, <work email>'
+```
+
+Say who they are, and who left:
+
+```bash
+gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+```
+
+Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check. `gw client reps acme --accept` confirms them. Nobody receives anything until a person has confirmed them.
+
+| The record's owner | What happens |
+|---|---|
+| On the list, active | They get it |
+| Left, and someone takes over | That person gets it. The workflow records who it came from |
+| Left, and nobody takes over | Held, with the reason |
+| Left, and the person who takes over left too | Held, with the reason. It is never passed on a second time: name someone who still works there |
+| Not on the list | Held, with the owner ID |
+| Blank | Held: "this record has no owner" |
+| On the list as active, but the CRM says they are inactive | Held, when the workflow uses Salesforce or HubSpot. The list is only what someone said once, so the workflow asks the CRM too |
+
+A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It trusts the list, and Gate B says so. When a rep leaves, record it with `gw client reps`.
+
+### If you skip it, Gate A asks
+
+A play that meets an owner who isn't on the list asks once at Gate A, before anything else:
+
+```text
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+```
+
+Answer in the approval. It is saved for this play and the next ones:
+
+```bash
+gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example"
+```
+
+With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000002AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
+
+The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
+
+### When the list changes later
+
+A play that is already built keeps working on the earlier list, and `gw show` and Gate B say that it changed and how to rebuild. One case stops: a draft that still hands work to someone who has left since can't be published until it is rebuilt.
+
+The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. Greenware signs it, so change it with the command, never by hand.
 
 ## What only you can answer
 
@@ -46,6 +110,10 @@ upsert-object  Create or update record
 ```
 
 Simulated Clay serves these with the definitions real Clay gave, word for word.
+
+## Where the list goes in
+
+The graph below is the part that finds each record's owner. The plan sends the owner it finds through one more step, `[GREENWARE] reps`, which holds the client's list, then a check that the rep is still active, before any task is made. So "its owner has left" below ends held only when nobody takes over. The graph and results on this page leave that step out.
 
 ## The graph
 
@@ -330,6 +398,8 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 
 ## Check at Gate A
 
+- **Nothing leads the gate with "Without this, nothing will be handed off".** If something does, do that first: the play would hold or drop every row.
+- **The graph has `[GREENWARE] reps`** between the owner lookup and the handoff, with a held route behind it.
 - **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
 - **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.
 - **Every lookup has a not-found route**, and a failed lookup never takes it.
@@ -341,6 +411,7 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 
 | What you see | What it means | What to do |
 |---|---|---|
+| Every row is held | No owner has a confirmed rep, or the records have no owner. Gate B leads with "Nothing was handed off in testing" | `gw client reps <client>`, then rebuild |
 | Every task belongs to one person | The task had no `OwnerId`, so Salesforce gave it to whoever connected Clay | Bind `object_fields\|OwnerId` |
 | Tasks land on the wrong company | The first search result was taken as the match: `box.com` found `dropbox.com` | Select `Website` and compare whole hosts |
 | Two companies share one match | Their hosts were shortened to an ending they share, such as `asso.fr` or `weebly.com` | Compare the whole host; hold sub-domains |

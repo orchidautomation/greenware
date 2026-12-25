@@ -1646,6 +1646,33 @@ The client has no standards in `standards.json` (or none apply to this plan). Ei
 
 A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment "rebuild with updated <name> suppression list"`) so the workflow is rebuilt and re-verified with the updated list.
 
+### Gate A or Gate B says nothing will be, or was, handed off
+
+```txt
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+Nothing was handed off in testing: none of the 3 real rows reached a step that uses the rep, so no check shows that a rep gets anything.
+```
+
+At Gate A, every row would be held or dropped until the thing named is done. For reps, answer the question or fill in [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). For a to-do, do it before go-live.
+
+At Gate B, every check can pass while every row was held. Each held row's run in Clay says why: its record has no owner, its owner isn't on the list, or the CRM says the rep is inactive. Fix that, then use the `gw reject … --to verify` command shown.
+
+### "This factory has no rep list for …"
+
+The plan hands work to the client's reps, and the list isn't on this machine. Git ignores it, so a fresh clone doesn't have it. Copy `clients/<client>/reps/` from the machine that does, or confirm the reps again with `gw client reps <client>`. Then `gw retry <client>/<play>`.
+
+### "reps.json was edited by hand or isn't this factory's"
+
+Greenware signs the rep list and doesn't use one that was changed outside `gw`, or that another factory signed. Undo the edit. If you can't, delete `reps.json` and confirm the reps again with `gw client reps <client>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
+
+### Build is `flawed`: "hands off without asking the CRM whether the rep still works there"
+
+The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, and a held route unless that rep is active.
+
+### "the draft still hands work to a rep who left after it was built"
+
+The rep list changed after Build, and the draft would still send to that person. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
+
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 
 When the play reached Gate B, the engine read from Clay the saved audience each trigger will run on and found it differs from the one the plan named: it was renamed (`"<old name>" → "<new name>"`), its filter is no longer the cut Gate A saved, it no longer exists, or the trigger runs on an audience the plan doesn't name (`runs on audience "…" (…), which the plan doesn't name`). It doesn't block approval. Open the audience in Clay (`gw clay --client <client> audiences get <audience id>`): if it is the one you want to run, approve; if not, put it back in Clay, or reject to Build (`--to build`) to point the trigger at the right one, or to Plan (`--to plan`) for a new cut. A changed Gate A filter is still refused at approval, with the command that restores it.

@@ -19,6 +19,7 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `clients/*/.clay/`, `clients/*/.clay*/`, `clients/*/clay-login/` | Clay logins, including one kept beside the client under another name. `gw client add` refuses a `--clay-config-home` inside the factory under any other name |
 | `clients/*/gold/` | holdouts: often personal data, and only Verify may see them |
 | `clients/*/suppression/` | suppression lists for [workspaces without Audiences](/guides/no-audiences): customer and do-not-contact domains or emails |
+| `clients/*/reps/` | the [client's sales reps](/cookbook/route-to-reps#the-clients-rep-list): names and work emails. A clone without it stops before Build and says so |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |

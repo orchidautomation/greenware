@@ -358,6 +358,16 @@ Gates then stop asking for `--waive-gold` and `--accept-unverified` for missing 
 
 The export drops email and phone fields unless you pass `--keep-contact`. `--limit <n>` caps the records (default 1,000, at most 10,000). Plays name the holdout they need in their spec.
 
+### The client's sales reps
+
+If the client's plays will hand work to reps, confirm who they are now. Otherwise the first such play asks at Gate A.
+
+```bash
+gw client reps acme
+```
+
+It lists who owns the client's won and open deals. Give each a name and work email, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list).
+
 ### Suppression lists
 
 On a workspace without Audiences, suppression lists come from the factory: see [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
