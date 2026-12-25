@@ -20,7 +20,7 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
-import { settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
+import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 
@@ -285,6 +285,13 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           const now = signalNow(f, play, s);
           if (now.state !== "changed" && now.state !== "unknown") continue;
           const { keep, replace } = settleSignal(play, s.key, now);
+          if (!now.id && !now.trigger) {
+            return {
+              action: "record_todo", command: recreateCommand(play, s.key), needsHuman: true, review,
+              reason: `${s.key} is recorded done without a signal id: ask the user whether they have that signal in Clay. If not, this clears the record, and approving creates it paused`,
+              alternatives: [{ action: "record_todo", command: keep, needsHuman: true, reason: "if they have one: name it for this plan" }, reject],
+            };
+          }
           return {
             action: "record_todo",
             command: keep,
@@ -492,6 +499,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.status === "blocked" && play.stage === "build" && msg.startsWith(SIGNAL_STOP)) {
         const key = personTodos(f, play).find((x) => x.engine && msg.includes(` ${x.key} `))?.key ?? "<key>";
         const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}. Retry once the user has done what it says (it never resends a create that may have reached Clay)`, review: existing(f, play, ["prereqs.json"]) };
+        const gone = msg.includes(recreateCommand(play, key));
+        if (gone) return { action: "record_todo", command: recreateCommand(play, key), needsHuman: true, reason: cut(msg.slice(SIGNAL_STOP.length), 300), review: retry.review, alternatives: [retry] };
         return /gw todo done/.test(msg)
           ? { action: "record_todo", command: `gw todo done ${ref} ${key} --value "<its sig_ id>"`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}`, review: retry.review, alternatives: [retry] }
           : retry;

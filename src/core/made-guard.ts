@@ -10,7 +10,7 @@ import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
-import { personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
+import { type LeavingStep, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { loadPrereqs } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -213,8 +213,10 @@ export const MadeEvents = z.object({
   /** `records`: made from records of the watched audience. `sample`: a made-up record. `none`: none may be sent. `why` says why for the last two. */
   source: z.enum(["records", "sample", "none"]),
   why: z.string().optional(),
-  /** What the events were made for: the plan's cases and the parts of an event the build reads. Another key means make them again. */
+  /** What the events were made for: the plan's cases, the parts of an event the build reads and the people watched. Another key means make them again. */
   key: z.string(),
+  /** Digest of the audiences the signals watch, their filters and the golden records. A record without it is from an older gw. */
+  people: z.string().optional(),
   events: z.array(MadeEvent),
   /** Events made before and replaced. Their rows are still in Clay, so clayx still has to know them. */
   earlier: z.array(MadeEvent).default([]),
@@ -333,6 +335,24 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row that an agent typed, so what it says may never have happened: the run could save or send it` };
   }
   return null;
+}
+
+/**
+ * The steps a test may run that could do something outside Clay, on the draft as it is when the test starts. Undefined
+ * when that can't be read, or the play builds no workflow.
+ */
+export function stepsThatLeave(f: Factory, play: PlayRef, call: TestCall, read: ReadJson): LeavingStep[] | undefined {
+  if (loadPlay(f, play).deliverable !== "workflow") return undefined;
+  const graph = read(["workflows", "graph", "get", call.workflowId, "--mode", "full"]);
+  if (!isRecord(graph) || !Array.isArray(graph.nodes)) return undefined;
+  const facts = draftFacts(f, play, read);
+  const one = (id: string, after: boolean) => stepWrites(graph, id, after, facts);
+  let found = call.nodeId !== undefined ? one(call.nodeId, call.fromHere === true) : draftWrites(graph, null, facts);
+  // Its connections can't be followed: any step may run, and Clay's record of the run says which did.
+  if (!found || found.some((w) => !w.id)) found = list(graph.nodes).flatMap((n) => one(str(n.id) || str(n.nodeId), false) ?? []);
+  const leaving = found.filter((w) => leavesClay(w) && w.id).sort((a, b) => WEIGHT[b.kind] - WEIGHT[a.kind]);
+  const line = (v: string, max: number) => v.replace(/[\s\p{C}]+/gu, " ").trim().slice(0, max);
+  return [...new Map([...leaving].reverse().map((w) => [w.id!, { id: w.id!, name: line(w.name, 100), why: line(w.why, 200), ...(w.kind === "sends" ? { sends: true as const } : {}) }])).values()];
 }
 
 /** A step test takes no route and may bring its own inputs, so nothing the draft fixes holds a write off (stepWrites). */

@@ -12,7 +12,7 @@ import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
-import { leftoverSignals, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
+import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
@@ -130,11 +130,17 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
       const now = states.get(s.key)!;
       const done = now.state === "same";
       const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
-      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
+      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "kept" ? " (not created: you kept another signal for it)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
       // Whole, never cut: this is exactly what approving authorizes (prereqs.json is hashed into the approval).
       if (now.state === "none") lines.push({ text: `    ${signalCommand(s)}`, tone: "dim" });
       if (now.state === "unconfirmed") lines.push({ text: `    An earlier create of it may have reached Clay and was never confirmed, so approving doesn't send it again. Look in gw clay signals list; if it's there: gw todo done ${ref} ${s.key} --value "<its sig_ id>"`, tone: "warn" });
+      if (now.state === "kept") lines.push({ text: `    The workflow listens to the one you kept, not to the one above. ${keptLine(f, play, s.key, now)}`, tone: "warn" });
       if (now.state !== "changed" && now.state !== "unknown") continue;
+      if (!now.id && !now.trigger) {
+        lines.push({ text: `    It is recorded done without a signal id, so gw can't tell whether you have one in Clay. If you don't, this clears that record, and approving creates it paused: ${recreateCommand(play, s.key)}`, tone: "warn" });
+        lines.push({ text: `    If you do, name it for this plan: ${settleSignal(play, s.key, now).keep}`, tone: "warn" });
+        continue;
+      }
       const { keep, replace } = settleSignal(play, s.key, now);
       lines.push({ text: `    was: ${now.was ? signalCommand(now.was) : "nothing on file says which config its signal was made with"}`, tone: "warn" });
       lines.push({ text: `    now: ${signalCommand(s)}`, tone: "warn" });
@@ -146,7 +152,9 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
   }
   for (const x of leftoverSignals(f, play, prereqs.signals)) {
-    lines.push({ text: `  An earlier plan's signal for ${x.key} (${[x.id, x.trigger].filter(Boolean).join(", trigger ")}) is not in this plan. If you haven't deleted it, it is still in Clay and stays as it is: gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger}`, tone: "warn" });
+    const label = [x.id, x.trigger].filter(Boolean).join(", trigger ");
+    const drop = `gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger ?? '"<its td_ id, from gw clay signals list>"'}`;
+    lines.push({ text: `  ${x.beside ? `Another signal for ${x.key} (${label}) was made or recorded for this play, and the workflow doesn't listen to it.` : `An earlier plan's signal for ${x.key} (${label}) is not in this plan.`} If you haven't deleted it, it is still in Clay and stays as it is: ${drop}`, tone: "warn" });
   }
   const reopened = reopenedTodos(f, play);
   if (reopened.length) {
@@ -531,7 +539,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
-    underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what}` })) : [],
+    underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
     gateAComments: gateAComments(f, ref, contract.value),
@@ -574,7 +582,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });
     if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
-    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED and were accepted (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
+    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
       const why = [
         r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
@@ -585,7 +593,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     }
     for (const a of r.assertions) {
       const ruled = [...r.accepted, ...r.sentToBuild, ...r.fixed].some((x) => x.finding === a.id);
-      const disposition = ruled ? " (ruled on by a person)" : "";
+      const disposition = ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";
       const yours = a.answers.length ? ` (tests your answer${a.answers.length === 1 ? "" : "s"} ${a.answers.join(", ")})` : "";
       const onMade = a.status === "passed" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (on events Greenware made)" : "";
       lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${onMade}${yours}${disposition}`, tone: TONE[a.status] });
@@ -606,7 +614,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     for (const x of r.audit.findings) lines.push({ text: `  ${x.severity === "blocker" ? "✗" : x.severity === "needs_human" ? "?" : "·"} ${x.id} ${x.severity} [${x.area}] ${cut(x.finding)}${x.fix ? ` → ${cut(x.fix, 100)}` : ""}`, tone: x.severity === "blocker" ? "bad" : x.severity === "needs_human" ? "warn" : "dim" });
   }
   for (const x of r.accepted) lines.push({ text: `accepted by a person: ${x.text}`, tone: "warn" });
-  for (const x of r.underRuling) lines.push({ text: `${x.finding} didn't stop the play, under your ruling ${cut(x.ruling, 160)}: ${cut(x.text)}`, tone: "warn" });
+  for (const x of r.underRuling) lines.push({ text: `${x.finding} didn't stop the play: ${cut(x.text)}`, tone: "warn" }, { text: `    under your earlier ruling ${cut(x.ruling, 400)}`, tone: "warn" });
   for (const x of r.sentToBuild) lines.push({ text: `sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${x.text}`, tone: "warn" });
   for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
   if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });

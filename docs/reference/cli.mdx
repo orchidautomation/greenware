@@ -471,7 +471,7 @@ A wrong declaration could let a test send something real. Before you declare one
 
 The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them.
 
-It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent.
+It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent. It also refuses while [Clay gives no answer](/reference/troubleshooting#clay-gave-no-answer-about-t_) about it, because nobody can then say what it is now. `--revoke` works without Clay.
 
 ```text
 $ gw client read-only acme t_suppress --play job-change --note "looks up our partner list"
@@ -767,6 +767,14 @@ Records a to-do of yours as done: one of the `external` items in the play's `pre
 A to-do the engine created from `prereqs.json` `signals` is already recorded; record one by hand only when the play stopped with `Signal not created paused:` and says to. It works once Gate A has written `setup.json`; before that, approve Gate A. It refuses a key the play doesn't list (and names the ones it does), a setting recorded without its `--value` or with a value of the wrong kind, a retired play, a play whose run is live, and a `setup.json` that fails its signature (it never signs a hand-edited file). It is a person's word: inside a play stage (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set) it is refused, and stage agents can't run it. It doesn't run Build: `next:` names `gw retry`.
 
 Never edit `setup.json` (or any other engine-signed file) by hand: the engine ignores a file whose signature fails, and the play stops with `setup.json failed signature verification (edited by hand?)`. See [Troubleshooting](/reference/troubleshooting).
+
+### gw todo recreate
+
+```bash
+gw todo recreate <client>/<play> <key> [--detach] [--json]
+```
+
+Has a signal you deleted in Clay created again, paused, from the plan you approved. `<key>` is the signal's to-do (`signal.news`). It reads Clay first and refuses while the signal is still there, or when Clay can't say. It creates nothing itself: where Build stopped on the missing signal, the play carries on and the engine creates it (`--detach` runs that in the background); at Gate A, approve next. It also clears an older record that holds no signal id. It works at Gate A and at Build, and only from your own terminal, never inside a play stage.
 
 ### gw stop
 

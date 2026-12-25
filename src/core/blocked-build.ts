@@ -1,7 +1,8 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, loginRejected } from "../clay/clayx.ts";
-import { auditFixLine } from "./checks.ts";
+import { auditFixLine, type HumanFinding } from "./checks.ts";
+import { adviseOnCredits, withoutCostCaps } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { gateDecisions } from "./gate-decisions.ts";
@@ -9,8 +10,10 @@ import { isGateApproved, loadApproval, ruledAtGateA } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
 import { CHECKED_BY, connectionIn, hasConnection, noteChecks, readProvesIt } from "./owed.ts";
 import { playDir, refString } from "./play.ts";
+import { isYes } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
-import { type AuditRecord, BuildBlocked, type PlayState, type Ruling } from "./schemas.ts";
+import { currentRulings } from "./rulings.ts";
+import { AuditRecord, BuildBlocked, type PlayState, type Ruling, Verification } from "./schemas.ts";
 import { type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
 
 /**
@@ -162,8 +165,8 @@ export interface Settled {
   id: string;
   what: string;
   by: string;
-  /** The finding they ruled on having seen it, as Verify or Audit worded it. Absent on what they said at Gate A, before there was a draft to find it in. */
-  on?: { stage: Ruling["stage"]; finding: string; text: string };
+  /** What they ruled on having seen it, from the signed ruling (`gw accept`). Absent on what they said at Gate A, before there was a draft to find anything in. */
+  on?: Pick<Ruling, "stage" | "finding" | "findingText" | "area" | "severity">;
 }
 
 /**
@@ -186,12 +189,15 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
       out.push({ id: `requirement.${r.key}`, what: said ? `${r.key}: ${clause(said)}` : `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by });
     }
     if (a.waiveGold) out.push({ id: "gold-waived", what: `no gold data: ${clause(a.waiveGold)}`, by: a.by });
-    if (a.comment?.trim()) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by });
+    // A plain yes approves the plan and rules on nothing.
+    if (a.comment?.trim() && !isYes(a.comment)) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by });
   }
   for (const r of play.accepted ?? []) {
     if (!a || r.plan !== a.artifactHash) continue;
     const id = !r.finding || !r.findingText ? `${r.stage}.${sha256([r.text]).slice(0, 8)}` : r.stage === "verify" ? `verify.${r.finding}` : `audit.${sha256([r.findingText]).slice(0, 8)}`;
-    if (!out.some((x) => x.id === id)) out.push({ id, what: `accepted as it is: ${clause(r.text)}`, by: "a person", ...(r.finding && r.findingText ? { on: { stage: r.stage, finding: r.finding, text: r.findingText } } : {}) });
+    // Their own words first: they are what has to survive wherever a long line is cut.
+    const what = r.said && r.findingText ? `"${clause(r.said)}", said of ${r.stage === "verify" ? `${r.finding}: ` : ""}${clause(r.findingText)}` : `accepted as it is: ${clause(r.text)}`;
+    if (!out.some((x) => x.id === id)) out.push({ id, what, by: r.by ?? "a person", on: { stage: r.stage, finding: r.finding, findingText: r.findingText, area: r.area, severity: r.severity } });
   }
   return out;
 }
@@ -204,66 +210,102 @@ const SETTLED_EXAMPLE = {
 /** What Verify and Audit are told a person already settled, appended to their prompt. */
 export function settledPrompt(items: readonly Settled[], stage: "verify" | "audit"): string {
   if (!items.length) return "";
+  const covers = stage === "verify"
+    ? "A ruling covers only the assertion it was given on: `verify.A3` covers A3 and nothing else. The other lines tell you what the person decided; none of them covers a failed assertion."
+    : "A ruling on an Audit finding (`audit.…`) covers one in the same area. A safety finding, a blocker and one filed under `other` are covered only when you raise again, word for word, what the person accepted.";
   return `\n\n## Already settled by a person\n\n${items.map((x) => `- \`${x.id}\`: ${cut(x.what, 400)} (${x.by})`).join("\n")}\n
 Don't stop the play on one of these again. On every ${stage === "verify" ? "failed verdict with `needsHuman`" : "`needs_human` finding"}, say which one covers it:
 - \`"ruling": "<id>"\` alone: it is recorded for Gate B and the play goes on.
 - with \`"changed": "<what is different now, and the evidence>"\`: the facts changed since the ruling, so the play stops and the person sees the ruling and the change.
 - \`"ruling": "none"\`: nobody has ruled on it.
-A new safety problem is always \`"none"\`${stage === "verify" ? ", and a ruling on one assertion says nothing about another" : ". A ruling covers a safety finding or a blocker only when you raise it again in the very words they accepted"}. Example: \`${SETTLED_EXAMPLE[stage]}\`\n`;
+${covers} Greenware checks that, and treats a finding its ruling doesn't cover as if it cited none. A new safety problem is always \`"none"\`. Example: \`${SETTLED_EXAMPLE[stage]}\`\n`;
 }
 
-interface Raised {
+interface Raised extends Pick<HumanFinding, "id" | "area" | "severity"> {
   stage: Ruling["stage"];
-  id: string;
   text: string;
   /** The words a ruling on it is recorded with (Ruling.findingText). */
   recorded: string;
   human: boolean;
-  safety: boolean;
   ruling?: string;
   changed?: string;
 }
 
-/** What the stage's report raises that would stop or loop the play, with the rulings it cites (the shared schemas pass over those keys). */
+/**
+ * What the reports raise that would stop or loop the play (never a cost), with the rulings they cite. The findings are read through the
+ * report's own schema, so an area or a severity means here what it means everywhere else; the schema passes over the two
+ * keys a citation uses, so those are read beside it.
+ */
 function raisedBy(f: Factory, play: PlayState): Raised[] {
   const word = (v: unknown) => (typeof v === "string" && v.trim() ? oneLineOf(v) : undefined);
-  const read = (file: string, key: string): Record<string, unknown>[] => {
+  const read = <T>(file: string, key: string, parse: (raw: unknown) => T[]): (T & { cites: Pick<Raised, "ruling" | "changed"> })[] => {
     try {
-      const v = (JSON.parse(readFileSync(join(playDir(f, play), file), "utf8")) as Record<string, unknown>)[key];
-      return Array.isArray(v) ? v.filter((x) => x && typeof x === "object") : [];
+      const raw = JSON.parse(readFileSync(join(playDir(f, play), file), "utf8")) as Record<string, unknown>;
+      const cited = Array.isArray(raw[key]) ? raw[key] : [raw[key]];
+      return parse(raw).map((x, i) => {
+        const { ruling, changed } = (cited[i] ?? {}) as Record<string, unknown>;
+        return { ...x, cites: { ...(word(ruling) ? { ruling: word(ruling) } : {}), ...(word(changed) ? { changed: word(changed) } : {}) } };
+      });
     } catch {
       return []; // the report's own validation says so
     }
   };
-  const cites = (x: Record<string, unknown>) => ({ ...(word(x.ruling) ? { ruling: word(x.ruling) } : {}), ...(word(x.changed) ? { changed: word(x.changed) } : {}) });
-  const rows: Raised[] = [
-    ...(play.stage === "audit" ? [] : read("verification.json", "verdicts").flatMap((x) => (x.status === "failed" ? [{ stage: "verify" as const, id: String(x.id), text: word(x.fix) ?? word(x.evidence) ?? "", recorded: String(x.fix ?? x.evidence), human: x.needsHuman === true, safety: false, ...cites(x) }] : []))),
-    ...(play.stage === "verify" ? [] : read("audit.json", "findings").flatMap((x, i) => (x.severity === "needs_human" || x.severity === "blocker" ? [{ stage: "audit" as const, id: `F${i + 1}`, text: word(x.finding) ?? "", recorded: auditFixLine(x as unknown as AuditRecord["findings"][number]), human: x.severity === "needs_human", safety: x.area === "safety", ...cites(x) }] : []))),
+  const verdicts = play.stage === "audit" ? [] : read("verification.json", "verdicts", (raw) => Verification.parse(raw).verdicts);
+  const stops = new Set(withoutCostCaps(f, play, verdicts).map((x) => x.id));
+  const findings = play.stage === "verify" ? [] : read("audit.json", "findings", (raw) => adviseOnCredits(AuditRecord.parse(raw)).audit.findings);
+  return [
+    ...verdicts.flatMap(({ cites, ...x }): Raised[] => (x.status === "failed" && stops.has(x.id) ? [{ stage: "verify", id: x.id, text: oneLineOf(x.fix ?? x.evidence), recorded: x.fix ?? x.evidence, human: x.needsHuman === true, ...cites }] : [])),
+    ...findings.flatMap(({ cites, ...x }, i): Raised[] => (x.severity === "suggestion" ? [] : [{ stage: "audit", id: `F${i + 1}`, text: oneLineOf(x.finding), recorded: auditFixLine(x), area: x.area, severity: x.severity, human: x.severity === "needs_human", ...cites }])),
   ];
-  return rows;
+}
+
+/** Areas that say what a finding is about well enough to match on. A word Audit made up is filed under "other", and could be "security". */
+const saysWhat = (area: string | undefined): boolean => !!area && area !== "safety" && area !== "other";
+
+/**
+ * Whether a ruling covers a finding that cites it. The stage picks what it cites, so its word counts for nothing: this
+ * compares the finding with the signed ruling.
+ * - A failed assertion: only by a ruling on that same assertion, and one Build can fix only in the very words accepted.
+ * - An Audit finding: by a ruling on the very same finding. Any other has to be a plain question for the person
+ *   (no safety finding, no blocker), in the area they ruled on and no more serious.
+ * - What a person said at Gate A was said before there was anything to find: it covers plain Audit questions only.
+ */
+function covers({ on }: Settled, x: Raised): boolean {
+  if (!on) return x.stage === "audit" && x.human && saysWhat(x.area);
+  if (on.stage !== x.stage || !on.finding) return false;
+  const same = on.findingText === x.recorded;
+  if (x.stage === "verify") return on.finding === x.id && (x.human || same);
+  // Only a person's question can be ruled on one by one (acceptFindings), so a blocker is always the more serious.
+  return same || (x.human && saysWhat(x.area) && on.area === x.area && on.severity === "needs_human");
 }
 
 /**
  * What of a report a person's earlier ruling covers, by finding id. `changed` set: the facts moved, so it stops after
- * all. A finding that cites nothing, or a ruling that doesn't exist, is new and stops the play: it is never sent back
- * for a citation, because the rerun could leave the finding out.
+ * all. A finding that cites nothing, a ruling that doesn't exist or one that doesn't cover it is new and goes its usual
+ * way: it is never sent back for a citation, because the rerun could leave the finding out.
  */
 export function underRuling(f: Factory, play: PlayState): Map<string, { ruling: Settled; changed?: string; text: string }> {
   const items = settledItems(f, play);
   return new Map(raisedBy(f, play).flatMap((x) => {
     const ruling = items.find((i) => i.id === x.ruling);
-    if (!ruling) return [];
-    // The stage picks what it cites, so its word alone settles neither a safety problem nor something Build can fix:
-    // only the very words the person accepted do. And what they said of one assertion says nothing about another.
-    const same = ruling.on?.stage === x.stage && ruling.on.text === x.recorded;
-    const other = x.stage === "verify" && ruling.on?.stage === "verify" && ruling.on.finding !== x.id;
-    if (!x.changed && (other || (!same && (x.safety || !x.human)))) return [];
-    return [[x.id, { ruling, text: x.text, ...(x.changed ? { changed: x.changed } : {}) }] as const];
+    return ruling && covers(ruling, x) ? [[x.id, { ruling, text: x.text, ...(x.changed ? { changed: x.changed } : {}) }] as const] : [];
   }));
 }
 
 /** The ids `underRuling` settles: covered by a ruling, with nothing changed. */
 export const settledIds = (f: Factory, play: PlayState): Set<string> => new Set([...underRuling(f, play)].filter(([, x]) => !x.changed).map(([id]) => id));
+
+/** The ids whose ruling the facts have overtaken, as the stage says. */
+export const reopenedIds = (f: Factory, play: PlayState): Set<string> => new Set([...underRuling(f, play)].filter(([, x]) => x.changed).map(([id]) => id));
+
+/** What a person said about each failed assertion at Gate B, so nothing there calls one accepted that isn't: on this draft, on an earlier one it now cites, or nothing. */
+export function failedRulings(f: Factory, play: PlayState, failedIds: readonly string[]): { accepted: string[]; earlier: string[]; neither: string[] } {
+  const now = currentRulings(f, play).accepted.filter((x) => x.stage === "verify");
+  const cited = settledIds(f, play);
+  const accepted = failedIds.filter((id) => now.some((x) => x.finding === id || x.finding === null));
+  const earlier = failedIds.filter((id) => !accepted.includes(id) && cited.has(id));
+  return { accepted, earlier, neither: failedIds.filter((id) => !accepted.includes(id) && !earlier.includes(id)) };
+}
 
 /** How a finding that reopens a ruling reads in the stop message. */
 export function reopenedLine(id: string, x: { ruling: Settled; changed?: string }): string {

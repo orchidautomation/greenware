@@ -571,7 +571,7 @@ export function gateBStandards(f: Factory, ref: PlayRef): { total: number; appli
 /** The refusal Gate B gives when an approval lacks the reason its evidence needs, or null. */
 function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pick<GateDecision, "acceptUnverified" | "acceptFailed">): string | null {
   if (coverage.requiresFailedAcceptance && !d.acceptFailed) {
-    return `Gate B: ${coverage.failedIds.join(", ")} failed and a person accepted that (gw accept). A failed assertion publishes only with a reason on record: review ${coverage.failedIds.length === 1 ? "it" : "them"} and pass --accept-failed "<reason>".`;
+    return `Gate B: ${coverage.failedIds.join(", ")} failed. A failed assertion publishes only with a reason on record: review ${coverage.failedIds.length === 1 ? "it" : "them"} and pass --accept-failed "<reason>".`;
   }
   if (!coverage.requiresAcceptance || d.acceptUnverified) return null;
   const notPassed = coverage.unverifiedIds.length + coverage.failedIds.length;

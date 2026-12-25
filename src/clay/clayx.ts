@@ -7,7 +7,7 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PL
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { ledgerPath, readLedger } from "../core/ledger.ts";
+import { type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
@@ -17,7 +17,7 @@ import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { nodeFacts, nodeReach } from "../core/golive.ts";
-import { madeEventRefusal } from "../core/made-guard.ts";
+import { madeEventRefusal, stepsThatLeave } from "../core/made-guard.ts";
 import { edgeSource, edgeTarget } from "../core/plan-graph.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
@@ -784,6 +784,9 @@ const CONFIRM_DEADLINE_MS = 10_000;
 const METER_RETRY_MS = [250, 750];
 /** Answers that stay the same however often it is asked: what the client's Clay plan or simulated Clay doesn't have. */
 const NEVER_ANSWERS = new Set(["plan_upgrade_required", "twin_unsupported"]);
+
+/** Whether a failed read is Clay's own standing answer (there is no such thing, or not on this plan), and not a moment's trouble reaching it. */
+export const standingNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => [2, 6].includes(r.exitCode) || NEVER_ANSWERS.has(clayErrorCode(r.stderr) ?? "");
 
 /**
  * A metering read. A busy or unreachable Clay is asked again before the agent sees an error. Undefined when it still
@@ -1951,17 +1954,28 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       if (typeof refusal === "function") return refusal(deny);
       // Last before the send, on the draft as it is now: nothing invented may be sent, or saved to a real record (ORCHID-739).
       const { flags } = argParts(args, classified.path.length);
-      if (workflowId && (approval || command === "workflows test-data run" || command === "workflows nodes test" || (command === "workflows runs test" && (flags.has("--inputs") || flags.has("--input"))))) {
+      let leaves: LeavingStep[] | undefined;
+      if (workflowId && (approval || command === "workflows test-data run" || command === "workflows nodes test" || command === "workflows runs test")) {
         const deadline = Date.now() + METER_DEADLINE_MS;
         const rows = approval ? heldRows : flags.get("--rows")?.split(",").map((x) => x.trim()).filter(Boolean);
         const typedInputs = approval ? undefined : flags.get("--inputs") ?? flags.get("--input");
-        const invented = madeEventRefusal(o.factory, o.play, {
+        const test = {
           command, workflowId, human: o.stage === "human", typed: approval ? heldTyped : typedInputs !== undefined || command === "workflows runs test", ...(rows ? { rows } : {}), ...((testNode ?? nodeId) ? { nodeId: testNode ?? nodeId } : {}),
           fromHere: args.includes("--from-here") || (approval && !!sourceRun), ...((sourceRun ?? flags.get("--source-run")) ? { sourceRun: sourceRun ?? flags.get("--source-run") } : {}),
-        }, (read) => meterRead(read, o, deadline) ?? undefined);
+        };
+        const answers = new Map<string, unknown>();
+        const read = (args: string[]) => {
+          const answer = meterRead(args, o, deadline) ?? undefined;
+          answers.set(args.join(" "), answer);
+          return answer;
+        };
+        // A bare `runs test` carries no row and no input of anyone's.
+        const invented = approval || command !== "workflows runs test" || typedInputs !== undefined ? madeEventRefusal(o.factory, o.play, test, read) : null;
         if (invented) return deny(EXIT_DENIED, invented.code, invented.message, { retryable: invented.retryable, hint: invented.hint });
+        // Kept with the run: Build may take the step out again, and Gate B still has to say that it ran.
+        leaves = stepsThatLeave(o.factory, o.play, test, (args) => (answers.has(args.join(" ")) ? answers.get(args.join(" ")) : read(args)));
       }
-      starts = refusal;
+      starts = refusal && leaves ? { ...refusal, leaves } : refusal;
     }
   }
 
@@ -2227,7 +2241,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 const UNPAID = new Set(["quota_exceeded", "plan_upgrade_required"]);
 
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
-interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number }
+interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number; leaves?: LeavingStep[] }
 
 function runsStarted(raw: { exitCode: number; stderr: string }, r: ClayCallResult, { runs, seed }: SpendStart, receiptJson: unknown, resumed?: string): StartedRuns {
   if (raw.exitCode !== 0) return heldApproval(raw.stderr) || definitelyNotAccepted(r) || UNPAID.has(clayErrorCode(raw.stderr) ?? "") ? { started: [], notStarted: runs } : { started: null };
@@ -2285,7 +2299,8 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
     const command = signalEventCommand(o.play ? refString(o.play) : "<client>/<play>");
     result = { ...result, stderr: `${result.stderr.trimEnd()}\nA recordId row goes only on an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} trigger. For an ${SIGNAL_EVENT_TRIGGER} trigger, a person adds signal events: ${command}\n` };
   }
-  record(o, args, result, human, receiptJson, callId, starts ? runsStarted(raw, result, starts, receiptJson, classified.path.join(" ") === "workflows runs resume" ? args[classified.path.length + 1] : undefined) : undefined);
+  const began = starts ? runsStarted(raw, result, starts, receiptJson, classified.path.join(" ") === "workflows runs resume" ? args[classified.path.length + 1] : undefined) : undefined;
+  record(o, args, result, human, receiptJson, callId, began && starts?.leaves ? { ...began, leaves: starts.leaves } : began);
   return result;
 }
 
