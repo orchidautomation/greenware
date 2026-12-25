@@ -358,6 +358,9 @@ test("a person's answer settles a value only when nothing but plain words is lef
   const both = plan([lookup(won()), "Tool (clay_action): Find deals, `hubspot-lookup-object`; inputs: `objectTypeId: 0-3`"]).dir;
   writeFileSync(join(both, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question: "Which stage means won?", why: "x", default: "x", source: "human", priority: "P0", status: "answered", answer: "Closed Won", answeredBy: "human" }] }));
   expect(planQueryNotes(both, "live").guesses).toContain("Closed Won");
+  // A field's name, too: Clay's own fields may be called the same.
+  const tier = "SELECT Id, Tier__c FROM Account";
+  expect(["Which Salesforce field holds the tier?", "Which Clay field holds the tier?"].map((q) => answered(q, "Tier__c", tier).guesses)).toEqual([undefined, expect.stringContaining("the field Tier__c")]);
   // An answer the agent filled in is no person's.
   expect(answered(STAGE, "Closed Won", won(), "default").guesses).toContain("Closed Won");
 });

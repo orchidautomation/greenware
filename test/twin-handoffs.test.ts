@@ -442,10 +442,26 @@ test("SOQL answers what a routing play needs, reads names in any case, and refus
     ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "INVALID_FIELD: Status holds text"],
     ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "does not model OwnerId = '', an ID that is empty"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
     ["SELECT Id FROM User WHERE IsActive = 'true'", "IsActive holds true or false, and the query compares it with the text 'true'"],
+    // A query that isn't one, or has something around it.
+    [" ", "MALFORMED_QUERY: the query is empty"], ['"SELECT Id FROM Account"', 'MALFORMED_QUERY: the query starts with "\\"SELECT Id FROM Account\\"", where SELECT belongs'], ["FIND {Acme} IN ALL FIELDS RETURNING Account(Id)", 'MALFORMED_QUERY: the query starts with "FIND {Acme}'],
+    ...["'SELECT Id FROM Account'", "```sql\nSELECT Id FROM Account\n```", "(SELECT Id FROM Account)", "-- all\nSELECT Id FROM Account", "FROM Account", ";", "UPDATE Account SET Name = 'x'"].map((q) => [q, "where SELECT belongs"] as const),
     // Names every JavaScript object has are no Salesforce name.
     ["SELECT constructor.name FROM Account", "does not model constructor.name"], ["SELECT __proto__.Id FROM Account", "does not model __proto__.Id"], ["SELECT Id, __proto__ FROM Account", "does not model the field __proto__"],
     ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "\"constructor\" is not in quotes"],
   ] as const) expect([soql, query(soql)]).toEqual([soql, expect.objectContaining({ status: "failed", error: expect.stringContaining(why) })]);
+});
+
+test("an object bound where an action takes one value fails the step, and says which input", () => {
+  const record = { Email: "ada@northwind.example" };
+  const odd = { toString: 1 };
+  for (const [key, values, input] of [
+    ["salesforce-lookup-via-soql", { soql_query: record }, "soql_query"], ["salesforce-lookup-via-soql", { soql_query: odd }, "soql_query"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": odd }, "dynamicFields|Email"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": [record] }, "dynamicFields|Email"],
+    ["create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": odd }, "object_fields|OwnerId"], ["update-object", { object_type: "Task", recordId: odd, "object_fields|Subject": "Call" }, "recordId"],
+    ["hubspot-find-owner", { email: odd }, "email"], ["hubspot-lookup-object", { objectTypeId: "0-2", "fields|domain": odd }, "fields|domain"], ["hubspot-create-object", { objectTypeId: "0-27", "fields|hs_task_subject": "Call", "fields|hubspot_owner_id": odd }, "fields|hubspot_owner_id"],
+    ["slack-lookup-user-by-email", { email: odd }, "email"], ["slack-send-message-to-dm", { recipientType: "email", recipient: odd, summary: "hi" }, "recipient"], ["slack-send-message-to-dm", { recipientType: "email", recipient: "riley.novak@demo.example", summary: odd }, "summary"],
+  ] as const) expect([key, input, one(key, values)]).toEqual([key, input, expect.objectContaining({ status: "failed", error: expect.stringContaining(`${input} is given `) })]);
+  // A written field that isn't an ID may hold anything.
+  expect(one("create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": OWNER_ID, "object_fields|Description": record }).status).toBe("completed");
 });
 
 test("a write that would go wrong in the real tool fails here, by name", () => {

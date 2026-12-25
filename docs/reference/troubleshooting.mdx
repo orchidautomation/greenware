@@ -1091,10 +1091,11 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
 
-Five messages have a fix or a reason worth knowing:
+These messages have a fix or a reason worth knowing:
 
 - **`Simulated Clay does not model GROUP BY in a SOQL query`** (or another form, object or field): simulated Salesforce holds seven objects and reads `WHERE`, `ORDER BY`, date literals, brackets and related fields, but no functions, `GROUP BY` or subqueries. The query may be fine on real Clay. Gate A says so before you approve: see [Plan fails on a Salesforce query](#plan-fails-salesforce-would-refuse-or-never-match-the-query-of).
-- **`MALFORMED_QUERY: … Salesforce refuses this query, or never matches it`** (or `INVALID_FIELD`, `INVALID_TYPE`, `INVALID_QUERY_FILTER_OPERATOR`, `NUMBER_OUTSIDE_VALID_RANGE`): the query is wrong on real Clay too. Use the form after `Instead:`.
+- **`MALFORMED_QUERY: … Salesforce refuses this query, or never matches it`** (or `INVALID_FIELD`, `INVALID_TYPE`, `INVALID_QUERY_FILTER_OPERATOR`, `NUMBER_OUTSIDE_VALID_RANGE`): the query is wrong on real Clay too. Use the form after `Instead:`. `the query is empty` or `the query starts with …, where SELECT belongs` means the step was sent no query, or one with quotes or other text around it.
+- **`email is given {"value":"…"}, an object, where hubspot-find-owner takes one value`** (or another input, or a list of objects): the step is bound to a whole record. Bind the field inside it.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
 - **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.

@@ -128,7 +128,8 @@ const CLOSING: Record<string, RegExp> = { '"': /"/, "\u201C": /[\u201D"]/, "\u20
 export function parseSoql(query: string, { plan = false } = {}): SoqlQuery {
   const r = new Reader(query, plan);
   // select
-  if (query.length > 100_000) r.errors.push(syntax("the query is longer than the 100,000 characters Salesforce takes"));
+  if (!query.trim()) r.errors.push(syntax("the query is empty", "check for the value it is built from before the lookup"));
+  else if (query.length > 100_000) r.errors.push(syntax("the query is longer than the 100,000 characters Salesforce takes"));
   else r.read();
   return r.root;
 }
@@ -174,8 +175,10 @@ class Reader {
       this.select(this.root);
       if (this.left) this.unexpected();
     } catch (e) {
-      if (!(e instanceof TooDeep)) throw e;
-      this.unsure(`brackets nested more than ${DEEPEST} deep`);
+      if (e instanceof TooDeep) this.unsure(`brackets nested more than ${DEEPEST} deep`);
+      else if (!(e instanceof Resync)) throw e;
+      // Only a missing SELECT gets here, and what else was wrong comes of reading it as SOQL.
+      else if (!this.plan) this.errors.splice(0, Infinity, syntax(`the query starts with ${near(this.query.trimStart(), 0)}, where SELECT belongs`, "send the query alone, with nothing around it: SELECT Id FROM Account"));
     }
   }
 

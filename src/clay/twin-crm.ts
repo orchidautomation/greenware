@@ -291,11 +291,21 @@ function slackSend(actionKey: string, inputs: Inputs): Answer {
   return { result: { wasSent: true, slack_user_id: user.id, channel: "D0SIM", ts: TS, message: { ts: TS, thread_ts: null, text } }, note: NOTHING_SENT };
 }
 
+/** The inputs read here as one value: an object, or a list of them, is never an ID, an email or a query. */
+const ONE_VALUE = /^(?:soql_query|object_type|objectTypeId|recordId|ownerId|email|recipient|recipientType|targetSlackChannel|summary|limit)$|^dynamicFields\||\|(?:(?:owner|account|what|who)id|hubspot_owner_id)$/i;
+function assertValues(actionKey: string, inputs: Inputs): void {
+  for (const [name, value] of Object.entries(inputs)) {
+    if (!(ONE_VALUE.test(name) || (actionKey === "hubspot-lookup-object" && name.startsWith("fields|"))) || ![value].flat(Infinity).some(isObject)) continue;
+    throw new Refused(`${name} is given ${JSON.stringify(value).slice(0, 80)}, ${Array.isArray(value) ? "a list of objects" : "an object"}, where ${actionKey} takes one value. Bind the field inside it`);
+  }
+}
+
 /** The answer of a recorded handoff action, or undefined for one this file has no records for. */
 export function handoffAnswer(actionKey: string, inputs: Inputs): Answer | undefined {
   try {
+    assertValues(actionKey, inputs);
     switch (actionKey) {
-      case "salesforce-lookup-via-soql": return soql(String(inputs.soql_query));
+      case "salesforce-lookup-via-soql": return soql(String(inputs.soql_query ?? ""));
       case "salesforce-lookup-record-v2": {
         const t = table(String(inputs.object_type));
         const exact = inputs.exact_match === true;
