@@ -922,7 +922,7 @@ function mayGoLive(f: Factory, play: PlayState): string | null {
   for (const id of held) {
     const read = clay(f, play, "publish", ["approvals", "get", id]);
     const request = z.object({ id: z.literal(id), decision: z.enum(["approved", "denied"]).nullable() }).safeParse(read.json);
-    if (read.exitCode !== 0 || !request.success) return `gw couldn't read Clay approval ${id} (exit ${read.exitCode}), which may still publish it, so the play stays here; gw retry reads it again.`;
+    if (read.exitCode !== 0 || !request.success) return `Clay approval ${id} couldn't be read (exit ${read.exitCode}), and it may still publish this draft, so the play stays here; gw retry reads it again.`;
     if (!request.data.decision) return `Clay approval ${id} is undecided, and approving it would still publish this draft, so the play stays here: deny ${id} in Clay, then gw retry.`;
   }
   if (waitMs) sleepSync(waitMs);
