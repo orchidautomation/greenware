@@ -296,6 +296,16 @@ describe("what a new plan is held to", () => {
     expect(gateDecisions(folder([{ ...mail, options: [mail.options[0], { ...mail.options[1], id: "hold-them" }] }]), "workflow")[0]).toMatchObject({ pick: null, follow: false });
   });
 
+  test("decisions in a file that can't be read are still asked, never dropped", async () => {
+    const p = join(await atGateA(scope), "prereqs.json");
+    const was = readFileSync(p, "utf8");
+    for (const broken of [was.slice(0, -40), "", "[]"]) {
+      writeFileSync(p, broken);
+      expect([broken.length, refusal(() => say("yes"))]).toEqual([broken.length, expect.stringMatching(/Who is watched|prereqs\.json/)]);
+      expect([broken.length, refusal(() => say())]).toEqual([broken.length, expect.stringMatching(/Who is watched|prereqs\.json/)]);
+    }
+  });
+
   test("a plan with decisions as data is never read back from needs-ruling.md", async () => {
     const dir = await atGateA(scope);
     writeFileSync(join(dir, "needs-ruling.md"), "1. Nothing to decide? Recommended: yes\n2. Another? Recommended: yes\n");
