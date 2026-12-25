@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -39,15 +39,13 @@ async function atGateB(kind: "function" | "routine", failure: { exitCode: number
 }
 
 for (const kind of ["function", "routine"] as const) {
-  test(`${kind}: a rate-limited publish releases the journal, and gw retry publishes (GREE-15 #1)`, async () => {
+  test(`${kind}: a rate-limited publish releases the journal, and the play waits and publishes by itself (GREE-15 #1)`, async () => {
     const { ref, runner, journal, submissions } = await atGateB(kind, { exitCode: 4, stderr: JSON.stringify({ error: { code: "rate_limited", message: "Too many requests" } }) + "\n" });
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
     const first = await advance(t.f, ref, { runner: runner() });
-    expect(first).toMatchObject({ stage: "publish", status: "blocked" });
-    expect(first.statusMessage).toContain("nothing was submitted");
+    expect(first).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "rate_limit", source: "clay" } });
     expect(existsSync(journal)).toBe(false);
-    expect(nextStep(t.f, first)).toMatchObject({ action: "retry", needsHuman: false });
-    resetForRetry(t.f, ref);
+    expect(nextStep(t.f, first)).toMatchObject({ action: "run", needsHuman: false });
     expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
     expect(submissions()).toEqual([4, 0]);
     expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(true);
@@ -63,6 +61,8 @@ for (const kind of ["function", "routine"] as const) {
     expect(again.statusMessage).toContain("may have been accepted");
     expect(submissions()).toEqual([5]);
     expect(nextStep(t.f, again)).toMatchObject({ action: "reopen", command: `gw reopen acme/${kind}-01 --gate B --comment "<what Clay shows>"`, needsHuman: true });
+    // Checking Clay takes a person longer than the 30 seconds an unclear answer holds the drafts.
+    rmSync(join(t.f.root, ".greenware", "locks", "drafts", "acme"), { recursive: true, force: true });
     reopenGate(t.f, ref, { gate: "B", comment: "Checked Clay: the group is still a group" });
     expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "gate_b", status: "gate" });
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });

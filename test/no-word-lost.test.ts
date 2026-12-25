@@ -146,7 +146,7 @@ describe("words after a lone #", () => {
     }
     // The commands that may drop a comment. None of them writes, decides or starts anything.
     expect(Object.keys(SPECS).filter((x) => onlyShows(x.split(" "))).sort()).toEqual(
-      ["bench list", "blueprint show", "blueprints", "board", "client audience list", "client callers", "client decisions", "client list", "client status", "doctor", "herdr doctor", "inbox", "logs", "models", "questions", "show", "skills status", "status", "version", "wait"],
+      ["bench list", "blueprint show", "blueprints", "board", "client audience list", "client callers", "client decisions", "client list", "client sheet", "client status", "doctor", "herdr doctor", "inbox", "logs", "models", "questions", "show", "skills status", "status", "version", "wait"],
     );
     for (const line of ["doctor --fix", "questions acme/p-01 --asking Q1", "questions acme/p-01 --asking=Q1", "inbox ack x", "inbox snooze x"]) expect([line, onlyShows(line.split(" "))]).toEqual([line, false]);
   });
@@ -313,6 +313,14 @@ describe("a held play's move, killed after each of its writes", () => {
   const WRITES = 10;
   /** The new play is on disk after its second write, and may run after the ninth; the last is only the event that says so. */
   const [MADE, LET_GO] = [2, 9];
+
+  test("rejecting a held play names the commands that start it, never a retry (ORCHID-775)", () => {
+    const f = start();
+    const reject = () => decideGate(f, held, { gate: "A", decision: "rejected", comment: "Only EMEA" });
+    expect(reject).toThrow("It waits for you to say which client it is for, and hasn't started: gw show acme/held-01 has the commands");
+    expect(reject).not.toThrow(/gw (retry|run|stop) /);
+    expect(isHeld(loadPlay(f, held))).toBe(true);
+  });
 
   test("the new play may run only once the old one is stopped: the last thing the move saves", () => {
     for (let n = 0; n <= WRITES; n++) {

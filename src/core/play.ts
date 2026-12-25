@@ -5,8 +5,9 @@ import { diskProblem, isThere } from "./disk.ts";
 import { appendJsonl, badFileError, nowIso, readFile, readJson, readText, slugify, UsageError, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
+import { ensureSigningKey, hasFactorySecret, secretHelp, secretHint, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
+import { hideEvent, hideInState } from "./private-data.ts";
 import { holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
@@ -138,7 +139,7 @@ export function loadPlay(f: Factory, ref: PlayRef): PlayState {
     throw badFileError(path, e, fix);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FactoryError(`${path} is not a play state object. ${fix}`);
-  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${MISSING_SECRET_HINT}`);
+  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${secretHelp(f.root)}`);
   if (!verifyRecord(f.root, raw)) {
     throw new FactoryError(
       `${refString(ref)}: state.json was modified outside the engine, or this factory's .greenware/secret isn't the one that signed it (signature mismatch); refusing to run it. If the factory was moved through git or copied to a new machine, copy the original .greenware/secret over (never through git)`,
@@ -171,7 +172,7 @@ export function assertNotRetired(play: PlayState, doing: string): void {
 }
 
 export function savePlay(f: Factory, state: PlayState): PlayState {
-  const next = PlayState.parse({ ...state, updatedAt: nowIso() });
+  const next = PlayState.parse({ ...hideInState(state), updatedAt: nowIso() });
   writeSignedRecord(f, join(playDir(f, state), "state.json"), "state.json", next as unknown as Record<string, unknown>);
   return next;
 }
@@ -183,7 +184,7 @@ export function appendEvent(
   data: Record<string, unknown> = {},
   stage?: StageId,
 ): void {
-  const ev = PlayEvent.parse({ ts: nowIso(), play: refString(ref), stage, type, data });
+  const ev = PlayEvent.parse({ ts: nowIso(), play: refString(ref), stage, type, data: hideEvent(type, data) });
   appendJsonl(join(playDir(f, ref), "events.jsonl"), ev);
 }
 
@@ -281,6 +282,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
       `Client ${client}'s pinned Clay workspace ${c.clayWorkspaceId} (${c.clayWorkspaceName}) may not be ${c.name}'s (${doubt}), and nobody has confirmed it. Every stage after Gate A would build there. Only a person can confirm it: ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client login ${client}`,
     );
   }
+  ensureSigningKey(f.root, "No play was started");
   const written = `# Idea\n\n${idea}\n`;
   // The same words again finish a start that was cut short; a second folder would leave the first one damaged for good.
   const id = opts.id ?? lostPlays(f, client).find((x) => onlyIdea(f, x) === written)?.id ?? uniqueId(f, client, playSlug(idea));
@@ -338,7 +340,7 @@ export function listPlaysWithProblems(f: Factory, client?: string): { plays: Pla
     try {
       const raw = JSON.parse(readFile(path)) as Record<string, unknown>;
       plays.push(readJson(path, PlayState, "Restore it from git, or move the play aside."));
-      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${MISSING_SECRET_HINT}` });
+      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${secretHint(f.root)}` });
       else if (!verifyRecord(f.root, raw)) unverified.push({ ref, path, message: "its signature doesn't verify: state.json was edited outside the engine, or .greenware/secret isn't the one that signed it" });
     } catch (e) {
       problems.push({ ref, path, message: printable((diskProblem(e as Error, []) ?? (e as Error)).message) });

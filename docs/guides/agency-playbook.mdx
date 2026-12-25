@@ -14,7 +14,8 @@ It assumes one factory with clients already added ([One factory, many clients](/
 | Kind of knowledge | Where it lives | Applies to | How it gets there |
 | --- | --- | --- | --- |
 | How to build a kind of play (graph, gates, cost levers, starting contract) | `blueprints/<id>/blueprint.md` | every client in the factory | you write it, or promote it from a play that passed Gate B |
-| Always-on rules (who's a customer, who never to reach, default persona, ICP) | `clients/<id>/standards.*` | one client | `gw client standards <id> --accept`, `gw client standard <id> <key> --rule "…"` |
+| Always-on rules (who's a customer, who never to reach, default persona, ICP) | `clients/<id>/standards.*` | one client | approving the client sheet (`gw client sheet <id>`), `gw client standard <id> <key> --rule "…"` |
+| What the client's own fields mean (which stage is closed-won) | `clients/<id>/field-meanings.json`, `fields.yaml` | one client | approving the client sheet |
 | Choices made once (sequencer, Slack connection, monthly budget) | `clients/<id>/decisions.*` | one client | `gw client decide <id> <key> "<value>"` |
 | What earlier plays established (verified facts, answers marked standing) | `clients/<id>/answers.*` | one client | recorded when a play's Gate B is approved; `gw client precedent <id>` lists it |
 | Company context, existing work, naming | `clients/<id>/CLAUDE.md` | one client | `gw client research <id>`, then your edits |
@@ -210,8 +211,8 @@ If you'd rather go back to the shipped blueprint, delete your folder. `gw bluepr
 Blueprints don't replace onboarding. For each client:
 
 ```bash
-gw client research kestrel                                  # proposes the client's standards
-gw client standards kestrel --accept                        # after reading them
+gw client research kestrel                                  # ends with the client's sheet and the command to approve it
+gw client sheet kestrel                                     # the same page again: read it, fix it, approve it
 gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
 gw answer kestrel/lookalikes-02 Q1 "US + Canada, 50-1000 employees, B2B software" --standing   # while the play is asking Q1
 gw client precedent kestrel                                 # what earlier plays established for kestrel
@@ -232,12 +233,12 @@ Play refs on the board and in `gw status --watch` are links: in Herdr, Ctrl-clic
 
 ## Working as a team
 
-- **One factory repo, one secret.** Plays are signed with `.greenware/secret`, which git never carries. A new teammate clones the repo and copies the secret in by a secure channel before running any `gw` command ([Your factory in git](/guides/factory-in-git#a-teammate-joins)).
+- **One factory repo, one secret.** Plays are signed with `.greenware/secret`, which git never carries. A new teammate clones the repo and copies the secret in by a secure channel; until then gw refuses to run or start a play there ([Your factory in git](/guides/factory-in-git#a-teammate-joins)).
 - **Clay logins stay per machine.** `clients/*/.clay/` is gitignored, so each teammate runs `gw client login <id>` for the clients they work on. Every Clay call is checked against the workspace pinned in `client.yaml`, so a login to some other workspace is refused.
 - **One person per play at a time.** Different plays are different folders and merge cleanly. Two people moving the same play race on its `state.json` and events.
 - **Commit at milestones and pull before you start.** Commit when a play starts, at each gate and at publish, and pull before running anything.
 - **A protected `main`? One pull request per client change.** When `main` takes changes only through pull requests, add `--branch` to client-level writes (`gw client decide acme outreach.sequencer "instantly" --branch`): the change is committed on its own `client/<id>/<change>` branch, and gw prints the push and `gh pr create` commands ([Your factory in git](/guides/factory-in-git#when-main-takes-only-pull-requests)).
-- **One inbox for the team.** Run `gw check --all` on a schedule and everyone sees the same `gw inbox`; an acknowledgement (`gw inbox ack … --reason`) is committed in `clients/<id>/inbox-acks.json`, so one person triages and the rest see why.
+- **One inbox for the team.** Run `gw check --all --quiet` on a schedule ([one cron line](/guides/live-plays#hear-about-it-only-when-youre-needed)) and everyone sees the same `gw inbox`; an acknowledgement (`gw inbox ack … --reason`) is committed in `clients/<id>/inbox-acks.json`, so one person triages and the rest see why.
 - **Blueprint changes go through review.** A blueprint change affects every client's next play, so it deserves a second reader more than any single play does.
 
 ## Rehearse it on the twin
@@ -255,7 +256,7 @@ gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example && gw clie
 gw client add orbitly --name "Orbitly" --domain orbitly.example && gw client login orbitly
 gw idea kestrel "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
 gw answer kestrel/lookalikes-01 --defaults
-gw approve kestrel/lookalikes-01 --gate A --waive-gold "practice run"
+gw approve kestrel/lookalikes-01 --gate A
 gw approve kestrel/lookalikes-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 

@@ -4,7 +4,7 @@ import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
-import { CONNECTIONS, holdsEveryRow, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
+import { CONNECTIONS, holdsEveryRow, neededForGoLive, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { pipelineFor } from "./pipeline.ts";
@@ -29,6 +29,8 @@ export interface OwedTodo {
   without: string;
   /** Nothing publishes until it's done, or named in --ack-todo. */
   holds: boolean;
+  /** The plan leaves it for after go-live. */
+  afterGoLive: boolean;
   /** The workflow needs this value, so publishing without it isn't offered. */
   needsValue: boolean;
   /** The last thing Clay said about it, in a sentence. */
@@ -68,8 +70,8 @@ function appOf(x: PersonTodo): string | null {
 
 const LOADS = /\b(?:load|import|upload|sync|fill|add|put|enrol|enroll|save)\b[^.;]*\b(?:lists?|segments?|audiences?|records|people|contacts|companies|accounts|customers|leads|champions)\b/i;
 
-/** Every open to-do does, unless the plan's data says it can wait. A value the workflow needs can't. */
-const holdsPublish = (x: PersonTodo): boolean => x.required && (!!x.setting || x.neededBy !== "after_launch");
+/** Every open to-do does, unless the plan's data says it can wait. What the workflow needs to run can't. */
+const holdsPublish = (x: PersonTodo): boolean => x.required && (x.neededBy !== "after_launch" || !!neededForGoLive(x));
 
 function withoutText(x: PersonTodo, planned: string | undefined, everyRow: string | null): string {
   if (planned) return clause(planned);
@@ -136,13 +138,13 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
     const connected = !!app && checks.get(x.key) === hasConnection(app);
     if (recorded) {
       return {
-        key: x.key, what: clause(x.what), holds: false, needsValue: false, acknowledged: false,
+        key: x.key, what: clause(x.what), holds: false, afterGoLive: false, needsValue: false, acknowledged: false,
         without: `the live workflow doesn't have the value: it was recorded on ${recorded.slice(0, 10)}, after the publish`,
         command: `gw idea ${play.client} "change ${refString(play)}: use the value recorded for ${x.key}"`, isNewPlay: true,
       };
     }
     return {
-      key: x.key, what: clause(x.what), without: connected && !plan?.without?.what ? "nobody has confirmed what it asks beyond the connection" : withoutText(x, plan?.without?.what, everyRow), holds: holdsPublish(x), needsValue: !!x.setting && x.required,
+      key: x.key, what: clause(x.what), without: connected && !plan?.without?.what ? "nobody has confirmed what it asks beyond the connection" : withoutText(x, plan?.without?.what, everyRow), holds: holdsPublish(x), afterGoLive: x.neededBy === "after_launch", needsValue: !!x.setting && x.required,
       ...(checks.has(x.key) ? { check: checks.get(x.key)! } : {}), acknowledged: acked.has(x.key),
       command: `gw todo done ${refString(play)} ${x.key}${x.setting ? ' --value "<value>"' : ""}`,
     };
@@ -247,7 +249,7 @@ export function owedLines(f: Factory, play: PlayState): OwedLine[] {
   return [
     { text: `Still needs you: ${count(owed.length)}${holding.length ? `, and ${holding.length === owed.length ? (owed.length === 1 ? "it holds" : "they hold") : `${holding.length} hold${holding.length === 1 ? "s" : ""}`} the publish` : ""}`, tone: "heading" },
     ...owed.flatMap((x): OwedLine[] => [
-      { text: `  ${x.key}: ${x.what}`, tone: "warn" },
+      { text: `  ${x.key}${play.status !== "done" && x.afterGoLive ? ` (after go-live${x.holds ? ", says the plan, but the workflow needs it to run" : ""})` : ""}: ${x.what}`, tone: "warn" },
       { text: `    until then: ${x.without}${x.check ? `. ${x.check}` : ""}${x.acknowledged ? ". Published without it, on your say" : ""}` },
       // The command ends its line, so it works when the line is copied.
       { text: `    ${x.isNewPlay ? "to put it in" : "once it's done"}: ${x.command}`, tone: "dim" },

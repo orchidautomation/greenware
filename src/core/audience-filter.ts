@@ -3,14 +3,31 @@ import { canonical } from "./integrity.ts";
 
 const RELATIVE_DATE = new Set(["WithinLast", "NotWithinLast", "WithinNext", "NotWithinNext"]);
 
+/** The moment a timestamp with its time zone names, in milliseconds; null for anything else, a day alone included. */
+export function moment(text: string): number | null {
+  // Digits past the milliseconds are read only when they are zeros, so two different moments never read as one.
+  const m = /^(\d{4}-\d\d-\d\d)T(\d\d:\d\d(?::\d\d)?)(?:(\.\d{1,3})0*)?(Z|[+-]\d\d:\d\d)$/i.exec(text);
+  if (!m) return null;
+  // 2026-02-30 is no day, though some parsers read it as March.
+  const day = Date.parse(`${m[1]}T00:00:00Z`);
+  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== m[1]) return null;
+  const at = Date.parse(`${m[1]}T${m[2]}${m[3] ?? ""}${m[4]}`);
+  return Number.isNaN(at) ? null : at;
+}
+
 /**
- * One spelling for a relative-date window: a numeric value, a singular time unit, and weeks as days (a rolling week
- * is exactly seven days). Months keep their unit, since their length varies.
+ * One spelling for a date condition. A relative window: a numeric value, a singular time unit, and weeks as days (a
+ * rolling week is exactly seven days); months keep their unit, since their length varies. After and Before a timestamp:
+ * the moment, so `T00:00:00Z` is `T00:00:00.000Z`.
  */
-export function normalizeRelativeDates(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(normalizeRelativeDates);
+export function normalizeDates(node: unknown): unknown {
+  if (Array.isArray(node)) return node.map(normalizeDates);
   if (!node || typeof node !== "object") return node;
-  const out: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, normalizeRelativeDates(v)]));
+  const out: Record<string, unknown> = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, normalizeDates(v)]));
+  if ((out.operator === "After" || out.operator === "Before") && typeof out.value === "string") {
+    const at = moment(out.value);
+    return at === null ? out : { ...out, value: new Date(at).toISOString() };
+  }
   if (typeof out.operator !== "string" || !RELATIVE_DATE.has(out.operator)) return out;
   const value = typeof out.value === "string" && /^\d+$/.test(out.value) ? Number(out.value) : out.value;
   const unit = typeof out.timeUnit === "string" ? out.timeUnit.replace(/s$/, "") : out.timeUnit;
@@ -18,9 +35,9 @@ export function normalizeRelativeDates(node: unknown): unknown {
   return { ...out, value, timeUnit: unit };
 }
 
-/** Whether two filters describe the same cut: equal, up to how a relative-date window is spelled. */
+/** Whether two filters describe the same cut: equal, up to how a date is spelled. */
 export function sameFilter(a: unknown, b: unknown): boolean {
-  return canonical(normalizeRelativeDates(a) ?? null) === canonical(normalizeRelativeDates(b) ?? null);
+  return canonical(normalizeDates(a) ?? null) === canonical(normalizeDates(b) ?? null);
 }
 
 const word = (v: unknown) => (typeof v === "string" && /^[\w.-]+$/.test(v) ? v : JSON.stringify(v));

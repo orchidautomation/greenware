@@ -272,6 +272,8 @@ clients/*/clay-login/
 clients/*/gold/
 # Suppression lists (customer domains, do-not-contact emails): client data
 clients/*/suppression/
+# Sales reps' names and work emails (to share them, delete this line and the .gitignore in the folder)
+clients/*/reps/
 # Spend ledgers and run records (large, operational)
 clients/*/ledger.jsonl
 # The engine's signing secret, cache and gw shim
@@ -281,6 +283,38 @@ plays/*/*/deliverables/*.csv
 plays/*/*/deliverables/results.json
 plays/*/*/results.json
 plays/*/*/.table-export-*/
+# Rows a person gave to test with, and what Verify read back
+plays/*/*/test-rows/
+plays/*/*/evidence/
+# What Build sent to Clay (it can hold a suppression list); graph.json is what it built, without private data
+plays/*/*/build/*
+!plays/*/*/build/graph.json
+# Data files, wherever they are: lists of customers, companies and people (events.jsonl, a play's history, is yours to commit)
+*.[cC][sS][vV]
+*.[cC][sS][vV].*
+*.[tT][sS][vV]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]
+*.numbers
+*.ndjson
+*.parquet
+plays/*/*/*/**/*.jsonl
+plays/*/*/[!e]*.jsonl
+plays/*/*/e[!v]*.jsonl
+*results.json
+*results[-_.0-9]*[0-9].json
+*rows.json
+*rows[-_.0-9]*[0-9].json
+*records.json
+*records[-_.0-9]*[0-9].json
+*people.json
+*people[-_.0-9]*[0-9].json
+*contacts.json
+*contacts[-_.0-9]*[0-9].json
+*leads.json
+*leads[-_.0-9]*[0-9].json
+*accounts.json
+*accounts[-_.0-9]*[0-9].json
 # Per-stage context snapshots (copies of client files and knowledge)
 plays/*/*/.greenware/
 # Onboarding and shortlist work folders (raw web pages and Clay facts)
@@ -306,6 +340,9 @@ export function missingIgnores(root: string): string[] {
   return FACTORY_GITIGNORE.split("\n").filter((line) => line && !line.startsWith("#") && !have.has(line));
 }
 
+const BUILD_FILES = "plays/*/*/build/*";
+const BUILT = "plays/*/*/build/graph.json";
+
 /** What a pattern this factory needs, and FACTORY_GITIGNORE lacks, is for. */
 const LOGIN_NOTE = "# The folder a client's Clay login is kept in (clayConfigHome in its client.yaml)";
 
@@ -321,6 +358,8 @@ export function addMissingIgnores(root: string, patterns: readonly string[] = mi
     const at = shellArg(path);
     throw new FactoryError(`${path} is a link, and git doesn't read a .gitignore through one, so nothing in it counts. Put the file itself there: cp ${at} ${shellArg(`${path}.new`)} && mv ${shellArg(`${path}.new`)} ${at}`);
   }
+  // The last line that matches wins, so what a line leaves in goes after it, there already or not.
+  if (patterns.includes(BUILD_FILES) && !patterns.includes(`!${BUILT}`)) patterns = [...patterns, `!${BUILT}`];
   const own = FACTORY_GITIGNORE.split("\n").filter(Boolean);
   const more = patterns.filter((p) => !own.includes(p));
   const made = !existsSync(path);

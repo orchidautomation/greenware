@@ -75,6 +75,7 @@ Save it as initech's "customers" suppression list? Plays will never reach these 
 - A list holds at most 10,000 entries (one code node). Split a bigger list.
 - Build turns each list into a `[GREENWARE] suppress: <name>` code node. The engine generates its handler (saved beside the CSV as `<name>.py`), so no agent rewrites the list.
 - `gw client suppression initech` lists the saved lists.
+- A play that is already live keeps the list it was built with. Saving a new one names those plays and offers to pause the ones that send ([When someone opts out](/guides/live-plays#when-someone-opts-out)).
 
 Lists live in `clients/<id>/suppression/` (`.csv`, `.py`, `.json`), which the factory `.gitignore` keeps out of git, like holdouts.
 
@@ -112,7 +113,7 @@ Saving the last list a play needs moves it to Gate A without re-planning. The Ga
 next: gw client suppression initech recently-touched --csv <file>
 ```
 
-A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so Gate B doesn't wait for it. That holds only when saving them is all it asks: "Save the suppression lists and have legal check them" stays yours to confirm. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
+A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`, `suppression.lists`, or `suppression.<name>` for one list) counts as done once those lists are saved, so Gate B doesn't wait for it. That holds only when saving them is all it asks: "Save the suppression lists and have legal check them" stays yours to confirm, in any language. "Save both lists" waits for both, whichever list its key names. `gw show` lists it as done, with the lists that satisfied it. Any other key, such as `suppression` or `suppression.dnc-sync`, stays yours.
 
 ## Results
 
@@ -133,7 +134,7 @@ Exported 1 of 1 rows from "closed-won.csv" → /home/you/noaud-factory/clients/i
 Only the Verify stage reads gold/. Plays name the holdout they need in their spec.
 ```
 
-Email and phone fields are dropped unless you pass `--keep-contact`. Use the name the play's contract asks for: Gate A refuses until it exists and prints it (`A2: provide gold/closed_won.csv …`, which `closed_won.jsonl` satisfies), unless you approve with `--waive-gold "<reason>"`.
+Email and phone fields are dropped unless you pass `--keep-contact`. Use the name the play's contract asks for: Gate A lists it while it's missing (`no gold data: A2: provide gold/closed_won.csv …`, which `closed_won.jsonl` satisfies). Approving goes ahead without it, and Gate B then asks for your reason.
 
 ## Try it on the twin
 
@@ -151,14 +152,14 @@ gw idea initech "lookalikes off last 45 days of closed-won" --id lookalikes-csv
 gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "customers" list
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
-gw approve initech/lookalikes-csv --gate A --waive-gold "practice run"
+gw approve initech/lookalikes-csv --gate A
 gw approve initech/lookalikes-csv --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
 The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node.
 
 - `gw client suppression … --yes` saves only at a terminal. Run from a script or an agent, it's refused and nothing is saved.
-- `--waive-gold` and `--accept-unverified` cover the test data a practice client doesn't have.
+- `--accept-unverified` covers the test data a practice client doesn't have.
 - `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
 
 To go back to your own factory, leave the practice folder and drop the two settings:

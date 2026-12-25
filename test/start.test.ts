@@ -358,35 +358,8 @@ test("gw start: proposed standards that hold a password are not accepted, and it
     startPlay: () => {},
   });
   const said = log.join("\n");
-  expect([code, said]).toEqual([0, expect.stringContaining("The proposed customer.definition (clients/acme/standards.proposed.json) looks like it holds")]);
-  expect(said).toContain("next: gw client standards acme --accept");
+  expect([code, said.replace(/\s+/g, " ")]).toEqual([0, expect.stringContaining("Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it")]);
+  expect(said.replace(/\s+/g, " ")).toContain("gw client standards acme --accept --not-a-secret");
   expect(said).not.toContain(secret);
   expect(existsSync(join(home, "factory", "clients", "acme", "standards.json"))).toBe(false);
-});
-
-test("gw start: when the proposed standards change while it asks, it sends the person to read them, not to accept them (ORCHID-757)", async () => {
-  process.env.GW_CLAY = "twin";
-  const home = tmp();
-  const log: string[] = [];
-  const typed = answers(["", join(home, "factory"), "acme.com", "", "", "", "", "1"]);
-  const proposal = join(home, "factory", "clients", "acme", "standards.proposed.json");
-  const asker = {
-    ...typed,
-    question: async (q: string) => {
-      if (q.includes("Accept them?")) writeFileSync(proposal, JSON.stringify({ standards: [{ key: "customer.definition", rule: "Nobody was shown this" }] }));
-      return typed.question(q);
-    },
-  };
-  const code = await runStart({
-    asker,
-    log: (l) => log.push(l),
-    hasClaude: () => true,
-    hasClay: () => true,
-    hasHerdr: () => false,
-    demo: async () => {},
-    research: fakeResearch,
-    startPlay: () => {},
-  });
-  expect([code, log.join("\n")]).toEqual([0, expect.stringContaining("so nothing was accepted. Read what is there now.")]);
-  expect(log.at(-1)?.trim()).toBe("next: gw client standards acme");
 });

@@ -1,11 +1,11 @@
 ---
 title: "Onboarding a client"
-description: "Add a client, sign it in to its Clay workspace, research the company, adopt its standards, and add the extras that make plays verifiable: decisions, golden records, holdouts and suppression lists."
+description: "Add a client, sign it in to its Clay workspace, research the company, approve one page about it, and add the extras that make plays verifiable: decisions, golden records, holdouts and suppression lists."
 sidebar:
   icon: users
 ---
 
-Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com>` and `gw client login <id>`, which pins the twin workspace of that client's own login (`ws_demo` for the first client, `ws_demo2` for the next, and so on; see [step by step in twin mode](/install#step-by-step-in-twin-mode)). `--workspace-id ws_demo` works for the first client only, because one workspace belongs to one client. A twin play runs without standards, so that is all the sample play needs. To rehearse the whole checklist, run the rest of this guide on the twin too: the recorded research proposes the five core standards, `gw client standards <id> --accept` adopts them, and the sample play's plan maps each one (step 4 shows the output). Use `GW_TWIN_WORKSPACE=seeded`, as [step by step in twin mode](/install#step-by-step-in-twin-mode) does.
+Onboard a client once; every play for it reads what onboarding wrote. This guide is for a live factory and a real Clay workspace. On the twin, a client needs only `gw client add <id> --domain <company.com>` and `gw client login <id>`, which pins the twin workspace of that client's own login (`ws_demo` for the first client, `ws_demo2` for the next, and so on; see [step by step in twin mode](/install#step-by-step-in-twin-mode)). `--workspace-id ws_demo` works for the first client only, because one workspace belongs to one client. A twin play runs without standards, so that is all the sample play needs. To rehearse the whole checklist, run the rest of this guide on the twin too: the recorded research proposes the five core standards, approving the client sheet adopts them, and the sample play's plan maps each one (step 4 shows the output). To rehearse on hundreds of messy records instead of three, use `GW_TWIN_WORKSPACE=realistic` ([what it holds](/concepts#a-realistic-workspace)); the sample play needs the seeded workspace. Use `GW_TWIN_WORKSPACE=seeded`, as [step by step in twin mode](/install#step-by-step-in-twin-mode) does.
 
 Ask Claude Code to "onboard acme.com", run `gw start`, or do it by hand:
 
@@ -15,7 +15,8 @@ gw init ~/factory                        # once; gw uses it from any folder afte
 gw client add acme --domain acme.com
 gw client login acme                     # one isolated Clay login per client; pins its workspace
 gw client research acme                  # onboard from the domain (a few minutes)
-gw client standards acme --accept        # after you've read the proposed standards
+gw client sheet acme                     # one page: what Greenware now knows, and what it guesses
+gw client approve acme --expect <code>   # approve it, with any corrections (the page prints this)
 gw client status acme                    # what's done, what's missing, the next command
 ```
 
@@ -120,6 +121,8 @@ gw client audience list acme  # inspect saved audiences, filters, counts and usa
 gw client functions acme      # rewrite the function shortlist (--force rewrites it even when the catalog is unchanged)
 ```
 
+When the client's [sheet](#4-read-the-client-sheet-and-approve-it) is approved, a refresh also says what reads differently on it since, and only that.
+
 `gw client refresh` inventories each saved audience's filter, member count, owner (`factory` or `client`), plays/workflows that use it, and signals that pin it, refreshing only audiences whose `updatedAt` moved and warning if two audiences share the same predicates under different names. Inspect the snapshot locally with `gw client audience list acme` (or `--json` for the full filter AST):
 
 ```txt
@@ -156,16 +159,91 @@ The twin has no workflow behind its sample function, so above it says it couldn'
 Resolve the **(confirm)** items in `CLAUDE.md` before the first play. Clarify answers questions from it, so a wrong inference there becomes a wrong default later.
 :::
 
-## 4. Adopt the client's standards
+## 4. Read the client sheet and approve it
 
-Standards are always-on rules every plan for this client must map: who counts as a customer, which companies and people never to reach, the default persona and ICP. The core keys are `customer.definition`, `reach.company.exclude`, `reach.person.exclude`, `persona.default` and `icp.company.default`.
+Research ends with one page: who must never be contacted, the rules plays follow, and what the client's own fields mean. `gw client sheet acme` shows it again. On the scripted twin:
 
-```bash
-gw client standards acme             # what's in force, and what research proposed
-gw client standards acme --accept    # adopt what research proposed (read it first)
+```txt
+$ gw client sheet acme
+acme: 2 known, 7 guesses, 0 gaps (read 2026-12-25)
+Not approved yet. Fix what is wrong and approve it once; every later play uses
+it.
+
+Who must never be contacted
+  guess  Never prospect customers, open opportunities, partners or competitors
+         (ServiceTitan, servicetitan.com), across every account sharing the
+         domain or company LinkedIn. Checked: a plan calls suppression_check
+         (t_suppress).
+         rules.reach.company.exclude; from research; applied by
+         suppression_check (t_suppress), which fails closed
+  …
+
+What the client's fields mean
+  guess  New business means the deal field "Opportunity Type" is
+         "rt_new_business".
+         fields.new_business; 2 of 3 deals; the others hold "rt_expansion" (1)
+  guess  The customer field is the company field "Active Customer".
+         fields.customer; audf_customer, boolean; on for 0 of 3 companies; off
+         for 2 with a closed-won deal
+  known  Closed-won means the deal field "Stage" is "Closed Won".
+  known  Closed-lost means the deal field "Stage" is "Rejected".
+
+With every line's key, evidence and full list of values:
+  gw client sheet acme --all
+
+To fix lines while approving, add for each: --correct
+"rules.customer.definition=<what is right>"
+next: gw client approve acme --expect 2825dc05a296
 ```
 
-Research writes its proposal to `clients/acme/standards.proposed.json`; `gw client standards acme` lists what waits there, with the command that accepts it. `--accept` turns each one into version 1 of a standard and removes the file. On the scripted twin, after `gw client research acme`:
+- **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
+- A **guess** has its evidence under it. Read these.
+- A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
+- A deal stage means one thing: closed-won, closed-lost or open. When you count one as won, gw takes it out of the other two and prints that under `Changed with it:`.
+- Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
+- A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
+
+Fix lines and approve in one command. Name each line by its key:
+
+```bash
+gw client approve acme --expect 2825dc05a296 \
+  --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
+```
+
+What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes.
+
+The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and approving it puts that right. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
+
+`gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. A client you onboarded before the sheet existed keeps working; its next refresh or idea mentions the page once.
+
+### What a play does with a field meaning
+
+Closed-won, closed-lost, new business, a customer and a do-not-contact flag are each recorded once: the field, the values that count, how many records hold each value, and the date. Two plays for one client then cut by the same closed-won, and neither asks. When a stage is renamed in the CRM and no deal holds the approved value any more, the next refresh asks about it. Text from the CRM is treated as data. A field name is shown on one line without marks or addresses, and a stored value that holds an address, a line break or more than 80 characters is neither used nor saved: the evidence says how many records hold one.
+
+A plan that uses only part of a meaning, adds a value that isn't part of it, or writes one in the wrong capitals, fails. That holds for what a cut leaves out too (`status != "Unsubscribed"` when "Never email" is a do-not-contact value as well):
+
+```txt
+prereqs.json "[GREENWARE] won" leaves out "Contract Signed", but the client's closed-won is "Stage" = "Closed Won", "Contract Signed" (`stage`). Use it whole (`fields.closed_won` in client-facts.md), or write this line under "## Risks", which the person approving is shown: - Departs from `fields.closed_won`: <why this play means something else>
+```
+
+That line is the only way for a play to mean something else, and you read it at Gate A next to what the cut leaves out. A saved segment or a search has no plan, so it gives the reason as `departsFrom` in `segment.json` or `search.json`. When gw can't tell what a cut does with a field, it refuses nothing and says so at Gate A:
+
+```txt
+prereqs.json "[GREENWARE] won" compares "Stage" in a way gw doesn't read (`stage contains "Won"`), so gw can't tell whether it uses the values a person approved: compare it with "Stage" in client-facts.md.
+```
+
+The same goes for a saved audience the plan reuses by its id: Gate A shows its filter when it compares one of these fields. A plan may name the CRM's own flag beside the values (`stage = "Closed Won" or is_won = true`) when the counts show that together they pick exactly the deals you approved.
+
+### The rules plays follow
+
+The client's rules are its **standards**. Every plan for this client must map each one: who counts as a customer, which companies and people never to reach, the default persona and ICP. The core keys are `customer.definition`, `reach.company.exclude`, `reach.person.exclude`, `persona.default` and `icp.company.default`.
+
+Research proposes them in `clients/acme/standards.proposed.json`, and approving the sheet adopts them with your corrections. The sheet says what each rule rests on:
+
+- `Checked: …` names what Plan holds a plan against. When a rule says a Clay function applies it, a plan that never calls that function fails with the rule's name, unless its `## Standards` row says `n/a` and why. A step that says it doesn't call the function doesn't count, and one that calls it after a step that seems to send is a line at Gate A. `standards.md` has an example that passes and one that fails for each check.
+- `prose: a person checks it at Gate A` means nothing in the engine can check it. If a rule's own words talk about checks, gw adds a line of its own saying what Plan does or doesn't hold a play to.
+
+To adopt the proposal as it is, without the rest of the sheet, use `gw client standards acme --accept`:
 
 ```txt
 $ gw client standards acme --accept
@@ -217,6 +295,100 @@ workflow.mmd: standard `enrich.free-first` (v1) requires t_freecheck to run befo
 ```
 
 The plan's `## Standards` row for each one must quote the value or node that satisfies it. Use `--requires-input-regex` for a pattern, `--clear-constraints` to drop them; see [`gw client standard`](/reference/cli#gw-client-standard).
+
+### Check the customer profile against the wins
+
+A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+
+```bash
+gw client icp acme
+```
+
+On an invented client that says it sells to construction companies and hospitals:
+
+```txt
+Acme: should plays stop targeting Construction?
+
+Construction: won 5 of 135 (4%) in the last 12 months. Your other companies: won
+70 of 130 (54%).
+It lost all year, not just in one quarter, and is 7% of the value won.
+
+1. Stop targeting Construction (recommended)
+   Plays target: 51–500 employees; United States or Canada; Hospital and Health
+   Care (130 companies in Clay).
+   Gives up 5 past wins, 7% of the value won. Holds 70 of 75 past wins, and won
+   70 of 130 (54%) of such companies.
+
+2. Keep what was stated
+   Plays target: 51–500 employees; United States or Canada; Construction or
+   Hospital and Health Care (277 companies in Clay).
+   Plays keep going where 130 of 135 were lost. Holds 75 of 75 past wins, and
+   won 75 of 265 (28%) of such companies.
+
+Never: only what is in words, below.
+gw can't check this, so plays may still find such companies: exclude our
+customers.
+
+Check first
+- 12 companies there have an open deal: plays would stop finding more like them.
+- Canada stays: 1 of 41 won, but nearly all in the industries it loses in
+  anyway, so the deals can't say the country is the reason.
+
+Option 1:  gw client icp acme --accept --expect d2db57677049
+Option 2:  gw client icp acme --accept --expect d2db57677049 --set rule=stated
+To correct a part and see what that saves:  gw client icp acme --set size=50-1,000
+Every count behind this:
+next: gw client icp acme --details
+```
+
+The wins open the decision; you make it. Copy the command under the option you want: the hash in it covers everything you just read, down to the counts, and gw saves nothing if any of it changed in the meantime. `(suggested)` in place of `(recommended)` means the counts lean that way and don't settle it; the line under it says how far off they could be. Three things to think of before you answer:
+
+- **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
+- **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
+- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, look at the new counts, then approve with the hash printed there:
+
+```bash
+gw client icp acme --accept --expect <hash> --set deal_type="New Logo, Outbound"
+```
+
+To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
+
+```bash
+gw client icp acme --set size=50-1,000
+```
+
+```txt
+Not saved yet. With your corrections, every play would follow:
+
+  Companies with 50–1,000 employees, based in the United States or Canada, whose
+  industry is "Hospital and Health Care". Also, as stated and not checked
+  against deals: exclude our customers.
+  130 companies in Clay match it. Its share of the past wins is counted at the
+  next reading.
+  Plays target: 50–1,000 employees; United States or Canada; Hospital and Health
+  Care. Never: only what is in words, below.
+  gw can't check this, so plays may still find such companies: exclude our
+  customers.
+  To change what is kept in words, give all of it again with --set also="…".
+
+To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
+```
+
+gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
+
+What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed. What the standard already said about applying the profile ("minus the Do Not Target list") is shown too, and stays after the filter.
+
+Your yes saves one profile as the `icp.company.default` standard, with a filter Clay has counted, and names the plays that were planned for another profile:
+
+```txt
+1 play was planned for another profile and needs a replan:
+  acme/p-01  at Gate B
+    gw reject acme/p-01 --gate B --to plan --comment "plan it again under the changed icp.company.default"
+```
+
+That play now reads `at Gate B · replan needed`, and Gate B can't be approved until it is planned again: Publish would refuse it.
+
+Decompose, Research, Spec and Plan read it with the other standards, and a play that aims outside it says so in one line at [Gate A](/guides/running-plays#gate-a). All flags: [`gw client icp`](/reference/cli#gw-client-icp).
 
 ### Functions that write to a system of record
 
@@ -354,9 +526,19 @@ A client with no history to hold out (new to Clay, no CRM yet) records that once
 gw client decide acme verify.holdouts "none: first quarter on Clay, no closed-won history yet"
 ```
 
-Gates then stop asking for `--waive-gold` and `--accept-unverified` for missing holdouts, and still show the decision when you approve. `gw client decide acme verify.holdouts required` takes it back. See [Golden records and holdouts](/cookbook/golden-records-and-holdouts).
+Gate A then stops listing missing holdouts and Gate B stops asking for `--accept-unverified` for them, and still show the decision when you approve. `gw client decide acme verify.holdouts required` takes it back. See [Golden records and holdouts](/cookbook/golden-records-and-holdouts).
 
 The export drops email and phone fields unless you pass `--keep-contact`. `--limit <n>` caps the records (default 1,000, at most 10,000). Plays name the holdout they need in their spec.
+
+### The client's sales reps
+
+If the client's plays will hand work to reps, confirm who they are now. Otherwise the first such play asks at Gate A.
+
+```bash
+gw client reps acme
+```
+
+It lists who owns the client's won and open deals. Give each a name and work email, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list).
 
 ### Suppression lists
 
@@ -392,18 +574,33 @@ acme is ready for plays: gw idea acme "<raw ask>"
 
 The suppression row appears as a gap only when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
 
-## What lives where
+## Every fact has one home
 
-`CLAUDE.md` is yours: Greenware writes it once at onboarding, then only proposes changes. Engine state has its own homes, all copied into every stage's context:
+Each fact about a client is written in one file. Everything else that shows it is a copy gw makes again, or points to it. Change a fact with its command; the next play's plan reads the new one.
 
-| File | What | Written by |
+| Fact | Its one home, in `clients/<id>/` | How it changes |
 | --- | --- | --- |
-| `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding); gw only, never by hand |
-| `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage | clayx, at the moment Clay confirms it |
-| `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
-| `clients/<id>/fields.yaml` | the client's own field for each concept | `gw client decide <id> fields.<concept>`, or accepting research's proposal |
-| `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
-| `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |
+| Name, domain, Clay workspace | `client.yaml` | `gw client add`, `gw client login` |
+| Who counts as a customer, who must never be contacted, the ideal customer, the persona, any other rule and its checks | `standards.json` | `gw client approve --correct "rules.<key>=…"`, `gw client standard` |
+| Settled choices (the sequencer, a budget, whether there are holdouts, `constraint.*`) | `decisions.jsonl` | `gw client approve --correct "rules.decision.<key>=…"`, `gw client decide` |
+| Which of the client's fields holds a concept (tier, owner, customer flag) | `fields.yaml` | `gw client approve --correct "fields.<concept>=…"`, `gw client decide <id> fields.<concept>` |
+| Which values mean closed-won, closed-lost, new business, a customer, do not contact | `field-meanings.json` | `gw client approve --correct "fields.closed_won=…"` |
+| What a person approved, when, and their words | `sheet-approvals.jsonl` | `gw client approve` adds a line |
+| The approved customer profile, with its filter, count and date | `icp.json` | `gw client icp <id>`, then the `--accept` command it prints |
+| The client's sales reps | `reps/` | `gw client reps` |
+| What a person says only reads | `read-only-functions.json` | `gw client read-only` |
+| Saved audiences, record counts, field ids and types | `workspace.json` | `gw client refresh`; gw only, never by hand |
+| The audience cuts approved plays ran on | `audience-recipes.json` | Gate B; `gw client audience forget` |
+| Which Clay functions to reuse | `functions.md` | `gw client functions`, then your edits |
+| Answers and facts earlier plays established | `answers.jsonl` | Gate B; `gw client precedent` |
+| Known-good records | `gold/`, and a standard's `--golden` | `gw client gold`, `gw client standard` |
+| Lists of people and companies to leave out, when Clay has no Audiences | `suppression/` | `gw client suppression` |
+| Everything Greenware created in the workspace | `resources.json` | gw, when Clay confirms it |
+| The company, its motion, its systems, existing work | `CLAUDE.md` | `gw client research`, then your edits |
+
+These are copies, so don't edit them: `standards.md`, `decisions.md`, `answers.md` and `audiences.md` beside their homes, and `client-facts.md`, which each play gets with what you approved beyond the rules. Where `CLAUDE.md` or the research brief says something else about one of these facts, the approved line wins.
+
+A play's own files live in `plays/<client>/<play>/`. The fields, audiences and records a play needs are planned in `prereqs.json`; the engine creates them when you approve Gate A and signs their ids in `setup.json`.
 
 ## MCP servers for research
 

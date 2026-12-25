@@ -11,7 +11,7 @@
 /** Commands that only show things: whatever follows a `#` changes nothing, so it is dropped. */
 const READS: ReadonlySet<string> = new Set([
   "status", "show", "questions", "logs", "wait", "board", "models", "blueprints", "blueprint show", "bench list", "version", "help", "doctor", "inbox",
-  "client status", "client list", "client decisions", "client callers", "client audience list", "skills status", "herdr doctor",
+  "client status", "client sheet", "client list", "client decisions", "client callers", "client audience list", "skills status", "herdr doctor",
 ]);
 
 /** `gw doctor` ends with the first fix and one of these, whichever command that fix is. */
@@ -34,6 +34,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
     "installs the pinned Clay CLI",
     "installs the pinned Clay CLI, then run gw start again",
     "adds the missing lines at the end and changes nothing else",
+    "takes the private data out of those event logs, then commit them",
     "finishes the Clay setup",
   ],
   start: ["in your own terminal", "sets up the rest", "set up your own factory and first client"],
@@ -44,6 +45,10 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "herdr setup --toasts": ["to add them later"],
   "herdr setup --chrome --toasts": ["to add them later"],
   "herdr open": ["its Herdr tab runs it", "its agent needs you"],
+
+  pause: ["once that is fixed"],
+  "pause --also": ["also stops what is named above"],
+  resume: ["when it should run again"],
 
   "client add --domain": [...DOCTOR, START, "or gw start", "or gw start for a guided setup", "add a client first", "then gw client login"],
   "client login": [...DOCTOR, START, "signs in to its Clay workspace and pins it", "the checklist is in gw client status", "clay workspace", "its Clay login expired: sign in again first"],
@@ -58,6 +63,8 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "client gold --audience": [START, "holdouts"],
   "client gold --csv": [START, "holdouts"],
   "client precedent --forget": DOCTOR,
+  "client reps --accept": ["confirm the names Clay gave"],
+  "client reps --rep": ["or: left, Riley Novak takes over"],
   "client audience forget": ["drop a recipe no play should reuse"],
   check: ["find calls from plays published before Greenware recorded them", "after a re-publish: each caller whose function changed since Gate B"],
   "bench run": ["replay it on the twin"],

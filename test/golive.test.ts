@@ -8,12 +8,12 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -30,7 +30,9 @@ afterEach(() => {
 
 const scripted = new ScriptedRunner("lookalikes");
 
-/** The go-live edits the tests' plans declare: a node value, a batch size and a schedule window on the trigger. */
+/** The edit that opens the sample draft's live-run gate: Build is refused without it. */
+const LIVE_EDIT = '- node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"\n';
+/** The go-live edits the tests' plans declare: a node value, a batch size and a schedule window on the trigger, and the run mode. */
 const SCHEDULE = { recurrenceType: "simple", value: { periodUnit: "daily", startDate: "2026-12-05T09:00:00Z", timezone: "America/New_York", endDate: "2027-01-31" } };
 const GOLIVE = [
   "# Go-live",
@@ -40,7 +42,7 @@ const GOLIVE = [
   '- node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50',
   '- trigger audience_scheduled batchProcessing: null -> {"batchSize": 50}',
   `- trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)}`,
-  "",
+  LIVE_EDIT,
 ].join("\n");
 
 function runner(over: Partial<Record<string, (ctx: StageContext) => Promise<void>>> = {}): Runner {
@@ -63,7 +65,7 @@ async function toGateA(golive: string | null = GOLIVE) {
 }
 
 async function toGateB(golive = GOLIVE) {
-  const { ref } = await toGateA(golive);
+  const { ref } = await toGateA(golive.includes(LIVE_EDIT) ? golive : golive + LIVE_EDIT);
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
   const play = await advance(t.f, ref, { runner: scripted, maxSteps: 20 });
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
@@ -90,6 +92,7 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
       [{ kind: "node", name: "Find similar companies" }, "tools.0.inputMappingConfig.limit.value", 25, 50],
       [{ kind: "trigger", triggerType: "audience_scheduled" }, "batchProcessing", null, { batchSize: 50 }],
       [{ kind: "trigger", triggerType: "audience_scheduled" }, "scheduleConfig", null, SCHEDULE],
+      [{ kind: "node", name: "Play settings" }, "mergeInputMappingConfig.run_mode.candidates.0.value", "test", "live"],
     ]);
   });
 
@@ -184,11 +187,11 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     const { ref, play, snap } = await toGateB();
     expect(limitOf(ref, snap.workflowId)).toBe(25);
     expect(triggerOf(ref, snap).batchProcessing).toBeUndefined();
-    expect(play.statusMessage).toContain("Publish then applies 3 go-live edits from golive.md");
+    expect(play.statusMessage).toContain("Publish then applies 4 go-live edits from golive.md");
     const text = gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n");
     expect(text).toContain(`Approving publishes snapshot ${snap.snapshotId} with golive.md's edits applied by Publish`);
     expect(text).toContain("Will go live as (golive.md applied by Publish after you approve; the tested draft keeps the test values):");
-    expect(text).toContain("Run mode: as tested: golive.md changes no run mode");
+    expect(text).toContain('Run mode: "live" (tested as "test"; node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value)');
     expect(text).toContain("Schedule: daily from 2026-12-05T09:00:00Z (America/New_York) · end date: 2027-01-31");
     expect(text).toContain("Batch: 50 per run");
     expect(text).toContain('Go-live edit [one-way]: node "Find similar companies" tools.0.inputMappingConfig.limit.value: 25 → 50 (');
@@ -234,13 +237,35 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
 
   test("without golive.md Gate B says the tested draft goes live unchanged, with its trigger facts", async () => {
     t = tempFactory();
-    const { ref } = await toGateA(null);
-    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
-    const play = await advance(t.f, ref, { runner: scripted, maxSteps: 20 });
+    const { ref, play } = await toGateB();
+    rmSync(join(playDir(t.f, ref), "golive.md"));
     const text = gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n");
     expect(text).toContain("Will go live as (no golive.md: the tested draft, unchanged):");
     expect(text).toContain("Batch: none: every run processes the whole segment");
+    expect(text).toContain("Run mode: as tested");
     expect(text).not.toContain("Go-live edit");
+  }, 60_000);
+
+  test("a golive.md that never opens the live-run gate fails Build, naming the steps that would never run, and goes back to Plan and Gate A (ORCHID-739)", async () => {
+    t = tempFactory();
+    const { ref } = await toGateA(GOLIVE.replace(LIVE_EDIT, ""));
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+    const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+    // Build failed on it. No Build can pass this plan, so the play is at Plan again and the approval is gone with it.
+    const events = readEvents(t.f, ref);
+    expect(events.filter((e) => e.stage === "build" && e.type === "stage.ended").at(-1)?.data).toMatchObject({ outcome: "flawed" });
+    expect(play).toMatchObject({ stage: "plan", status: "ready" });
+    expect(isGateApproved(t.f, ref, "A")).toBe(false);
+    const errors = play.replanned?.errors.join(" ") ?? "";
+    expect(errors).toMatch(/would never run live: run_mode is "test" and "[^"]+" asks for "live", and golive\.md doesn't change that/);
+    expect(errors).toContain("gw reopen acme/lookalikes-01 --gate A");
+    // The same plan again gets no further: the play stops at Build, and never reaches Verify or Gate B.
+    const same = runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), GOLIVE.replace(LIVE_EDIT, "")) });
+    expect(await advance(t.f, ref, { runner: same })).toMatchObject({ stage: "gate_a", status: "gate" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    const { stage, status } = await advance(t.f, ref, { runner: same });
+    expect([stage, status]).toEqual(["build", "manual"]);
+    expect(readEvents(t.f, ref).filter((e) => e.stage === "verify")).toEqual([]);
   }, 60_000);
 
   test("Build that applies a go-live value to the draft fails, naming the edit", async () => {
@@ -291,11 +316,11 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(published.publishedSnapshotId).not.toBe(snap.snapshotId); // the node edit took a new snapshot
     expect(publishedId(ref, snap.workflowId)).toBe(published.publishedSnapshotId);
     expect(published.goLive.testedSnapshotId).toBe(snap.snapshotId);
-    expect(published.goLive.edits.map((e: { readBack: unknown }) => e.readBack)).toEqual([50, { batchSize: 50 }, SCHEDULE]);
+    expect(published.goLive.edits.map((e: { readBack: unknown }) => e.readBack)).toEqual([50, { batchSize: 50 }, SCHEDULE, "live"]);
     expect(limitOf(ref, snap.workflowId)).toBe(50);
     expect(triggerOf(ref, snap)).toMatchObject({ batchProcessing: { batchSize: 50 }, scheduleConfig: SCHEDULE });
     expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("## Went live as");
-    expect(goLiveCalls().map((e) => e.exitCode)).toEqual([0, 0, 0]);
+    expect(goLiveCalls().map((e) => e.exitCode)).toEqual([0, 0, 0, 0]);
   }, 60_000);
 
   test("two edits under one key of one node both go live (ORCHID-603)", async () => {
@@ -332,12 +357,11 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     const target = nodeNamed(ref, snap.workflowId, "Suppression check");
     const extra = nodeNamed(ref, snap.workflowId, "Find buyers by persona (max 3)");
     const wired = [...target.incomingEdges.map(({ sourceNode }: { sourceNode: string }) => ({ sourceNode })), { sourceNode: extra.id }];
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, target.id, "--input", JSON.stringify({ incomingEdges: wired })]);
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain("go-live changed more than golive.md names: edge Find buyers by persona (max 3) → Suppression check was added after Gate B");
@@ -351,7 +375,7 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     const other = nodeNamed(ref, snap.workflowId, "Suppression check");
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
     // The journal is a plain file: rewrite its tested copy so the change looks approved.
@@ -359,7 +383,6 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     const journal = JSON.parse(readFileSync(journalFile, "utf8"));
     journal.draft[other.id].body.description = "edited after Gate B";
     writeFileSync(journalFile, JSON.stringify(journal));
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain(`node ${other.id} (Suppression check) changed after Gate B, and golive.md doesn't name it (compare the node in Clay with snapshot ${snap.snapshotId}`);
@@ -402,15 +425,14 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-    expect(play.statusMessage).toContain("Clay refused trigger audience_scheduled batchProcessing");
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
+    expect(JSON.stringify(readEvents(t.f, ref))).toContain("Clay refused trigger audience_scheduled batchProcessing"); // gw logs has the error
     expect(limitOf(ref, snap.workflowId)).toBe(50); // the node edit went through before the trigger failed
     expect(existsSync(join(t.f.root, ".greenware", "golive", "acme", "lookalikes-01.json"))).toBe(true);
 
     // Someone edits another node meanwhile: the resumed go-live refuses to publish it.
     const other = nodeNamed(ref, snap.workflowId, "Suppression check");
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play.statusMessage).toMatch(/go-live changed more than golive\.md names: node \S+ \(Suppression check\) changed after Gate B, and golive\.md doesn't name it: description \(unset\) → "edited after Gate B"\./);
     expect(play.statusMessage).not.toContain("Find similar companies"); // the go-live edit re-created its edge: not a change
@@ -427,7 +449,7 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play.status).toBe("done");
-    expect(goLiveCalls().map((e) => `${e.args[2]}:${e.exitCode}`)).toEqual(["update:0", "update:5", "update:0", "update:0"]);
+    expect(goLiveCalls().map((e) => `${e.args[2]}:${e.exitCode}`)).toEqual(["update:0", "update:5", "update:0", "update:0", "update:0"]);
     expect(read(ref, ["workflows", "get", snap.workflowId]).publishedSnapshotId).toBe(JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8")).publishedSnapshotId);
   }, 90_000);
 });
@@ -551,7 +573,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
     const findSimilar = Object.values(snap.draftNodes!).find((n) => n.name === "Find similar companies")!;
     expect(findSimilar).toMatchObject({ nodeType: "tool", tools: ["clay_action:pkg_clay/find-similar-companies"] });
     const report = gateBReport(t.f, play);
-    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "one-way", "one-way", "one-way"]);
+    expect(report.goLive!.doors.map((d) => d.door)).toEqual(["one-way", "one-way", "one-way", "one-way", "one-way"]);
     const lines = gateBLines(report).filter((l) => l.text.includes("Go-live edit"));
     const fn = "calls clay_function:function:t_suppress/, which can reach outside Clay";
     expect(lines.map((l) => l.text)).toEqual([
@@ -559,11 +581,12 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
       expect.stringMatching(/^  Go-live edit \[one-way\]: node "Find similar companies" tools\.0\.inputMappingConfig\.limit\.value: 25 → 50 \(.*"Suppression check": calls clay_function/),
       `  Go-live edit [one-way]: trigger audience_scheduled batchProcessing: null → {"batchSize":50} (changes when or on which records the workflow runs, and it feeds "Suppression check": ${fn})`,
       `  Go-live edit [one-way]: trigger audience_scheduled scheduleConfig: null → ${JSON.stringify(SCHEDULE)} (changes when or on which records the workflow runs, and it feeds "Suppression check": ${fn})`,
+      expect.stringMatching(/^  Go-live edit \[one-way\]: node "Play settings" mergeInputMappingConfig\.run_mode\.candidates\.0\.value: "test" → "live" \(/),
       `  Go-live edit [one-way]: node "Suppression check" tools.0.inputMappingConfig.domain.expression: "{{domain}}" → "{{company_domain}}" (${fn})`,
     ]);
-    expect(lines.map((l) => l.tone)).toEqual(["warn", "warn", "warn", "warn"]);
+    expect(lines.map((l) => l.tone)).toEqual(["warn", "warn", "warn", "warn", "warn"]);
     // The board's approve confirm line says it too.
-    expect(gateSummary(t.f, play, "B")).toContain("4 one-way go-live edits (can't be taken back)");
+    expect(gateSummary(t.f, play, "B")).toContain("5 one-way go-live edits (can't be taken back)");
   }, 60_000);
 
   test("a play that only enriches: its edits are all two-way, and the approve line says nothing about one-way edits", async () => {
@@ -573,7 +596,7 @@ describe("Gate B labels each go-live edit one-way or two-way (ORCHID-337, ORCHID
       const [id] = Object.entries(nodes).find(([, n]) => n.name === "Suppression check")!;
       nodes[id]!.tools = ["clay_action:pkg_clay/enrich-company"];
     });
-    expect(gateBReport(t.f, play).goLive!.doors.map((d) => d.door)).toEqual(["two-way", "two-way", "two-way"]);
+    expect(gateBReport(t.f, play).goLive!.doors.map((d) => d.door)).toEqual(["two-way", "two-way", "two-way", "two-way"]);
     expect(gateSummary(t.f, play, "B")).not.toContain("one-way");
   }, 60_000);
 
@@ -737,3 +760,59 @@ test("a boolean go-live edit is claimed only by a line that assigns it, not one 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("go-live edits publish when a trigger holds private values: they are compared by hash, and written back nowhere (ORCHID-765)", async () => {
+  t = tempFactory();
+  const inputs = { owner: "jane.doe@northwind.example", headers: { "X-Acme-Env": "sandbox", "X-Api-Key": "q7Zp2Lx9Vb4Nc8Rt" } };
+  const { ref } = await toGateA(GOLIVE);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const play = await advance(t.f, ref, {
+    runner: runner({
+      build: async (ctx) => {
+        const wf = (JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string }).workflowId;
+        const id = (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+        expect(buildEdit(ref, ["workflows", "triggers", "update", id, "--input", JSON.stringify({ inputs })]).exitCode).toBe(0);
+      },
+    }),
+    maxSteps: 20,
+  });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  const snap = snapshotOf(t.f, ref)!;
+  expect(JSON.stringify(snap)).not.toContain("sandbox");
+  approveB(ref);
+  const done = await advance(t.f, ref, { runner: scripted });
+  expect([done.stage, done.status, done.statusMessage]).toEqual(["document", "done", done.statusMessage]);
+  // Clay still has the real values, beside the go-live edit of the same trigger.
+  expect(triggerOf(ref, snap)).toMatchObject({ inputs, batchProcessing: { batchSize: 50 } });
+}, 60_000);
+
+test("a refused publish puts back a trigger's private value as Clay had it, never the mark the snapshot shows (ORCHID-765, ORCHID-770)", async () => {
+  t = tempFactory();
+  const tested = { owner: "jane.doe@northwind.example", headers: { "X-Api-Key": "q7Zp2Lx9Vb4Nc8Rt" } };
+  const { ref } = await toGateA(`${GOLIVE}- trigger audience_scheduled inputs.owner: "jane.doe@northwind.example" → "sam.roe@northwind.example"\n`);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const triggerId = (wf: string) => (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+  const withInputs = (inputs: object) => runner({
+    build: async (ctx) => {
+      const { workflowId } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string };
+      expect(buildEdit(ref, ["workflows", "triggers", "update", triggerId(workflowId), "--input", JSON.stringify({ inputs })]).exitCode).toBe(0);
+    },
+  });
+  expect(await advance(t.f, ref, { runner: withInputs(tested), maxSteps: 20 })).toMatchObject({ stage: "gate_b", status: "gate" });
+  const snap = snapshotOf(t.f, ref)!;
+  expect(JSON.stringify(snap.triggerSettings)).not.toContain("jane.doe");
+  approveB(ref);
+  injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 2, code: "validation_error", message: 'Cannot publish: Node "Find similar companies": input "limit" no longer accepts a static value' });
+  const back = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+  expect([back.stage, back.status, back.statusMessage]).toEqual(["build", "ready", back.statusMessage]);
+  expect(publishedId(ref, snap.workflowId)).toBeNull();
+  const now = triggerOf(ref, snap);
+  expect(now.inputs).toEqual(tested);
+  expect(now.batchProcessing ?? null).toBeNull();
+
+  // A new key reads the same in the snapshot, so only its hash tells the person that Build changed the trigger.
+  const again = await advance(t.f, ref, { runner: withInputs({ ...tested, headers: { "X-Api-Key": "w3Rk8Tn5Hd1Mf6Ys" } }), maxSteps: 20 });
+  expect([again.stage, again.status]).toEqual(["gate_b", "gate"]);
+  expect(snapshotOf(t.f, ref)!.triggerSettings![triggerId(snap.workflowId)]!.inputs).toEqual(snap.triggerSettings![triggerId(snap.workflowId)]!.inputs);
+  expect(again.statusMessage).toContain("changed the trigger settings");
+}, 60_000);

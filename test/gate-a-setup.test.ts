@@ -196,7 +196,7 @@ test("GREE-13 #2: a partial failure lists what it created, and the retry still r
   writePrereqs(ref, { ...readPrereqs(ref), fields: [...readPrereqs(ref).fields, ...extra], fieldBudgetRequest: "Five reviewed routing keys" });
   let token = "";
   try {
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldBudget: "0" });
   } catch (e) {
     token = /--waive-field-budget ([a-f0-9]{64})/.exec((e as Error).message)?.[1] ?? (e as Error).message;
   }
@@ -217,7 +217,9 @@ test("GREE-13 #2: a partial failure lists what it created, and the retry still r
   expect(loadSetup(t.f, ref)).toBeNull();
 
   rmSync(join(t.f.root, "fail-audience-create"));
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldBudget: token });
+  // Without the flag: the gate lists the fields, so approving accepts exactly those.
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(loadApproval(t.f, ref, "A")?.acceptedByYes?.map((x) => x.kind)).toEqual(["field_budget"]);
   expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver).toMatchObject({ limit: 5, token });
   expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver?.playFields).toHaveLength(6);
   expect(calls().filter((c) => c[1] === "fields" && c[2] === "create")).toHaveLength(11);

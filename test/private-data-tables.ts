@@ -1,0 +1,105 @@
+/** Two tables for test/private-data-tables.test.ts: what must never reach a model or a committed file, and what must reach it as it was written. Every value here is made up. */
+
+export const KEY = "Zk7Qw9Lm2Xv5Rt8Yp3Nb6Hd1"; // no service's own shape: only its place says it is a key
+export const SHORT = "abc12345";
+export const SLACK = `https://hooks.slack.com/${["services", "T0AAAA1AA", "B0BBBB2BB", "cccc3333dddd4444eeee5555"].join("/")}`; // joined, so a scanner of this repository sees no webhook
+const LOGIN = Buffer.from("ops:Winter2026!").toString("base64");
+
+/** [what it is, the value from Clay, the text that must be gone] */
+export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, gone: string]> = [
+  ["a header by its name", { headers: { "X-Api-Key": KEY } }, KEY],
+  ["a header with a name of its own", { headers: { "X-Acme-Thing": SHORT } }, SHORT],
+  ["a header as an entry", { headers: [{ name: "X-Acme-Thing", value: SHORT }] }, SHORT],
+  ["a header as a pair", { headers: [["X-Acme-Thing", SHORT]] }, SHORT],
+  ["a key as a pair, outside headers", { rows: [["api_key", KEY]] }, KEY],
+  ["headers in a JSON string", { headers: `{"X-Acme-Thing": "${SHORT}"}` }, SHORT],
+  ["headers in a JSON string, in a body", { body: `{"headers": {"X-Acme-Thing": "${SHORT}"}}` }, SHORT],
+  ["headers as lines of text", { headers: `Accept: application/json\nX-Acme-Thing: ${SHORT}` }, SHORT],
+  ["an entry with headerName", { config: { headerName: "X-Acme-Thing", value: SHORT } }, SHORT],
+  ["an input by name", { inputs: [{ name: "apiKey", value: SHORT }] }, SHORT],
+  ["an input by name, with a space", { inputs: [{ name: "Inbound auth", value: SHORT }] }, SHORT],
+  ["an input by id", { inputs: [{ id: "api_key", value: SHORT }] }, SHORT],
+  ["an input by inputName", { inputMappings: [{ inputName: "api_key", value: SHORT }] }, SHORT],
+  ["a parameter by paramName", { config: [{ paramName: "access_token", staticValue: SHORT }] }, SHORT],
+  ["an input whose value is an object", { inputs: [{ name: "apiKey", value: { static: SHORT } }] }, SHORT],
+  ["Clay's own joined names", { inputsBinding: [{ name: "headers|X-Acme-Thing", formulaText: `"${SHORT}"` }], "headers|X-Api-Key": SHORT }, `"headers|X-Api-Key":"${SHORT}`],
+  ["a password field", { settings: { password: "correct horse battery staple" } }, "horse battery"],
+  ["a number as a passcode", { settings: { passcode: 48151623 } }, "48151623"],
+  ["code that assigns one", { code: `const apiKey = "${KEY}";\nreturn call(apiKey);` }, KEY],
+  ["code that assigns one in two halves", { code: 'const apiKey = "abcdefgh" + "ijklmnop";' }, "ijklmnop"],
+  ["code that joins a scheme and a key in two halves", { code: 'h["Authorization"] = "Bearer " + "abcdefgh" + "ijklmnop";' }, "ijklmnop"],
+  ["a call that sets a header", { code: `headers.set("X-Api-Key", "${SHORT}")` }, SHORT],
+  ["a login in base64, in code", { code: 'const a = btoa("ops:Winter2026!")' }, "Winter2026"],
+  ["a formula", { formulaText: `HTTP({{f_1}}, {"Authorization": "Bearer ${KEY}"})` }, KEY],
+  ["a prompt that says it", { prompt: `Call the CRM. The api key is ${SHORT}. Then stop.` }, SHORT],
+  ["a prompt that says a password", { prompt: "Sign in as ops, password: Winter2026!" }, "Winter2026"],
+  ["a curl command", { prompt: `curl -H 'X-Api-Key: ${SHORT}' https://api.example.com` }, SHORT],
+  ["a query parameter", { url: `https://api.example.com/v1?api_key=${SHORT}&q=1` }, SHORT],
+  ["a code in a URL", { url: `https://fn.example.com/api/run?code=${KEY}` }, KEY],
+  ["a login in a URL", { url: `https://ops:${SHORT}@api.example.com/v1` }, SHORT],
+  ["a token in a URL", { url: `https://${KEY}@api.example.com/v1` }, KEY],
+  ["a Slack webhook", { url: SLACK }, "cccc3333dddd4444"],
+  ["a Slack webhook written for a URL", { url: `https://relay.example.com/?to=${encodeURIComponent(SLACK)}` }, "cccc3333dddd4444"],
+  ["a Slack webhook written for a URL twice", { url: `https://relay.example.com/?to=${encodeURIComponent(encodeURIComponent(SLACK))}` }, "cccc3333dddd4444"],
+  ["a webhook of the client's own", { webhookUrl: "https://hooks.example.com/in/plain-words" }, "plain-words"],
+  ["XML", { body: `<auth><password>${SHORT}</password></auth>` }, SHORT],
+  ["Basic on its own", { note: `use Basic ${LOGIN} for it` }, LOGIN],
+  ["a repeated JSON name", { body: `{"api_key":"${SHORT}","api_key":"{{secret}}"}` }, SHORT],
+  ["a key cut short", { error: "401 for sk-ant-api03-Ab1" }, "api03-Ab1"],
+  ["a JSON text cut short", { error: `request {"url":"https://api.example.com","apiKey":"${SHORT}` }, SHORT],
+  ["a key by its shape, anywhere", { anything: `see sk-ant-${"a1".repeat(12)}` }, "a1a1a1"],
+  ["a private key", { note: `-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----` }, "MIIEvQIBADANBg"],
+  ["a key as a name", { [`sk-ant-${"b2".repeat(12)}`]: 1 }, "b2b2b2"],
+];
+
+/** Values that come through exactly as Clay or a person wrote them. */
+export const NEVER_HIDDEN: ReadonlyArray<[what: string, value: unknown]> = [
+  ["a trigger called for its sign-in", { triggerType: "webhook", name: "Inbound auth", inputs: { source: "website", path: "/lead" }, enabled: true }],
+  ["a step called for a token", { id: "wfn_0abc", name: "Get auth token", type: "code", code: "def handler(event):\n    return {'ok': True}", inputs: { domain: "{{start.domain}}" } }],
+  ["a step called for a key", { name: "Dedupe by account key", type: "code", code: "seen = set()\nreturn row not in seen", description: "One row an account" }],
+  ["steps by their name", { nodes: { "Get auth token": { type: "http", retries: 2, on: "failure" } } }],
+  ["a list of steps under inputs", { inputs: [{ name: "Get auth token", type: "code", code: "return 1", language: "python" }] }],
+  ["code with a CRM id", { code: "# owner 0051x00000AbCdEAAZ\nif row['OwnerId'] == '0051x00000AbCdEAAZ':\n    return None" }],
+  ["code as one word", { code: "return0051x00000AbCdEAAZ" }],
+  ["a session of a call", { sessionId: "9f8b2c3d4e5f60718293", session: "9f8b2c3d4e5f60718293" }],
+  ["a snapshot's hash", { id: "wfs_0t1a2b3c", hash: "9f8b2c3d4e5f60718293a4b5c6d7e8f9" }],
+  ["ids of a CRM's", { account_key: "0015g00000XyZabAAC", user_key: "0051x00000AbCdEAAZ", key: "0015g00000XyZabAAC" }],
+  ["short record keys", { account_key: "ACME-2026-0042", user_key: "jo.smith42", customer_key: "cus-00012345" }],
+  ["codes", { promo_code: "SPRING2026SAVE20", country_code: "US", code: "duplicate_record", status_code: 404 }],
+  ["a promotion in a URL", { url: "https://acme.example.com/buy?promo_code=SPRING2026SAVE20&country_code=US" }],
+  ["Clay's ids", { fieldId: "f_0t1a2b3c4d5e6f", actionKey: "http-api-v2-generic-request-2026", appAccountId: "aa_0t1a2b3c4d5e6f7g", tableId: "t_0t9z8y7x" }],
+  ["a list's place", { nextPageToken: "eyJvZmZzZXQiOjUwfQ", cursor: "eyJvZmZzZXQiOjUwfQ" }],
+  ["open headers", { headers: { "Content-Type": "application/json", Accept: "application/json", "User-Agent": "clay/1.0" } }],
+  ["a header that refers to a field", { headers: { Authorization: "Bearer {{inputs.api_key}}" } }],
+  ["a header set from code", { code: 'const token = process.env.API_TOKEN;\nheaders["Authorization"] = "Bearer " + token;' }],
+  ["a value from a reference", { code: "const token = response2.data;\nconst secret = settings['secret'];" }],
+  ["an ordinary formula", { formulaText: '{{f_1}}?.domain ? "https://" + {{f_1}}.domain : ""' }],
+  ["two strings", { code: 'return "Hello " + "world"' }],
+  ["a field called for a password reset", { fields: [{ name: "Password reset date", dataType: "date", value: "2026-12-25" }] }],
+  ["text about keys", { prompt: "Rank token-based pricing pages. The api key is required, and the access token is stored in 1Password. API key rotation 2026 matters." }],
+  ["text about sign-ins", { prompt: "Basic information about the account. Basic plan customers get SOC2 reports. Password reset emails go out at 09:00." }],
+  ["a link with a slug", { url: "https://acme.example.com/blog/how-we-use-webhooks-in-2026?utm_source=newsletter" }],
+  ["a link written for a URL", { url: "https://www.google.com/search?q=acme%20corp%20%22series%20b%22" }],
+  ["JSON with a name in two objects", { body: '{ "a": {"name": "x"},  "b": {"name": "y"} }' }],
+  ["people a step works on", { email: "jo@acme.example.com", phone: "+1 415 555 0132" }],
+];
+
+/** Text for the event log, where people are hidden too. */
+export const PEOPLE_HIDDEN: ReadonlyArray<[text: string, gone: string]> = [
+  ["write to jo.smith@acme.example.com today", "jo.smith"],
+  ["write to jo.smith%40acme.example.com today", "jo.smith"],
+  ["call +44 20 7946 0958", "7946"],
+  ["call (415) 555-0132", "0132"],
+  ["phone: 4155550132", "4155550132"],
+  ["mobile is 07700 900123", "900123"],
+];
+export const TEXT_KEPT: readonly string[] = [
+  "cell 1000000 rows",
+  "fax 2026-12-25",
+  "mobile 1234567 people",
+  "phone numbers for 1200 leads, 415 of them direct",
+  "wfn_0t1a2b3c4d finished in 4155550132 ms",
+  "run 2026-12-25T10:11:12Z scored 1,234,567 records",
+  "clone git@github.com:acme/repo.git",
+  "Tier 1: 500-1,000 employees; ARR 10-50M; SOC2, ISO 27001",
+];

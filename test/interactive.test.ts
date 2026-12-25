@@ -50,14 +50,15 @@ test("the onboarding popup: a proposed standard that holds a password isn't acce
     const answers = ["https://www.globex.example/", "", "Globex"];
     let asked = 0;
     const question = async (q: string) => {
-      if (!q.startsWith("Accept them?")) return answers.shift() ?? null;
+      if (!q.startsWith("Press Enter to approve")) return answers.shift() ?? null;
       asked++;
       writeFileSync(join(clientDir(t.f, "globex"), "standards.proposed.json"), JSON.stringify({ standards: [{ key: "customer.definition", rule: `Log in with password: ${secret}` }] }));
       return "y";
     };
     expect(await clientPopup(t.f, { asker: { question, close: () => {} }, login: () => true })).toBe(0);
-    expect(asked).toBe(1);
-    expect(said.join("\n")).toContain("Not accepted: The proposed customer.definition");
+    // The proposal changed after the page was shown, so the first yes approves nothing and it asks again.
+    expect(asked).toBe(2);
+    expect(said.join(" ").replace(/\s+/g, " ")).toContain("Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it");
     expect(said.join("\n")).not.toContain(secret);
     expect([loadClient(t.f, "globex").name, loadStandards(t.f, "globex")]).toEqual(["Globex", []]);
   } finally {
@@ -84,9 +85,15 @@ test("the onboarding popup accepts only the standards it showed: a proposal or a
     console.log = (...a) => void said.push(a.join(" "));
     try {
       const answers = ["https://www.globex.example/", "", "Globex"];
-      const question = async (q: string) => (q.startsWith("Accept them?") ? (change(t.f), "y") : (answers.shift() ?? null));
+      let asked = false;
+      const question = async (q: string) => {
+        if (!q.startsWith("Press Enter to approve") || asked) return answers.shift() ?? null;
+        asked = true;
+        change(t.f);
+        return "y";
+      };
       expect(await clientPopup(t.f, { asker: { question, close: () => {} }, login: () => true })).toBe(0);
-      expect(said.join("\n")).toContain("changed while this question was open, so nothing was accepted");
+      expect(said.join("\n")).toContain("Nothing was approved: globex's sheet changed since you read it");
       expect(loadStandards(t.f, "globex").map((s) => s.rule)).toEqual(i ? ["Decided meanwhile"] : []);
       expect(existsSync(join(clientDir(t.f, "globex"), "standards.proposed.json"))).toBe(true);
     } finally {

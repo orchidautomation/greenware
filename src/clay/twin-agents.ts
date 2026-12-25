@@ -7,7 +7,7 @@ import { z } from "zod";
  * reference name: `agentType: "account"`, `agentClaygentId`, and an `accountId` input pinned to the trigger.
  */
 
-export const Claygent = z.object({ id: z.string(), name: z.string(), agentType: z.string().nullable(), currentVersionId: z.string().nullable(), prompt: z.string().optional(), outputSchema: z.unknown().optional() });
+export const Claygent = z.object({ id: z.string(), name: z.string(), agentType: z.string().nullable(), currentVersionId: z.string().nullable(), prompt: z.string().optional(), outputSchema: z.unknown().optional(), tools: z.array(z.record(z.string(), z.unknown())).optional() });
 export type Claygent = z.infer<typeof Claygent>;
 export type Claygents = Record<string, Claygent>;
 

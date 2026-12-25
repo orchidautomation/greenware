@@ -3,6 +3,7 @@ import type { z } from "zod";
 import { clayxReads } from "../clay/clayx.ts";
 import type { Factory } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { hideClay } from "./private-data.ts";
 import type { FactSource } from "./onboard.ts";
 import { type ClientConfig, ClayActivitySummary, ClayFields, ClayFieldValues, ClayRecordIds, ClaySignals } from "./schemas.ts";
 
@@ -61,8 +62,8 @@ export async function collectAudienceProfiles(f: Factory, client: ClientConfig, 
     sampledRecords: ids?.length ?? null,
     groups: !ids ? null : !ids.length ? [] : read(summaries[summaryIndex++]!, ClayActivitySummary, "clay audiences activities summary (" + entityType + ")", (r) => r.data.length + " activity groups")?.data ?? null,
   }));
-  writeJson(join(dir, "deals-profile.json"), { collectedAt, topValuesPerField: TOP_DEAL_VALUES, fields: fields ? profiles : null });
+  writeJson(join(dir, "deals-profile.json"), { collectedAt, topValuesPerField: TOP_DEAL_VALUES, fields: fields ? hideClay(profiles) : null });
   writeJson(join(dir, "activities-summary.json"), { collectedAt, sampleLimitPerEntityType: ACTIVITY_SAMPLE, activity });
-  writeJson(join(dir, "signals.json"), { collectedAt, signals: signals?.data ?? null });
+  writeJson(join(dir, "signals.json"), { collectedAt, signals: hideClay(signals?.data ?? null) });
   return recorded;
 }

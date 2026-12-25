@@ -7,11 +7,12 @@ import { heldFor, heldPlay, isHeld } from "../core/hold.ts";
 import { nextStep, renderNext } from "../core/next.ts";
 import { SLACK_ENV } from "../core/notice-channels.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { appendEvent, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { type Herdr, HerdrError } from "./cli.ts";
 import { PLAY_LAYOUT } from "./layout.ts";
-import { maestroName } from "./maestro-settings.ts";
+import { maestroDir, maestroName, readMaestroRecord, writeMaestroRecord } from "./maestro-settings.ts";
+import { settledUse } from "./pane-use.ts";
 
 export { maestroName };
 
@@ -42,10 +43,10 @@ export function maestroBrief(f: Factory, play: PlayState): string {
     `- When questions are waiting, first show the user how the agent read their idea (\`gw questions ${ref}\` prints it). If they say it's wrong, record their correction with \`gw answer ${ref} reading "<their words>"\`.`,
     `- Then ask the questions one at a time with the default as your recommendation and one line on why. Just before asking each, run \`gw questions ${ref} --asking Qn\` so the play's view marks it. Record each answer with \`gw answer ${ref} Qn "<answer>"\` (\`-\` for the default), in the user's words even when they answer casually. Record only what the user said; never answer for them. When they want to go faster, offer to take the defaults for the rest (\`gw answer ${ref} --defaults\`).`,
     `- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. \`gw show ${ref}\` prints the engine's own figures: the cost (at Gate A the limit on test spend; at Gate B the credits per run Clay measured, and from how many runs), what approving Gate A creates in the workspace, and at Gate B each assertion's verdict from verification.json and the audit from audit.json. Read those, not the agents' prose, and say so if verification.md or audit.md disagrees. The decision is the user's.`,
-    "- At workflow Gate A, call out each existing table in prereqs.json. Only pass --allow-table for the exact ID and direction the user approved: source for row reads, destination for a CSV they import by hand.",
+    `- Gate A has one list of what it needs from the user, at the end of the review in \`gw show ${ref}\` and as \`next.gate\` in its --json: to-dos that hold every row (\`waits\`), what the plan itself says could go wrong (\`risks\`: read these first), what they settled in Clarify and isn't asked again (\`settled\`: read them their answer beside the plan's), what needs their yes (\`asks\`) and what a plain approval accepts by itself (\`accepts\`). Read them every line, whole. Add the flag of a table, a to-do, a duplicate field or a saved audience only for one they said yes to: a yes to the plan isn't a yes to those. For a table, source lets Build and Verify read its rows and destination is a CSV they import by hand.`,
     `- At Gate A, read the user every answer Clarify assumed instead of asking them (\`gw show ${ref}\` lists them as "assumed: … (default)" or "(agent)"). To change one (only when they tell you to): \`gw reject ${ref} --gate A --to research --comment "Qn: <their answer>"\`, which re-runs Research, Spec and Plan on the new answer and stops at Gate A again. If the whole reading of the idea is wrong (what it makes, what starts it, where results go), \`gw answer ${ref} reading "<what it should be>"\` re-runs Decompose.`,
-    `- At Gate A, if the planner asked for rulings (needs-ruling.md, or blocked requirements in \`gw show ${ref}\`), put each one to the user with the planner's recommendation. An item that says the planner also wrote something has none: read them all of its text and get their own answer. Approving needs a ruling on every one, in their words, one per line (\`rest as recommended\` only when they say so), each starting with the number or key it answers: \`gw approve ${ref} --gate A --comment "<rulings>"\`. A comment that is neither a plain yes nor such rulings is refused with two commands to choose from. Never add \`--as-is\` yourself: show the user what the gate will do, and add it only when they say yes to exactly that. A numeric limit ruling can approve its own replan: add a \`Plan limit: cap 25 -> 10\` line to the comment and \`--approve\`; a prose ruling can't be approved unseen.`,
-    "- Ask for missing holdout files at Gate A. Never supply --waive-gold, --accept-unverified, --accept-failed or --ack-live yourself: show what evidence is missing, or which other workflow stays published next to the new one (Greenware can't unpublish; the person unpublishes it in Clay or chooses to keep it live), and record the person's reason or choice only if they choose to proceed. For a Gate B rejection, ask whether the fix belongs at Plan, Build or Verify. Test rows Verify must re-run go in --rows <ids> (only ids from the draft's test dataset), never only in the comment; a fix that only needs new test runs goes to Verify with --to verify.",
+    `- At Gate A, if the planner asked for rulings (needs-ruling.md, or blocked requirements in \`gw show ${ref}\`), put each one to the user with the planner's recommendation. An item that says the planner also wrote something has none: read them all of its text and get their own answer. Approving needs a ruling on every one, in their words: \`gw approve ${ref} --gate A --comment "<rulings>"\`. Pass what they said as they said it: \`1 yes, 2 yes, 3 America/New_York\`, a question's printed name, "yes to all" and "go with your recommendations" all work. Never fill in one they left out. A refusal names what is still open and gives an answer that works: tell the user which question that is, ask for their answer, and run it again with that added. If it says the words could mean two things, ask which they mean. Then read them the list the approval prints. Never add \`--as-is\` yourself, and never offer \`--as-is\` for how an answer is written: it is only for words the refusal shows back in full, or that ask for a wait, after the user has seen what the gate will do and said yes to exactly that. A numeric limit ruling can approve its own replan: add a \`Plan limit: cap 25 -> 10\` line to the comment and \`--approve\`; a prose ruling can't be approved unseen.`,
+    "- When the list says there is no gold data, ask whether they have the file before they approve: approving goes ahead without it, and Gate B then asks for their reason. Never supply --waive-gold, --accept-unverified, --accept-failed or --ack-live yourself: show what evidence is missing, or which other workflow stays published next to the new one (Greenware can't unpublish; the person unpublishes it in Clay or chooses to keep it live), and record the person's reason or choice only if they choose to proceed. For a Gate B rejection, ask whether the fix belongs at Plan, Build or Verify. Test rows Verify must re-run go in --rows <ids> (only ids from the draft's test dataset), never only in the comment; a fix that only needs new test runs goes to Verify with --to verify.",
     `- When Verify or Audit stops for the user (status manual), \`gw show ${ref}\` lists each finding it stopped on with its id (A3 at Verify, F1 at Audit), and its next line says which commands the engine takes. Put each finding to the user and ask for their ruling: accept them (\`gw accept ${ref} --comment "<their ruling>"\` accepts every needs-a-human finding), or have Build fix them (\`--fix all\`, or \`--fix <ids>\` for only some: a needs-a-human finding it doesn't name stays unruled, and the stage stops on it again). Build-fixable failures (blockers at Audit, failed assertions Verify can fix) go back to Build whatever the user rules; \`--fix <their ids>\` sends them without ruling on any needs-a-human finding. Gate B then shows the rulings made on the draft it approves: which were accepted, which are sent to Build and not yet confirmed, and which a later passing run confirmed fixed. Offer accept or --fix only when that next line does: a stop whose report failed validation takes \`gw retry\` and the engine refuses both accept forms.`,
     `  Run \`gw approve\`, \`gw reject\`, \`gw accept\`, \`gw reopen\`, \`gw stop\` or \`gw retry\` only when the user tells you to in this conversation; Claude Code will ask them to confirm.`,
     `- To pause a play, \`gw stop ${ref} --comment "<why>"\`; \`gw retry ${ref}\` resumes it where it stopped.`,
@@ -66,7 +67,7 @@ export function maestroBrief(f: Factory, play: PlayState): string {
  */
 export function maestroArgs(f: Factory, play: PlayState): string[] {
   const deniedReads = [`${f.root}/.greenware/**`, `${f.root}/clients/*/.clay/**`, `${f.root}/clients/*/gold/**`];
-  const dir = join(f.root, ".greenware", "maestro", `${play.client}--${play.id}`);
+  const dir = maestroDir(f, play);
   const brief = join(dir, "brief.md");
   const settingsFile = join(dir, "settings.json");
   writeAtomic(brief, `${maestroBrief(f, play)}\n`);
@@ -172,18 +173,40 @@ export function maestroPane(h: Herdr, ref: PlayRef): string | null {
   return a?.pane_id && h.paneExists(a.pane_id) ? a.pane_id : null;
 }
 
+/** A fresh maestro's first message. */
+export const maestroIntro = (ref: string): string =>
+  `[greenware] Introduce yourself in one line, then run \`gw show ${ref}\` and tell the user in a few lines where the play stands and what, if anything, needs them.`;
+
 export interface MaestroHandle {
   name: string;
   paneId: string;
-  /** True when this call started it (and sent the intro); false when an existing maestro was reused. */
+  /** True when this call started it; false when an existing maestro was reused. */
   started: boolean;
 }
 
 /**
- * Find the play's maestro or start it to the right of the viewer. A fresh maestro introduces the play.
- * A maestro stuck on Claude Code's folder trust prompt is left for the user; it gets messages once ready.
+ * A Herdr restart, or a maestro that ended, leaves its pane as a plain shell, still titled "maestro" (ORCHID-781). Close it before a new
+ * maestro opens, but only the pane gw recorded, in the play's own tab, still carrying gw's title, with a shell in it that
+ * nobody has used. Any other pane titled so stays, and the play's activity says so.
  */
-export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewerPaneId: string): Promise<MaestroHandle> {
+async function clearOldMaestro(f: Factory, h: Herdr, play: PlayState, tab: string, waitMs?: number): Promise<void> {
+  const titled = h.paneList(tab.split(":")[0]!).filter((p) => p.tab_id === tab && /^maestro(?: ·|$)/.test(p.label ?? ""));
+  if (!titled.length) return;
+  const ours = readMaestroRecord(f, play)?.pane;
+  const left: string[] = [];
+  for (const { pane_id: pane } of titled) {
+    const use = pane === ours ? await settledUse(h, pane, { command: shimExportCommand(f), waitMs }) : "in_use";
+    if (use === "unused") h.paneClose(pane);
+    else if (use === "in_use") left.push(pane);
+  }
+  if (left.length) appendEvent(f, play, "note", { maestro: "left an old pane", panes: left });
+}
+
+/**
+ * Find the play's maestro or start it to the left of the viewer. Nothing is typed into it here: its introduction and every
+ * later message wait until its Claude is ready (MaestroMail).
+ */
+export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewerPaneId: string, o: { oldPaneWaitMs?: number } = {}): Promise<MaestroHandle> {
   const name = maestroName(play);
   const live = maestroPane(h, play);
   if (live) return { name, paneId: live, started: false };
@@ -200,11 +223,14 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
     const { why, fix } = unmatchableFolderText(folder);
     throw new Error(`the maestro did not start: ${why}. ${fix}`);
   }
+  const tab = h.paneTab(viewerPaneId);
+  if (tab) await clearOldMaestro(f, h, play, tab, o.oldPaneWaitMs);
   // The maestro takes the left (the conversation the user lives in); the viewer moves to the right,
-  // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
+  // where stage panes open under it. Herdr splits only right or down, so split right, then move the viewer past it.
   const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, [SLACK_ENV]: "", PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}`, PWD: playDir(f, play) } });
+  writeMaestroRecord(f, play, { pane: paneId, introDue: true, told: null });
   try {
-    h.paneSwap(viewerPaneId, paneId);
+    if (tab) h.paneToRightOf(viewerPaneId, paneId, tab, PLAY_LAYOUT.maestro.ratio);
   } catch {
     /* cosmetic: the maestro stays on the right */
   }
@@ -218,9 +244,8 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   try {
     await h.agentStart(name, "claude", paneId, maestroArgs(f, play), 60_000);
   } catch (e) {
-    if (e instanceof HerdrError && e.code === "agent_not_ready") return { name, paneId, started: true };
-    throw e;
+    // It started, and waits for the person (its folder trust question).
+    if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
   }
-  h.agentSend(name, `[greenware] Introduce yourself in one line, then run \`gw show ${refString(play)}\` and tell the user in a few lines where the play stands and what, if anything, needs them.`);
   return { name, paneId, started: true };
 }

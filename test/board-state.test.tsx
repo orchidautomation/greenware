@@ -12,6 +12,7 @@ import { checkCachePath } from "../src/core/check.ts";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { acquireLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Herdr } from "../src/herdr/cli.ts";
@@ -21,7 +22,9 @@ import { App } from "../src/tui/App.tsx";
 import { DETAIL_TABS, detailLines, inboxItems, initialSelection, loadBoard, runningRefs, tabWindow } from "../src/tui/model.ts";
 import { clientLines, nowLines } from "../src/tui/now.ts";
 import { localClock, localDay, zoneName } from "../src/tui/time.ts";
+import { hostName } from "../src/core/lease.ts";
 import { type TempFactory, tempFactory, metered } from "./helpers.ts";
+import { until } from "./run-helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -36,6 +39,12 @@ afterEach(() => {
 const runner = () => new ScriptedRunner("lookalikes");
 const text = (lines: { text: string }[]) => lines.map((l) => l.text).join("\n");
 const last = (lines: { text: string }[]) => lines.filter((l) => l.text).at(-1)!.text.trim();
+
+/** This process runs the play, as a stage's run does: without that, it stopped partway (ORCHID-781). */
+function held<T extends PlayRef>(play: T): T {
+  if (!("info" in acquireLease(t.f, play, "run-1"))) throw new Error("expected the lease");
+  return play;
+}
 
 async function atClarify(id = "la-01", client = "acme"): Promise<PlayRef> {
   const ref = createPlay(t.f, client, "lookalikes off last 45 days of closed-won", { id });
@@ -136,7 +145,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const ref = await atGateB();
     // Put the play back in Verify, running, as it is while the stage agent works.
     const p = loadPlay(t.f, ref);
-    const running = setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "running");
+    const running = held(setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "running"));
     const lines = nowLines(t.f, running);
     expect(lines[0]).toEqual({ text: "◐ Verify is running. Nothing needed from you.", tone: "work" });
     expect(text(lines)).toMatch(/^Checks \d+ of \d+ decided$/m);
@@ -146,14 +155,16 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(text(lines)).not.toContain("next:"); // nothing to run while it works
   });
 
-  test("Gate B: verdicts and what publishing does, then gw approve --gate B", async () => {
+  test("Gate B: verdicts and what publishing does, then where the command with the hash is", async () => {
     t = tempFactory();
     const ref = await atGateB();
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
     expect(text(lines)).toContain("Verification (verification.json)");
     expect(text(lines)).toMatch(/passed/);
-    expect(last(lines)).toBe("next: gw approve acme/la-01 --gate B");
+    expect(last(lines)).toBe("next: gw show acme/la-01 (prints the approve command with its hash)");
+    // An approval without the hash of a review is about whichever was opened last, so no command without one is shown.
+    expect(text(lines)).not.toMatch(/gw approve \S+ --gate/);
   });
 
   test("stopped: one plain sentence in red, where the full reason is, r to retry, and the fix command", async () => {
@@ -191,7 +202,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
   test("an unreadable contract while building is a plain line, not a crash", async () => {
     t = tempFactory();
     const ref = await atGateB();
-    const p = setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build" }), "running");
+    const p = held(setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build" }), "running"));
     writeFileSync(join(playDir(t.f, ref), "contract.json"), "{ half written");
     expect(text(nowLines(t.f, p))).toContain("The contract is being written…");
   });
@@ -308,7 +319,7 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
     const stopped = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
     stopPlay(t.f, stopped, { by: "sam", comment: "Client paused the project" });
     const running = createPlay(t.f, "acme", "route inbound demo requests to the right AE", { id: "la-02" });
-    setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, running), stage: "research" }), "running");
+    held(setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, running), stage: "research" }), "running"));
     const done = createPlay(t.f, "acme", "score last quarter's churned accounts", { id: "la-03" });
     setStatus(t.f, loadPlay(t.f, done), "done");
     return { stopped, running, done };
@@ -345,7 +356,7 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
   test("a play waiting on questions beats a running one, and a manual one listed above it", async () => {
     t = tempFactory();
     const running = createPlay(t.f, "acme", "route inbound demo requests to the right AE", { id: "la-00" });
-    setStatus(t.f, loadPlay(t.f, running), "running");
+    held(setStatus(t.f, loadPlay(t.f, running), "running"));
     await atClarify("la-01");
     const manual = createPlay(t.f, "acme", "score last quarter's churned accounts", { id: "la-02" });
     setStatus(t.f, loadPlay(t.f, manual), "manual", "Plan failed validation 2 times: no cost estimate");
@@ -489,7 +500,7 @@ describe("the Log tab and Now share one local clock, with the day and zone named
     process.env.TZ = tz;
     setSystemTime(new Date("2026-12-02T20:00:00Z"));
     const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
-    const play = savePlay(t.f, { ...loadPlay(t.f, ref), stage: "research", status: "running" });
+    const play = held(savePlay(t.f, { ...loadPlay(t.f, ref), stage: "research", status: "running" }));
     writeFileSync(join(playDir(t.f, ref), "events.jsonl"), events.map((e) => JSON.stringify({ play: "acme/la-01", ...e })).join("\n") + "\n");
     return play;
   }
@@ -629,4 +640,20 @@ describe("a client's Herdr workspace opens on its board", () => {
     ensureClientWorkspace(t.f, herdr, "acme");
     expect(calls().filter((x) => x[0] === "tab" && x[1] === "rename").length).toBe(1);
   });
+});
+
+test("an open board starts a dead run and a wait that is over again, each once; a wait still on is left alone (ORCHID-761)", async () => {
+  t = tempFactory();
+  const idea = (id: string) => createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id });
+  const wait = (until: number) => ({ kind: "network" as const, source: "clay" as const, stage: "decompose" as const, since: new Date().toISOString(), until: new Date(until).toISOString(), tries: 1, waitedMs: 60_000, resets: 0, paid: 0 });
+  idea("plain");
+  savePlay(t.f, { ...idea("due"), wait: wait(Date.now() - 1000) });
+  savePlay(t.f, { ...idea("later"), wait: wait(Date.now() + 3_600_000) });
+  const gone = Bun.spawnSync(["true"]).pid;
+  savePlay(t.f, { ...idea("dead"), status: "running", attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date(Date.now() - 1000).toISOString(), errors: [], runner: "scripted", runId: "r-old", owner: { pid: gone, host: hostName() } }], attemptSeq: 1 });
+  const kicked: string[] = [];
+  setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: (r) => kicked.push(r.id), retry: () => {}, quit: () => {} }} />, { width: 120, height: 34 });
+  await until(() => kicked.length >= 2);
+  await Bun.sleep(150); // several more refreshes
+  expect(kicked.sort()).toEqual(["dead", "due"]);
 });

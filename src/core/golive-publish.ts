@@ -9,6 +9,7 @@ import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, signedTriggerNames, stable, valueAt, withValueAt } from "./golive.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { changedSettings } from "./trigger-record.ts";
 
 /**
  * Publish's half of the go-live edits (src/core/golive.ts holds the format and the Gate B view): after Gate B,
@@ -21,6 +22,8 @@ const Journal = z.object({
   testedSnapshotId: z.string(),
   /** The targeted nodes as the tested draft held them, so a retry can prove only the edited paths changed. */
   nodes: z.record(z.string(), z.record(z.string(), z.unknown())),
+  /** The targeted triggers the same way. A journal from before it was kept has none. */
+  triggers: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   /**
    * Every node of the tested draft on content (graph-diff.ts `nodeContent`), read once the draft was proven to be
    * the tested snapshot, so a refusal can show what changed. A journal from before it was kept has none.
@@ -101,9 +104,10 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
     const resolved = resolve(draft, edits, triggerNames);
     if (typeof resolved[0] === "string") return `${(resolved as string[]).join("; ")}; nothing was changed`;
     const nodes: Journal["nodes"] = {};
-    for (const r of resolved as Resolved[]) if (r.kind === "node") nodes[r.id] = r.body;
+    const triggers: NonNullable<Journal["triggers"]> = {};
+    for (const r of resolved as Resolved[]) (r.kind === "node" ? nodes : triggers)[r.id] = r.body;
     const tested: NonNullable<Journal["draft"]> = Object.fromEntries(draft.nodes.map((n) => [n.id, { name: n.name, body: nodeContent(n.body) }]));
-    journal = { review, testedSnapshotId: snap.snapshotId, nodes, draft: tested };
+    journal = { review, testedSnapshotId: snap.snapshotId, nodes, triggers, draft: tested };
     mkdirSync(dirname(journalPath(f, play)), { recursive: true });
     writeJson(journalPath(f, play), journal);
   }
@@ -140,7 +144,7 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. Nothing was published; inspect the draft in Clay, then ${reopen}`;
   const after = readDraft(read, wf);
   if (typeof after === "string") return after;
-  const extra = extraChanges(snap, journal, after, edits, triggerNames);
+  const extra = extraChanges(f.root, snap, journal, after, edits, triggerNames);
   if (extra.length) return `go-live changed more than golive.md names: ${extra.join("; ")}. Nothing was published: ${reopen}, then re-verify and re-approve`;
   const workflow = read(["workflows", "get", wf]);
   const settings = workflow.json as Record<string, unknown> | undefined;
@@ -156,11 +160,50 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
 }
 
 /**
+ * Puts the tested values back where applyGoLive changed them, after Clay refused to publish and before Build gets the
+ * draft (ORCHID-770): Verify tests the draft in test mode, and Build must never find it switched to live. Reads each
+ * value back. Null when every edited path holds its tested value again (or none was changed), else why not.
+ */
+export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[]): string | null {
+  const journal = goLiveJournal(f, play, review);
+  if (!journal) return null;
+  const { read, write } = engineCall(f, play);
+  const wf = snap.workflowId;
+  const triggerNames = signedTriggerNames(snap);
+  const draft = readDraft(read, wf);
+  if (typeof draft === "string") return draft;
+  const resolved = resolve(draft, edits, triggerNames);
+  if (typeof resolved[0] === "string") return (resolved as string[]).join("; ");
+  const pending = new Map<string, Record<string, unknown>>();
+  // The journal has the tested values as Clay had them. The snapshot hides private ones, and a hidden mark is never written
+  // to Clay; it held them raw before the journal kept triggers.
+  const tested = (r: Resolved) => (r.kind === "node" ? journal.nodes[r.id] : journal.triggers?.[r.id] ?? snap.triggerSettings?.[r.id]);
+  for (const r of resolved as Resolved[]) {
+    const { edit } = r;
+    if (holds(r.body, edit.path, edit.from)) continue;
+    if (!holds(r.body, edit.path, edit.to)) return `${editLabel(edit)} (${r.id}) is ${shown(r.body, edit.path)}, neither its tested nor its go-live value`;
+    const key = `${r.kind}:${r.id}`;
+    const body = withValueAt(pending.get(key) ?? r.body, edit.path, valueAt(tested(r), edit.path)) as Record<string, unknown>;
+    pending.set(key, body);
+    const top = edit.path[0]!;
+    const input = JSON.stringify({ [top]: body[top] ?? null });
+    const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
+    if (sent.exitCode !== 0) return `Clay refused ${editLabel(edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)})`;
+  }
+  const after = readDraft(read, wf);
+  if (typeof after === "string") return after;
+  const back = resolve(after, edits, triggerNames);
+  if (typeof back[0] === "string") return (back as string[]).join("; ");
+  const wrong = (back as Resolved[]).filter((r) => !holds(r.body, r.edit.path, r.edit.from));
+  return wrong.length ? wrong.map((r) => `${editLabel(r.edit)} (${r.id}) reads back ${shown(r.body, r.edit.path)}, not ${show(r.edit.from)}`).join("; ") : null;
+}
+
+/**
  * What differs between the draft now and the tested snapshot, beyond golive.md's edits, each change spelled out.
  * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with
  * a new id, or a node's recent output paths, is not a change.
  */
-function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): string[] {
+function extraChanges(root: string, snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): string[] {
   const errors: string[] = [];
   const byNode = new Map<string, GoLiveEdit[]>();
   const byTrigger = new Map<string, GoLiveEdit[]>();
@@ -192,7 +235,7 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
     if (list) {
       const original = journal.nodes[n.id];
       if (!original) errors.push(`node ${n.id} (${n.name}) was not the target recorded before the edits`);
-      else if (!matchesFingerprint(print.hash, original)) errors.push(`node ${n.id} (${n.name}): the go-live journal's record of its tested value doesn't match the tested draft, so its edit can't be checked`);
+      else if (!matchesFingerprint(root, print.hash, original)) errors.push(`node ${n.id} (${n.name}): the go-live journal's record of its tested value doesn't match the tested draft, so its edit can't be checked`);
       else {
         // Wiring is listed once for the whole graph when the tested draft was kept.
         const rewired = edgeChanges([{ ...n, body: original }], [n]);
@@ -202,7 +245,7 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
       }
       continue;
     }
-    if (matchesFingerprint(print.hash, n.body)) continue;
+    if (matchesFingerprint(root, print.hash, n.body)) continue;
     const before = kept?.[n.id];
     const changed = before ? contentChanges(before.body, n.body) : [];
     if (changed.length) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it: ${changed.join(", ")}`);
@@ -218,9 +261,10 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
       continue;
     }
     const list = byTrigger.get(t.id) ?? [];
-    const current = stable(reset(t.settings, list, was)) as Record<string, unknown>;
-    const keys = [...new Set([...Object.keys(was), ...Object.keys(current)])].filter((k) => !isDeepStrictEqual(was[k], current[k]));
-    if (keys.length) errors.push(`trigger ${t.id} changed after Gate B (${keys.join(", ")})${list.length ? `, beyond ${list.map((e) => e.path.join(".")).join(", ")}` : ", and golive.md doesn't name it"}`);
+    // The tested value of an edited path, as Clay had it: the journal keeps it, and before it did, the snapshot held it raw.
+    const current = stable(reset(t.settings, list, journal.triggers?.[t.id] ?? was)) as Record<string, unknown>;
+    const changed = changedSettings(root, t.id, { settings: was, hashes: snap.triggerHashes?.[t.id] }, current);
+    if (changed.length) errors.push(`trigger ${t.id} changed after Gate B (${changed.map((c) => (c.text.startsWith("a hidden value") ? c.text : c.key)).join(", ")})${list.length ? `, beyond ${list.map((e) => e.path.join(".")).join(", ")}` : ", and golive.md doesn't name it"}`);
   }
   for (const id of Object.keys(testedTriggers)) if (!now.triggers.some((t) => t.id === id)) errors.push(`trigger ${id} was removed after Gate B`);
   return errors;
