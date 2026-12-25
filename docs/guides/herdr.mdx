@@ -159,6 +159,26 @@ Which client is the play for: acme or globex? [acme] ›
 
 In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with its cost, what approving creates and any warning, then asks `type approve · [r]eject · [s]kip`. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
 
+When the review is taller than the popup, the play and its client, what approving does, the cost and the warnings stay beside the prompt. A long list is counted: `u` pages up to it. The line above the prompt says how much is out of sight. `u` and Enter page up, `d` and Enter page down:
+
+```
+Gate B · acme/lookalikes · Acme
+Approving: 44/run measured · publishes snapshot wfs_twin_1 · twin Clay · ws_demo
+! Over a cost cap: A9 · 12 of 20 checks didn't pass (2 failed)
+↑ 63 more lines above: u, then Enter
+type approve · [r]eject · [s]kip ›
+```
+
+Change the size of the window and the popup draws this again.
+
+The new-idea popup ends with where the play is: its tab and the client's workspace. When the factory doesn't run its plays in Herdr, it gives the command that starts the play (`gw run <client>/<play> --detach`).
+
+You can paste several lines at any question in a popup. All of them are the one answer, and none answers the next question. A paste with `approve` on one of its lines approves nothing. Esc closes the question: nothing you typed there is saved, and the inbox leaves the rest open. So does closing the window on a half-typed line.
+
+A terminal sends Alt with a key the same way as Esc and then that key. After Alt with Backspace, `b`, `f` or `d`, the next Enter therefore sends nothing: a longer text stays on the line for another Enter, and three words or fewer are typed again. Esc and any other key close the question.
+
+Words `gw` won't save, such as a printed `<your ruling>` or a password, come back on the line for you to change. When a text only looks like it holds a password, the popup asks `Is it safe to save as it is? [y/N]`, and `y` saves it; a known kind of key is always refused. If the question was answered elsewhere while you typed, that answer stays and the popup shows you your words. At the `type approve` prompt there is no such question: say it in other words there.
+
 For example, `prefix+u` in the tab of `acme/lookalikes`, while it waits in Clarify:
 
 ```

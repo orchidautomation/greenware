@@ -65,3 +65,33 @@ test("the onboarding popup: a proposed standard that holds a password isn't acce
     t.cleanup();
   }
 });
+
+test("the onboarding popup accepts only the standards it showed: a proposal or a standard changed meanwhile is left as it is (ORCHID-757)", async () => {
+  const { clientPopup } = await import("../src/herdr/interactive.ts");
+  const { tempFactory } = await import("./helpers.ts");
+  const { clientDir } = await import("../src/core/factory.ts");
+  const { loadStandards, setStandard } = await import("../src/core/standards.ts");
+  const { existsSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const changes = [
+    (f: Parameters<typeof setStandard>[0]) => writeFileSync(join(clientDir(f, "globex"), "standards.proposed.json"), JSON.stringify({ standards: [{ key: "customer.definition", rule: "Nobody was shown this" }] })),
+    (f: Parameters<typeof setStandard>[0]) => void setStandard(f, "globex", { key: "customer.definition", rule: "Decided meanwhile" }),
+  ];
+  for (const [i, change] of changes.entries()) {
+    const t = tempFactory();
+    const said: string[] = [];
+    const log = console.log;
+    console.log = (...a) => void said.push(a.join(" "));
+    try {
+      const answers = ["https://www.globex.example/", "", "Globex"];
+      const question = async (q: string) => (q.startsWith("Accept them?") ? (change(t.f), "y") : (answers.shift() ?? null));
+      expect(await clientPopup(t.f, { asker: { question, close: () => {} }, login: () => true })).toBe(0);
+      expect(said.join("\n")).toContain("changed while this question was open, so nothing was accepted");
+      expect(loadStandards(t.f, "globex").map((s) => s.rule)).toEqual(i ? ["Decided meanwhile"] : []);
+      expect(existsSync(join(clientDir(t.f, "globex"), "standards.proposed.json"))).toBe(true);
+    } finally {
+      console.log = log;
+      t.cleanup();
+    }
+  }
+});

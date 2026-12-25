@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
+import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { askLines, gateAList, riskLines } from "./gate-asks.ts";
 import { planRisks } from "./plan-risks.ts";
@@ -379,6 +379,48 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", st
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
   return text ? [{ text, tone: "warn" }] : [];
+}
+
+/**
+ * For a small screen, beside the prompt: what approving does (gateSummary, shorter), and what must be seen before anybody approves.
+ * Long lists are counted; the review above names them.
+ */
+export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): { does: string; warnings: string[] } {
+  const client = loadClient(f, play.client);
+  const s = (n: number) => (n === 1 ? "" : "s");
+  const cost = creditEstimate(f, play);
+  const does = [...(cost ? [creditsShort(cost).replace(/ \(.*\)$/, "")] : [])];
+  const warnings: string[] = [];
+  const where = [`${f.config.clay} Clay`, client.clayWorkspaceId ?? "no workspace"];
+  if (f.config.clay === "live" && !client.clayWorkspaceConfirmed) warnings.push("no person confirmed the workspace");
+  if (gate === "A" || (play.deliverable !== "workflow" && !buildsFunction(play.deliverable))) {
+    try {
+      const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
+      if (p) does.push(`creates ${p.fields.length} field${s(p.fields.length)} and ${p.audiences.length} audience${s(p.audiences.length)}${p.signals.length ? `, then ${p.signals.length} signal${s(p.signals.length)}` : ""}`);
+    } catch {
+      warnings.push("prereqs.json is unreadable");
+    }
+    const marked = play.deliverable !== "workflow" ? 0 : gateReviewLines(f, play, gate).filter((l) => (l.tone === "warn" || l.tone === "bad") && !l.text.startsWith("Clay: ")).length;
+    if (marked) warnings.push(`${marked} warning${s(marked)} in the review`);
+  } else {
+    const r = gateBReport(f, play, steps);
+    const missed = r.counts.failed + r.counts.unverified;
+    const oneWay = r.goLive?.doors.filter((x) => x.door === "one-way").length ?? 0;
+    const wrong = r.mismatches.length + r.problems.length;
+    if (r.publishesSnapshotId) does.push(`publishes snapshot ${r.publishesSnapshotId}`);
+    const over = costCapWarnings(f, play).map((x) => x.split(":")[0]!);
+    if (over.length) warnings.push(`over a cost cap: ${over.slice(0, 4).join(", ")}${over.length > 4 ? ` and ${over.length - 4} more` : ""}`);
+    if (missed) warnings.push(`${missed} of ${r.assertions.length} checks didn't pass${r.counts.failed ? ` (${r.counts.failed} failed)` : ""}`);
+    if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
+    if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
+    const listed = r.draftSteps;
+    if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
+    if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
+    if (play.deliverable === "workflow" && nothingReachedARep(f, play)) warnings.push("nothing was handed off in testing");
+    if (r.sentToBuild.length) warnings.push(`${r.sentToBuild.length} fix${r.sentToBuild.length === 1 ? "" : "es"} not confirmed`);
+    if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
+  }
+  return { does: plainLine([...does, ...where].join(" · ")), warnings: warnings.map(plainLine) };
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

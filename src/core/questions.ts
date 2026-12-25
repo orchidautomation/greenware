@@ -7,7 +7,7 @@ import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import { isHeld } from "./hold.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
+import { classifyReply, isPlaceholder, numberedBlank, oneLine, quoteArg, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
 import { PlayBusyError, withPlayLease } from "./lease.ts";
@@ -439,10 +439,11 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
   return rulings;
 }
 
-/** Refuses a comment holding gw's own `Qn: <your answer>` unfilled, before anything is written. */
+/** Refuses a comment holding gw's own `Qn: <your answer>` or `D1: <your ruling>` unfilled, before anything is written. */
 export function rejectPlaceholderAnswers(comment: string): void {
   const empty = rulingAnswers(comment).answers.find((a) => isPlaceholder(a.text));
-  if (empty) throw new FactoryError(`${empty.id}'s answer must be real text, so nothing was recorded. Replace ${empty.text} with your answer.`);
+  if (empty) rejectPlaceholder(empty.text, `${empty.id}'s answer`, "your answer");
+  rejectPlaceholder(numberedBlank(comment, true), "--comment");
 }
 
 /**

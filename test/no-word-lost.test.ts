@@ -21,12 +21,12 @@ import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { pinWorkspace, workspaceDoubt, workspaceMismatch } from "../src/core/onboard.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
-import { answerQuestion, loadQuestions } from "../src/core/questions.ts";
+import { answerQuestion, loadQuestions, rejectPlaceholderAnswers } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
 import { hideSecrets } from "../src/core/secrets.ts";
-import { isPlaceholder } from "../src/core/reasons.ts";
+import { isPlaceholder, numberedBlank } from "../src/core/reasons.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { WORKSPACES, WORKSPACES_MAIN_TOOK } from "./workspace-names.ts";
@@ -559,6 +559,46 @@ test("a merge tag in curly quotes is the person's own; a blank gw printed, or on
     expect([args, r.code, r.err]).toEqual([args, 1, expect.stringContaining("so nothing was")]);
   }
   expect(everything(f.root)).toEqual(before);
+});
+
+test("what people write about emails with merge tags in them is never taken for a blank (ORCHID-757)", () => {
+  const rejecting = (text: string) => parseCommand("reject", ["acme/p-01", "--gate", "A", "--comment", text], (sub) => new UsageError(String(sub)));
+  const words = [
+    "In email 1: “<First name>, saw your post” is too casual, make it formal",
+    "Only the US. Email 2: <First name>, then the offer",
+    "Email 2: <First name>",
+    "Step 3 opens with: “<First name>”",
+    "1: <First name>, congrats on the round\n2: <First name>, one more thing",
+    "Subject lines:\n1: <First name>\n2: <Company>",
+    "Subject 1: “<Company>”; subject 2: “<Company> + Acme”",
+    "E1: <First name>; E2: no name at all",
+    "Email 1 = <First name>, no title",
+    "Email 3: “<First Name>” should be “<Last name>”",
+    "The P.S. in email 4: <Sender name>. Drop it",
+    "Use <Company> once. In email 2: <Company>, <Industry> reads like a robot",
+    "Touch 2: “Hi <First name>”",
+    "D1: “<First name>, quick question” is the opener I want",
+    "Q1: they said “<First name>” works",
+    "Opening for DACH: “Hallo <Vorname>”; for France: “Bonjour <Prénom>”",
+    "Email 1: {{first_name}}, not {First Name}",
+    "Email 1: [First name], email 2: <First name>",
+    "Variant B2: <First name>, saw <Company> is hiring",
+    "LinkedIn note 1: <First name>. Under 200 characters",
+    "Greeting: <First name>",
+    "2: “<First name>” sounds like a mail merge, cut it",
+    "Row 12: <no company name>",
+    "Voicemail 1: <First name>, this is Dana",
+    "Reply 1: “<First name>, thanks”, and stop the sequence",
+  ];
+  for (const text of words) {
+    expect([text, numberedBlank(text)]).toEqual([text, undefined]);
+    expect(() => rejectPlaceholderAnswers(text)).not.toThrow();
+    expect(() => rejecting(text).refuseBlanks()).not.toThrow();
+  }
+  for (const text of ["D1: “<your ruling>”", "Only the US, D2: <your ruling>", "Only the US\n**Q3**: “<call>”", "1: yes; 2: “<your answer>”", "Qn: <their answer>", "Q1: <their answer>", "Only the US\nD2: <the cap>"]) {
+    expect([text, numberedBlank(text)]).toEqual([text, expect.stringContaining("<")]);
+    expect(() => rejecting(text).refuseBlanks()).toThrow("must be real text");
+  }
 });
 
 test("every blank gw's help shows is one it knows when it comes back", () => {

@@ -6,48 +6,179 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, openGateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
-import { classifyReply, isBareAcknowledgement, linesOf, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
+import { classifyReply, isBareAcknowledgement, linesOf, numberedBlank, oneLine, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { ackableTodos } from "../core/owed.ts";
-import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
+import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
-import { holdsSecret } from "../core/secrets.ts";
+import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
 import { gateAList, withConsents } from "../core/gate-asks.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
-import { checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
 import { runClay } from "../cli/claycli.ts";
+import { ttyAsker } from "../cli/tty.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
-/** Print prose wrapped to the pane, continuation lines indented; `style` paints each line. */
-const say = (text: string, style: (s: string) => string = (x) => x, indent = 2) => {
-  for (const l of wrapReflow(text, termWidth(), indent)) console.log(style(l));
+/** Lines wrapped to the pane as it is when they are drawn. */
+type Drawn = () => string[];
+/** The gate review being shown, for as long as one is, to page through and to draw again in another size. */
+let review: Drawn[] | null = null;
+const show = (drawn: Drawn) => {
+  review?.push(drawn);
+  for (const l of drawn()) console.log(l);
 };
+
+/** Prose wrapped to the pane, continuation lines indented; `style` paints each line. */
+const wrapped = (text: string, style: (s: string) => string = (x) => x, indent = 2): Drawn => () => wrapReflow(text, termWidth(), indent).map(style);
+const say = (text: string, style?: (s: string) => string, indent?: number) => show(wrapped(text, style, indent));
+
+/** How many of a pane's rows printed lines take. */
+const rowsOf = (lines: readonly string[]) => lines.reduce((n, l) => n + Math.max(1, Math.ceil(Bun.stringWidth(l) / termWidth())), 0);
+/** The pane's height; 0 when no pane shows this. */
+const paneRows = () => process.stdout.rows ?? 0;
+const CLEAR = "\u001b[2J\u001b[H";
+
+/**
+ * What a person approves stays beside the prompt when the review is taller than the pane: the play, its cost and what
+ * approving does, its warnings, and how much of the review is out of sight. `u` and `d` page through it; anything else
+ * is the reply. In a pane that changes size, all of it is drawn again.
+ */
+async function askAtGate(r: Asker, prompt: string, about: Drawn, again: boolean, text?: string): Promise<string | null> {
+  const drawn = review ?? [];
+  const all = () => drawn.flatMap((x) => x());
+  let lines = all();
+  if (!paneRows()) return r.question(prompt, { text });
+  const room = () => Math.max(2, paneRows() - rowsOf(about()) - rowsOf([prompt]) - 1); // 1: the line on what is out of sight
+  /** The first line of a screenful that ends before `to`. */
+  const pageUpTo = (to: number) => {
+    const most = room();
+    let from = Math.max(0, to - 1);
+    while (from > 0 && rowsOf(lines.slice(from - 1, to)) <= most) from--;
+    return from;
+  };
+  const pageFrom = (from: number) => {
+    const most = room();
+    let to = from;
+    do to++;
+    while (to < lines.length && rowsOf(lines.slice(from, to + 1)) <= most);
+    return to;
+  };
+  let [from, to] = [pageUpTo(lines.length), lines.length];
+  const hidden = () => from > 0 || to < lines.length;
+  const beside = () => {
+    for (const l of about()) console.log(l);
+    if (!hidden()) return;
+    const up = from > 0 ? [`↑ ${from} more line${from === 1 ? "" : "s"} above: u, then Enter`, `↑ ${from}: u`] : null;
+    const down = to < lines.length ? [`↓ ${lines.length - to} below: d, then Enter`, `↓ ${lines.length - to}: d, then Enter`] : null;
+    const said = [up, down].filter((x) => x !== null);
+    const long = said.map((x) => x[0]).join(" · ");
+    console.log(long.length <= termWidth() ? long : said.map((x) => x[1]).join(" · "));
+  };
+  const page = () => {
+    console.log(CLEAR); // the page takes the whole pane
+    for (const l of lines.slice(from, to)) console.log(l);
+    beside();
+  };
+  const redraw = () => {
+    const [last, part] = [to === lines.length, from / Math.max(1, lines.length)];
+    lines = all();
+    if (last) [from, to] = [pageUpTo(lines.length), lines.length];
+    else to = pageFrom((from = Math.floor(part * lines.length)));
+    page();
+    return prompt;
+  };
+  if (again || rowsOf(lines) + rowsOf([prompt]) > paneRows()) beside();
+  else from = 0; // all of it is in sight
+  for (;;) {
+    const typed = await r.question(prompt, { redraw, text });
+    text = undefined;
+    const key = word(typed);
+    if (key === "u" && from > 0) [from, to] = [pageUpTo(from), from];
+    else if (key === "d" && to < lines.length) to = pageFrom((from = to));
+    else if (!["u", "d"].includes(key) || !hidden()) return typed;
+    page();
+  }
+}
+
+/**
+ * Has `take` read words a person typed. Words gw refuses come back on the line to be edited, so they are never lost; Esc
+ * or an empty line gives them up. What only looks like a password goes on when the person says so, as with `gw idea`.
+ */
+async function wordsTaken<T>(r: Asker, prompt: string, typed: string, take: (words: string, vouched: Vouched) => T): Promise<{ words: string; vouched: Vouched; taken: T } | null> {
+  let [words, vouched]: [string, Vouched] = [typed, {}];
+  for (;;) {
+    try {
+      return { words, vouched, taken: take(words, vouched) };
+    } catch (e) {
+      if (!(e instanceof SecretError || e instanceof WordsError)) throw e;
+      const secrets = e instanceof SecretError ? findSecrets(words) : [];
+      if (secrets.length && !vouched.notASecret && !secrets.some((x) => x.certain)) {
+        say(`That looks like it holds ${whatAndWhere(secrets)}, so nothing was saved yet. Everything typed here reaches the agents, and git if you commit the play.`, red);
+        if (isYes(await r.question("Is it safe to save as it is? [y/N] › "))) {
+          vouched = { notASecret: true };
+          continue;
+        }
+      } else say(`Not saved: ${e.message.split("\nnext:")[0]}`, red);
+      say("Your words are on the line again, to change; Esc gives them up.", dim);
+      const next = ((await r.question(prompt, { text: words })) ?? "").trim();
+      if (!next) return null;
+      [words, vouched] = [next, {}];
+    }
+  }
+}
+
+/** Once they are saved: that a person said words hold no secret, and which they were. Never the words. */
+const recordVouched = (f: Factory, play: PlayState, vouched: Vouched, what: string) => {
+  if (vouched.notASecret) appendEvent(f, play, "note", { notASecret: { in: [what], by: process.env.USER ?? "human" } });
+};
+
+/** What a person was asked about was settled or replaced while they typed: theirs doesn't overwrite it. */
+class Meanwhile extends FactoryError {}
+
+/** Words that were not saved, to use again. A secret isn't printed: it is still on the line they typed. */
+const unsent = (words: string) => say(holdsSecret([words]) ? "Your words were not saved. They are on the line above." : `Your words, not saved: "${oneLine(words)}"`, dim);
+
+/** What a decision's words have to pass before anything else is asked about them. An approval refuses a plain `1: <your ruling>` itself: it names the question. */
+const readWords = (rejecting: boolean) => (words: string, vouched: Vouched) => {
+  refuseSecrets(words, "This", vouched);
+  rejectPlaceholder(words, "This", "your own words");
+  if (rejecting) rejectPlaceholder(numberedBlank(words), "This", "your own words");
+  rejectPlaceholderAnswers(words);
+};
+
 /** A play's header line: the ref in bold, then as much of the idea as fits, dimmed. */
 const header = (title: string, idea: string) => {
-  const room = termWidth() - title.length - 2;
-  console.log(room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth())));
+  show(() => {
+    const room = termWidth() - title.length - 2;
+    return [room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth()))];
+  });
 };
 
 export interface Asker {
-  /** Ask one question; resolves to the typed line, or null at end of input. */
-  question(prompt: string): Promise<string | null>;
+  /** Ask one question; resolves to the typed line, or null at end of input. See AskOptions in src/cli/tty.ts. */
+  question(prompt: string, opts?: { text?: string; redraw?: () => string }): Promise<string | null>;
   close(): void;
 }
 
 /**
- * One line iterator for the whole popup. Calling readline's question() per prompt drops lines that
+ * At a terminal, the reader `gw start` uses: a paste is one answer, all of it, and none of it answers the next question;
+ * Esc closes the question with no answer. Otherwise one line iterator for the whole popup. Calling readline's question() per prompt drops lines that
  * are already buffered (piped input, phone relays), so every answer is pulled from a single iterator.
  */
 export function rl(input: NodeJS.ReadableStream = process.stdin, output: NodeJS.WritableStream = process.stdout): Asker {
+  if (input === process.stdin && process.stdin.isTTY) {
+    const tty = ttyAsker();
+    return { question: (prompt, opts) => tty.question(prompt, { ...opts, lines: true, esc: true }), close: () => tty.close() };
+  }
   const iface = createInterface({ input, terminal: false });
   const it = iface[Symbol.asyncIterator]();
   return {
@@ -85,13 +216,15 @@ async function whatIsWrong(r: Asker, reply: string, rejecting = false): Promise<
  * with them on record, send the play back with them, or leave it. `approve` alone approves too, and the record says the
  * words were set aside. One key never approves, here either.
  */
-async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, waiting }: HeldWords, rejection: boolean): Promise<"as-is" | "set-aside" | "reject" | "cancel" | { more: string }> {
-  say(e.why, red);
+async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, waiting }: HeldWords, rejection: boolean, about: Drawn): Promise<"as-is" | "set-aside" | "reject" | "cancel" | { more: string }> {
   const { asked, open } = e.parts;
-  if (settled.length) say(`Your rulings so far: "${settled.join("; ")}"`, bold);
-  if (means.length) say(`That is: ${means.join("; ")}`);
-  if (replaced.length) say(`Replaced, and only on record: "${oneLine(replaced.join("; "))}"`, dim);
-  if (waiting.length) say(`Your words: "${oneLine(waiting.join("; "))}"`, bold);
+  const why = [
+    wrapped(e.why, red),
+    ...(settled.length ? [wrapped(`Your rulings so far: "${settled.join("; ")}"`, bold)] : []),
+    ...(means.length ? [wrapped(`That is: ${means.join("; ")}`)] : []),
+    ...(replaced.length ? [wrapped(`Replaced, and only on record: "${oneLine(replaced.join("; "))}"`, dim)] : []),
+    ...(waiting.length ? [wrapped(`Your words: "${oneLine(waiting.join("; "))}"`, bold)] : []),
+  ];
   // What is still open is asked for on its own: the rulings that hold don't have to be typed again.
   const again = !rejection && (open.length > 0 || asked.length > 0);
   const rule = open.length && !rejection ? [`type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended`] : [];
@@ -105,8 +238,25 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
     "c: leave the gate open.",
     ...(rule.length ? [`${open[0]}: …: your ruling on it.`] : again ? ["Another answer to it replaces this one."] : []),
   ].join(" ");
+  const long = `${[...(e.canStand ? [stand] : []), ...rule, back, "[c]ancel"].join(" · ")} › `;
+  const short = `${[...(e.canStand ? ["as is"] : []), ...(canSetAside ? ["approve"] : []), ...(rule.length ? [`${open[0]}: …`] : []), "[r]eject", "[c]ancel"].join(" · ")} › `;
+  // In a small pane each choice is explained first, so that what is approved is right beside a short prompt.
+  let small = paneRows() > 0 && rowsOf([...(review ?? []).flatMap((x) => x()), long]) > paneRows();
+  why.forEach(show);
+  const beside = () => {
+    if (small) for (const l of [...wrapReflow(keys, termWidth(), 2), ...about()]) console.log(l);
+    return small ? short : long;
+  };
+  const redraw = () => {
+    small = true;
+    console.log(CLEAR);
+    for (const l of why.flatMap((x) => x())) console.log(l);
+    return beside();
+  };
+  let text: string | undefined;
   for (;;) {
-    const typed = await r.question(`${[...(e.canStand ? [stand] : []), ...rule, back, "[c]ancel"].join(" · ")} › `);
+    const typed = await r.question(beside(), { redraw, ...(text ? { text } : {}) });
+    text = undefined;
     const reply = word(typed);
     if (["r", "reject"].includes(reply)) return "reject";
     if (e.canStand && /^(approve )?as[ -]is$/.test(reply)) return "as-is";
@@ -116,6 +266,7 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
     // With the words before it: "use the password:" and then the password alone. Said once, and never shown.
     if (holdsSecret([e.words, typed!])) {
       say(`That looks like it holds a password or key, so nothing was saved. Take it out. ${keys}`);
+      text = typed!;
       continue;
     }
     if (again && !["approve", "yes", "y", "ok"].includes(reply) && !/^(approve )?as[ -]is$/.test(reply)) return { more: typed! };
@@ -180,6 +331,8 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
     for (const play of plays) {
       // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
       const reading = loadReading(f, play);
+      const readingNow = () => JSON.stringify([loadReading(f, play), (loadQuestions(f, play)?.questions ?? []).filter((x) => x.question === READING_QUESTION).map((x) => x.answer)]);
+      const readingShown = readingNow();
       if (reading) {
         console.log("");
         header(refString(play), play.idea);
@@ -191,8 +344,18 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (isSkip(fix)) say("Skipped: the reading stays as it is.", dim);
         else if (fix.trim() && !said) say("You didn't say what is wrong, so the reading stays as it is.", dim);
         if (said) {
+          let last = said;
           try {
-            correctReading(f, play, said);
+            const fixed = await wordsTaken(r, "what should it be? › ", said, (words, vouched) => {
+              last = words;
+              if (readingNow() !== readingShown) throw new Meanwhile(`the reading of ${refString(play)} changed while this popup was open. Open the inbox again to read it.`);
+              correctReading(f, play, words, vouched);
+            });
+            if (!fixed) {
+              say("Nothing was recorded: the reading stays as it is.", dim);
+              continue;
+            }
+            recordVouched(f, play, fixed.vouched, "This correction");
             say(`${green("✓")} Recorded your correction for ${refString(play)}. Decompose reads the idea again with it, then Clarify asks what is still open.`);
             continue;
           } catch (e) {
@@ -200,6 +363,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             if (e instanceof ReadingConfirmed) say(`${green("✓")} Reading confirmed.`);
             else {
               say(`Not recorded: ${e.message}`, red);
+              unsent(last);
               refused = true;
               continue;
             }
@@ -221,23 +385,46 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         }
         // The popup can sit open while the maestro, gw answer or another popup records answers and the play
         // moves on: answer only what is still open, so Enter never replaces someone's answer with the default.
-        const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
-        if (now && now.status !== "open") {
-          say(`${q.id} was answered meanwhile (${now.answer ?? now.status}); left as it is.`, dim);
-          continue;
-        }
+        // Asked again each time words come back to the person, because that waits for them too.
+        const assertOpen = () => {
+          const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
+          if (now && now.question !== q.question) throw new Meanwhile(`${q.id} is another question now; left as it is.`);
+          if (now && now.status !== "open") throw new Meanwhile(`${q.id} was answered meanwhile (${oneLine(now.answer ?? now.status)}); left as it is.`);
+        };
+        let last = a;
         try {
-          answerQuestion(f, play, q.id, a ? a : null, { report: (line) => say(line) });
+          const report = (line: string) => say(line);
+          const save = (words: string | null, vouched?: Vouched) => {
+            last = words ?? "";
+            assertOpen();
+            answerQuestion(f, play, q.id, words, { report, vouched });
+          };
+          const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, save) : null;
+          if (a && !given) {
+            last = "";
+            assertOpen();
+            say(`Skipped ${q.id}: it stays open.`, dim);
+            continue;
+          }
+          if (given) recordVouched(f, play, given.vouched, "This answer");
+          else save(null);
           answered++;
-          console.log(`${green("✓")} Answered ${q.id}${!a || takesDefault(a) ? " (its default)" : ""}`);
+          console.log(`${green("✓")} Answered ${q.id}${!given || takesDefault(given.words) ? " (its default)" : ""}`);
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
+          if (e instanceof Meanwhile) {
+            say(e.message, dim);
+            if (last) unsent(last);
+            refused ||= last !== "";
+            continue;
+          }
           refused = true;
           if (e instanceof AnswerLeftOpen) {
             say(e.message);
             continue;
           }
           say(`Not recorded: ${e.message}`, red);
+          if (last) unsent(last);
           break; // this play has moved on; its other questions are no longer asked here
         }
       }
@@ -301,6 +488,24 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const files = reviewedHash(f, play, gate);
       // At Gate B the hash also covers the steps as Clay shows them now, so those are the ones printed below.
       const { hash: shown, steps } = openGateReview(f, play, gate);
+      /** What stays beside a prompt that approves. */
+      const about: Drawn = () => {
+        const { does, warnings } = gateInShort(f, play, gate, steps);
+        const of = (text: string, style: (s: string) => string) => wrapReflow(text, termWidth(), 2).map(style);
+        return [
+          ...of(`Gate ${gate} · ${refString(play)} · ${truncate(plainText(loadClient(f, play.client).name), 40)}`, bold),
+          ...of(`Approving: ${does}`, (x) => x),
+          ...(warnings.length ? of(`! ${warnings.join(" · ")}`.replace(/^! ./, (x) => x.toUpperCase()), bold) : []),
+        ];
+      };
+      /** Words of this play that a person said hold no secret: they go into the decision that way. */
+      let vouched: Vouched = {};
+      const taken = async (prompt: string, words: string, rejecting = false): Promise<string | undefined> => {
+        const read = words ? await wordsTaken(r, prompt, words, readWords(rejecting)) : null;
+        if (read?.vouched.notASecret) vouched = read.vouched;
+        return read?.words;
+      };
+      const reason = async (prompt: string) => taken(prompt, ((await r.question(prompt)) ?? "").trim());
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
       const decide = async (d: Parameters<typeof decideGate>[2], before?: HeldWords): Promise<void> => {
         if (shown === null || reviewedHash(f, play, gate) !== files) {
@@ -311,7 +516,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         /** Words gw wouldn't take as they are, with what was typed before them. */
         const onWords = async (e: WordsRefused, before?: HeldWords): Promise<void> => {
           const held = holdWords(e, before);
-          const choice = await chooseFor(r, e, held, d.decision === "rejected");
+          const choice = await chooseFor(r, e, held, d.decision === "rejected", about);
           const stood = Array.isArray(d.asIs) ? d.asIs : [];
           // A reason in doubt is a flag's, not the comment's: it stands or it doesn't, and the comment stays as it was.
           if (choice === "as-is" && (d.decision === "rejected" || (e.isReason && !e.parts.asked.length))) return decide({ ...d, asIs: [...stood, e.words] }, before);
@@ -338,14 +543,17 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           return leave();
         };
         try {
-          decideGate(f, play, { report: (line) => say(line), ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
+          decideGate(f, play, { report: (line) => say(line), vouched, ...d, ...(d.decision === "approved" && shown ? { expectedArtifactHash: shown } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           if (e instanceof WordsRefused) return onWords(e, before);
           say(`Nothing decided: ${e.message}`, red);
+          const words = [d.comment, d.waiveGold, d.acceptFailed, d.acceptUnverified].filter((x) => x).join("; ");
+          if (words && !(e instanceof SecretError)) say(`Your words: "${oneLine(words)}"`, dim);
           refused = true;
           return;
         }
+        recordVouched(f, play, vouched, d.decision === "approved" ? "This approval" : "This rejection");
         if (d.decision === "approved") {
           say(`${green("✓")} Approved Gate ${gate} for ${refString(play)}`);
         } else {
@@ -354,14 +562,17 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       };
       /** Reject with the person's words, asking what is wrong when they don't say. */
       const sendBack = async (words: string): Promise<void> => {
-        const comment = await whatIsWrong(r, words, true);
+        const comment = await taken("what should change? › ", await whatIsWrong(r, words, true), true);
         if (!comment) return say("You didn't say what to change, so nothing was rejected.");
-        const auto = gate === "A" && isYes(await r.question("approve a first-pass replan within this exact ruling? [y/N] › "));
-        const to = gate === "B" ? (await r.question("send feedback to plan, build (default), or verify? › "))?.trim().toLowerCase() || "build" : undefined;
+        const last = await r.question(gate === "A" ? "approve a first-pass replan within this exact ruling? [y/N] › " : "send feedback to plan, build (default), or verify? › ");
+        if (last === null) return leave();
+        const auto = gate === "A" && isYes(last);
+        const to = gate === "B" ? last.trim().toLowerCase() || "build" : undefined;
         await decide({ gate, decision: "rejected", comment, approveReplan: auto, to });
       };
       const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
       console.log("");
+      review = [];
       header(`Gate ${gate} · ${refString(play)}`, plainText(play.idea));
       if (shown) say(`gate hash ${shown} · the approval is bound to exactly this review`, dim);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
@@ -378,7 +589,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         say(plainText(clayTarget(f, play)));
         if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", steps)) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         for (const file of gateArtifacts(play.deliverable, gate)) {
-          console.log(bold(file));
+          show(() => [bold(file)]);
           say(read(file), undefined, 0);
         }
         questions();
@@ -411,8 +622,9 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) say(creditWarning, bold);
       // One key never approves: approving takes the whole word, as on the board.
-      const ask = async () => {
-        const raw = ((await r.question("type approve · [r]eject · [s]kip › ")) ?? "s").trim();
+      let asked = 0;
+      const ask = async (text?: string) => {
+        const raw = ((await askAtGate(r, "type approve · [r]eject · [s]kip › ", about, asked++ > 0, text)) ?? "s").trim();
         const w = word(raw);
         // "reject: only US" already says why.
         const why = /^reject\s*[:,]?\s+(\S[\s\S]*)$/i.exec(raw)?.[1] ?? "";
@@ -435,7 +647,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (words && "refused" in words) {
           const e = words.refused;
           held = holdWords(e, words.before);
-          const choice = await chooseFor(r, e, held, false);
+          const choice = await chooseFor(r, e, held, false, about);
           if (typeof choice === "object") {
             reply = { ...reply, raw: choice.more };
             continue;
@@ -451,7 +663,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (words && "comment" in words) held = holdRulings(words, words.before);
           else if (again) break;
           again = true;
-          reply = await ask();
+          reply = await ask(words && "refusal" in words ? reply.raw : undefined);
         }
       }
       if (decided) continue;
@@ -464,12 +676,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (d === "approve") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
         const coverage = gate === "B" && checksEvidence ? gateBCoverage(f, play) : null;
-        const acceptFailed = coverage?.requiresFailedAcceptance ? (await r.question(`Reason to publish with ${coverage.failedIds.join(", ")} failed (blank = wait) › `))?.trim() : undefined;
+        const acceptFailed = coverage?.requiresFailedAcceptance ? await reason(`Reason to publish with ${coverage.failedIds.join(", ")} failed (blank = wait) › `) : undefined;
         if (coverage?.requiresFailedAcceptance && !acceptFailed) {
           leave("No reason to publish with failed assertions. ");
           continue;
         }
-        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
+        const acceptUnverified = coverage?.requiresAcceptance ? await reason(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `) : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) {
           leave("No reason to publish with unverified assertions. ");
           continue;
@@ -516,7 +728,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const open = gate !== "A" ? [] : held ? held.open : openDecisions(f, play).map((x) => x.name);
         if (open.length) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).
-          const ruling = ((await r.question(`your rulings on ${open.join(", ")}, each starting with its number or key, ; between them (ok = take every recommendation above) › `)) ?? "").trim();
+          const ruling = (await reason(`your rulings on ${open.join(", ")}, each starting with its number or key, ; between them (ok = take every recommendation above) › `)) ?? "";
           const rulings = ruling.toLowerCase() === "ok" ? (said ? "rest as recommended" : "all as recommended") : ruling;
           if (rulings) await decide({ ...rest, comment: joinWords(said, rulings) }, held);
           else say("No ruling, so nothing was approved.");
@@ -528,6 +740,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
     }
     if (refused) await r.question(dim("Enter to close › "));
   } finally {
+    review = null;
     r.close();
   }
   return 0;
@@ -535,9 +748,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
 
 /**
  * Capture a raw idea: pick a client, type the idea, the play opens in its own tab. With a client (the key pressed
- * in that client's workspace or one of its play tabs), the idea is for that client and no pick is asked.
+ * in that client's workspace or one of its play tabs), the idea is for that client and no pick is asked. `open` returns
+ * false when it opened no tab.
  */
-export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opts: { asker?: Asker; client?: string } = {}): Promise<number> {
+export async function ideaPopup(f: Factory, open: (play: PlayState) => unknown, opts: { asker?: Asker; client?: string } = {}): Promise<number> {
   const clients = listClients(f);
   if (!clients.length) {
     console.log("No clients yet, so there is nowhere to start a play.");
@@ -565,23 +779,28 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
       }
     }
     console.log(dim(`client: ${client}`));
-    const idea = ((await r.question("raw idea › ")) ?? "").trim();
-    if (!idea) return 0;
+    const typed = ((await r.question("raw idea › ")) ?? "").trim();
+    if (!typed) return 0;
+    const read = await wordsTaken(r, "raw idea › ", typed, (words, { notASecret }) => checkIdea(words, client, { notASecret }));
+    if (!read) return 1;
+    const idea = read.words;
     let play: PlayState;
     try {
-      checkIdea(idea, client);
       const others = otherClientsNamed(f, client, idea);
       const chosen = others.length ? await whichClient((q) => r.question(q), say, client, others) : client;
       if (!chosen) return 0;
-      play = createPlay(f, chosen, idea);
+      play = createPlay(f, chosen, idea, { notASecret: read.vouched.notASecret });
     } catch (e) {
       say(`Not created: ${(e as Error).message}`, red);
-      await Bun.sleep(4000);
+      say(`Your idea: "${oneLine(idea)}"`, dim);
+      await r.question(dim("Enter to close › "));
       return 1;
     }
-    open(play);
-    say(`${green("✓")} Created ${refString(play)}. It runs in its own tab.`);
-    await Bun.sleep(900);
+    const tab = open(play);
+    say(`${green("✓")} Created ${refString(play)}.`);
+    if (tab === false) console.log(nextLine(`gw run ${refString(play)} --detach`, "starts it in the background"));
+    else say(`It is in the workspace gw:${play.client}, in the tab ${play.id}.`);
+    await r.question(dim("Enter to close › ")); // the pane closes when this returns
     return 0;
   } finally {
     r.close();
@@ -606,9 +825,13 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     if (!domainIn) return 0;
     const domain = normalizeDomain(domainIn);
     const suggested = cleanClientId(domain.split(".")[0]!);
-    const id = ((await r.question(`client id [${suggested}] › `)) ?? "").trim() || suggested;
+    const idIn = await r.question(`client id [${suggested}] › `);
+    if (idIn === null) return 0;
+    const id = idIn.trim() || suggested;
     if (!listClients(f).includes(id)) {
-      const name = ((await r.question(`company name [${suggested}] › `)) ?? "").trim() || suggested;
+      const nameIn = await r.question(`company name [${suggested}] › `);
+      if (nameIn === null) return 0;
+      const name = nameIn.trim() || suggested;
       addClient(f, { id, name, domain });
       console.log(`Added client ${id}.`);
     }
@@ -650,15 +873,16 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     const fns = await shortlistFunctions(f, id, { log: (l) => console.log(l) });
     console.log(`  ${fns.path} (${fns.functions} functions)`);
     const { proposedStandards, recommendedIdeas } = await import("../cli/client-setup.ts");
+    const { acceptProposedStandards, standardsSeen } = await import("../core/standards.ts");
+    const seen = standardsSeen(f, id);
     const proposed = proposedStandards(f, id);
     if (proposed.length) {
       console.log(bold("\nProposed standards (rules every play for this client follows):"));
       for (const s of proposed) console.log(`  · ${s}`);
       const ok = ((await r.question("Accept them? [Y/n] › ")) ?? "n").trim().toLowerCase();
       if (ok === "" || ok.startsWith("y")) {
-        const { acceptProposedStandards } = await import("../core/standards.ts");
         try {
-          acceptProposedStandards(f, id);
+          acceptProposedStandards(f, id, undefined, undefined, seen);
           console.log("✓ Standards accepted");
         } catch (e) {
           console.log(red(`Not accepted: ${(e as Error).message}`)); // the client is set up all the same

@@ -25,7 +25,7 @@ import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
 import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
-import { curlyBlank, rejectPlaceholder } from "../core/reasons.ts";
+import { curlyBlank, numberedBlank, ownBlank, rejectPlaceholder } from "../core/reasons.ts";
 import { GO_ON, type TypedFlag } from "../core/typed-flags.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
@@ -389,8 +389,8 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     refuseBlanks: () => {
       for (const [name, given] of values) {
         const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
-        // Whole, or as one part of it: --comment "Q1: <your answer>". In curly quotes a part is a merge tag, unless gw printed it.
-        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => /^\s*</.test(part)), curlyBlank([v])]) rejectPlaceholder(x, `--${name}`, by);
+        // Whole, or as one part of it: --comment "Q1: <your answer>". In a person's words any other part is a merge tag: "Email 2: <First name>".
+        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => /^\s*</.test(part) && (!PROSE.has(name) || ownBlank(part))), curlyBlank([v]), PROSE.has(name) ? numberedBlank(v) : undefined]) rejectPlaceholder(x, `--${name}`, by);
       }
       const free = spec.rest ? spec.positionals.length - 1 : Infinity;
       for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");

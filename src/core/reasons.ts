@@ -60,6 +60,9 @@ export function isBareAcknowledgement(text: string): boolean {
   return isYes(text) || text.split(/[.,;:!?\n—–]+| - /).every((clause) => isYes(clause) || EMPTY_WORDS.test(phrase(clause)));
 }
 
+/** Refused for the words themselves: whoever asked for them gives them back to be edited. */
+export class WordsError extends FactoryError {}
+
 /** Any quote a blank may be pasted in: a chat app turns "<why>" into “<why>”. */
 const QUOTE = "[\"'`“”„‟«»‘’‚‛]*";
 /** gw's blanks start with a word: `<the same words>`. `<50 people>` and `<$5k a year>` are somebody's answer. */
@@ -67,12 +70,19 @@ const BLANK = "<\\s*(?:[\\p{L}…][^<>]*)?>";
 const ONLY_BLANK = new RegExp(`^\\s*${QUOTE}\\s*(?:${BLANK}|…|\\.{3})\\s*${QUOTE}\\s*$`, "u");
 const CURLY_BLANK = new RegExp(`[“„«]\\s*${BLANK}\\s*[”“»]`, "gu");
 /** The blanks gw prints as part of a longer text, in place of words it left out. */
-const OWN_BLANK = /<\s*(?:the same [\p{L} ]+|your answer)\s*>/iu;
+const OWN = "<\\s*(?:the same [\\p{L} ]+|your (?:answer|ruling))\\s*>";
+const OWN_BLANK = new RegExp(OWN, "iu");
 
 /** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else but quotes around it: a printed command pasted without filling it in. */
 export function isPlaceholder(text: string): boolean {
-  return ONLY_BLANK.test(text);
+  return ONLY_BLANK.test(text) || holdsOnlyKeys(text);
 }
+
+/** Whether `text` has a blank in it that only gw prints: `<your answer>`, `<the same words>`. */
+export const ownBlank = (text: string): boolean => OWN_BLANK.test(text);
+
+/** Text made only of what a key leaves behind (Esc, an arrow) or can't be seen: nobody's words. */
+export const holdsOnlyKeys = (text: string): boolean => text.trim() !== "" && !visible(text).replace(/[\u200c\u200d]/g, "").trim();
 
 /**
  * An unfilled blank in curly quotes somewhere in `args`: one the shell split at its spaces, or one only gw prints. Any
@@ -81,19 +91,43 @@ export function isPlaceholder(text: string): boolean {
 export function curlyBlank(args: readonly string[]): string | undefined {
   const text = args.join(" ");
   const ends = args.map((_, i) => args.slice(0, i + 1).join(" ").length);
-  for (const m of text.matchAll(CURLY_BLANK)) if (OWN_BLANK.test(m[0]) || ends.some((at) => at > m.index && at < m.index + m[0].length)) return m[0];
+  for (const m of text.matchAll(CURLY_BLANK)) if (ownBlank(m[0]) || ends.some((at) => at > m.index && at < m.index + m[0].length)) return m[0];
+  return undefined;
+}
+
+const IS = "[*_]{0,2}\\s*[:=][*_]{0,2}\\s*";
+/**
+ * `1: <your ruling>` anywhere. And at the start of a clause, the id of a question or decision (`Q1`, `D2`, or `Qn` as gw
+ * writes "any of them") with any blank and nothing else: what stands behind an id is its answer. Behind anything but an
+ * id it is a person's words about an email: `Email 2: <First name>`, `In email 1: “<First name>, saw your post” is too casual`.
+ */
+const NUMBERED_BLANKS = [
+  new RegExp(`(?<![\\p{L}\\p{N}_])(\\p{L}{0,2})\\d{1,3}${IS}(${QUOTE}\\s*${OWN}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;,\\n]))`, "imu"),
+  new RegExp(`(?<=^|[;\\n])[ \\t*_]*([QD])(?:\\d{1,3}|n)${IS}(${QUOTE}\\s*${BLANK}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;\\n]|,[ \\t]*\\p{L}{0,2}\\d{1,3}[ \\t]*[:=]))`, "imu"),
+];
+
+/**
+ * A numbered question or decision whose whole answer is a blank, in any quotes: `D1: “<your ruling>”`. `asked`: leaves
+ * out a plain `1: <your ruling>`, which an approval refuses itself, naming the question that is still open.
+ */
+export function numberedBlank(text: string, asked = false): string | undefined {
+  for (const rule of NUMBERED_BLANKS) {
+    const [, letters, blank] = rule.exec(text) ?? [];
+    if (blank && !(asked && !letters && blank.startsWith("<"))) return blank.trim();
+  }
   return undefined;
 }
 
 /** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */
 export function rejectPlaceholder(text: string | undefined, what: string, by = "your reason"): void {
-  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
+  if (text !== undefined && holdsOnlyKeys(text)) throw new WordsError(`${what} must be real text, so nothing was recorded. It holds only control characters, which a key such as Esc or an arrow types. Give ${by}.`);
+  if (text !== undefined && isPlaceholder(text)) throw new WordsError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
 }
 
 /** Refuses a person's justification that is only an acknowledgement or an unfilled placeholder. `what` names the flag or field for the message. */
 export function requireSubstance(text: string, what: string): void {
   rejectPlaceholder(text, what);
-  if (isBareAcknowledgement(text)) throw new FactoryError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
+  if (isBareAcknowledgement(text)) throw new WordsError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
 }
 
 /**

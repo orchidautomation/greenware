@@ -360,7 +360,9 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     name: `play ${d.ref}`,
     ok: false,
     detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
-    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay
+    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
+      ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
+      : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       : d.file && !existsSync(join(f.root, d.file))
       ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
