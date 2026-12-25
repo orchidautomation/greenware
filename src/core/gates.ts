@@ -404,9 +404,10 @@ export interface PendingRulings {
 export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
   const dir = playDir(f, ref);
   const p = join(dir, NEEDS_RULING);
-  const asked = gateDecisions(dir, loadPlay(f, ref).deliverable);
+  const play = loadPlay(f, ref);
+  const asked = gateDecisions(dir, play.deliverable, play.planAsks?.asked);
   const text = asked.length ? decisionsText(asked).trim() : existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-  return { needsRuling: text || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(loadPlay(f, ref).blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
+  return { needsRuling: text || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(play.blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
 }
 
 /** Something Gate A left open, with what a ruling on it starts with. */
@@ -427,7 +428,7 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
  */
 export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings = pendingRulings(f, ref)): OpenDecision[] {
   const play = loadPlay(f, ref);
-  const data = gateDecisions(playDir(f, ref), play.deliverable);
+  const data = gateDecisions(playDir(f, ref), play.deliverable, play.planAsks?.asked);
   const questions = data.length || !pending.needsRuling ? [] : askedIn(pending.needsRuling);
   const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
   const blocked = pending.blocked.filter((r) => !data.some((d) => d.settles?.key === r.key)).map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
@@ -1585,6 +1586,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       goLive: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
+      ...(d.gate === "A" || back === "plan" ? { planAsks: undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
       buildLoops: loops,
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
@@ -1741,7 +1743,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

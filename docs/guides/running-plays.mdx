@@ -425,7 +425,7 @@ If this only reads, say so. Clay doesn't show everything it does, so Greenware c
   gw client read-only acme t_suppress --play job-change
 ```
 
-Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. You vouch for it as it is now: when Clay shows another column, setting, version, tool or prompt, your word no longer counts and you're asked again. Where Clay doesn't show all of that, it holds for the one play. Take it back with `--revoke`.
+Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. You vouch for it as it is now: once Clay has shown another column, setting, version, tool or prompt, your word is over for good, and you're asked again with what changed. While Clay can't be read, no word counts and the test waits. Where Clay doesn't show all of that, it holds for the one play. Take it back with `--revoke`.
 
 An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
 
@@ -749,7 +749,7 @@ Needs a human: F1 reopens your ruling decision.watch-scope (Which accounts are u
 
 Verify and Audit only name the ruling they think applies. Greenware checks it against what you ruled on:
 
-- What you accepted of one assertion covers that assertion and nothing else. What you said at Gate A covers no failed assertion.
+- What you accepted of one assertion covers that assertion and nothing else. What you said at Gate A covers no failed assertion. When it fails in other words than the ones you accepted, Gate B calls it failed under your earlier ruling, never accepted, and the `next:` line of `gw show` has your agent tell you, so you can say whether the ruling still holds.
 - What you accepted of an Audit finding covers the same finding, or another question for you in the same area (`style`, `simplify`, …).
 - A new safety finding always stops the play, and a new blocker always goes back to Build. Only the very finding you accepted, in the same words, is covered.
 

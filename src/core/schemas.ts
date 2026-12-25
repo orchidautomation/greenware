@@ -168,6 +168,14 @@ export const PlayState = z.object({
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional() }).optional(),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
+  /**
+   * needs-ruling.md between Plan's attempts: hashes of the paragraphs Greenware wrote there last, and the questions the
+   * planner wrote there itself, which reach the person even when no decision asks them. Dropped once a person has answered.
+   */
+  planAsks: z.object({
+    wrote: z.array(z.string()),
+    asked: z.array(z.object({ id: z.string(), question: z.string(), recommendation: z.string().nullable(), quoted: z.literal(true).optional() })),
+  }).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters

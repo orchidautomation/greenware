@@ -2176,14 +2176,17 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "read-only") {
-    const { declareReadOnly, loadReadOnly, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
+    const { declareReadOnly, loadReadOnly, overNow, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
     const given = p.positional[1];
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);
       if (io.json) io.emit({ command: "client read-only", client: cid, functions });
       else if (!functions.length) console.log(`${cid} has declared no table function or Claygent read-only.`);
-      else console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+      else {
+        console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.ended ? `over (${x.play ?? "every play"})` : x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+        for (const x of functions) if (x.ended) note(`${x.id}${x.play ? ` in ${x.play}` : ""}: ${overNow(x)}. A play that needs it asks again.`);
+      }
       return 0;
     }
     const revoke = p.bool("revoke");

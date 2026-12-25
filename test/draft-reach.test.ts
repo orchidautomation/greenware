@@ -18,8 +18,8 @@ const draft = (steps: Record<string, Body>, id = "wf_1") => ({
 const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined, ...over });
 /** What a person's word about `id` looks like, given while Clay answered as `read` does: for this play when Clay doesn't show it in full. */
 const word = (id: string, read: DraftFacts["read"], play = "p"): DraftFacts["readOnly"] => {
-  const { seen, whole } = whatClayShows(id, read);
-  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, ...(whole ? {} : { play }) }];
+  const { seen, showed, whole } = whatClayShows(id, read);
+  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, showed, ...(whole ? {} : { play }) }];
 };
 const whole = (graph: unknown, facts = factsOf()) => draftWrites(graph, null, facts);
 const pin = (key: string, from: string) => ({ properties: { [key]: { sourceNodeId: from, sourcePath: `$.${key}` } } });
@@ -179,7 +179,7 @@ describe("inside a table function", () => {
   const g = draft({ check: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
   const column = (name: string, type: string, actionKey?: string) => ({ id: `f_${name}`, name, type, settings: actionKey ? { actionPackageId: "pkg_clay", actionKey } : {} });
   const facts = (columns: unknown, declared = false) => {
-    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns : undefined);
+    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns ?? null : null);
     return factsOf({ readOnly: declared ? word("t_1", read) : [], read });
   };
 
@@ -246,10 +246,18 @@ describe("inside a table function", () => {
   });
 
   test("what `functions get` shows counts too when the columns can't be read", () => {
-    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : undefined);
+    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : null);
     const said = word("t_1", read("GET"));
     expect(whole(g, factsOf({ readOnly: said, read: read("GET") }))).toEqual([]);
     expect(whole(g, factsOf({ readOnly: said, read: read("POST") }))).toHaveLength(1);
+  });
+
+  test("while a read fails, no word given earlier counts", () => {
+    const shows: DraftFacts["read"] = (a) => (a[0] === "functions" ? { id: "t_1" } : null);
+    const said = word("t_1", shows);
+    const down = (which: string): DraftFacts["read"] => (a) => (a[0] === which ? undefined : shows(a));
+    expect(whole(g, factsOf({ readOnly: said, read: shows }))).toEqual([]);
+    for (const which of ["tables", "functions"]) expect(whole(g, factsOf({ readOnly: said, read: down(which) }))).toHaveLength(1);
   });
 
   test("a write beside an unclear column still decides", () => {
@@ -260,7 +268,7 @@ describe("inside a table function", () => {
 describe("an agent", () => {
   const agent = (over: object = {}) => draft({ research: { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [], ...over } });
   const facts = (over: object | null, declared: boolean | DraftFacts["readOnly"] = false) => {
-    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : undefined);
+    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : null);
     return factsOf({ readOnly: Array.isArray(declared) ? declared : declared ? word("c_1", read) : [], read });
   };
   const kinds = (g: unknown, f: DraftFacts) => whole(g, f).map((w) => w.kind);

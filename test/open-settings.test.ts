@@ -3,8 +3,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decisionErrors as errorsIn, renderDecisions, rulingText } from "../src/core/gate-decisions.ts";
+import { decisionErrors as errorsIn, gateDecisions, PLANNER_FILE, renderDecisions as render } from "../src/core/gate-decisions.ts";
 import { dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
+import type { PlayState } from "../src/core/schemas.ts";
 import { testCaseErrors } from "../src/core/test-rows.ts";
 
 const dirs: string[] = [];
@@ -175,35 +176,78 @@ describe("Gate A decisions", () => {
     expect(decisionErrors(decision("postpone")).join()).toContain("action must be one of approve");
   });
 
-  test("needs-ruling.md is rendered from the decisions; one written by hand is refused", () => {
+  const file = (dir: string) => join(dir, "needs-ruling.md");
+  const read = (dir: string) => readFileSync(file(dir), "utf8");
+  type Kept = PlayState["planAsks"];
+  const renderDecisions = (dir: string, kept?: Kept) => render(dir, "workflow", kept);
+  /** What Gate A asks, in the plan's words and the planner's own. */
+  const asks = (dir: string, kept: Kept) => gateDecisions(dir, "workflow", kept?.asked).map((d) => [d.name, d.question, d.pick?.what ?? null]);
+  const plan = (dir: string, raw: object) => writeFileSync(join(dir, "prereqs.json"), JSON.stringify(raw));
+
+  test("needs-ruling.md is rendered from the decisions, and replaced however they change", () => {
     const dir = play(decision("approve"));
-    renderDecisions(dir, "workflow", null);
-    const text = readFileSync(join(dir, "needs-ruling.md"), "utf8");
+    const first = renderDecisions(dir);
+    const text = read(dir);
     expect(text).toContain("1. Who is watched? (`watch-scope`)\n   - Recommended: `rec` Load the list first\n   - Or, in this version: `all` Watch everyone\n");
     expect(errorsIn(dir, "workflow")).toEqual([]);
-    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({}));
-    renderDecisions(dir, "workflow", text);
-    expect(existsSync(join(dir, "needs-ruling.md"))).toBe(false);
-    expect(errorsIn(dir, "workflow")).toEqual([]);
-    const byHand = play({}, { "needs-ruling.md": readFileSync(join(import.meta.dir, "../fixtures/plays/champion-change/needs-ruling.md"), "utf8") });
-    expect(renderDecisions(byHand, "workflow", null)).toEqual([]);
-    expect(errorsIn(byHand, "workflow")[0]).toContain('needs-ruling.md is written by Greenware from prereqs.json "decisions"');
+    // Reworded by an attempt that never finished: what is there is still Greenware's own.
+    plan(dir, { decisions: [{ ...decision("approve").decisions[0], question: "Whose jobs are watched?" }] });
+    const second = renderDecisions(dir, first.kept);
+    expect([second.found, second.kept.asked]).toEqual([[], []]);
+    expect(read(dir)).toContain("1. Whose jobs are watched? (`watch-scope`)");
+    expect(read(dir)).not.toContain("Who is watched?");
+    plan(dir, {});
+    expect(renderDecisions(dir, second.kept).found).toEqual([]);
+    expect(existsSync(file(dir))).toBe(false);
+    expect(existsSync(join(dir, PLANNER_FILE))).toBe(false);
   });
 
-  test("a question the planner adds to needs-ruling.md itself is sent back, never dropped", () => {
-    const asked = (text: string) => `${text}\n2. **May it mail EU contacts?**\n   **Recommended:** No\n`;
+  test("a question the planner writes there itself is kept until a decision asks it", () => {
     const dir = play(decision("approve"));
-    expect(renderDecisions(dir, "workflow", null)).toEqual([]);
-    const file = join(dir, "needs-ruling.md");
-    const made = readFileSync(file, "utf8");
-    writeFileSync(file, asked(made));
-    // It stays until the planner deals with it, on the retry too.
-    for (const _ of [1, 2]) expect(renderDecisions(dir, "workflow", rulingText(dir, "workflow")).join()).toContain(`Put every question it asks in "decisions"`);
-    expect(readFileSync(file, "utf8")).toBe(asked(made));
-    // Dropping the decisions keeps the question as well, under the title Greenware uses.
-    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({}));
-    expect(renderDecisions(dir, "workflow", made)).toEqual([]);
-    expect(errorsIn(dir, "workflow")[0]).toContain("needs-ruling.md is written by Greenware");
+    const { kept } = renderDecisions(dir);
+    const byHand = `${read(dir)}\n2. **May it mail EU contacts?**\n   **Recommended:** No\n`;
+    writeFileSync(file(dir), byHand);
+    const own = { id: "own-1", question: "May it mail EU contacts?", recommendation: "No" };
+    const next = renderDecisions(dir, kept);
+    expect(next.found).toEqual([own]);
+    expect(readFileSync(join(dir, PLANNER_FILE), "utf8")).toBe(byHand);
+    // Beside the plan's own, as a question of its own, and still there on the next attempt.
+    expect(asks(dir, next.kept)).toEqual([["1", "Who is watched?", "Load the list first"], ["2", "May it mail EU contacts?", "No"]]);
+    const later = renderDecisions(dir, next.kept);
+    expect([later.found, later.kept.asked]).toEqual([[], [own]]);
+    // Dropping every decision keeps it as well.
+    plan(dir, {});
+    let kept2 = renderDecisions(dir, later.kept).kept;
+    expect(kept2.asked).toEqual([own]);
+    expect(asks(dir, kept2).map((q) => q[1])).toEqual(["May it mail EU contacts?"]);
+    // A decision asks it, in the same words or naming it. In other words, the person still sees what was asked first.
+    const eu = { id: "eu", question: "Is EU outreach allowed?", options: [{ id: "leave-out", action: "approve", what: "Leave EU contacts out" }], recommended: "leave-out" };
+    plan(dir, { decisions: [{ ...eu, question: "May it mail EU contacts?" }] });
+    kept2 = renderDecisions(dir, kept2).kept;
+    expect(asks(dir, kept2)).toHaveLength(1);
+    expect(read(dir)).not.toContain("first asked");
+    plan(dir, { decisions: [{ ...eu, asked: ["own-1"] }] });
+    kept2 = renderDecisions(dir, kept2).kept;
+    expect(asks(dir, kept2)).toHaveLength(1);
+    expect(read(dir)).toContain('The planner first asked: "May it mail EU contacts?"');
+    expect(errorsIn(dir, "workflow")).toEqual([]);
+    // One that says nothing of it leaves it a question of its own.
+    plan(dir, { decisions: [eu] });
+    kept2 = renderDecisions(dir, kept2).kept;
+    expect(asks(dir, kept2).map((q) => q[1])).toEqual(["Is EU outreach allowed?", "May it mail EU contacts?"]);
+  });
+
+  test("a file that asks nothing is taken away, and an emptied one written again", () => {
+    for (const text of ["", " \n", "None.\n", "# Decisions\n\nNo open questions.\n", "No rulings needed"]) {
+      const dir = play({}, { "needs-ruling.md": text });
+      expect(renderDecisions(dir).found).toEqual([]);
+      expect(existsSync(file(dir))).toBe(false);
+    }
+    // One that starts like that and then asks something isn't one.
+    const dir = play({}, { "needs-ruling.md": "No consent from EU contacts: mail them anyway?\n" });
+    expect(renderDecisions(dir).found).toMatchObject([{ question: "No consent from EU contacts: mail them anyway?" }]);
+    const real = play({}, { "needs-ruling.md": readFileSync(join(import.meta.dir, "../fixtures/plays/champion-change/needs-ruling.md"), "utf8") });
+    expect(renderDecisions(real).found.length).toBeGreaterThan(0);
   });
 });
 
@@ -213,6 +257,6 @@ test("the example in the plan prompt passes every check it teaches", () => {
   expect(openTodos(example)[0]!.setting?.name).toBe("fallback_owner_id");
   const contract = { schema: "greenware.contract/v1", play: "acme/x", assertions: [{ id: "A1", statement: "Customers go to their CSM", kind: "deterministic", evidence: "run", tool: "gw clay workflows test-data run", status: "pending" }] };
   const dir = play({ ...example, triggers: [{ name: "form", type: "webhook" }] }, { "contract.json": JSON.stringify(contract) });
-  renderDecisions(dir, "workflow", null);
+  render(dir, "workflow");
   expect([...openPlanErrors(dir), ...errorsIn(dir, "workflow"), ...testCaseErrors(dir)]).toEqual([]);
 });

@@ -1,11 +1,11 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
-import { WRITE_WORDS } from "../clay/action-reach.ts";
+import { WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { covers, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows } from "./read-only-functions.ts";
+import { covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 
 /**
@@ -31,7 +31,7 @@ const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Arra
 const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isRecord) : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-/** Reads Clay: the answer, or undefined when it couldn't be read. */
+/** Reads Clay: the answer, a short text when Clay itself says that it doesn't show this (answerOf in clayx.ts), or undefined when it couldn't be read. */
 export type ReadJson = (args: string[]) => unknown;
 
 /**
@@ -58,6 +58,8 @@ export interface WriteStep {
   kind: WriteKind;
   /** The function or agent a person may declare read-only, when that would settle it. */
   declare?: string;
+  /** It counts only because a read in Clay failed just now, so the same question may have another answer in a moment. */
+  failed?: true;
 }
 
 /** What a draft is read with. */
@@ -73,12 +75,19 @@ export interface DraftFacts {
 /** The facts for one judgment. Each answer from Clay is read once and kept, so make new facts to judge again. */
 export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFacts {
   const answers = new Map<string, unknown>();
+  const readOnly = loadReadOnly(f, play.client).functions;
   const once: ReadJson = (args) => {
     const key = args.join(" ");
-    if (!answers.has(key)) answers.set(key, read(args));
+    if (!answers.has(key)) {
+      const answer = read(args);
+      answers.set(key, answer);
+      // Whatever the rest of the draft decides, a word this answer contradicts is over.
+      const now = endDeclarations(f, play.client, readOnly, args, answer);
+      if (now !== readOnly) readOnly.splice(0, readOnly.length, ...now);
+    }
     return answers.get(key);
   };
-  return { switches: declaredWriteSwitches(playDir(f, play)), readOnly: loadReadOnly(f, play.client).functions, client: play.client, play: play.id, read: once };
+  return { switches: declaredWriteSwitches(playDir(f, play)), readOnly, client: play.client, play: play.id, read: once };
 }
 
 /** The value the caller of a function fixes on one of its inputs; undefined when it fixes none. */
@@ -110,9 +119,9 @@ type Finding = Omit<WriteStep, "name" | "id">;
 
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
-  const [, id = "", action = ""] = /^clay_action:([^/]*\/([^?]*))/.exec(tool) ?? [];
+  const [, id = "", pkg = "", action = ""] = /^clay_action:(([^/]*)\/([^?]*))/.exec(tool) ?? [];
   // An update needs a record that exists; every other write can add one.
-  if (/(?:^|-)audiences?(?:-|$)/.test(action) && WRITE_WORDS.test(action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
+  if (writesAudiences(pkg, action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     return onlyGets(body, action) ? { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" } : { why: `can send to a web address (${action}, with a method that isn't fixed at GET)`, kind: "sends" };
@@ -141,7 +150,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   if (nodeType === "agent") found.push(...agentWrites(body, facts));
   else if (!tools.length && !nodeReach(nodeType, []).inside) found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
   // One finding of a kind is enough to name the step.
-  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { id, name, ...x }])).values()];
+  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}`, { id, name, ...x }])).values()];
 }
 
 const nameOf = (body: Raw) => str(body.name).trim() || idOf(body) || "a step with no name";
@@ -153,11 +162,17 @@ const switchedOff = (body: Raw, tools: readonly string[], switches: readonly Doo
     return !elsewhere && !pins.length && mapped.every((m) => literal(m) === !on);
   }));
 
-/** Clay didn't show it in full, so it counts as a write unless a person declared it as it is now. */
-function unproven(what: string, id: string, facts: DraftFacts): Finding[] {
+/** Said of anything a read failed on just now. */
+export const NO_ANSWER = "Clay gave no answer about";
+const COUNTS_MEANWHILE = `${NO_ANSWER} it just now, so until it does it counts as a write`;
+/** Clay didn't show it in full, so it counts as a write unless a person declared it as it is now. `calls` names it, and `hides` says what Clay didn't show. */
+function unproven(calls: string, hides: string, id: string, facts: DraftFacts): Finding[] {
   const shown = whatClayShows(id, facts.read);
+  // Nobody is asked to vouch for what a moment's trouble hides.
+  if (shown.unread) return [{ why: `${calls}, and ${COUNTS_MEANWHILE}`, kind: "unproven", declare: id, failed: true }];
   if (covers(facts.readOnly, id, shown, facts.play)) return [];
-  return [{ why: `${what}, so it counts as a write. If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, kind: "unproven", declare: id }];
+  const ended = whyEnded(facts.readOnly, id, facts.play);
+  return [{ why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, kind: "unproven", declare: id }];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -168,12 +183,15 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   if (!/^wf_[A-Za-z0-9_-]+$/.test(id)) return tableWrites(id, facts);
   const unread: Finding[] = [{ why: `calls the function ${id}, whose published steps Greenware can't read, so it counts as a write`, kind: "unproven" }];
   if (seen.includes(id) || seen.length >= MAX_DEPTH) return unread;
+  const failed: Finding[] = [{ why: `calls the function ${id}, and ${COUNTS_MEANWHILE}`, kind: "unproven", failed: true }];
   // The caller runs the published version, and `graph get` shows the draft: they must be the same one.
   const wf = facts.read(["workflows", "get", id]);
   const versions = facts.read(["workflows", "snapshots", "list", id]);
+  if (wf === undefined || versions === undefined) return failed;
   const published = isRecord(wf) ? str(wf.publishedSnapshotId) : "";
   if (!published || !isRecord(versions) || list(versions.data)[0]?.id !== published) return unread;
   const graph = facts.read(["workflows", "graph", "get", id, "--mode", "full"]);
+  if (graph === undefined) return failed;
   if (!isRecord(graph) || !isRecord(graph.summary) || graph.summary.workflowId !== id) return unread;
   // What the caller fixes on the function's inputs is what its own routes see.
   return reached(graph, null, facts, inputs, [...seen, id]).map(({ id: _, name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name.replaceAll('"', "'")}", which ${w.why}` }));
@@ -186,7 +204,7 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
 export function tableWrites(id: string, facts: DraftFacts): Finding[] {
   const answer = /^t_[A-Za-z0-9_-]+$/.test(id) ? facts.read(["tables", "columns", "get", id]) : undefined;
   const columns = isRecord(answer) && Array.isArray(answer.data) && answer.data.length && answer.data.every(isRecord) ? (answer.data as Raw[]) : null;
-  if (!columns) return unproven(`calls the table function ${id}, whose columns Greenware couldn't read in Clay`, id, facts);
+  if (!columns) return unproven(`calls the table function ${id}`, ", whose columns Greenware couldn't read in Clay", id, facts);
   const known: Finding[] = [];
   let unclear: string | undefined;
   for (const c of columns) {
@@ -200,7 +218,7 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
     if (does && KNOWN.has(does.kind) && !/(?:^|-)http(?:-|$)/.test(key)) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
     else if (does) unclear ??= column;
   }
-  return known.length ? known : unclear ? unproven(`calls the table function ${id}, and Clay doesn't show what its column ${unclear} does`, id, facts) : [];
+  return known.length ? known : unclear ? unproven(`calls the table function ${id}`, `, and Clay doesn't show what its column ${unclear} does`, id, facts) : [];
 }
 
 /**
@@ -231,12 +249,12 @@ const everyField = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.fl
 /** What a saved Claygent may do. `pins` are the versions the step names, none when it names none. */
 export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = []): Finding[] {
   const agent = /^[A-Za-z0-9_-]+$/.test(id) ? facts.read(["claygents", "get", id]) : undefined;
-  if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id}) whose tools Clay didn't show`, id, facts);
+  if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id})`, " whose tools Clay didn't show", id, facts);
   const writes = (agent.tools as Raw[]).find((x) => x.type !== "document_source");
   if (writes) return [{ why: `is an agent that can use ${str(writes.key) || (isRecord(writes.routine) ? str(writes.routine.id) : "") || str(writes.type) || "a tool"}, which may write or send`, kind: "sends" }];
   const { id: current, number } = agent.version;
   if (pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1) return [];
-  return unproven(`is an agent (${id}) of which Clay shows only the current version, and this step may use an older one`, id, facts);
+  return unproven(`is an agent (${id})`, " of which Clay shows only the current version, and this step may use an older one", id, facts);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

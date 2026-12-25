@@ -357,7 +357,7 @@ export function recreateSignal(f: Factory, ref: PlayRef, key: string, by: string
   const s = signals.find((x) => x.key === key);
   if (!s) throw new FactoryError(`${where} has no signal ${key} in its plan.${signals.length ? ` Its signals: ${signals.map((x) => x.key).join(", ")}.` : ""}`);
   if (play.stage !== "gate_a" && play.stage !== "build") {
-    throw new FactoryError(`${where} is at ${play.stage}, and what was built listens to the old signal. ${play.stage === "gate_b" ? `Send it back first: gw reject ${where} --gate B --to build --comment "the signal ${key} was deleted in Clay". Build stops on it, and then run this again` : "Only a play at Gate A or Build can have it created again"}. Nothing was changed.`);
+    throw new FactoryError(`${where} is at ${play.stage}, and what was built listens to the old signal. ${play.stage === "gate_b" ? `Send it back first: gw reject ${where} --gate B --to build --comment "the signal ${key} was deleted in Clay". Build stops on it, and then run this again` : play.stage === "verify" || play.stage === "audit" ? `Send it back first: ${["blocked", "manual", "stopped"].includes(play.status) ? "" : `gw stop ${where} --comment "the signal ${key} was deleted in Clay" && `}gw retry ${where} --from build. Build stops on it, and then run this again` : "Only a play at Gate A or Build can have it created again"}. Nothing was changed.`);
   }
   return withPlayLease(f, ref, () => {
     const now = signalNow(f, ref, s);

@@ -5,12 +5,14 @@ import { join } from "node:path";
 import { settledItems } from "../src/core/blocked-build.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { nextStep } from "../src/core/next.ts";
 import { QUESTIONS_HEADING } from "../src/core/open-decisions.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
+import type { PlayState } from "../src/core/schemas.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -190,6 +192,17 @@ test("a failed assertion a person accepted doesn't stop Verify again when it cit
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
   // Still counted as failed: publishing needs the person's reason.
   expect(play.statusMessage).toContain("--accept-failed");
+  // On the very draft they accepted it on, these are other words: nothing says they accepted this.
+  const gateB = (p: PlayState) => gateReviewLines(t.f, p, "B").map((l) => l.text).find((l) => /^ +✗ A4\b/.test(l));
+  expect(play.statusMessage).not.toContain("(accepted)");
+  expect(play.statusMessage).toContain("in other words): A4");
+  expect(gateB(play)).toEndWith("(under your earlier ruling, below)");
+  expect(nextStep(t.f, play).reason).toContain("tell them A4 didn't stop the play because an earlier ruling of theirs covers it");
+  // The words they did accept are said to be accepted.
+  again();
+  play = await advance(t.f, ref, { runner: failed({ ruling: "verify.A4" }), maxSteps: 30 });
+  expect(play.statusMessage).toContain("1 failed (accepted): A4");
+  expect(gateB(play)).toEndWith("(ruled on by a person)");
 });
 
 test("a ruling covers a safety finding or a blocker only in the very words the person accepted, whatever the Audit cites", async () => {

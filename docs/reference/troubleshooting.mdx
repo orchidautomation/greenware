@@ -452,7 +452,7 @@ Build retries on its own. After changing the map, run `gw reopen <client>/<play>
 
 A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `prereqs.json` `decisions`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.
 
-### Plan fails: "plan.md lists Q1 under Deviations from your answers, so a prereqs.json decision must ask for the person's ruling"
+### Plan fails: "plan.md lists Q1 under Deviations from your answers, so a question in prereqs.json "decisions" must name Q1"
 
 The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation is a question in `prereqs.json` `decisions` that names it (`Q1: …`); Greenware writes `needs-ruling.md` from those, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
 
@@ -495,7 +495,7 @@ The idea asked for results in a Clay table that doesn't exist yet. Workflows can
 ### Plan fails: "not a callable workflow function"
 
 ```txt
-plan.md: "## Function reuse" names wf_missing123, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with `gw client functions <client>`; if the workflow exists but isn't published as a function, publish it with `clay workflows groups publish-as-function` (a published workflow alone isn't callable)
+plan.md: "## Function reuse" names wf_missing123, which is not a callable workflow function in the client's function catalog (functions.json). Reuse one the catalog lists, or plan the step without it. A published workflow alone isn't callable: if it is new, a person publishes it as a function in Clay and refreshes the catalog with `gw client functions <client>`, then runs gw retry
 ```
 
 Plan named a workflow function (`wf_…`) that isn't in the client's function catalog, the play's copy of `clients/<id>/functions.json`. Three causes: the id is wrong or invented, the function was created after the catalog was last read, or the workflow is published but was never made callable. Clay only lists workflows made with `clay workflows groups publish-as-function` as functions. Refresh with `gw client functions <id>` and `gw retry` the play; if the id still fails, publish the workflow as a function in Clay first, or let Plan design the nodes itself. Table function ids (`t_…`) that aren't in the catalog fail the same way, with "which is not in the client's function catalog".
@@ -573,7 +573,7 @@ If it still fails, the play stops in `manual`: reject the plan with one of those
 ### A stage fails: "written by this stage: fix it, every reader parses it with this schema"
 
 ```txt
-contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver (written by this stage: fix it, every reader parses it with this schema)
+contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending. Gate A asks the person for its records or a waiver itself (written by this stage: fix it, every reader parses it with this schema)
 ```
 
 At the end of every stage, Greenware parses each shared artifact the stage created or changed (`breakdown.json`, `questions.json`, `requirements.json`, `contract.json`, `prereqs.json`, `build.json`, `verification.json`, `audit.json`) with the schema its readers use, whichever stage owns the file. A file that doesn't parse makes the attempt `flawed`: the stage retries once with this error, and the retry is judged on that file even if it leaves it untouched. If the retry fails too, the play stops in `manual`. The message names the file, the field and, where one is known, the fix. The `waived` status above is the common one: a waiver is a Gate A decision (`gw approve <play> --gate A --waive-gold "<reason>"`), never a value in `contract.json`.
@@ -649,7 +649,13 @@ A test runs every step for real, and this one held something nobody observed. Ju
 - a row an agent typed, on any trigger of any play. Rows from the trigger's own source, and rows you add with `gw test-data add`, are not an agent's
 - a writing step tested alone with typed inputs, whichever run the call also names
 
-`made_event_unverifiable` is the same check when the draft or its rows couldn't be read: retry in a moment.
+`made_event_unverifiable` is the same check when a read in Clay failed: it timed out, hit a rate limit, or the reads before it used up the test's 30 seconds. Nothing is known against the test, so retry in a moment. It costs the stage no retry, and what stays untested reaches Gate B as unverified:
+
+```txt
+The step "Suppression check" calls the table function t_suppress, and Clay gave no answer about it just now, so until it does it counts as a write. Whether this test would save or send something invented is unknown, so it wasn't started
+```
+
+An earlier [`gw client read-only`](/reference/cli#gw-client-read-only) doesn't count while the read fails. It counts again when Clay answers as it did then, and nobody has to say it twice. If the message says `so that answer is over`, Clay has shown something else since. Look at what changed before you say it again.
 
 The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
 
@@ -726,7 +732,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 ### Plan fails: "contract.json: assertions.N.status: Invalid option"
 
 ```txt
-contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending and say in needs-ruling.md that it needs a waiver
+contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
 The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold "<reason>"`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
@@ -774,7 +780,9 @@ Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a reco
 - `… but its text reads as a no, a wait or a condition`: the option is marked as fine to approve, and its words say the opposite ("Don't build this", "Only once legal signs"). The words must say what this version does once it's approved.
 - `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
 
-A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `needs-ruling.md is written by Greenware` means the planner wrote that file by hand: Greenware writes it from `decisions`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
+A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
+
+`you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware moves the planner's text to `planner-questions.md`, writes the file again, and gives the next attempt each question with an id to put in `decisions` (`"asked": ["own-1"]`). You have nothing to clean up. A question the planner still leaves out is asked at Gate A in the words it used first, so none is lost and Plan doesn't fail over it again. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
 
 ### "decisions were changed by this stage and have been put back"
 
@@ -1014,7 +1022,7 @@ The audience was updated, the approval then failed, and putting the old filter b
 
 ### Plan fails: "no stage changes a saved audience's filter"
 
-`plan.md`, `needs-ruling.md` or a to-do says an audience will be updated in place without asking for the ruling that allows it. The retry gets this error. Either the cut is recreated under a new name, or `prereqs.json` `audiences` gets an entry with that audience's `id` and the line says `Gate A: --update-audience <id>`.
+`plan.md`, a question in `prereqs.json` `decisions` or a to-do says an audience will be updated in place without asking for the ruling that allows it. The retry gets this error. Either the cut is recreated under a new name, or `prereqs.json` `audiences` gets an entry with that audience's `id` and the line says `Gate A: --update-audience <id>`.
 
 ### `unknown_command` (exit 77)
 
@@ -1301,7 +1309,7 @@ A stage sent back by a rejection or a reading correction must address the feedba
 
 ### A stage stopped as `blocked`
 
-Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead — the attempt is `flawed`, retries with "artifacts are valid: remove blocked.json and finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
+Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead — the attempt is `flawed`, retries with "artifacts are valid: … so finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 

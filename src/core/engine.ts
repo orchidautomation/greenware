@@ -3,7 +3,7 @@ import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayBinEnv } from "../clay/bin.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
-import { clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { harnessProblem, sweepHarnessFiles } from "../runner/harness.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
@@ -62,7 +62,7 @@ import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from 
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
-import { decisionErrors, decisionsFile, putBackDecisions, renderDecisions, rulingText } from "./gate-decisions.ts";
+import { decisionErrors, decisionsFile, gateDecisions, leftOut, moveToDecisions, PLANNER_FILE, PLANNER_WROTE, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
@@ -276,7 +276,7 @@ function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: B
     if (early) return `blocked.json: ${early}`;
   }
   if (!artifactErrors.length) {
-    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so remove blocked.json and finish the stage`;
+    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so finish the stage. Leave blocked.json as it is: it counts only when an attempt writes it again`;
   }
   return null;
 }
@@ -1034,6 +1034,16 @@ function repeatsLastFailure(play: PlayState, errors: string[]): number | null {
   return key(previous.errors) === key(errors) ? previous.attempt : null;
 }
 
+/** Whether this is the stage that writes the play's decisions, so what its agent left in needs-ruling.md is settled with it. */
+const asksHere = (play: PlayState) => play.stage === (buildsFunction(play.deliverable) ? "spec" : "plan");
+
+/** Write needs-ruling.md for the plan as it is now, and keep what the planner asked there itself. */
+function settleRulingFile(f: Factory, play: PlayState): { play: PlayState; found: { id: string; question: string; recommendation: string | null }[] } {
+  const { kept, found } = renderDecisions(playDir(f, play), play.deliverable, play.planAsks);
+  if (found.length) appendEvent(f, play, "note", { message: `The planner wrote ${found.length === 1 ? "a question" : `${found.length} questions`} in needs-ruling.md itself; all it wrote is in ${PLANNER_FILE}` }, play.stage);
+  return { play: savePlay(f, { ...loadPlay(f, play), planAsks: kept }), found };
+}
+
 export interface RunStageOptions {
   runner?: Runner;
   onEvent?: StageContext["onEvent"];
@@ -1165,7 +1175,7 @@ function draftErrors(f: Factory, play: PlayState): string[] {
   }
   const facts = draftFacts(f, play, (args) => {
     const r = read(args);
-    return r.exitCode === 0 ? r.json : undefined;
+    return answerOf(r);
   });
   const edits = goLiveEdits(f, play);
   const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
@@ -1238,7 +1248,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
   const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
-  const previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
+  let previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
   const runner = opts.runner ?? createRunner(f);
   const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
   const attemptStartedAt = nowIso();
@@ -1289,6 +1299,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       play = finishAttempt(f, ref, run, key, "blocked", [problem]);
       return setStatus(f, play, "blocked", problem);
     }
+  }
+  if (asksHere(play) && !recheck) {
+    // What an attempt that never finished, or an older gw, left in needs-ruling.md is settled before the agent sees it.
+    // An older gw told the planner to delete the file, which it can't.
+    previousErrors = previousErrors.filter((e) => !/^needs-ruling\.md is(?:n't what| written by)/.test(e));
+    play = settleRulingFile(f, play).play;
+    const left = leftOut(playDir(f, play), play.deliverable, play.planAsks?.asked ?? []);
+    if (left.length && !previousErrors.some((e) => e.startsWith(PLANNER_WROTE))) previousErrors = [...previousErrors, moveToDecisions(left, decisionsFile(play.deliverable)!)];
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
@@ -1378,7 +1396,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);
-  const rulingBefore = rulingText(ctx.dir, play.deliverable);
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
   if (!recheck) sweepHarnessFiles(f);
@@ -1406,7 +1423,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
-  if (result.ok && play.stage === (buildsFunction(play.deliverable) ? "spec" : "plan")) answerErrors.push(...renderDecisions(ctx.dir, play.deliverable, rulingBefore));
+  let plannerAsked: string | null = null;
+  if (asksHere(play) && result.ok) {
+    const told = (play.planAsks?.asked.length ?? 0) > 0;
+    const { play: settled, found } = settleRulingFile(f, play);
+    play = settled;
+    // Said once, while an attempt is left to act on it. After that the person is asked as the planner put it.
+    const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
+    if (found.length && !told && !lastTry) plannerAsked = moveToDecisions(found, decisionsFile(play.deliverable)!);
+  }
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
@@ -1473,6 +1498,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...testCaseErrors(ctx.dir)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
+    // Beside whatever else is wrong, so one more attempt can settle all of it.
+    if (plannerAsked) errors = [...errors, plannerAsked];
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();

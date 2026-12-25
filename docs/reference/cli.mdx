@@ -463,13 +463,22 @@ Says that a table function (`t_…`) or a saved Claygent (`c_…`) only reads, a
 
 A declaration is used only where Clay doesn't show the answer. It never overrides a column or a tool that Clay shows to write.
 
-You vouch for the function or the agent as it is that day, so Greenware keeps a fingerprint of what Clay showed: a table's columns with their settings, or a Claygent's version, tools and prompt. When any of those changes, such as a column's method from GET to POST or one more column, your answer no longer counts and you're asked again. When Clay doesn't show all of it, a change could go unseen. The answer then holds only for the play you name with `--play`, and the next play asks again. The command Gate A prints has `--play` when it's needed; without it such an answer is refused.
+You vouch for the function or the agent as it is that day, so Greenware keeps a fingerprint of what Clay showed: a table's columns with their settings, or a Claygent's version, tools and prompt. Once Clay has shown something else, such as a column's method changed from GET to POST or one more column, your answer is over in every play, even if Clay hides it again or it's changed back. You're asked again, with what changed. When Clay doesn't show all of it, a change could go unseen. The answer then holds only for the play you name with `--play`, and the next play asks again. The command Gate A prints has `--play` when it's needed; without it such an answer is refused.
+
+"Clay doesn't show this", because of the client's Clay plan or the login's rights, is an answer too, and your word goes on fitting it. A read that failed isn't: while Clay times out, limits requests or can't be reached, no declaration counts, and [the test is refused until Clay answers](/reference/troubleshooting#a-test-is-refused-made_event_write). You aren't asked again for that.
 
 <Warning>
 A wrong declaration could let a test send something real. Before you declare one, check in Clay that nothing in it writes, sends or calls a web address.
 </Warning>
 
-The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them.
+The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them. One that is over reads `over`, with the reason under the table:
+
+```text
+$ gw client read-only acme
+ID          NAME               HOLDS FOR          BY   ON          NOTE
+t_suppress  Suppression check  over (job-change)  pat  2026-12-20  looks up our partner list
+t_suppress in job-change: A person said on 2026-12-20 that it only reads, when Clay showed none of its columns. Clay has since shown the column "Post to Slack" (slack-send-message), so that answer is over. A play that needs it asks again.
+```
 
 It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent. It also refuses while [Clay gives no answer](/reference/troubleshooting#clay-gave-no-answer-about-t_) about it, because nobody can then say what it is now. `--revoke` works without Clay.
 
@@ -774,7 +783,7 @@ Never edit `setup.json` (or any other engine-signed file) by hand: the engine ig
 gw todo recreate <client>/<play> <key> [--detach] [--json]
 ```
 
-Has a signal you deleted in Clay created again, paused, from the plan you approved. `<key>` is the signal's to-do (`signal.news`). It reads Clay first and refuses while the signal is still there, or when Clay can't say. It creates nothing itself: where Build stopped on the missing signal, the play carries on and the engine creates it (`--detach` runs that in the background); at Gate A, approve next. It also clears an older record that holds no signal id. It works at Gate A and at Build, and only from your own terminal, never inside a play stage.
+Has a signal you deleted in Clay created again, paused, from the plan you approved. `<key>` is the signal's to-do (`signal.news`). It reads Clay first and refuses while the signal is still there, or when Clay can't say. It creates nothing itself: where Build stopped on the missing signal, the play carries on and the engine creates it (`--detach` runs that in the background); at Gate A, approve next. It also clears an older record that holds no signal id. It works at Gate A and at Build; later, what was built listens to the old signal, so it is refused with the command that sends the play back to Build first (`gw reject … --gate B --to build` at Gate B, `gw retry … --from build` at Verify or Audit, after a `gw stop` while the play is still going). It runs only from your own terminal, never inside a play stage.
 
 ### gw stop
 
