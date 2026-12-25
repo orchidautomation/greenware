@@ -903,13 +903,15 @@ The draft couldn't be read, or it changed between the check and the test. Nothin
 A test and an edit met. While a test is checked and started, no `gw` command changes a draft it runs, or a function that draft calls, in any play of this client; while an edit is being sent, no test starts. Nothing was changed or started, and it isn't a failed attempt: the stage runs the same command again.
 
 ```txt
-a test is being checked or is running on a draft this would change, and it must run the draft that was
-checked; nothing was changed
+a test is being checked or started on a draft this would change (or was cut off a moment ago), and it must
+run the draft that was checked; nothing was changed
 ```
 
 A command waits 20 seconds by itself before it says this. While a test is only being checked, every draft of the client waits, usually for a few seconds. From then on it is the drafts, functions, tables and Claygents that test read, until its command returns: at most 2 minutes, or as long as its `--wait` says (10 minutes at most). Reads never wait. The engine's own edits, such as the go-live edits at Publish, wait until the test is over.
 
-If a `gw` process is killed, what it held is free at once. A folder shared with another machine is the exception: there it takes up to 17 minutes.
+A command that was cut off, because it timed out or its `gw` was killed, may still reach Clay. What it held stays held for 30 seconds more, so an edit that lands late is in the draft before the next test reads it. Then it is free. A factory folder shared with another machine is the exception: there it takes up to 17 minutes. A computer that sleeps, or a clock that is set, changes none of this.
+
+An edit that lands later than those 30 seconds, while the next test starts, is only seen if it lands before that test's last read of the draft.
 
 ### `file_unreadable` (exit 77)
 

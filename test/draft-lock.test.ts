@@ -1,11 +1,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
+import { clayx, EXIT_DENIED, EXIT_TIMEOUT } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
 import { holdDrafts } from "../src/core/draft-lock.ts";
-import { hostName } from "../src/core/lease.ts";
+import { hostName, procStartTime } from "../src/core/lease.ts";
 import { createPlay, loadPlay, refString } from "../src/core/play.ts";
 import { errorOf, HARMLESS, liveDraft, SENDS, TEST_STEP, TO_SLACK, WF } from "./helpers-live-draft.ts";
 
@@ -99,7 +99,74 @@ test("two tests don't stop each other, two edits don't, and a wait ends as soon 
   child.kill();
 });
 
-test("a holder that was killed never blocks anyone, and its file is cleared", () => {
+/** Ends the time a call that was cut off gets to land, which is 30 seconds. */
+const settle = () => {
+  const dir = join(d!.t.f.root, ".greenware", "locks", "drafts", "acme");
+  const [name] = readdirSync(dir);
+  const held = JSON.parse(readFileSync(join(dir, name!), "utf8")) as { until: string };
+  const left = Date.parse(held.until) - Date.now();
+  expect(left > 20_000 && left <= 30_000).toBe(true);
+  writeFileSync(join(dir, name!), JSON.stringify({ ...held, until: new Date().toISOString() }));
+};
+const landed = () => { while (!existsSync(d!.at("landed"))) Bun.sleepSync(50); };
+/** The edit reaches Clay a second after its `gw` is gone. */
+const LATE = (then: string) => `( sleep 1; cp "$root/slack.json" "$root/draft.json"; touch "$root/landed" ) >/dev/null 2>&1 & ${then}`;
+
+test("an edit that times out in gw and lands later: the next test waits for it, then judges the draft with it", () => {
+  d = liveDraft({ update: LATE("sleep 30; exit 1") });
+  const edit = d.run(TO_SLACK, { timeoutMs: 500 });
+  expect([edit.exitCode, errorOf(edit)]).toMatchObject([EXIT_TIMEOUT, { code: "timeout", details: { retryable: false, hint: expect.stringMatching(/may have gone through, or may still .*Read the draft before you send it again.*workflows graph get/) } }]);
+  expect(errorOf(d.run(TEST_STEP)).code).toBe("draft_busy");
+  landed();
+  settle();
+  expect(errorOf(d.run(TEST_STEP)).code).toBe("test_writes_outside");
+  expect([d.read("outside"), d.read("sent-args"), holders()]).toEqual(["", "", []]);
+});
+
+test("a gw killed while Clay works on its edit: the next test waits for the edit too, and reads the draft again", () => {
+  // The edit's gw is this script's parent.
+  d = liveDraft({ update: LATE('kill -9 $PPID; exit 1') });
+  const killed = spawnSync(process.execPath, [join(import.meta.dir, "helpers-second-call.ts"), d.t.f.root, JSON.stringify(TO_SLACK)], { env: { ...process.env } });
+  expect([killed.signal, holders().length]).toEqual(["SIGKILL", 1]);
+  expect(errorOf(d.run(TEST_STEP)).code).toBe("draft_busy");
+  landed();
+  settle();
+  expect(errorOf(d.run(TEST_STEP)).code).toBe("test_writes_outside");
+  expect([d.read("outside"), d.read("sent-args"), holders()]).toEqual(["", "", []]);
+});
+
+test("a computer that slept or a clock that was set neither ends a hold nor makes one wait for hours", () => {
+  d = liveDraft();
+  const dir = join(d.t.f.root, ".greenware", "locks", "drafts", "acme");
+  mkdirSync(dir, { recursive: true });
+  // This process, alive. Off Linux the boot is worked out from the clock, so it reads differently once the clock moved.
+  const old = "2026-01-01T00:00:00.000Z";
+  const me = { use: "test", ids: null, pid: process.pid, host: hostName(), runId: "me", startedAt: old, heartbeatAt: old, bootId: "boot-1", pidStart: procStartTime(process.pid) };
+  writeFileSync(join(dir, "me.json"), JSON.stringify(me));
+  const now = Date.now;
+  try {
+    for (const jump of [0, 86_400_000, -86_400_000]) {
+      let calls = 0;
+      Date.now = () => now() + (++calls > 1 ? jump : 0);
+      const from = performance.now();
+      expect([jump, "busy" in holdDrafts(d.t.f, "acme", "edit", null, 200)]).toEqual([jump, true]);
+      expect(performance.now() - from).toBeLessThan(10_000);
+    }
+  } finally {
+    Date.now = now;
+  }
+  // The same process number, for a program that started at another time, holds nothing. Nor does a time to land that a
+  // clock set back would stretch.
+  for (const gone of [{ ...me, pidStart: "1" }, { ...me, until: new Date(Date.now() + 3_600_000).toISOString() }]) {
+    writeFileSync(join(dir, "me.json"), JSON.stringify(gone));
+    const got = holdDrafts(d.t.f, "acme", "edit", null, 0);
+    expect("busy" in got).toBe(false);
+    if (!("busy" in got)) got.release();
+    expect(holders()).toEqual([]);
+  }
+});
+
+test("a holder that was killed before it sent anything never blocks anyone, and its file is cleared", () => {
   d = liveDraft();
   const file = JSON.stringify(join(import.meta.dir, "../src/core/draft-lock.ts"));
   const killed = spawnSync(process.execPath, ["-e", `const { holdDrafts } = await import(${file}); holdDrafts({ root: ${JSON.stringify(d.t.f.root)} }, "acme", "test", null, 0); process.kill(process.pid, "SIGKILL");`]);

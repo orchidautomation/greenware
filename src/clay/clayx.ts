@@ -255,14 +255,18 @@ export function commandTimeoutMs(args: string[]): number {
 }
 
 function timeoutResult(args: string[], ms: number): { exitCode: number; stdout: string; stderr: string } {
-  const cmd = `clay ${classify(args).path.join(" ")}`;
+  const c = classify(args);
+  const cmd = `clay ${c.path.join(" ")}`;
+  const edit = c.path[0] === "workflows" && c.path[1] !== "publish" && draftsChanged(args, { classified: c }) !== undefined;
   return {
     exitCode: EXIT_TIMEOUT,
     stdout: "",
     stderr: errorEnvelope("timeout", `\`${cmd}\` was still running after ${Math.round(ms / 1000)}s and was stopped; it may have finished in Clay`, {
       timeoutSeconds: Math.round(ms / 1000),
       retryable: false,
-      hint: "check what happened before running it again (e.g. `gw clay workflows runs list <workflowId>`); runs and writes are not idempotent. Long waits: `--wait <s>` raises the limit to s+30 (at most 600 s)",
+      hint: edit
+        ? "the edit may have gone through, or may still in the next moments. Read the draft before you send it again (`gw clay workflows graph get <workflowId>`, or `workflows test-data list` for test rows), and send only what isn't there. A test of this draft waits up to 30 seconds for it, then checks the draft as it is"
+        : "check what happened before running it again (e.g. `gw clay workflows runs list <workflowId>`); runs and writes are not idempotent. Long waits: `--wait <s>` raises the limit to s+30 (at most 600 s)",
     }),
   };
 }
@@ -353,7 +357,7 @@ interface FixedCall { args: string[]; stdin?: string }
  * path is copied to the factory's private folder, which no stage may read or write, until the call is `done`. A string
  * says why it can't.
  */
-function readFilesOnce(args: string[], path: string[], o: ClayCallOptions, done: (() => void)[]): FixedCall | string {
+function readFilesOnce(args: string[], path: string[], o: ClayCallOptions, done: Done[]): FixedCall | string {
   const command = path.join(" ");
   const dir = callDir(o);
   let stdin: string | undefined;
@@ -462,7 +466,7 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
   return file ? { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope(PLAY_CONFIG_CODE, playConfigMessage(file), { retryable: false, hint: PLAY_CONFIG_HINT }) } : null;
 }
 
-function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
+function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string; unanswered?: true } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {
@@ -506,9 +510,9 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
     ...(stdin === undefined ? {} : { input: stdin }),
     maxBuffer: 256 * 1024 * 1024, // records get returns up to 100 full records; Node's 1 MB default is too small
   });
-  if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") return timeoutResult(args, timeoutMs);
+  if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") return { ...timeoutResult(args, timeoutMs), unanswered: true };
   if (r.error) return { exitCode: 5, stdout: "", stderr: errorEnvelope("spawn_failed", `${bin}: ${r.error.message}`) };
-  return { exitCode: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+  return { exitCode: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(r.status === null ? { unanswered: true as const } : {}) };
 }
 
 function parseJson(text: string): unknown {
@@ -1037,7 +1041,7 @@ const WATCH_SLICE_S = 15;
  * `runs get <run> --wait N` on the play's own run, waited out in slices: after each one the run is metered, and the
  * play's unfinished runs are paused if its spend has reached the limit. The answer is Clay's last one.
  */
-function watchRun(args: string[], o: ClayCallOptions, human?: HumanTestData): { exitCode: number; stdout: string; stderr: string } {
+function watchRun(args: string[], o: ClayCallOptions, human?: HumanTestData): { exitCode: number; stdout: string; stderr: string; unanswered?: true } {
   // Clay takes the last `--wait` of several, so only that one is waited out, and none of the others is passed on.
   const path = ["workflows", "runs", "get"];
   const { flags, given, positionals } = argParts(args, path.length);
@@ -1075,6 +1079,8 @@ const BULK_PAUSE_FLAGS = new Set(["--run-id", "--dry-run", "--submission-id", "-
 /** Spend-class commands that only stop runs. */
 const STOPS_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs bulk stop"]);
 
+/** Ends what a call holds. `unanswered`: it was stopped, so it may still reach Clay. */
+type Done = (unanswered?: boolean) => void;
 type Prepared = { denied: ClayCallResult } | {
   classified: Classified; expected: string | null; runArgs: string[]; workflowId?: string; buildTest: boolean;
   /** What the call is about to start, for the ledger's write-ahead line. Set when it starts runs. */
@@ -1082,7 +1088,7 @@ type Prepared = { denied: ClayCallResult } | {
   /** A file too large for the command line, read once. */
   stdin?: string;
   /** Lets go of what the call holds while it is sent: its drafts, and copies of its files. */
-  done: () => void;
+  done: Done;
 };
 
 /** How long a passed workspace check is trusted for reads in this process (writes always re-check). */
@@ -1549,8 +1555,8 @@ function draftsChanged(args: string[], { classified: c, workflowId }: { classifi
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
-  const steps: (() => void)[] = [];
-  const done = () => steps.splice(0).forEach((step) => step());
+  const steps: Done[] = [];
+  const done: Done = (unanswered) => steps.splice(0).forEach((step) => step(unanswered));
   try {
     const p = prepareCall(args, o, human, steps);
     if ("denied" in p) done();
@@ -1561,7 +1567,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 }
 
-function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | undefined, done: (() => void)[]): { denied: ClayCallResult } | Omit<Extract<Prepared, { done: unknown }>, "done"> {
+function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | undefined, done: Done[]): { denied: ClayCallResult } | Omit<Extract<Prepared, { done: unknown }>, "done"> {
   let classified = classify(args);
   const allowed = classesForCall(o);
   const command = classified.path.join(" ");
@@ -2086,7 +2092,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     let hold: DraftHold | undefined;
     if (!["nothing", "refused", undefined].includes(RUNS[command]?.runs)) {
       const got = holdDrafts(o.factory, o.client.id, "test", null, draftWait(o));
-      if ("busy" in got) return deny(EXIT_DENIED, "draft_busy", "another gw command is changing a draft of this client right now, and a test starts only from drafts that stand still; nothing was started", { retryable: true, hint: DRAFT_BUSY_HINT });
+      if ("busy" in got) return deny(EXIT_DENIED, "draft_busy", "another gw command is changing a draft of this client right now, or was cut off a moment ago while it did, and a test starts only from drafts that stand still; nothing was started", { retryable: true, hint: DRAFT_BUSY_HINT });
       hold = got;
       done.push(got.release);
     }
@@ -2557,7 +2563,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
     const hold = holdDrafts(o.factory, o.client.id, "edit", changes, draftWait(o));
     if ("busy" in hold) {
       p.done();
-      p = { denied: denial(o, p.classified, EXIT_DENIED, "draft_busy", "a test is being checked or is running on a draft this would change, and it must run the draft that was checked; nothing was changed", { retryable: true, hint: DRAFT_BUSY_HINT }) };
+      p = { denied: denial(o, p.classified, EXIT_DENIED, "draft_busy", "a test is being checked or started on a draft this would change (or was cut off a moment ago), and it must run the draft that was checked; nothing was changed", { retryable: true, hint: DRAFT_BUSY_HINT }) };
     } else {
       // Something changed hands while this waited, so what was checked before it may no longer hold.
       if (hold.waited) {
@@ -2572,7 +2578,7 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
       if ("denied" in p) hold.release();
       else {
         const { done } = p;
-        p = { ...p, done: () => (done(), hold.release()) };
+        p = { ...p, done: (unanswered) => (done(unanswered), hold.release(unanswered)) };
       }
     }
   }
@@ -2598,10 +2604,11 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
   const command = p.classified.path.join(" ");
   const watched = !!o.play && !p.classified.help && command === "workflows runs get";
   const asked = Date.now();
-  const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified)
+  const raw: ReturnType<typeof exec> = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified)
     : watched && args.some((a) => a === "--wait" || a.startsWith("--wait=")) ? watchRun(p.runArgs, o, human) : exec(p.runArgs, o, undefined, p.stdin);
-  // Clay has answered: a run it started is on the version of the draft it started with.
-  p.done();
+  // Clay has answered: a run it started is on the version of the draft it started with. A call that was stopped has no
+  // answer, and may still land.
+  p.done(raw.unanswered);
   let approvalReceipt: unknown;
   if (raw.exitCode === 0 && p.classified.path.join(" ") === "approvals approve" && (o.stage === "verify" || human?.operation === "run")) {
     const id = args[p.classified.path.length];
