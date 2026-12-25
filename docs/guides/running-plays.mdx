@@ -445,9 +445,9 @@ Verify's report starts with what was tested, counted by Greenware and not by the
 Greenware counted this itself; where the report below says otherwise, this is right.
 ```
 
-<Warning>
+:::caution
 When Clay holds a test run for approval, approve it with `gw test-data <client>/<play> run --approve <aar_id>`. Approving it on Clay's own screen skips the second look at the draft: if Build changed the draft in between, the run could send an invented event.
-</Warning>
+:::
 
 **To test on events that really happened,** add your own after Build. Yours come first: with 3 or more, Greenware makes none and stops counting any it made earlier; with fewer, it makes only the rest. Include an event for each golden record you want checked.
 
