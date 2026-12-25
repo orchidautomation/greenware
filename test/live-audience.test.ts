@@ -145,7 +145,9 @@ describe("Document describes the audience the published workflow runs on (ORCHID
     play = await advance(t.f, ref, { runner: unread, maxSteps: 10 });
     expect(play).toMatchObject({ stage: "document", status: "ready", wait: { kind: "network", tries: 2 } });
     expect(written).toBe(0);
-    for (const file of [join("deliverables", "README.md"), LIVE_AUDIENCE_FILE]) expect(existsSync(join(playDir(t.f, ref), file))).toBe(false);
+    expect(existsSync(join(playDir(t.f, ref), "deliverables", "README.md"))).toBe(false);
+    // The record says the read failed and names no audience, so Gate B's earlier read isn't passed off as this one.
+    expect(recordedAudiences(playDir(t.f, ref))).toMatchObject({ at: "document", audiences: [], error: expect.stringContaining("cannot count audience") });
 
     // The first attempt writes the README from the plan alone (no live audience): validation names each missing fact.
     // The retry is the scripted agent as the prompt asks, copying them from audience-live.json.
