@@ -833,6 +833,15 @@ Every `source` and `suppression` audience in `## Audiences` carries a Key and a 
 - `cites candidate …, which audiences.json doesn't list for the source role` (or `has no audiences.json to come from`): cite only a candidate Research ranked for that role.
 - `prereqs.json: audience "…" has key "…", but its plan.md row says "…"`: write the same key in both, or leave it out of `prereqs.json`.
 
+### The audience map stops or warns
+
+- `Audience map: Who is already a customer isn't known: …`, or `Who must never be contacted isn't known: …` (Gate A): nothing in Clay says it, or the audience that should matches nobody. Name the audience with `gw client audience map <client> --accept --set customers=<audience id>`, or say there are none: `--set "customers=none: <why>"`. The line doesn't block approval; until it is answered, check the plan's suppression yourself.
+- `Audience map: Customers: its filter changed since …`, `its count moved from … to …` or `… is no longer in Clay`: somebody changed the audience after it was agreed. Look at it, then accept the map again, or name another audience.
+- `source chose none of the client's audience map entries for companies …` (Research): the play uses an audience the map doesn't hold. Research retries once and either uses an entry or gives the reason in `whyNotMap`.
+- `… is set aside in the client's audience map: …`: the choice was a test, a control group, a draft, a single-record trial or an empty filter. If it really is a source, bring it back with `--accept --set set_aside=<audience id>`. An audience with an empty filter can't come back: give it a filter in Clay first.
+- `… waiting for the standard customer.definition`: you corrected a company, but the client has no such standard to hold the golden record. Write it with `gw client standard <client> customer.definition --rule "…"`, then accept the map again.
+- `audience-map.json` can't be read: restore it from git, or delete it and run `gw client audience map <client>` to read it again. Your confirmations go with it.
+
 ### An audience recipe is refused
 
 Audience recipes are the cuts a client's approved plays ran on ([Gate B records the cuts as recipes](/guides/running-plays#gate-b-records-the-cuts-as-recipes)). These checks apply only once the client has an `audience-recipes.json`. Plan retries once with the error; if it lands in `manual`, fix `plan.md` and `gw retry <client>/<play>`.

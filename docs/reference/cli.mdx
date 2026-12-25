@@ -42,7 +42,7 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 
 ## Output for scripts and agents
 
-`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
+`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client audience list`, `client audience map`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
 Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
 
@@ -331,6 +331,45 @@ next: gw client refresh acme   # re-read audiences and counts
 RECIPE                          AUDIENCE                                   COUNT  STATUS  PLAY
 audience.source.closed-won-45d  Closed-won last 45d (audseg_closedwon45d)  3      active  acme/lookalikes-01
 next: gw client audience forget acme <key>   # drop a recipe no play should reuse
+```
+
+### gw client audience map
+
+```bash
+gw client audience map <id> [--refresh] [--json]
+gw client audience map <id> --accept [--set "<entry>=<answer>"]...
+```
+
+Shows the client's audience map: what each audience a play needs is for this client. Its entries are `customers`, `open_deals`, `recent_wins`, `lost_deals`, `fits_profile`, `never_contact` and `contacted_recently`, plus one for each cut an approved play ran on that is none of those. Each line says who that is, by its filter, with the live count, the date it was counted, where it came from, and whether a person confirmed it: `✓` confirmed, `?` to confirm, `!` not known. The first run reads Clay and proposes the map. Later runs show what is saved. It never changes an audience in Clay.
+
+| Flag | What it does |
+|---|---|
+| `--refresh` | reads Clay again. Your answers stay; anything that changed since is flagged |
+| `--accept` | confirms the map, taking the recommended answer to each question |
+| `--set "<entry>=<answer>"` | with `--accept`, corrects one entry. Repeatable |
+| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], unread}`. With no map and Clay unreadable it exits 1 |
+
+An answer in `--set` is one of these:
+
+- for an entry: one of the options it lists, a saved audience's id, or `none: <why the client has none>`
+- for a company it shows: `example.<record id>="target: <why>"` or `example.<record id>="leave out: <why>"`. This becomes a golden record of the standard it is about (`icp.company.default`, `customer.definition` or `reach.company.exclude`), so every later play is checked against it
+- for `set_aside`: the ids of audiences to bring back. One with an empty or unreadable filter can't be
+
+```txt
+acme's audience map: 15 to confirm, 1 confirmed
+
+? Customers: companies where Active Customer is true (8).
+    customers: the saved audience "Customers" (audseg_cust); counted 2026-12-25;
+    Customers EU (audseg_custeu) is a smaller cut: it also asks that Region is
+    "EU"
+    Which one is "Customers"? Greenware would use "Customers", where Active
+    Customer is true (8). "All customers", where a deal's Is Won is true (10),
+    holds 2 (Example 9, Example 10) more.
+    - Customers (audseg_cust) (recommended)
+    - All customers (audseg_custwon)
+    - none of these
+…
+next: gw client audience map acme --accept
 ```
 
 ### gw client audience forget

@@ -131,6 +131,35 @@ Closed-won last 45d…  all records  3      2026-12-12  client  none     none
 next: gw client refresh acme   # re-read audiences and counts
 ```
 
+### Agree what each audience is
+
+A workspace collects saved audiences: tests, drafts, three versions of "customers". The audience map settles which one a play should use, once per client:
+
+```bash
+gw client audience map acme            # propose it from Clay, or show it
+gw client audience map acme --accept   # confirm it
+```
+
+Greenware reads what each audience filters on, never just its name. It proposes the client's customers, open deals, recent wins, lost deals, companies that fit the profile, people never to contact and people contacted recently. Then it shows you:
+
+- **A question where lists disagree**, saying who is in one and not the other, with a recommendation.
+- **What it set aside** and why: tests, control groups, drafts, single-record trials, and any audience whose filter is empty and so holds everyone.
+- **A few real companies** it would target and a few it would leave out, each with the reason. Correct one and it becomes a golden record.
+- **What it couldn't find out.** Customers or never contact left "not known" also shows at Gate A of every workflow, until you answer.
+
+Correct entries as you accept them:
+
+```bash
+gw client audience map acme --accept \
+  --set "customers=All customers (audseg_custwon)" \
+  --set "never_contact=none: nobody has opted out yet" \
+  --set "example.14=leave out: they closed down"
+```
+
+A golden record changes a standard, so a play already waiting at Gate A has to be planned again. The command names any such play. Every flag is in the [CLI reference](/reference/cli#gw-client-audience-map).
+
+### The function shortlist
+
 The shortlist covers table functions (`t_…`) and workflow functions (`wf_…`, a workflow converted with `publish-as-function`). Greenware reads a workflow function's inputs and outputs as `clay functions get workflow:wf_…`, since Clay doesn't find one by its bare id. On the twin, `gw client functions acme` prints:
 
 ```txt
