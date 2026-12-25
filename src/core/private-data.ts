@@ -18,16 +18,19 @@
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { CLAY_ID, findSecrets, looksGenerated, plain, UUID } from "./secrets.ts";
+import { CLAY_ID, findSecrets, looksGenerated, plain, SALESFORCE_ID, strength, UUID } from "./secrets.ts";
 
 // ---------------------------------------------------------------- the marker
 
-/** In every marker hideClay writes. No character of it changes in a URL, in JSON or in a formula, so a copied one is always found. */
+/**
+ * In every marker gw writes, whatever it hid and wherever it stands, so the check on what goes to Clay knows them all.
+ * No character of it changes in a URL, in JSON or in a formula, so a copied one is always found.
+ */
 export const HIDDEN_MARK = "hidden-by-greenware";
 const MARKER = new RegExp(`\\[${HIDDEN_MARK}: [^\\]\\n]{0,160}\\]`, "g");
 
 /** `[hidden-by-greenware: an API key, header X-Api-Key]`. A name from Clay can't end the marker or break the string it stands in. */
-function marker(kind: string, place: string): string {
+export function marker(kind: string, place = ""): string {
   const at = place.replace(/[^\p{L}\p{N} _.:/-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80);
   return `[${HIDDEN_MARK}: ${kind}${at ? `, ${at}` : ""}]`;
 }
@@ -118,8 +121,7 @@ function hideFound(text: string, place: string, mark: Mark): string {
   return mark("text with secrets in it", place);
 }
 
-const LOG_MARK = /\[[^\][\n]{1,80} hidden\]/;
-const isMarked = (text: string) => text.includes(HIDDEN_MARK) || LOG_MARK.test(text) || /^\[[^\]]{0,60}$/.test(text);
+const isMarked = (text: string) => text.includes(HIDDEN_MARK) || /^\[[^\]]{0,60}$/.test(text);
 
 // ---------------------------------------------------------------- people
 
@@ -132,23 +134,26 @@ const PHONES: readonly RegExp[] = [
   // (415) 555-0132, 415-555-0132, 415.555.0132, 1-415-555-0132
   /(?<![\p{L}\p{N}.+/_-])(?:1[ .-])?(?:\([2-9]\d{2}\) ?|[2-9]\d{2}[.-])[2-9]\d{2}[ .-]\d{4}(?![\p{L}\p{N}_-]|\.\d)/gu,
 ];
-/** Digits alone are ids, counts and dates, so they are a phone number only after the word. */
+/** Digits alone are ids, counts and dates, so they are a phone number only after the word, and not in "cell 1000000 rows". */
 const PHONE_AFTER_WORD = /(\b(?:phone|telephone|tel|mobile|cell|cellphone|whatsapp|fax|direct dial)(?:[ _-]?(?:number|no|#))?["'*]{0,3}[ \t]{0,3}(?:[:=]|is)?[ \t]{0,3}["']?)(\(?\d(?:[ .()-]{0,2}\d){6,14})(?![\p{L}\p{N}])/giu;
 
-function hidePeople(text: string): string {
+/** Emails and phone numbers out of a text. */
+export function hidePeople(text: string): string {
   let out = text;
   if (/@|%40/.test(out)) out = out.replace(EMAIL, (e) => (NOT_A_PERSON.test(e) ? e : logMark("email")));
   if (/\d{4}|\d[ .()-]\d/.test(out)) {
     for (const rule of PHONES) out = out.replace(rule, logMark("phone number"));
-    out = out.replace(PHONE_AFTER_WORD, (_, word: string) => `${word}${logMark("phone number")}`);
+    out = out.replace(PHONE_AFTER_WORD, (all, word: string, number: string, at: number, text: string) =>
+      /^\d{4}-\d{1,2}-\d{1,2}/.test(number) || (/^\d{1,9}$/.test(number) && !/[:=]["'\s]*$|\bis\s+$/i.test(word)) || /^[ \t]{1,3}(?:rows?|records?|people|companies|contacts|credits|cells|leads|accounts|times)\b/i.test(text.slice(at + all.length)) ? all : `${word}${logMark("phone number")}`,
+    );
   }
   return out;
 }
 
 // ---------------------------------------------------------------- the event log
 
-/** How the event log shows what it left out: `[email hidden]`. */
-const logMark = (kind: string) => `[${kind.replace(/^an? /, "")} hidden]`;
+/** The event log says what it left out without a place: `[hidden-by-greenware: email]`. */
+const logMark = (kind: string) => marker(kind.replace(/^an? /, ""));
 const inLog: Mark = (kind) => logMark(kind);
 
 /** Keys, passwords and private webhook addresses out of a text. For what a person may read back: their own names and addresses stay. */
@@ -187,7 +192,7 @@ function hideValue(flag: string | null, value: string): string {
   return hidePrivate(value);
 }
 
-const isWholeMark = (value: string) => /^\[[^\][\n]{1,80}\]$/.test(value) && (LOG_MARK.test(value) || value === "[test rows]");
+const isWholeMark = (value: string) => value === "[test rows]" || (value.startsWith(`[${HIDDEN_MARK}: `) && value.indexOf("]") === value.length - 1);
 
 /**
  * A Clay command as the ledger and the event log keep it: the command, its ids, flags, modes and file names. Inputs,
@@ -215,8 +220,8 @@ export function hiddenArgs(args: readonly string[]): Array<[name: string, value:
 }
 
 /** What was hidden, by its size: enough to see that a file was written empty. */
-const sized = (what: string, value: unknown) => `[${(typeof value === "string" ? value : (JSON.stringify(value) ?? "")).length} characters of ${what} hidden]`;
-const isSized = (value: unknown) => typeof value === "string" && /^\[\d+ characters of [\w -]{1,60} hidden\]$/.test(value);
+const sized = (what: string, value: unknown) => marker(`${(typeof value === "string" ? value : (JSON.stringify(value) ?? "")).length} characters of ${what}`);
+const isSized = (value: unknown) => typeof value === "string" && isWholeMark(value);
 
 /** Words and operators of a shell command. An unclosed quote takes the rest. */
 const SHELL = /(?:(\|\||&&|[|;&\n]|\d?>{1,2}&?\d?|<)|((?:"(?:[^"\\]|\\[\s\S])*(?:"|$)|'[^']*(?:'|$)|\\[\s\S]|[^\s|;&<>"'\\])+))/g;
@@ -225,7 +230,7 @@ const inShell = (word: string) => (/^[\w@%+=:,./\-[\]]*$/.test(word) && word ? w
 
 /** A shell command an agent ran: each program with its flags and file names, and a `gw clay` call as the ledger keeps it. */
 export function hideCommand(command: string): string {
-  const [head = "", here] = command.split(/<<-?\s*(?:["'\\]?[A-Za-z_]|\[text hidden\])/, 2);
+  const [head = "", here] = command.split(/<<-?\s*(?:["'\\]?[A-Za-z_]|\[hidden-by-greenware: text\])/, 2);
   const lines: string[][] = [[]];
   const out: string[] = [];
   const flush = () => {
@@ -242,7 +247,7 @@ export function hideCommand(command: string): string {
     } else lines.at(-1)!.push(unquoted(m[2]!));
   }
   flush();
-  return `${out.join(" ")}${here === undefined ? "" : " << [text hidden]"}`;
+  return `${out.join(" ")}${here === undefined ? "" : ` << ${logMark("text")}`}`;
 }
 
 /** A file, a folder, a jq path or a plain address. A segment that was generated may be a key, so then it isn't shown. */
@@ -250,7 +255,7 @@ const isPath = (word: string) => /[./]/.test(word) && PLAIN_VALUE.test(word.repl
 
 function hideSimple(words: string[]): string {
   const at = words.findIndex((w) => !/^[A-Za-z_]\w*=/.test(w));
-  const set = words.slice(0, at < 0 ? words.length : at).map((w) => (isWholeMark(w.slice(w.indexOf("=") + 1)) ? w : `${w.slice(0, w.indexOf("="))}=[value hidden]`));
+  const set = words.slice(0, at < 0 ? words.length : at).map((w) => (isWholeMark(w.slice(w.indexOf("=") + 1)) ? w : `${w.slice(0, w.indexOf("="))}=${logMark("value")}`));
   const rest = at < 0 ? [] : words.slice(at);
   const clay = /(?:^|\/)gw$/.test(rest[0] ?? "") && /^clay(?:-read)?$/.test(rest[1] ?? "") ? 2 : /(?:^|\/)clay$/.test(rest[0] ?? "") ? 1 : 0;
   const shown = clay
@@ -259,7 +264,7 @@ function hideSimple(words: string[]): string {
         if (isWholeMark(w) || FLAG.test(w) || /^\d{1,6}$/.test(w)) return w;
         // The program, a subcommand of plain letters, and paths. Any other word may be what was echoed, searched or sent.
         if (i === 0 || (i < 3 && /^[a-z][a-z-]{0,30}$/.test(w)) || isPath(w)) return hidePrivate(w);
-        return "[text hidden]";
+        return logMark("text");
       });
   return [...set, ...shown].map(inShell).join(" ");
 }
@@ -326,11 +331,13 @@ export function hideEvent(type: string, data: Record<string, unknown>): Record<s
 const wordsOf = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
 const SECRET_WORDS = new Set(["password", "passwd", "passphrase", "passcode", "pwd", "secret", "secrets", "token", "apikey", "authorization", "auth", "cookie", "credential", "credentials", "bearer", "jwt", "apitoken", "accesstoken", "authtoken", "clientsecret", "secretkey", "accesskey", "privatekey"]);
-const SECRET_KEYS = new Set(["api", "access", "secret", "private", "auth", "subscription", "signing", "encryption", "license", "account", "shared", "master", "service", "client", "app", "application", "functions", "rapidapi", "admin", "user", "integration", "webhook", "security", "storage"]);
+const SECRET_KEYS = new Set(["api", "access", "secret", "private", "auth", "subscription", "signing", "encryption", "license", "shared", "master", "functions", "rapidapi", "security"]);
 /** `nextPageToken` and the like say where a list goes on. */
 const PLACE_TOKENS = new Set(["page", "next", "previous", "prev", "continuation", "cursor", "sync", "pagination", "start", "resume", "max", "min", "count", "csrf"]);
 /** Keys that name a thing in Clay or the client's data. */
 const NAMING_KEYS = new Set(["action", "field", "foreign", "primary", "sort", "group", "cache", "idempotency", "external", "lookup", "dedupe", "unique", "public", "partition", "object", "record", "column", "node", "item", "entity", "requirement", "issue", "project", "key"]);
+/** `account_key` and `user_key` are a CRM's ids as often as a service's keys, so only a long generated value counts. */
+const RECORD_KEYS = new Set(["account", "user", "customer", "company", "contact", "person", "lead", "deal", "client", "row", "member", "order", "tenant", "org", "organization", "team", "campaign", "app", "application"]);
 
 /** Whether a field, header or parameter called this holds a credential, whatever its value looks like. */
 export function credentialName(name: string): boolean {
@@ -344,20 +351,39 @@ export function credentialName(name: string): boolean {
   return SECRET_WORDS.has(last);
 }
 
-/** `key`, `code`, `sig`: a credential only when the value was generated. */
-function maybeCredential(name: string): boolean {
+/** Before `code`, in a URL: a sign-in's, not a promotion's or a country's. */
+const SIGN_IN_CODE = new Set(["auth", "oauth", "authorization", "access", "invite", "functions"]);
+
+/**
+ * `key` and `sig`: a credential only when the value was generated. `code`, `session` and `hash` count only as a
+ * parameter of a URL: anywhere else they are a node's code, a call, a version.
+ */
+function maybeCredential(name: string, value: string, inUrl = false): boolean {
+  if (/\s/.test(value.trim())) return false;
   const words = wordsOf(name.split("|").at(-1)!);
   const last = words.at(-1);
+  const prior = words.at(-2);
   if (last === undefined || words.length > 6) return false;
-  return last === "key" ? !NAMING_KEYS.has(words.at(-2) ?? "") : ["code", "sig", "signature", "hash", "session", "sid", "pass", "sessionid"].includes(last);
+  if (last === "key") return !NAMING_KEYS.has(prior ?? "") && (RECORD_KEYS.has(prior ?? "") ? !UUID.test(value) && readsGenerated(value, 24) : readsGenerated(value));
+  if (last === "sig" || last === "signature" || last === "pass") return readsGenerated(value);
+  if (!inUrl) return false;
+  return (last === "code" ? prior === undefined || SIGN_IN_CODE.has(prior) : ["hash", "session", "sid", "sessionid", "hmac"].includes(last)) && readsGenerated(value);
 }
 
-const readsGenerated = (value: string) => !CLAY_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, 12) || UUID.test(value));
+/** Not an id of Clay's or of a CRM's. */
+const readsGenerated = (value: string, mixed = 12) => !CLAY_ID.test(value) && !SALESFORCE_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, mixed) || UUID.test(value));
+/** A short key, where the words beside it say that is what it is: `abc12345`. Not a name, a size or `response2`. */
+const readsAsKey = (value: string) => readsGenerated(value) || (strength(value) >= 1 && (value.match(/\d/g)?.length ?? 0) >= 3);
 
 /** Headers that say what is sent, not who sends it. Any other header's value is hidden: a private name can hold a key too. */
 const OPEN_HEADER = /^(?:accept(?:-.*)?|content-(?:type|length|encoding|language|disposition)|user-agent|cache-control|host|origin|referer|connection|prefer|date|if-.*|.*-version|.*-id|x-request-.*|.*idempotency-key|x-clay-.*)$/i;
 const HEADER_WORD = new Set(["headers", "header"]);
 const isHeaders = (name: string | undefined) => name !== undefined && HEADER_WORD.has(wordsOf(name).at(-1) ?? "");
+/** Lists whose entries say their own name beside their value. */
+const PAIR_LISTS = new Set(["params", "param", "parameters", "parameter", "inputs", "input", "query", "auth", "authentication", "credentials", "variables", "secrets", "env", "cookies", "settings", "fields", "mapping", "mappings", "bindings", "arguments", "args"]);
+/** What the list an entry stands in says about it: its entries are headers, or named values. */
+type Within = "headers" | "pairs" | undefined;
+const withinOf = (key: string, outer: Within): Within => (isHeaders(key) || outer === "headers" ? "headers" : PAIR_LISTS.has(wordsOf(key).at(-1) ?? "") ? "pairs" : undefined);
 
 /** Words that describe a credential's field instead of filling it. */
 const TYPE_WORD = /^(?:string|text|number|integer|boolean|object|array|null|none|undefined|true|false|yes|no|required|optional|header|headers|query|body|basic|bearer|token|oauth2?|api[_-]?key|jwt|static|reference|skip|item|map|coalesce|default|disabled|enabled|connected|<[^<>]{1,60}>|\*{3,}|•{3,}|x{4,}|your[_ -].{1,40}|\.{3})$/i;
@@ -392,109 +418,200 @@ const kindOf = (name: string) => {
 };
 
 /** `name: "value"`, in JSON, a formula, code or a pasted snippet, with its quotes escaped any number of times. */
-const QUOTED_PAIR = /(?<![A-Za-z0-9_-])([A-Za-z][\w|-]{1,63})(\\{0,8}["'`]?\]?\s{0,8}(?::=|=>|[:=,])\s{0,8}(?:[rbf]{1,2}(?=["']))?)(\\{0,8}["'`])((?:(?!\3)[^\n]){3,4000}?)\3/g;
+const QUOTED_PAIR = /(?<![A-Za-z0-9_-])([A-Za-z][\w|-]{1,63})(\\{0,8}["'`]?\]?\s{0,8}(?::=|=>|[:=,])\s{0,8}(?:[rbf]{1,2}(?=["']))?)(\\{0,8}["'`])((?:(?!\3)[^\n]){2,4000}?)\3/g;
+/** The same with the text cut before the closing quote. */
+const UNCLOSED_PAIR = /(?<![A-Za-z0-9_-])([A-Za-z][\w|-]{1,63})(\\{0,8}["'`]?\]?\s{0,8}[:=]\s{0,8})(\\{0,8}["'`])([^"'`\n\\]{3,4000})$/;
 /** `Authorization: Bearer …` and `X-Api-Key: …` with no quotes: a curl header, a prompt. */
-const BARE_PAIR = /(?<![A-Za-z0-9_-])([A-Za-z][\w-]{1,63})([ \t]{0,3}[:=][ \t]{0,3})((?:(?:bearer|basic|token)[ \t]{1,3})?)([^\s"'`,;&|\\{}()[\]<>]{8,2000})/gi;
+const BARE_PAIR = /(?<![A-Za-z0-9_-])([A-Za-z][\w-]{1,63})([ \t]{0,3}[:=][ \t]{0,3})((?:(?:bearer|basic|token)[ \t]{1,3})?)([^\s"'`,;&|\\{}()[\]<>]{6,2000})/gi;
+/** `the api key is abc12345`, and an error that gives the key on its next line. */
+const SAID_KEY = /\b((?:(?:api|access|secret|auth|private|security|client|bearer)[ _-]?(?:key|token|secret)|password|passcode|passphrase)(?:[ \t]{1,3}(?:for|to|on)[ \t][^\n.:;=]{1,40}?)?)([ \t]{1,3}(?:is|was)[ \t]{1,3}|[ \t]{0,3}[:=]?[ \t]{0,3}\r?\n[ \t]{0,12}|[ \t]{0,3}[:=][ \t]{0,3})(\\{0,8}["'`]?)([^\s"'`,;|\\{}()[\]<>]{6,2000})/gi;
 /** `"Bearer " + "…"`: the scheme and the key as two strings. */
 const JOINED = /(\\{0,8}["'`](?:bearer|basic|token|apikey|api-key|key)[ =:]{0,3}\\{0,8}["'`]\s{0,8}\+\s{0,8})(\\{0,8}["'`])((?:(?!\2)[^\n]){3,4000}?)\2/gi;
+/** `"abc" + "def"`: one string written as two. */
+const SPLIT = /(\\{0,8}["'`])[ \t\n]{0,8}\+[ \t\n]{0,8}\1/g;
 /** `btoa("user:password")`. */
 const ENCODED_LOGIN = /((?:btoa|b64encode|b64|base64|Buffer\.from)\(\s{0,4}b?\\{0,8}["'`])([^"'`\\\n]{1,200}:[^"'`\\\n]{1,400})(?=\\{0,8}["'`])/gi;
+/** `Basic dXNlcjpwYXNz`, on its own: hidden when it decodes to a login. */
+const BASIC = /(?<![A-Za-z0-9])(basic[ \t]{1,3})([A-Za-z0-9+/_-]{8,2000}={0,2})/gi;
+/** A key known by its first letters, however little of it is left. */
+const CUT_KEY = /(?<![A-Za-z0-9])(?:sk-ant-|sk-proj-|sk-svcacct-|xox[abeoprs]-|xapp-|gh[pousr]_|github_pat_|glpat-|AIza|GOCSPX-|ya29\.|whsec_|[sr]k_(?:live|test)_|pat-(?:na|eu)\d-|lin_api_|ntn_)(?=[A-Za-z_-]{0,40}\d)[A-Za-z0-9_-]{4,400}/g;
 const PARAM = /([?&;]|\\u0026|&amp;)([A-Za-z][\w.\-[\]]{0,60})=([^&\s"'`<>\\;#]{1,4000})/g;
 /** `https://token@host`: a login with no password. */
 const URL_USER = /(:\/\/)([^\s/?#:@"'`{}[\]]{8,400})(?=@[A-Za-z0-9])/g;
 const TAG = /(<([A-Za-z][\w.:-]{1,63})(?:\s[^<>]{0,400})?>)([^<>]{3,4000})(?=<\/\2>)/g;
+/** One header a line, as a text under `headers` gives them. */
+const HEADER_LINE = /^([ \t]{0,20}(?:-H[ \t]{1,3})?["']?)([A-Za-z][\w-]{1,63})([ \t]{0,3}:[ \t]{0,3})(?!\/\/)([^\n\r"']{1,4000})/gm;
+
+const isLogin = (encoded: string) => /^[\x20-\x7e]{0,400}:[\x20-\x7e]{1,400}$/.test(Buffer.from(encoded.replace(/-/g, "+").replace(/_/g, "/"), "base64").toString("latin1"));
+
+/**
+ * The value in a JSON text, and whether the text writes one of its names twice. A reader sees the last one only, and
+ * the text would still hold the first.
+ */
+function readJsonText(text: string): { value: unknown; twice: boolean } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  let written = 0;
+  for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"(\s*:)?/g)) if (m[1]) written++;
+  const kept = (v: unknown): number => (Array.isArray(v) ? v.reduce<number>((n, x) => n + kept(x), 0) : v && typeof v === "object" ? Object.values(v).reduce<number>((n, x) => n + 1 + kept(x), 0) : 0);
+  return { value, twice: written !== kept(value) };
+}
 
 /** Credentials out of a string from Clay: a formula, code, a URL, a prompt, a body. Nothing else in it changes. */
-function hideInString(text: string, place: string): string {
-  if (text.length < 8) return text;
+function hideInString(text: string, place: string, within?: Within): string {
+  if (text.length < 8 && within !== "headers") return text;
   const trimmed = text.trimStart();
   if (trimmed[0] === "{" || trimmed[0] === "[") {
-    try {
-      const inner = JSON.parse(text) as unknown;
-      if (inner && typeof inner === "object") {
-        const safe = hideIn(inner, place, undefined);
-        return safe === inner ? text : JSON.stringify(safe);
-      }
-    } catch {
-      // Not JSON by itself: a formula or a template. The rules below read it as text.
+    const read = readJsonText(text); // null for a formula or a template: the rules below read it as text
+    if (read && read.value && typeof read.value === "object") {
+      const safe = hideIn(read.value, place, undefined, within);
+      return safe === read.value && !read.twice ? text : JSON.stringify(safe);
     }
   }
+  const out = hideInText(within === "headers" ? hideHeaderLines(text, place) : text, place);
+  if (!out.includes("+") || out.search(SPLIT) < 0) return out;
+  // Read again with split strings put together. When that shows a key, the joined text is what is given: it says the same.
+  const whole = out.replace(SPLIT, "");
+  const safe = hideInText(whole.replace(new RegExp(`(${MARKER.source})[\\w./+=~-]+`, "g"), "$1"), place);
+  return safe === whole ? out : safe;
+}
+
+const hideHeaderLines = (text: string, place: string) =>
+  text.replace(HEADER_LINE, (all, start: string, name: string, colon: string, value: string) => {
+    const held = heldBy(name, place, "headers");
+    return held ? `${start}${name}${colon}${hideLeaf(value.trimEnd(), held.kind, held.place)}` : all;
+  });
+
+/** A word written for a URL (`https%3A%2F%2F…`), up to three times over, that holds something private when it is read. */
+function hideEncoded(text: string, place: string): string {
+  return text.replace(/[^\s"'`<>\\&?=;,(){}[\]]{8,8000}/g, (word) => {
+    if (!word.includes("%")) return word;
+    let read = word;
+    for (let i = 0; i < 3 && /%[0-9a-f]{2}/i.test(read); i++) {
+      try {
+        read = decodeURIComponent(read);
+      } catch {
+        break;
+      }
+      const safe = hideInText(read, place);
+      if (safe !== read) return marker(WEBHOOKS.some((rule) => read.search(rule) >= 0) ? "a private webhook address" : "an address with a key in it", place);
+    }
+    return word;
+  });
+}
+
+function hideInText(text: string, place: string): string {
   const at = (name: string) => [place, name].filter(Boolean).join(" ");
   let out = hideWebhooks(text, place, marker);
+  if (/%[0-9a-f]{2}/i.test(out)) out = hideEncoded(out, place);
   if (/[:=,]/.test(out) && /["'`]/.test(out)) {
-    out = out.replace(QUOTED_PAIR, (all, name: string, link: string, quote: string, value: string) => {
+    const pair = (all: string, name: string, link: string, quote: string, value: string, end: string) => {
       const sure = credentialName(name);
       // A comma joins a name and its value only in a call, `set("X-Api-Key", "…")`, where the name was quoted.
-      if ((!sure && !(maybeCredential(name) && readsGenerated(value))) || (link.includes(",") && !/["'`]/.test(link))) return all;
+      if ((!sure && !maybeCredential(name, value)) || (link.includes(",") && !/["'`]/.test(link))) return all;
       const safe = hideLeaf(value, kindOf(name), at(name));
-      return safe === value ? all : `${name}${link}${quote}${safe}${quote}`;
-    });
+      return safe === value ? all : `${name}${link}${quote}${safe}${end}`;
+    };
+    out = out.replace(QUOTED_PAIR, (all, name: string, link: string, quote: string, value: string) => pair(all, name, link, quote, value, quote));
+    out = out.replace(UNCLOSED_PAIR, (all, name: string, link: string, quote: string, value: string) => pair(all, name, link, quote, value, ""));
     out = out.replace(JOINED, (all, scheme: string, quote: string, value: string) => (onlyRefers(value) ? all : `${scheme}${quote}${marker("a sign-in", place)}${quote}`));
     out = out.replace(ENCODED_LOGIN, (all, call: string, login: string) => (onlyRefers(login) ? all : `${call}${marker("a password", place)}`));
   }
   if (out.includes("=")) {
     out = out.replace(PARAM, (all, sep: string, name: string, value: string) => {
-      const sure = credentialName(name);
       const refers = onlyRefers(value) || value.startsWith("{{") || value.startsWith("$") || value.startsWith(`[${HIDDEN_MARK}:`);
-      return refers || !(sure || (maybeCredential(name) && readsGenerated(value))) ? all : `${sep}${name}=${marker(kindOf(name), at(`query ${name}`))}`;
+      return refers || !(credentialName(name) || maybeCredential(name, value, true)) ? all : `${sep}${name}=${marker(kindOf(name), at(`query ${name}`))}`;
     });
   }
   if (/[:=]/.test(out)) {
     out = out.replace(BARE_PAIR, (all, name: string, link: string, scheme: string, value: string) => {
-      if (!credentialName(name) || onlyRefers(value) || !(scheme ? value.length >= 8 : readsGenerated(value))) return all;
+      if (!credentialName(name) || onlyRefers(value) || !(scheme ? value.length >= 8 : readsAsKey(value))) return all;
       return `${name}${link}${scheme}${marker(kindOf(name), at(name))}`;
     });
   }
+  if (/key|token|secret|pass/i.test(out)) {
+    out = out.replace(SAID_KEY, (all, name: string, link: string, quote: string, value: string) => {
+      const said = value.replace(/[.!?:]+$/, "");
+      return readsAsKey(said) ? `${name}${link}${quote}${marker(kindOf(name), place)}${value.slice(said.length)}` : all;
+    });
+  }
+  if (/basic[ \t]/i.test(out)) out = out.replace(BASIC, (all, scheme: string, login: string) => (isLogin(login) ? `${scheme}${marker("a sign-in", place)}` : all));
   if (out.includes("@")) out = out.replace(URL_USER, (_, start: string) => `${start}${marker("a sign-in", at("in a URL"))}`);
   if (out.includes("</")) out = out.replace(TAG, (all, open: string, name: string, value: string) => (credentialName(name) ? `${open}${hideLeaf(value, kindOf(name), at(name))}` : all));
-  return hideFound(out, place, marker);
+  return hideFound(out, place, marker).replace(CUT_KEY, () => marker("an API key", place));
 }
 
 /** Keys that describe the value beside them, in a schema, a mapping or a field's settings. */
-const ABOUT = new Set(["type", "description", "title", "name", "key", "label", "id", "path", "sourcepath", "sourcenodeid", "sourcetype", "nodeid", "fieldid", "format", "required", "placeholder", "mode", "kind", "status", "displayname", "header", "headername", "param", "parameter", "field", "datatype", "createdat", "updatedat", "appaccountid", "authaccountid", "accountid", "helptext", "tooltip", "$ref"]);
+const ABOUT = new Set(["type", "description", "title", "name", "key", "label", "id", "path", "sourcepath", "sourcenodeid", "sourcetype", "nodeid", "fieldid", "format", "required", "placeholder", "mode", "kind", "status", "displayname", "header", "headername", "param", "paramname", "parameter", "parametername", "inputname", "field", "fieldname", "datatype", "createdat", "updatedat", "appaccountid", "authaccountid", "accountid", "helptext", "tooltip", "$ref"]);
 const isAbout = (key: string) => ABOUT.has(key.toLowerCase()) || /(?:[a-z]Id|_id|Ids|_ids)$/.test(key);
-/** What an entry in a list of headers, parameters or inputs calls itself. */
-const NAMED_BY = ["name", "key", "header", "headerName", "param", "parameter", "field", "label"];
+/** What an entry in a list of headers, parameters or inputs calls itself, */
+const NAMED_BY = ["name", "key", "header", "headerName", "param", "paramName", "parameter", "parameterName", "inputName", "field", "fieldName", "label", "id"];
+/** and where it keeps its value. Nothing else in the entry is the credential's. */
+const VALUE_OF = new Set(["value", "values", "val", "static", "staticvalue", "default", "defaultvalue", "content", "text", "data", "raw", "expression", "formula", "input"]);
+/** What a map of headers may hold beside the headers. */
+const NOT_A_HEADER = new Set([...VALUE_OF, "entries", "candidates", "items", "list"]);
 /** Links Clay makes for the person who asked, which expire. */
 const DOWNLOAD = /^(?:download|export|signed|presigned)_?url$/i;
 
 /** The credential whose place this is: an entry named for one, and what is under it. */
 interface Held { kind: string; place: string }
 
-function hideIn(value: unknown, place: string, held: Held | undefined, inHeaders = false): unknown {
+/** The credential an entry is for, when it is named after one: `{"name": "X-Api-Key", "value": …}`. A step called "Get auth token" is a step. */
+function entryFor(value: Record<string, unknown>, place: string, within: Within): Held | undefined {
+  const names = NAMED_BY.map((k) => value[k]).filter((v): v is string => typeof v === "string" && v.length > 0);
+  const secret = names.find((n) => credentialName(n) && (within !== undefined || !/\s/.test(n)));
+  if (secret) return heldBy(secret, place, within);
+  const header = within === "headers" ? names[0] : [value.header, value.headerName].find((v): v is string => typeof v === "string" && v.length > 0);
+  return header ? heldBy(header, place, "headers") : undefined;
+}
+
+function hideIn(value: unknown, place: string, held: Held | undefined, within?: Within): unknown {
   if (typeof value === "string") {
-    if (!held) return hideInString(value, place);
+    if (!held) return hideInString(value, place, within);
     const inner = hideInString(value, held.place);
     return inner === value ? hideLeaf(value, held.kind, held.place) : onlyRefers(inner) ? inner : marker(held.kind, held.place);
   }
   if (typeof value === "number") return held && Math.abs(value) >= 1000 ? marker(held.kind, held.place) : value;
   if (!value || typeof value !== "object") return value;
-  if (Array.isArray(value)) return keep(value, value.map((v) => hideIn(v, place, held, inHeaders)));
+  if (Array.isArray(value)) {
+    // `["X-Api-Key", "…"]`: a header as a pair.
+    const [name, own] = value as unknown[];
+    if (!held && value.length === 2 && typeof name === "string" && typeof own === "string" && /^[A-Za-z][\w-]{1,60}$/.test(name)) {
+      const pair = heldBy(name, place, within);
+      if (pair && (within || readsGenerated(own))) return keep(value, [name, hideIn(own, pair.place, pair)]);
+    }
+    return keep(value, value.map((v) => hideIn(v, place, held, within)));
+  }
   const entries = Object.entries(value);
-  const called = NAMED_BY.map((k) => (value as Record<string, unknown>)[k]).find((v): v is string => typeof v === "string" && v.length > 0);
-  const named = called === undefined ? undefined : heldBy(called, place, inHeaders);
-  const headersHere = inHeaders || isHeaders(called);
+  const entry = entryFor(value as Record<string, unknown>, place, within);
   const out = entries.map(([key, v]): [string, unknown] => {
+    const name = key.length < 16 ? key : hideFound(hideWebhooks(key, place, marker), place, marker);
     if (isAbout(key) || DOWNLOAD.test(key)) {
       // What describes a credential says nothing of it, but a description can hold a pasted one.
-      return [key, typeof v === "string" ? (DOWNLOAD.test(key) ? v : hideInString(v, at(place, key))) : hideIn(v, at(place, key), undefined)];
+      return [name, typeof v === "string" ? (DOWNLOAD.test(key) ? v : hideInString(v, at(place, key))) : hideIn(v, at(place, key), undefined)];
     }
-    if (/webhook_?(?:url|address)$/i.test(key) && typeof v === "string") return [key, hideAddress(v, at(place, key))];
-    const own = heldBy(key, place, inHeaders);
-    if (own) return [key, hideIn(v, own.place, own)];
-    if (maybeCredential(key) && typeof v === "string" && !/^actionKey$/i.test(key) && readsGenerated(v)) return [key, hideLeaf(v, "an API key", at(place, key))];
-    return [key, hideIn(v, at(place, key), named ?? held, isHeaders(key) || headersHere)];
+    if (/webhook_?(?:url|address)$/i.test(key) && typeof v === "string") return [name, hideAddress(v, at(place, key))];
+    if (entry && VALUE_OF.has(key.toLowerCase())) return [name, hideIn(v, entry.place, entry)];
+    // `{"Get auth token": {…}}` is a map of steps by name; a credential's own field isn't written with spaces, unless its value is right there.
+    const own = v && typeof v === "object" && /\s/.test(key) ? undefined : heldBy(key, place, within);
+    if (own) return [name, hideIn(v, own.place, own)];
+    if (typeof v === "string" && !/^actionKey$/i.test(key) && maybeCredential(key, v)) return [name, hideLeaf(v, "an API key", at(place, key))];
+    return [name, hideIn(v, at(place, key), held, within === "headers" && OPEN_HEADER.test(key) ? undefined : withinOf(key, within))];
   });
-  return keep(value, out.some(([, v], i) => v !== entries[i]![1]) ? Object.fromEntries(out) : value);
+  return keep(value, out.some(([k, v], i) => k !== entries[i]![0] || v !== entries[i]![1]) ? Object.fromEntries(out) : value);
 }
 
 const at = (place: string, key: string) => (/^\d+$/.test(key) ? place : [...place.split(".").filter(Boolean), key].slice(-4).join("."));
 
-function heldBy(name: string, place: string, inHeaders: boolean): Held | undefined {
+function heldBy(name: string, place: string, within: Within): Held | undefined {
   const own = name.split("|").at(-1)!;
-  const header = inHeaders || isHeaders(name.includes("|") ? name.split("|").at(-2) : undefined);
+  const header = within === "headers" || isHeaders(name.includes("|") ? name.split("|").at(-2) : undefined);
   if (credentialName(name)) return { kind: kindOf(name), place: header ? `header ${own}` : at(place, own) };
-  return header && !isAbout(own) && !["entries", "value", "static", "candidates", "expression"].includes(own) && !OPEN_HEADER.test(own) ? { kind: "a header value", place: `header ${own}` } : undefined;
+  return header && !isAbout(own) && !NOT_A_HEADER.has(own.toLowerCase()) && !OPEN_HEADER.test(own) ? { kind: "a header value", place: `header ${own}` } : undefined;
 }
 
 /** The same array when nothing in it changed, so an answer with nothing to hide is passed on as Clay wrote it. */
@@ -552,14 +669,10 @@ export function hideClayAnswer(r: { exitCode: number; stdout: string; stderr: st
 /** One JSON value, or one a line. Null when it is neither. */
 function hideJson(text: string): string | null {
   const one = (t: string): string | null => {
-    let value: unknown;
-    try {
-      value = JSON.parse(t);
-    } catch {
-      return null;
-    }
-    const safe = hideClay(value);
-    return safe === value ? t : `${JSON.stringify(safe, null, /^\s*[[{]\s*\n/.test(t) ? 2 : undefined)}${/\s*$/.exec(t)![0]}`;
+    const read = readJsonText(t);
+    if (!read) return null;
+    const safe = hideClay(read.value);
+    return safe === read.value && !read.twice ? t : `${JSON.stringify(safe, null, /^\s*[[{]\s*\n/.test(t) ? 2 : undefined)}${/\s*$/.exec(t)![0]}`;
   };
   const whole = one(text);
   if (whole !== null) return whole;
@@ -567,8 +680,25 @@ function hideJson(text: string): string | null {
   return lines.includes(null) ? null : lines.join("\n");
 }
 
-/** Clay's errors repeat what was sent. A line that isn't JSON is a warning a person or a stage needs, so it is read as text. */
+/** Clay's errors repeat what was sent. Lines that aren't JSON are a warning a person or a stage needs, so they are read as text, together: a key can be on the line after its name. */
 function hideErrors(stderr: string): string {
   if (!stderr.trim()) return stderr;
-  return hideJson(stderr) ?? stderr.split("\n").map((l) => (l.trim() ? (hideJson(l) ?? hideInString(l, "")) : l)).join("\n");
+  const whole = hideJson(stderr);
+  if (whole !== null) return whole;
+  const out: string[] = [];
+  let said: string[] = [];
+  const flush = () => {
+    if (said.length) out.push(hideInString(said.join("\n"), ""));
+    said = [];
+  };
+  for (const line of stderr.split("\n")) {
+    const json = /^\s*[[{]/.test(line) ? hideJson(line) : null;
+    if (json === null) said.push(line);
+    else {
+      flush();
+      out.push(json);
+    }
+  }
+  flush();
+  return out.join("\n");
 }

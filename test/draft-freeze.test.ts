@@ -226,7 +226,7 @@ describe("credentials typed into a trigger (ORCHID-765)", () => {
 
     // As main wrote it: the settings as Clay answered them, signed.
     const path = join(playDir(t.f, ref), "snapshot.json");
-    const { mac: _, ...record } = JSON.parse(readFileSync(path, "utf8"));
+    const { mac: _, triggerHashes: __, ...record } = JSON.parse(readFileSync(path, "utf8"));
     const asMain = (settings: object) => writeFileSync(path, JSON.stringify(signRecord(t.f.root, { ...record, triggerSettings: { ...record.triggerSettings, [id]: { ...recorded, ...settings } } })));
     asMain({ headers });
     expect(draftDrift(t.f, ref, "publish")).toEqual([]);

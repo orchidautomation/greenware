@@ -286,23 +286,32 @@ plays/*/*/evidence/
 # What Build sent to Clay (it can hold a suppression list); graph.json is what it built, without private data
 plays/*/*/build/*
 !plays/*/*/build/graph.json
-# Data files, wherever in a play a stage put them (events.jsonl, the play's history, is yours to commit)
-plays/**/*.csv
-plays/**/*.tsv
-plays/**/*.xls
-plays/**/*.xlsx
-plays/**/*.ndjson
-plays/**/*.parquet
+# Data files, wherever they are: lists of customers, companies and people (events.jsonl, a play's history, is yours to commit)
+*.[cC][sS][vV]
+*.[cC][sS][vV].*
+*.[tT][sS][vV]
+*.[xX][lL][sS]
+*.[xX][lL][sS][xXmMbB]
+*.numbers
+*.ndjson
+*.parquet
 plays/*/*/*/**/*.jsonl
 plays/*/*/[!e]*.jsonl
 plays/*/*/e[!v]*.jsonl
-plays/**/*results*.json
-plays/**/*rows*.json
-plays/**/*records*.json
-plays/**/*people*.json
-plays/**/*contacts*.json
-plays/**/*leads*.json
-plays/**/*accounts*.json
+*results.json
+*results[-_.0-9]*[0-9].json
+*rows.json
+*rows[-_.0-9]*[0-9].json
+*records.json
+*records[-_.0-9]*[0-9].json
+*people.json
+*people[-_.0-9]*[0-9].json
+*contacts.json
+*contacts[-_.0-9]*[0-9].json
+*leads.json
+*leads[-_.0-9]*[0-9].json
+*accounts.json
+*accounts[-_.0-9]*[0-9].json
 # Per-stage context snapshots (copies of client files and knowledge)
 plays/*/*/.greenware/
 # Onboarding and shortlist work folders (raw web pages and Clay facts)

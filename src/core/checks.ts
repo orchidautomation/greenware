@@ -6,7 +6,7 @@ import { addResource, loadResources, workflowScope } from "../clay/resources.ts"
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
 import { writeBuiltGraph } from "./built-graph.ts";
-import { hideClay, hideClayText } from "./private-data.ts";
+import { hideClayText } from "./private-data.ts";
 import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -31,7 +31,7 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
@@ -267,9 +267,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const before = snapshotOf(f, play);
     // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
     // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
-    const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
     const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
-      ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(hideClay(before.triggerSettings ?? null)) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
+      ? !sameDraft(f.root, before, freeze)
       : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
@@ -315,6 +314,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(members ? { functionTarget: { play: refString(play), mode: f.config.clay, workspaceId: loadClient(f, play.client).clayWorkspaceId, groupId: build.functionGroupId, nodeIds: members } } : {}),
       hash: latest.hash,
       triggerSettings: freeze.triggerSettings,
+      triggerHashes: freeze.triggerHashes,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),

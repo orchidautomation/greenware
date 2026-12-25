@@ -31,6 +31,7 @@ export interface Finding {
 
 /** The text as the rules read it: one kind of space, dash and line end, and nothing invisible. */
 export function plain(text: string): string {
+  if (/^[\t\n\x20-\x7e]*$/.test(text)) return text; // nothing here to make plain
   return text
     .normalize("NFC") // a Mac may write ñ as n and a mark
     .replace(/[\uff01-\uffee\u{1d400}-\u{1d7ff}]+/gu, (wide) => wide.normalize("NFKC"))
@@ -209,7 +210,8 @@ const LETTERS = /^\p{L}+(?:[-/&+.,'’]\p{L}+)*$/u;
 export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 /** Clay's own ids, which plays are full of: `wf_0t…`, `audseg_0t…`, `t_0s…`. */
 export const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
-const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
+/** A record in the client's CRM. */
+export const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
 
 /** Digits, but a name ("SOC2", "Okta/Auth0", "B2B-SaaS"), or before more words a phrase with a small number ("top-10 banks"). */
 function isName(value: string, wordFollows: boolean): boolean {
@@ -234,7 +236,7 @@ const isNamedKey = (value: string) => looksGenerated(value) || UUID.test(value);
 const isBareKey = (value: string) => !CLAY_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, 20) || (UUID.test(value) && /^[_-][A-Za-z0-9]{4}/.test(value.slice(36))));
 
 /** How much a value looks like a password by itself: 3 `Summer2026!`, 2 `Winter2026`, 1 `hunter2`, 0 anything else. */
-function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
+export function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
   const value = raw.replace(/[.,;:?)\]'"’]+$/, "");
   const bare = value.replace(/!+$/, "");
   if (value.length < 6 || !/[0-9]/.test(value) || !/\p{L}/u.test(value)) return 0;

@@ -70,16 +70,18 @@ Commit everything else. In a factory with a few clients and plays, that's:
 `events.jsonl` says what happened in a play, never the contents. This is what a stage's calls look like in it:
 
 ```text
-agent.tool  {"name":"Write","input":{"file_path":"build/score.json","content":"[2310 characters of content hidden]"}}
-agent.tool  {"name":"Bash","input":{"command":"gw clay workflows nodes update wf_1 wfn_2 --input '[input hidden]'"}}
-clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[input hidden]"],"class":"build","exitCode":0}
+agent.tool  {"name":"Write","input":{"file_path":"build/score.json","content":"[hidden-by-greenware: 2310 characters of content]"}}
+agent.tool  {"name":"Bash","input":{"command":"gw clay workflows nodes update wf_1 wfn_2 --input '[hidden-by-greenware: input]'"}}
+clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hidden-by-greenware: input]"],"class":"build","exitCode":0}
 ```
 
 - **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
 - **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
 - **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. No stage can edit it. Go-live edits come later and are in `golive.md`.
+- **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, run `gw client refresh <id>` to read it again, or copy `.greenware/filters/` with the secret.
+- **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
-- **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `plan.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
+- **Read before you commit:** the plan you approve (`plan.md`, `prereqs.json`) lists a filter in full, opt-outs included, because Gate A shows it to you. Documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
 
 An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.
 
@@ -87,7 +89,7 @@ Three kinds of file are neither ignored nor ready to commit as they are:
 
 - **`*.proposed.*` files** (`CLAUDE.proposed.md`, `standards.proposed.json`). These are what Greenware would change, written next to your file for you to diff. Merge what you want into the real file and delete the proposal, then commit. For context and the function shortlist, `gw client research <id> --accept-proposal` replaces `CLAUDE.md` with its proposal and `--discard-proposal` drops it; the same flags on `gw client functions` do it for `functions.proposed.md`.
 - **`blueprints/<id>/blueprint.draft.md` and `scrub-report.md`**, from `gw blueprint promote --accept`. The scrub replaces a client's ids, names, domain, emails and answers, but a draft can still hold a detail it couldn't replace safely (the `check by hand` lines). Review it first ([Agency playbook](/guides/agency-playbook#5-review-the-draft-then-make-it-the-blueprint)). Then rename it to `blueprint.md`, delete `scrub-report.md`, and commit the blueprint. On a team, a branch and pull request with the draft is a good way to get it read.
-- **Anything you add by hand** to a client folder (a CRM export, a call transcript). Treat it as client data. Put holdouts in `gold/` and suppression lists in `suppression/`, which are ignored. If you need a file elsewhere, add its path to `.gitignore` yourself.
+- **Anything you add by hand** to a client folder (a CRM export, a call transcript). Treat it as client data. Put holdouts in `gold/` and suppression lists in `suppression/`, which are ignored. Data files are ignored wherever they are: CSV, TSV, Excel, Numbers, NDJSON and Parquet files, and JSON files whose name ends in `results`, `rows`, `records`, `people`, `contacts`, `leads` or `accounts`. For any other list, `gw doctor` names the file before you commit it and prints the line to add to `.gitignore`.
 
 To check one path, use `git check-ignore -v <path>`. It prints the rule that keeps the path out, or nothing if git would commit it.
 

@@ -4,7 +4,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { type PlayRef, playDir } from "./play.ts";
-import { eachString, hideClay, hidePrivate } from "./private-data.ts";
+import { eachString, hideClay, hidePrivate, marker } from "./private-data.ts";
 
 /** The committed record of what Build made. The engine writes it; the payloads beside it in build/ stay out of git. */
 export const BUILT_GRAPH = "build/graph.json";
@@ -29,8 +29,8 @@ export function writeBuiltGraph(f: Factory, ref: PlayRef, at: { workflowId: stri
   const clean = (text: string) =>
     hidePrivate(
       text
-        .replace(LIST, (_, start: string, entries: string) => `${start}["[${entries.trim() ? entries.split(",").length : 0} suppression entries hidden]"]`)
-        .replace(ENTRY, (e) => (lists.has(e.toLowerCase().replace(/^www\./, "")) ? "[suppression entry hidden]" : e)),
+        .replace(LIST, (_, start: string, entries: string) => `${start}["${marker(`${entries.trim() ? entries.split(",").length : 0} suppression entries`)}"]`)
+        .replace(ENTRY, (e) => (lists.has(e.toLowerCase().replace(/^www\./, "")) ? marker("suppression entry") : e)),
     );
   const { summary, nodes } = graph as { summary?: { triggers?: unknown; edges?: unknown }; nodes?: Record<string, unknown>[] };
   const built = { ...at, triggers: summary?.triggers ?? [], nodes: (nodes ?? []).map(nodeContent), edges: edgesContent(summary?.edges ?? []) };

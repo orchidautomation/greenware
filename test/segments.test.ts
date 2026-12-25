@@ -88,7 +88,7 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   // The ledger proves the same without keeping the filter: its hash is made with the factory's secret (ORCHID-765).
   const call = (...words: string[]) => ledger.find((entry) => words.every((w) => entry.args.includes(w)));
   const mac = (value: string) => keyedHash(t.f.root, value);
-  expect(call("search-count", "--query")).toMatchObject({ args: ["audiences", "records", "search-count", "--query", "[query hidden]"], inputMacs: { "--query": mac(contract.query) } });
+  expect(call("search-count", "--query")).toMatchObject({ args: ["audiences", "records", "search-count", "--query", "[hidden-by-greenware: query]"], inputMacs: { "--query": mac(contract.query) } });
   expect(call("search-count", "--filter").inputMacs).toEqual({ "--filter": mac(counted) });
   expect(call("create").inputMacs).toEqual({ "--filter": mac(counted) });
   expect(mac(counted)).not.toBe(mac(counted.replace("2888755680", "2888755681")));

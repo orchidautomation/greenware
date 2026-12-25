@@ -145,7 +145,7 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   // The committed record of the build has the suppression node, and none of the companies on the list.
   const graph = readFileSync(join(dir, "build", "graph.json"), "utf8");
   expect(graph).toContain("[GREENWARE] suppress: customers");
-  expect(graph).toContain("[2 suppression entries hidden]");
+  expect(graph).toContain("[hidden-by-greenware: 2 suppression entries]");
   expect(graph).not.toContain("northbeam.io");
   // No Audiences call was made by any stage after the refresh (the plan can't run them).
   const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { args?: string[]; play?: string | null });

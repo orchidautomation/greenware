@@ -54,9 +54,9 @@ describe("the event log says what happened, never the contents (ORCHID-765)", ()
 
     // What is left still says what the stage did.
     const read = readEvents(t.f, ref).filter((e) => e.type === "agent.tool").map((e) => e.data as { name: string; input: Record<string, string> });
-    expect(read[0]).toEqual({ name: "Write", input: { file_path: "build/people.json", content: expect.stringMatching(/^\[\d+ characters of content hidden\]$/) } });
-    expect(read[2]!.input.command).toBe("gw clay workflows nodes update wf_1 wfn_2 --input '[input hidden]' | jq .id");
-    expect(JSON.stringify(readEvents(t.f, ref).at(-1)!.data)).toBe('{"error":"401 for [email hidden] with [Anthropic API key hidden]"}');
+    expect(read[0]).toEqual({ name: "Write", input: { file_path: "build/people.json", content: expect.stringMatching(/^\[hidden-by-greenware: \d+ characters of content\]$/) } });
+    expect(read[2]!.input.command).toBe("gw clay workflows nodes update wf_1 wfn_2 --input '[hidden-by-greenware: input]' | jq .id");
+    expect(JSON.stringify(readEvents(t.f, ref).at(-1)!.data)).toBe('{"error":"401 for [hidden-by-greenware: email] with [hidden-by-greenware: Anthropic API key]"}');
   });
 
   test("ordinary business text, ids, dates and amounts come through as written", () => {
@@ -80,7 +80,7 @@ describe("the event log says what happened, never the contents (ORCHID-765)", ()
       ["audiences", "records", "search-ids", "--entity-type", "people", "--limit=50"],
     ];
     for (const args of kept) expect(hideArgs(args)).toEqual(args);
-    expect(hideArgs(["audiences", "create", "--name", "[GREENWARE] Fit 1", "--filter", `{"email":"${EMAIL}"}`])).toEqual(["audiences", "create", "--name", "[GREENWARE] Fit 1", "--filter", "[filter hidden]"]);
+    expect(hideArgs(["audiences", "create", "--name", "[GREENWARE] Fit 1", "--filter", `{"email":"${EMAIL}"}`])).toEqual(["audiences", "create", "--name", "[GREENWARE] Fit 1", "--filter", "[hidden-by-greenware: filter]"]);
     for (const args of [["x", "--input", KEY], ["x", `--input={"a":"${KEY}"}`], ["x", "--query", `jobs at ${EMAIL}`], ["x", "--headers", `X-Api-Key: ${KEY}`], ["x", "--rows", `[{"email":"${EMAIL}"}]`], ["x", `{"k":"${KEY}"}`], ["x", "--api-key", KEY], ["x", "--name", `for ${EMAIL}`]]) {
       clean(hideArgs(args).join(" "));
       expect(hideArgs(hideArgs(args))).toEqual(hideArgs(args));
@@ -94,7 +94,7 @@ describe("the event log says what happened, never the contents (ORCHID-765)", ()
     }
     expect(hideCommand("bun test test/a.test.ts --timeout 30 2>&1 | tail -5")).toBe("bun test test/a.test.ts --timeout 30 2>&1 | tail -5");
     expect(hideCommand("ls ../out ./build /tmp/x && rg -n pattern src/")).toBe("ls ../out ./build /tmp/x && rg -n pattern src/");
-    expect(hideCommand(`cat > notes/a.md <<'EOF'\n${EMAIL}\nEOF`)).toBe("cat > notes/a.md << [text hidden]");
+    expect(hideCommand(`cat > notes/a.md <<'EOF'\n${EMAIL}\nEOF`)).toBe("cat > notes/a.md << [hidden-by-greenware: text]");
   });
 
   test("half a key at the end of text that was cut goes with it", () => {
@@ -117,7 +117,7 @@ describe("the event log says what happened, never the contents (ORCHID-765)", ()
     const ref = createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" });
     setStatus(t.f, loadPlay(t.f, ref), "blocked", `Clay answered 401 to ${TOKEN}`);
     savePlay(t.f, { ...loadPlay(t.f, ref), attention: `paste ${TOKEN}` });
-    expect(loadPlay(t.f, ref).statusMessage).toBe("Clay answered 401 to [Anthropic API key hidden]");
+    expect(loadPlay(t.f, ref).statusMessage).toBe("Clay answered 401 to [hidden-by-greenware: Anthropic API key]");
     clean(readFileSync(join(playDir(t.f, ref), "state.json"), "utf8"));
   });
 });
@@ -331,7 +331,7 @@ describe("a factory that is already in git", () => {
     expect(other.stdout.toString()).toContain("in use by a running play");
     expect(readFileSync(log, "utf8")).toBe(old);
     lease.release();
-    expect(ignoreLinesFixed(t.f.root)).toStartWith("✓ Took private data out of an event log");
+    expect(ignoreLinesFixed(t.f.root)).toStartWith("✓ Took private data out of 2 lines of plays/acme/p-01/events.jsonl: email. Every line is still there");
     clean(readFileSync(log, "utf8"));
     expect(readFileSync(log, "utf8").split("\n")).toHaveLength(old.split("\n").length);
     expect(readFileSync(log, "utf8")).toStartWith(old.split("\n")[0]!);
@@ -341,9 +341,9 @@ describe("a factory that is already in git", () => {
 
   test("an older .gitignore gets each new line", () => {
     t = tempFactory();
-    writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE.split("\n").filter((l) => !/^plays\/(?:\*\*|.*(?:test-rows|build|evidence|jsonl))/.test(l)).join("\n"));
+    writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE.split("\n").filter((l) => !/^\*(?!\.tmp)|^plays\/.*(?:test-rows|build|evidence|jsonl)/.test(l)).join("\n"));
     const check = ignoreLinesCheck(t.f)!;
-    for (const line of ["plays/*/*/test-rows/", "plays/*/*/build/*", "plays/*/*/evidence/", "plays/**/*.csv", "plays/**/*results*.json", "plays/*/*/[!e]*.jsonl"]) expect(check.detail).toContain(line);
+    for (const line of ["plays/*/*/test-rows/", "plays/*/*/build/*", "plays/*/*/evidence/", "*.[cC][sS][vV]", "*results.json", "plays/*/*/[!e]*.jsonl"]) expect(check.detail).toContain(line);
     expect(ignoreLinesFixed(t.f.root)).toStartWith("✓ Added ");
     expect(ignoreLinesCheck(t.f)).toBeNull();
     // The record of what was built is still committed.
@@ -367,7 +367,7 @@ describe("a factory that is already in git", () => {
     const built = JSON.parse(text);
     expect(built).toMatchObject({ workflowId: "wf_1", snapshotId: "snap_1", triggers: [{ id: "trg_1" }], edges: [{ sourceNodeId: "wfn_2", targetNodeId: "wfn_3" }] });
     expect(built.nodes.map((n: { id: string }) => n.id)).toEqual([node.id, "wfn_2", "wfn_3"]);
-    expect(built.nodes[1].code).toContain('frozenset(["[2 suppression entries hidden]"])');
+    expect(built.nodes[1].code).toContain('frozenset(["[hidden-by-greenware: 2 suppression entries]"])');
     expect(built.nodes[2].prompt).toContain("Compare with northwind.example.");
   });
 });

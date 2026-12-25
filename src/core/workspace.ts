@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { keepFacts, rawFacts } from "./kept-filter.ts";
 import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
@@ -31,8 +32,9 @@ function errorCode(stderr: string): { code?: string; message?: string } {
 
 function errorMessage(stderr: string, exitCode: number): string {
   const parsed = errorCode(stderr);
-  if (parsed.message) return parsed.message;
-  const trimmed = stderr.trim();
+  // Hidden before it is cut: half a key reads as a word.
+  if (parsed.message) return hideClayText(parsed.message);
+  const trimmed = hideClayText(stderr.trim());
   return trimmed ? trimmed.slice(0, 200) : `exit ${exitCode}`;
 }
 
@@ -442,7 +444,8 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   warnings.push(...duplicatePredicateWarnings(facts.audiences));
   if (warnings.length > 0) facts.warnings = warnings;
 
-  writeJson(path, facts);
+  // Filters with opt-outs in them are counted in the committed file; everything below works on Clay's own.
+  writeJson(path, keepFacts(f.root, path, facts));
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;
@@ -471,7 +474,7 @@ export function workspaceFileProblem(path: string): string | null {
 export function readWorkspaceFacts(path: string): WorkspaceFacts | null {
   if (!existsSync(path)) return null;
   const parsed = WorkspaceFactsSchema.safeParse((() => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } })());
-  return parsed.success ? parsed.data : null;
+  return parsed.success ? rawFacts(path, parsed.data) : null;
 }
 
 /**

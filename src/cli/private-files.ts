@@ -2,11 +2,10 @@
  * Private data git already has (ORCHID-765): an ignore line doesn't take out a file that is tracked. `gw doctor` names
  * the files and `gw doctor --fix` takes the data out of event logs an older gw wrote. Neither touches git's history.
  */
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, fstatSync, mkdtempSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FACTORY_GITIGNORE, type Factory } from "../core/factory.ts";
-import { writeAtomic } from "../core/fsutil.ts";
 import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
@@ -15,7 +14,7 @@ import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
   path: string;
-  why: "login" | "a key" | "client data" | "people's contacts";
+  why: "login" | "a key" | "client data" | "people's contacts" | "a list of companies";
 }
 
 const LOG = /^plays\/([^/]+)\/([^/]+)\/events\.jsonl$/;
@@ -36,13 +35,37 @@ function textOf(path: string, max = READ_MAX): string | null {
   }
 }
 
-/** The files git tracks that hold a login, a key, client data or a list of people, and the event logs written before gw hid any. */
-export function privateFiles(f: Factory, loginFolders: readonly string[]): { files: PrivateFile[]; logs: string[]; key: boolean } {
-  const tracked = git(f.root, ["ls-files", "-z"])?.split("\0").filter(Boolean) ?? [];
-  if (!tracked.length) return { files: [], logs: [], key: false };
+/** Files gw writes that say a company's domain and are no list of the client's. */
+const NOT_LISTS = /^clients\/[^/]+\/(?:workspace|resources|functions|audience-recipes|standards)\.json$/;
+
+const listed = (text: string, rule: RegExp) => {
+  const seen = new Set<string>();
+  for (const m of text.matchAll(rule)) if (seen.add(m[0].toLowerCase()).size >= A_LIST) return true;
+  return false;
+};
+
+/** What a file anywhere in the factory holds that git shouldn't have, or null. */
+function holdsPrivate(path: string, text: string): "a key" | "people's contacts" | "a list of companies" | null {
+  if (hideCredentials(text) !== text) return "a key";
+  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";
+  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !path.startsWith("plays/") && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
+  return null;
+}
+
+/** Folders of code and tools a factory's repository may hold too. */
+const NOT_THE_FACTORYS = /(?:^|\/)(?:node_modules|dist|vendor|\.venv|\.git)\//;
+
+/**
+ * The files git tracks (`files`), or would take with `git add -A` (`waiting`), that hold a login, a key, client data or
+ * a list of people or companies, and the event logs written before gw hid any.
+ */
+export function privateFiles(f: Factory, loginFolders: readonly string[]): { files: PrivateFile[]; waiting: PrivateFile[]; logs: string[]; key: boolean } {
+  const list = (...args: string[]) => git(f.root, ["ls-files", "-z", ...args])?.split("\0").filter(Boolean) ?? [];
+  const tracked = list();
   const ignored = matchesIgnores(tracked);
   const isLogin = (path: string) => /^clients\/[^/]+\/(?:\.clay[^/]*|clay-login)\//.test(path) || path === ".greenware/secret" || loginFolders.some((dir) => path.startsWith(`${dir}/`));
   const files: PrivateFile[] = [];
+  const waiting: PrivateFile[] = [];
   const logs: string[] = [];
   let key = false;
   for (const path of tracked) {
@@ -54,17 +77,26 @@ export function privateFiles(f: Factory, loginFolders: readonly string[]): { fil
       files.push({ path, why: "client data" });
       continue;
     }
-    if (!/^(?:clients|plays|blueprints)\/|^[^/]+$/.test(path)) continue;
+    if (NOT_THE_FACTORYS.test(path)) continue;
     const text = textOf(join(f.root, path), LOG.test(path) ? LOG_MAX : READ_MAX);
     if (text === null) continue;
-    const holdsKey = hideCredentials(text) !== text;
-    key ||= holdsKey;
     if (LOG.test(path)) {
-      if (cleanLog(text) !== text) logs.push(path);
-    } else if (holdsKey) files.push({ path, why: "a key" });
-    else if (path.startsWith("plays/") && new Set(text.match(/[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)).size >= A_LIST) files.push({ path, why: "people's contacts" });
+      key ||= hideCredentials(text) !== text;
+      if (cleanLog(text).text !== text) logs.push(path);
+      continue;
+    }
+    const why = holdsPrivate(path, text);
+    key ||= why === "a key";
+    if (why) files.push({ path, why });
   }
-  return { files, logs, key };
+  // New since the last commit. gw cleans what it writes, so these are files a person or a stage put there.
+  for (const path of list("--others", "--exclude-standard")) {
+    if (isLogin(path) || LOG.test(path) || NOT_THE_FACTORYS.test(path)) continue;
+    const text = textOf(join(f.root, path));
+    const why = text === null ? null : holdsPrivate(path, text);
+    if (why) waiting.push({ path, why });
+  }
+  return { files, waiting, logs, key };
 }
 
 /** Which of these a new factory's .gitignore keeps out, except half-written files, which hold nothing of their own. */
@@ -83,41 +115,103 @@ function matchesIgnores(paths: string[]): Set<string> {
   }
 }
 
-/** An event log as gw writes it now. A line that isn't an event is kept as text, without private data. */
-function cleanLog(text: string): string {
-  return text
-    .split("\n")
-    .map((line) => {
-      if (!line.trim()) return line;
-      try {
-        const ev = JSON.parse(line) as { type?: unknown; data?: unknown };
-        if (typeof ev.type !== "string" || !ev.data || typeof ev.data !== "object" || Array.isArray(ev.data)) return hidePrivate(line);
-        const data = hideEvent(ev.type, ev.data as Record<string, unknown>);
-        return JSON.stringify(data) === JSON.stringify(ev.data) ? line : JSON.stringify({ ...ev, data });
-      } catch {
-        return hidePrivate(line);
-      }
-    })
-    .join("\n");
+/** An event log as gw writes it now, with how many lines changed and what was taken out of them. A line that isn't an event is kept as text, without private data. */
+function cleanLog(text: string): { text: string; lines: number; kinds: Set<string> } {
+  let lines = 0;
+  const kinds = new Set<string>();
+  const clean = (line: string): string => {
+    if (!line.trim()) return line;
+    try {
+      const ev = JSON.parse(line) as { type?: unknown; data?: unknown };
+      if (typeof ev.type !== "string" || !ev.data || typeof ev.data !== "object" || Array.isArray(ev.data)) return hidePrivate(line);
+      const data = hideEvent(ev.type, ev.data as Record<string, unknown>);
+      return JSON.stringify(data) === JSON.stringify(ev.data) ? line : JSON.stringify({ ...ev, data });
+    } catch {
+      return hidePrivate(line);
+    }
+  };
+  const out = text.split("\n").map((line) => {
+    const next = clean(line);
+    if (next === line) return line;
+    lines++;
+    for (const m of next.matchAll(/\[hidden-by-greenware: ([^\],]{1,80})/g)) kinds.add(m[1]!.replace(/^\d+ characters of .*/, "what was written to files").replace(/^an? /, ""));
+    return next;
+  });
+  return { text: out.join("\n"), lines, kinds };
 }
 
-/** Takes private data out of the event logs git tracks, each as the only process changing its play. One line for a person per outcome. */
+const LINE_END = 10;
+/** How long the replaced file is watched for a line another process was still writing. */
+const QUIET = 10;
+const QUIET_MS = 20;
+
+/**
+ * Replaces an event log with its clean copy. Any gw command may append to it meanwhile, by its path: what arrives before
+ * the copy takes its place goes into the copy, and what a process had already opened the old file for is moved over
+ * after. Null when there was nothing to take out.
+ */
+function rewriteLog(file: string): { lines: number; kinds: Set<string> } | null {
+  const fd = openSync(file, "r");
+  const tmp = `${file}.${process.pid}.tmp`;
+  let done = 0;
+  const total = { lines: 0, kinds: new Set<string>() };
+  /** The complete lines appended since the last look, clean. At the end, also one that was never finished. */
+  const more = (last = false): string => {
+    const size = fstatSync(fd).size;
+    if (size <= done) return "";
+    const bytes = Buffer.alloc(size - done);
+    const read = readSync(fd, bytes, 0, bytes.length, done);
+    const end = last ? read : bytes.lastIndexOf(LINE_END, read - 1) + 1;
+    if (!end) return "";
+    done += end;
+    const c = cleanLog(bytes.toString("utf8", 0, end));
+    total.lines += c.lines;
+    for (const kind of c.kinds) total.kinds.add(kind);
+    return c.text;
+  };
+  try {
+    writeFileSync(tmp, more(), { mode: fstatSync(fd).mode });
+    for (let text = more(); text; text = more()) appendFileSync(tmp, text);
+    if (!total.lines && cleanLog(readFileSync(file, "utf8")).lines === 0) {
+      rmSync(tmp);
+      return null;
+    }
+    renameSync(tmp, file);
+    for (let quiet = 0; quiet < QUIET; quiet++) {
+      const text = more();
+      if (text) {
+        appendFileSync(file, text);
+        quiet = -1;
+      } else Bun.sleepSync(QUIET_MS);
+    }
+    const cut = more(true);
+    if (cut) appendFileSync(file, cut);
+    return total;
+  } finally {
+    closeSync(fd);
+    rmSync(tmp, { force: true });
+  }
+}
+
+/** Takes private data out of the event logs git tracks, each as the only process running its play. One line for a person per outcome. */
 export function hideOldLogs(f: Factory): string[] {
-  const done: string[] = [];
   const lines: string[] = [];
+  let cleaned = 0;
   for (const path of git(f.root, ["ls-files", "-z", "--", "plays"])?.split("\0").filter((p) => LOG.test(p)) ?? []) {
     const [, client, id] = LOG.exec(path)!;
     const file = join(f.root, path);
     const before = textOf(file, LOG_MAX);
-    if (before === null || cleanLog(before) === before) continue;
+    if (before === null || !cleanLog(before).lines) continue;
     try {
-      withPlayLease(f, { client, id } as PlayRef, () => writeAtomic(file, cleanLog(readFileSync(file, "utf8"))));
-      done.push(path);
+      const done = withPlayLease(f, { client, id } as PlayRef, () => rewriteLog(file));
+      if (!done) continue;
+      cleaned++;
+      lines.push(`✓ Took private data out of ${done.lines} ${done.lines === 1 ? "line" : "lines"} of ${printable(path)}: ${[...done.kinds].sort().join(", ")}. Every line is still there`);
     } catch (e) {
       if (!(e instanceof PlayBusyError)) throw e;
       lines.push(`· ${printable(path)} is in use by a running play; run gw doctor --fix again when it stops`);
     }
   }
-  if (done.length) lines.unshift(`✓ Took private data out of ${done.length === 1 ? "an event log" : `${done.length} event logs`} an older gw wrote: ${done.map(printable).join(", ")}. Commit ${done.length === 1 ? "it" : "them"}; what git already recorded stays in its history`);
+  if (cleaned) lines.push(`  Commit ${cleaned === 1 ? "that event log" : "those event logs"}; what git already recorded stays in its history`);
   return lines;
 }
