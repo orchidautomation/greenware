@@ -393,11 +393,11 @@ You don't have to run into it at a gate: when the client's last call to Clay was
 
 ### `workspace_check_unavailable` (exit 82)
 
-Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. A stage it stops [waits and tries again by itself](#a-play-says-waiting-until-).
+Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. A stage it stops [waits and tries again by itself](#a-play-says-waiting-until-and-a-time).
 
 ### A stage is `blocked` with "Clay unavailable"
 
-After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails, the output is not judged wrong, and the stage's one validation retry isn't used. After a rate limit, a server error, a network error or a timeout the play [waits and tries again by itself](#a-play-says-waiting-until-); after an expired login it [asks you to sign in](#needs-you-to-sign-in). Anything else, such as a workspace mismatch, stops as `blocked` with this message, and `gw show` suggests `gw retry <play>`. The next try runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails, the output is not judged wrong, and the stage's one validation retry isn't used. After a rate limit, a server error, a network error or a timeout the play [waits and tries again by itself](#a-play-says-waiting-until-and-a-time); after an expired login it [asks you to sign in](#needs-you-to-sign-in). Anything else, such as a workspace mismatch, stops as `blocked` with this message, and `gw show` suggests `gw retry <play>`. The next try runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_shared` (exit 78), or "is already pinned to client …"
 
@@ -1200,7 +1200,7 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 
 A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way.
 
-### A play says "Waiting until …"
+### A play says "Waiting until" and a time
 
 ```txt
 Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 try so far), and stops for you after 4 h of waiting (1 min so far)

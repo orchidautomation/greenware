@@ -457,9 +457,9 @@ describe("Publish", () => {
 
   test("an approval Clay asks for and then doesn't take stops for a person: publishing again would ask for a second one", async () => {
     const ref = await toGateB();
-    injectFault(t.f.root, { command: "workflows publish", kind: "approval_required", times: 1 });
+    process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
     injectFault(t.f.root, { command: "approvals approve", kind: "error", exitCode: 4, code: "rate_limited", times: 1 });
-    const play = await advance(t.f, ref, { runner: scripted() });
+    const play = await advance(t.f, ref, { runner: scripted() }).finally(() => delete process.env.GW_TWIN_PUBLISH_APPROVAL);
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain("publish needs Clay approval aar_");
     expect(play.wait).toBeUndefined();
