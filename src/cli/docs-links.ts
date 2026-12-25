@@ -67,6 +67,7 @@ const ENTRIES: readonly [RegExp, string][] = [
 /** The troubleshooting URL for an error's message; a usage error goes to the typo entry. */
 export function docsFor(message: string, code?: string): string {
   if (/^Everything after the # would be lost/.test(message)) return `${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`;
+  if (/^No gw command removes a client\b/.test(message)) return `${DOCS_BASE}#no-gw-command-removes-a-client`;
   if (code === "usage") return `${DOCS_BASE}#a-mistyped-command-or-flag`;
   const hit = ENTRIES.find(([pattern]) => pattern.test(message));
   return hit ? `${DOCS_BASE}#${hit[1]}` : DOCS_BASE;

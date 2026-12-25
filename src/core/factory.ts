@@ -487,7 +487,7 @@ export function loadClient(f: Factory, id: string): ClientConfig {
   // Checking the id first keeps one like ../acme from reading a client.yaml outside clients/.
   if (!ClientConfig.shape.id.safeParse(id).success) throw unknownClient(f, id);
   const path = join(clientDir(f, id), "client.yaml");
-  if (!isThere(path)) throw lostClients(f).includes(id) ? new FactoryError(`${path} is missing, though the rest of the client is there. Restore it from git, or move clients/${id} aside.`) : unknownClient(f, id);
+  if (!isThere(path)) throw lostClients(f).includes(id) ? new FactoryError(`${path} is missing, though the rest of the client is there. Restore it from git.`) : unknownClient(f, id);
   const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
   // A folder that arrived any other way than `gw client add` (a copy, a restore, a template) can carry the
   // original's id, and every Clay call, login, standard, holdout and ledger write follows the id, not the folder.

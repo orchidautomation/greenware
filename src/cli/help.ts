@@ -64,8 +64,7 @@ export function removesClient(argv: readonly string[], isClient: (word: string) 
   const removes = (word: string | undefined) => word !== undefined && word !== "archive" && Object.hasOwn(OTHER_WORDS, word) && OTHER_WORDS[word] === "retire";
   const id = cmd === "client" && removes(first) ? second : !removes(cmd) || !first ? null : CLIENT_WORD.test(first) ? second : isClient(first) ? first : null;
   if (id === null) return null;
-  const folder = id && isClient(id) ? id : "<id>";
-  return `${NO_CLIENT_REMOVAL} To take one out, move clients/${folder} and plays/${folder} out of the factory yourself; its workflows in Clay stay as they are.`;
+  return `${NO_CLIENT_REMOVAL} Taking one out of the factory is for a person to do, by hand: the docs page has the steps.`;
 }
 
 /** What `gw new …`, `gw list …` or `gw delete …` should have been, as typed otherwise; null for any other word. Never a command that gw would refuse as it stands: what isn't known is a `<…>` to fill in. */

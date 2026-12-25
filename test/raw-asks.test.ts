@@ -640,9 +640,9 @@ describe("7. slips on the command line", () => {
     const f = factory("acme");
     for (const typed of ["delete client acme", "rm client acme", "remove customer acme", "delete acme", "client delete acme", "client remove acme", "client rm acme"]) {
       const r = gw(f.root, typed.split(" "));
-      expect([typed, r.code, r.err]).toEqual([typed, 2, expect.stringMatching(/^gw: No gw command removes a client\. To take one out, move clients\/acme and plays\/acme out of the factory yourself; .*\nnext: gw client list\n/)]);
+      expect([typed, r.code, r.err]).toEqual([typed, 2, expect.stringMatching(/^gw: No gw command removes a client\. Taking one out of the factory is for a person to do, by hand: the docs page has the steps\.\nnext: gw client list\ndocs: \S+#no-gw-command-removes-a-client\n/)]);
     }
-    expect(gw(f.root, ["delete", "client", "nobody"]).err).toContain("move clients/<id> and plays/<id> out");
+    expect(gw(f.root, ["delete", "client", "nobody"]).err).toContain("No gw command removes a client.");
     expect(gw(f.root, ["new", "client", "globex"]).err).toContain("Did you mean `gw client add`?");
     expect(listClients(f)).toEqual(["acme"]);
   });
