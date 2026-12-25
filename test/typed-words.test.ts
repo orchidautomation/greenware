@@ -765,6 +765,20 @@ test("review 1: a cut that has only just become empty is shown first, and no com
   }
 });
 
+test("a cut that becomes empty as the plan expected is a person's yes, never a standing one (ORCHID-739)", async () => {
+  await atGateA();
+  const plan = join(playDir(t.f, REF), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace("~40 seeds", "0"));
+  liveCount(0);
+  const approve = (byRuling?: true) => decideGate(t.f, REF, { gate: "A", decision: "approved", waiveGold: "Twin demo has no holdouts", ...(byRuling ? { byRuling, comment: "Approved by ruling (--approve): Plan limit: cap 25 -> 10" } : {}) });
+  recordedCounts(40);
+  expect(() => approve(true)).toThrow("an audience cut has become empty since you were shown the counts");
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  recordedCounts(40);
+  approve();
+  expect(loadApproval(t.f, REF, "A")!.acceptedByYes).toMatchObject([{ kind: "empty_cut" }]);
+});
+
 test("review 2: a change isn't taken for a ruling because the recorded count was empty and Clay's no longer is", async () => {
   await atGateA();
   liveCount(3);

@@ -11,7 +11,7 @@ import { type CutCount, emptyCuts, expectsNone } from "../src/core/cuts.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
-import { AUDIENCE_CHANGES, askLines, gateAList, previewAudienceChanges } from "../src/core/gate-asks.ts";
+import { AUDIENCE_CHANGES, askLines, gateAList, previewAudienceChanges, rulingsFor } from "../src/core/gate-asks.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { applyAutoApprove, decideGate, gateAArtifactProblem, gateACommand, loadApproval } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -178,6 +178,10 @@ test("each consent still needs its own yes: leaving out one is refused for that 
     const said = flat(refusal(() => decideGate(t.f, ref, { ...all, ...consents, [left]: undefined })));
     expect(said).toStartWith("Gate A needs your yes to one more thing, so nothing was approved.");
     for (const [j, name] of names.entries()) expect([left, name, said.includes(name)]).toEqual([left, name, i === j]);
+    // The command it prints gives that one too, keeps the others, and is bound to this plan.
+    const flags = [/--ack-todo crm\.attio/, /--allow-table source:t_demo123/, /--waive-field-map [0-9a-f]{64}/, /--update-audience audseg_/, /--expect [0-9a-f]{64}/, /--comment "all as recommended"/];
+    const command = /this says yes to it: (gw approve .*?) To change/.exec(said)![1]!;
+    expect([left, flags.filter((x) => !x.test(command))]).toEqual([left, []]);
   }
   // A plain yes to the decisions gives none of them, and says so for all four at once.
   const said = flat(refusal(() => decideGate(t.f, ref, all)));
@@ -270,6 +274,13 @@ test("a changed plan has a new list: the audience change read for the old one is
   const said = refusal(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "all as recommended", ackTodos: ["crm.attio"], allowTables: [TABLE], waiveFieldMap: token }));
   expect(said).toContain("won't change a saved audience without your consent");
   expect(said).toMatch(/this approves with it: gw approve acme\/all-01 --gate A --comment "all as recommended" --ack-todo crm\.attio --allow-table source:t_demo123 --update-audience audseg_\w+ --waive-field-map [0-9a-f]{64} --expect [0-9a-f]{64}\./);
+});
+
+test("the command leaves a place for a ruling where the plan recommends nothing", () => {
+  const ask = (name: string, recommended: boolean) => ({ kind: "decision" as const, text: name, decision: { name, recommended } });
+  expect(rulingsFor([ask("1", true), ask("2", false)])).toBe("2: <your ruling>\nrest as recommended");
+  expect(rulingsFor([ask("2", false)])).toBe("2: <your ruling>");
+  expect(rulingsFor([ask("1", true), ask("2", true)])).toBe("all as recommended");
 });
 
 test("a standing --approve gets none of what a plain yes accepts", async () => {
