@@ -1574,6 +1574,28 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 `gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal, so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
 
+### "Nothing was approved: …'s sheet changed since you read it"
+
+`gw client approve` takes the code of the page you read. Something on it reads differently now (a refresh moved a count, a rule somebody set, a file edited by hand), so your yes would have covered a line you never saw. The command prints each change as `was` and `now`, and ends with the same command for the page as it is, your corrections included: read the changes, then run it. "isn't the code of …'s sheet as it stands" is the same refusal for a page this factory has no record of showing; the current page is printed under it. "Nothing was approved again" means somebody already said yes to the sheet; send a correction with the new code if you still want one.
+
+### "Nothing was saved: the sheet has no line …" or "… holds no value …"
+
+A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) couldn't be taken, so none was. The message says what is wrong and ends with your words in the command to fix and send again:
+
+- `the sheet has no line "…"`: use a key as `gw client sheet <client> --all` shows it, such as `fields.closed_won`.
+- `"Stage" holds no value "…"`: a field's meaning is one or more of its own values, separated by commas, or `none`. The message lists the values. If the stage is new in Clay, run `gw client refresh <client>` first.
+- `… is somebody's contact detail`: the sheet's files are committed. Put people to leave out on a list with `gw client suppression`.
+
+### A plan fails with "leaves out …, but the client's closed-won is …"
+
+The plan cuts by part of a field meaning a person approved, or counts a value that isn't part of it (`counts "…" as closed-won too`). `gw retry` plans again with the error in front of the agent. If this play really means something else, the plan says so on its own line under `## Risks`, naming the key (`` `fields.closed_won` ``), and you see it at Gate A. If the meaning itself is wrong, fix it for every later play with `gw client sheet <client>` and `gw client approve … --correct "fields.closed_won=…"`; a play already running keeps the version it started with.
+
+`cuts by "Is Won", which doesn't pick the same deals` is the same failure for the CRM's own flag, and `questions.json: Q1 asks what closed-won means, which the client's sheet already settles` is Clarify asking what you have already answered.
+
+### A plan fails with "is applied by …, but no node under "## Primitives" calls it"
+
+A client standard says a Clay function applies it (`Uses:` in `standards.md`), and the plan never calls that function. The plan needs the step, or `n/a` and why in that standard's `## Standards` row. If the rule no longer goes through that function, change it: `gw client standard <client> <key> --uses <function id>`, or `--clear-constraints`.
+
 ### "a newer research proposal is waiting"
 
 Running `gw client research` again never overwrites a `CLAUDE.md` that is already written: it writes `CLAUDE.proposed.md`. This is not a hand edit. Accept the proposal with `gw client research <client> --accept-proposal` (it replaces `CLAUDE.md`), discard it with `gw client research <client> --discard-proposal`, or rerun research for a fresh one. A real edit to `CLAUDE.md` is still kept and reported as one; if you edit `CLAUDE.md` after the proposal was written, accept refuses rather than dropping the edit, so rerun research or discard the proposal. `gw client functions <client> --accept-proposal` and `--discard-proposal` do the same for `functions.proposed.md`, and accept refuses there too if `functions.md` changed since the proposal was written.

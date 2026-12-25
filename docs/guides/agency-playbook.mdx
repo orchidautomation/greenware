@@ -14,7 +14,8 @@ It assumes one factory with clients already added ([One factory, many clients](/
 | Kind of knowledge | Where it lives | Applies to | How it gets there |
 | --- | --- | --- | --- |
 | How to build a kind of play (graph, gates, cost levers, starting contract) | `blueprints/<id>/blueprint.md` | every client in the factory | you write it, or promote it from a play that passed Gate B |
-| Always-on rules (who's a customer, who never to reach, default persona, ICP) | `clients/<id>/standards.*` | one client | `gw client standards <id> --accept`, `gw client standard <id> <key> --rule "…"` |
+| Always-on rules (who's a customer, who never to reach, default persona, ICP) | `clients/<id>/standards.*` | one client | approving the client sheet (`gw client sheet <id>`), `gw client standard <id> <key> --rule "…"` |
+| What the client's own fields mean (which stage is closed-won) | `clients/<id>/field-meanings.json`, `fields.yaml` | one client | approving the client sheet |
 | Choices made once (sequencer, Slack connection, monthly budget) | `clients/<id>/decisions.*` | one client | `gw client decide <id> <key> "<value>"` |
 | What earlier plays established (verified facts, answers marked standing) | `clients/<id>/answers.*` | one client | recorded when a play's Gate B is approved; `gw client precedent <id>` lists it |
 | Company context, existing work, naming | `clients/<id>/CLAUDE.md` | one client | `gw client research <id>`, then your edits |
@@ -210,8 +211,8 @@ If you'd rather go back to the shipped blueprint, delete your folder. `gw bluepr
 Blueprints don't replace onboarding. For each client:
 
 ```bash
-gw client research kestrel                                  # proposes the client's standards
-gw client standards kestrel --accept                        # after reading them
+gw client research kestrel                                  # ends with the client's sheet and the command to approve it
+gw client sheet kestrel                                     # the same page again: read it, fix it, approve it
 gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
 gw answer kestrel/lookalikes-02 Q1 "US + Canada, 50-1000 employees, B2B software" --standing   # while the play is asking Q1
 gw client precedent kestrel                                 # what earlier plays established for kestrel
