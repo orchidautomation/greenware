@@ -306,7 +306,7 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   const steps = (x: Map<string, Set<string>>) => all([...x].map(([value, of]) => `${value} (${[...of].join(", ")})`));
   const fields = [...guesses.stays.keys()].some((what) => /^the (?:field|object) /.test(what));
   const wrong = [
-    [guesses.stays, `${STAYS}${fields ? ", or the lookup fails" : ""}`], [guesses.dropped, "more is left out than meant, so records that belong on the list are missing"], [guesses.nothing, "the lookup finds nothing or fails"],
+    [guesses.stays, `${STAYS}${fields ? ", or the lookup fails" : ""}`], [guesses.dropped, "more is left out than meant, so records that belong on the list are missing"], [guesses.nothing, "the lookup finds nothing or fails, and if a later step leaves out what it finds, nothing is left out"],
   ] as const;
   const guessed = wrong.filter(([of]) => of.size).map(([of, then]) => `${all([...of].map(([what, step]) => `${what} (${step})`))}. If it differs, ${then}`);
   const values = [

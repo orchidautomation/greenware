@@ -20,7 +20,7 @@ export function crmOf(g: Generated, on: (ago: number) => string): NonNullable<Tw
   const person = (p: Generated["people"][number]) => ({ FirstName: p.first, LastName: p.last, Name: `${p.first} ${p.last}`, Email: p.email });
   return {
     User: once(() => REPS.map((r) => ({ Id: r.id, FirstName: r.first, LastName: r.last, Name: `${r.first} ${r.last}`, Email: r.email, IsActive: r.active, Title: r.title }))),
-    Account: once(() => accounts.map((c) => ({ Id: c.crmId, Name: c.name, Website: c.domain && `https://www.${c.domain}`, OwnerId: c.owner?.id ?? null }))),
+    Account: once(() => accounts.map((c) => ({ Id: c.crmId, Name: c.name, Website: c.domain && `https://www.${c.domain}`, OwnerId: c.owner?.id ?? null, NumberOfEmployees: c.employees, Industry: c.industry, BillingCountry: c.country }))),
     Contact: once(() => g.people.filter((p) => account.has(p.domain) && p.source !== "Demo Request").map((p) => ({ Id: id("003", p.id), ...person(p), Title: p.title, AccountId: account.get(p.domain)!.crmId, OwnerId: account.get(p.domain)!.owner?.id ?? null }))),
     // A demo request is a lead until someone works it, and no lead has an owner yet.
     Lead: once(() => g.people.filter((p) => p.source === "Demo Request").map((p) => ({ Id: id("00Q", p.id), ...person(p), Company: account.get(p.domain)?.name ?? null, Website: p.domain && `https://www.${p.domain}`, Status: "Open", IsConverted: false, OwnerId: null }))),
