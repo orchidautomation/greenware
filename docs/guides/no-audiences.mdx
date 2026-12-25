@@ -133,7 +133,7 @@ Exported 1 of 1 rows from "closed-won.csv" → /home/you/noaud-factory/clients/i
 Only the Verify stage reads gold/. Plays name the holdout they need in their spec.
 ```
 
-Email and phone fields are dropped unless you pass `--keep-contact`. Use the name the play's contract asks for: Gate A refuses until it exists and prints it (`A2: provide gold/closed_won.csv …`, which `closed_won.jsonl` satisfies), unless you approve with `--waive-gold "<reason>"`.
+Email and phone fields are dropped unless you pass `--keep-contact`. Use the name the play's contract asks for: Gate A lists it while it's missing (`no gold data: A2: provide gold/closed_won.csv …`, which `closed_won.jsonl` satisfies). Approving goes ahead without it, and Gate B then asks for your reason.
 
 ## Try it on the twin
 
@@ -151,14 +151,14 @@ gw idea initech "lookalikes off last 45 days of closed-won" --id lookalikes-csv
 gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "customers" list
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
-gw approve initech/lookalikes-csv --gate A --waive-gold "practice run"
+gw approve initech/lookalikes-csv --gate A
 gw approve initech/lookalikes-csv --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 
 The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node.
 
 - `gw client suppression … --yes` saves only at a terminal. Run from a script or an agent, it's refused and nothing is saved.
-- `--waive-gold` and `--accept-unverified` cover the test data a practice client doesn't have.
+- `--accept-unverified` covers the test data a practice client doesn't have.
 - `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
 
 To go back to your own factory, leave the practice folder and drop the two settings:

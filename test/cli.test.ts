@@ -304,7 +304,6 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
   const config = join(root, "factory.yaml");
   writeFileSync(config, readFileSync(config, "utf8").replace("maxUnverifiedShare: 0.3", "maxUnverifiedShare: 0"));
   expect(gw("answer", ref, "--defaults").out).toContain("gold/closed_won.csv");
-  expect(gw("approve", ref, "--gate", "A").err).toContain("--waive-gold");
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("is at Gate B");
   const file = join(root, "plays", ref, "verification.json");
   const first = JSON.parse(readFileSync(file, "utf8")).runs[0];

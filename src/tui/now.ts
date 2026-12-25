@@ -10,6 +10,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
+import { gateACommand, gateReview, type GateReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
@@ -26,6 +27,10 @@ import { localStamp, zoneName } from "./time.ts";
  * ending with the action (a board key, then the command). Every rule comes from src/core; this only picks
  * what each state shows.
  */
+
+/** The command that approves the gate as the lines above it show it, and no other: at Gate A with a yes to everything on its list. A gate that can't be read has none. */
+const approveAs = (play: PlayState, gate: "A" | "B", now: GateReview | null): string =>
+  !now ? `gw show ${refString(play)}` : now.list ? gateACommand(play, now.list.asks, now.hash) : `gw approve ${refString(play)} --gate ${gate} --expect ${now.hash}`;
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -187,15 +192,16 @@ function gate(f: Factory, play: PlayState): DetailLine[] {
       ...nextLines(f, play),
     ];
   }
+  const now = gateReview(f, play, g);
   const assumed = g === "A" ? assumedAnswers(loadQuestions(f, play)).length : 0;
   return [
     { text: `⛨ Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, tone: "warn" },
     { text: "" },
-    ...gateReviewLines(f, play, g).map((l): DetailLine => ({ text: l.text, tone: l.tone })),
+    ...gateReviewLines(f, play, g, now?.list).map((l): DetailLine => ({ text: l.text, tone: l.tone })),
     ...(assumed ? [{ text: `Approving builds on ${plural(assumed, "assumed answer")}.`, tone: "warn" as const }] : []),
     { text: "" },
     { text: `Press a to approve (you type approve to confirm), x to reject with a comment.`, tone: "dim" },
-    { text: `next: gw approve ${refString(play)} --gate ${g}`, tone: "id" },
+    { text: `next: ${approveAs(play, g, now)}`, tone: "id" },
   ];
 }
 

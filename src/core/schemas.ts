@@ -830,6 +830,20 @@ export const AuditRecord = z.object({
 });
 export type AuditRecord = z.infer<typeof AuditRecord>;
 
+/** Something Gate A shows before the person approves, which a plain approval accepts. */
+export const AcceptedByYes = z.object({ kind: z.enum(["gold", "field_budget", "empty_cut"]), what: z.string().min(1) });
+export type AcceptedByYes = z.infer<typeof AcceptedByYes>;
+
+/** What a yes at Gate A covers with no word of the person's on it, as a surface showed it. */
+export const Covered = z.object({
+  risks: z.array(z.string()),
+  settled: z.array(z.string()),
+  accepts: z.array(AcceptedByYes),
+  kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
+  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string() })),
+});
+export type Covered = z.infer<typeof Covered>;
+
 export const Approval = z.object({
   gate: z.enum(["A", "B"]),
   decision: z.enum(["approved", "rejected"]),
@@ -837,6 +851,8 @@ export const Approval = z.object({
   at: z.string(),
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
+  /** Gate A: what approving accepted with no flag and no reason. It was on the gate's list, and none of it is the person's words. */
+  acceptedByYes: z.array(AcceptedByYes).optional(),
   /** The client's standing `verify.holdouts` "none" decision this approval relied on instead of --waive-gold (Gate A) or --accept-unverified for the holdouts (Gate B). */
   holdoutsDecision: z.object({ by: z.string(), at: z.string(), reason: z.string().min(1) }).optional(),
   acceptUnverified: z.string().min(1).optional(),
@@ -853,6 +869,10 @@ export const Approval = z.object({
   maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
+  /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
+  reviewHash: z.string().optional(),
+  /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */
+  updatedAudiences: z.array(z.string()).optional(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
   /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
   fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),

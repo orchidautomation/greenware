@@ -6,6 +6,8 @@ import { type Factory, FactoryError } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
 import { writeJson } from "./fsutil.ts";
 import { MadeEvents } from "./made-guard.ts";
+import { AudienceChanges } from "./gate-asks.ts";
+import { GatePreviews } from "./gates.ts";
 import { NotedRows } from "./person-rows.ts";
 import { ReadOnlyFunctions } from "./read-only-functions.ts";
 import { RequirementsFile } from "./requirements.ts";
@@ -109,7 +111,7 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
  * The records only the engine writes, signed with the factory secret. Each is read back by verifying the signature and
  * parsing with the schema named here (approvals/A.json and approvals/B.json are both "approval").
  */
-export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "person-rows.json"] as const;
+export const SIGNED_RECORDS = ["state.json", "setup.json", "snapshot.json", "approval", "segment-count.json", "search-size.json", "audience-recipes.json", "made-events.json", "read-only-functions.json", "audience-changes.json", "gate-preview.json", "person-rows.json"] as const;
 export type SignedRecord = (typeof SIGNED_RECORDS)[number];
 
 function signedSchemaFor(kind: SignedRecord): z.ZodType {
@@ -132,6 +134,10 @@ function signedSchemaFor(kind: SignedRecord): z.ZodType {
       return MadeEvents;
     case "read-only-functions.json":
       return ReadOnlyFunctions;
+    case "audience-changes.json":
+      return AudienceChanges;
+    case "gate-preview.json":
+      return GatePreviews;
     case "person-rows.json":
       return NotedRows;
   }

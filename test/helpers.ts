@@ -4,6 +4,7 @@ import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
+import { decideGate, type GateDecision, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -31,6 +32,10 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
   if (opts.gold) writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\nglobex.example,2026-11-02\ninitech.example,2026-11-03\n");
   return { f, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
+
+/** Approve Gate A as a person does: read the gate as it is now, then say yes to exactly that. `said` is what they typed. */
+export const approveShown = (f: Factory, ref: PlayRef, said: Partial<GateDecision> = {}) =>
+  decideGate(f, ref, { gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, ref, "A").hash, ...said });
 
 const atGateA = new Map<boolean, Promise<TempFactory>>();
 

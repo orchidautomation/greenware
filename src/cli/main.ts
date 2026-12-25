@@ -9,7 +9,7 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, gateACommand, gateReview, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -19,7 +19,7 @@ import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
-import { nextStep } from "../core/next.ts";
+import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
@@ -321,14 +321,16 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client read-only <id> [<function-or-agent-id>] [--play <play>]
+  gw client read-only <id> [<function-agent-or-address>] [--play <play>]
         [--note "..."] [--not-a-secret] [--revoke] [--json]
       say that a table function (t_...) or a saved Claygent (c_...) only
-      reads, as it is now. It holds for every play of the client until it
-      changes in Clay; when Clay doesn't show it in full, for the --play
-      you name. It never overrides a column or a tool that writes. A wrong
-      declaration could let a test send something real. Without an id, list
-      the declared ones; --revoke takes one back
+      reads, as it is now, or that a GET to a web address ("https://...")
+      only looks something up. It holds for every play of the client until
+      it changes in Clay, and an address for that address only; when Clay
+      doesn't show it in full, for the --play you name. It never overrides
+      a column or a tool that writes. A wrong declaration could let a test
+      send something real. Without an id, list the declared ones; --revoke
+      takes one back
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--not-a-secret] [--json]
       record what a Clay call that never answered did, once you have
@@ -587,8 +589,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   /** One field, wrapped: whoever wrote it, it is one clean line. */
   const block = (text: string, indent = "  ") => wrap(oneLine(text), width, indent).join("\n");
   const run = inspectRun(f, play);
-  const next = forReader(nextStep(f, play, run));
   const replan = gateReplan(f, play);
+  // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
+  const gateA = play.stage === "gate_a" ? gateReview(f, ref, "A") : null;
+  const found = boundTo(forReader(nextStep(f, play, run)), gateA?.hash);
+  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
@@ -650,19 +655,15 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   if (play.stage === "gate_a") {
     say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
-    const hash = recordGatePreview(f, ref, "A");
-    if (hash) {
-      say(dim(`gate A hash ${hash}`));
-      // Approving is refused until it's replanned: don't offer a command that can only fail.
-      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
-    }
-    for (const l of gateReviewLines(f, play, "A")) say(block(l.text));
+    if (gateA) say(dim(`gate A hash ${gateA.hash}`));
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  │ ")).join("\n")}`);
     if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
     for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`));
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c))).join("\n")}`);
+    // Last, so the list of what approving needs stands right before the command that answers it.
+    for (const l of gateReviewLines(f, play, "A", gateA?.list)) say(block(l.text));
   }
   const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
   if (signals.length) {
@@ -2282,16 +2283,17 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "read-only") {
-    const { declareReadOnly, loadReadOnly, overNow, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
+    const { declareReadOnly, loadReadOnly, overNow, readOnlyCommand, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
+    const { isAddress } = await import("../core/lookup-address.ts");
     const given = p.positional[1];
     // Without an id the command only lists: a note, a play or --revoke with it was meant for one, and would be dropped unsaid.
     const lost = given ? [] : [...(["note", "play"] as const).filter((k) => p.str(k) !== undefined), ...(p.bool("revoke") ? ["revoke"] : [])];
-    if (lost.length) throw new UsageError(`gw client read-only ${cid} with ${lost.map((k) => `--${k}`).join(" and ")} needs the function or agent it is about, so nothing was saved: gw client read-only ${cid} <function-or-agent-id>. gw client read-only ${cid} alone lists what is declared.`);
+    if (lost.length) throw new UsageError(`gw client read-only ${cid} with ${lost.map((k) => `--${k}`).join(" and ")} needs the function, agent or address it is about, so nothing was saved: gw client read-only ${cid} <function-agent-or-address>. gw client read-only ${cid} alone lists what is declared.`);
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);
       if (io.json) io.emit({ command: "client read-only", client: cid, functions });
-      else if (!functions.length) console.log(`${cid} has declared no table function or Claygent read-only.`);
+      else if (!functions.length) console.log(`${cid} has declared no table function, Claygent or web address read-only.`);
       else {
         console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.ended ? `over (${x.play ?? "every play"})` : x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
         for (const x of functions) if (x.ended) note(`${x.id}${x.play ? ` in ${x.play}` : ""}: ${overNow(x)}. A play that needs it asks again.`);
@@ -2312,8 +2314,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const holds = r.play ? `in ${cid}/${r.play}` : `in every play of ${cid}`;
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
-      : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only ${holds}, as it is now.`);
-    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: gw client read-only ${cid} ${r.id} --revoke`);
+      : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}${isAddress(r.id) ? ", for a step whose draft fixes GET, this address and its headers." : ", until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write."}` : `${called} is already declared read-only ${holds}${isAddress(r.id) ? "" : ", as it is now"}.`);
+    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: ${readOnlyCommand(cid, r.id)} --revoke`);
     return 0;
   }
   if (sub === "resolve-call") {
