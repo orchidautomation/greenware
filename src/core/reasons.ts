@@ -21,21 +21,28 @@ go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|
 sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|einverstanden|genehmigt|sì|sim|да|はい|是|好|네`.split(/[|\n]/),
 );
 
+/** A yes at Gate A only, where they mean the plan on screen. At Gate B "build it" could ask for another build. */
+const PLAN_YESES = new Set(["build it", "approve the plan"]);
+
 /** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
-const isOneYes = (text: string) => {
+const isOneYes = (text: string, gate?: "A" | "B") => {
   const t = text.trim().toLowerCase();
-  return YESES.has(t) || YESES.has(t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, ""));
+  return [t, t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, "")].some((x) => YESES.has(x) || (gate === "A" && PLAN_YESES.has(x)));
 };
 
 /**
  * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
  * exclamation mark between them ("looks good, publish it"). Every part must be on the list, so nothing else gets in.
  */
-export function isYes(text: string): boolean {
-  if (isOneYes(text)) return true;
+export const isYes = (text: string): boolean => wholeYes(text);
+/** The same for the words of a whole approval, which at Gate A can also name the plan. */
+export const isGateYes = (text: string, gate: "A" | "B"): boolean => wholeYes(text, gate);
+
+function wholeYes(text: string, gate?: "A" | "B"): boolean {
+  if (isOneYes(text, gate)) return true;
   // Thanks, or one 🚀 or 🎉, after a yes adds nothing; on its own it is no yes.
   const parts = text.trim().replace(/ ?(?:🚀|🎉)$/u, "").replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
-  return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every(isOneYes);
+  return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every((x) => isOneYes(x, gate));
 }
 
 /** Lower case, apostrophes dropped ("that's" is one word), then every run of letters and numbers in any script. */
@@ -215,7 +222,7 @@ const HOLDS =
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 /** Sets a time, a condition or a limit, says who decides or where else to publish, or says no. */
 const LIMITS = new RegExp(
-  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
+  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nothing (?:goes|gets|is|should|may|must|can)|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
 );
 /** Says something is lacking, which a bare "no" doesn't: "no deals" could mean "leave the deals out". */
 const LACKS = String.raw`do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|not enough`;
@@ -246,6 +253,28 @@ const NO_TEST_DATA = new RegExp(
   ].join("|")})(?= *(?:$|[.,;)]))`,
   "gm",
 );
+const DEALS = "(?:deals|accounts|customers|records|wins)";
+/**
+ * The other everyday ways to say there is nothing to test on, or that this run doesn't need it. Each counts only as a
+ * whole sentence or clause: "no events yet" says what is missing, and "no events in EMEA" or "hold out for legal" says
+ * something else.
+ */
+const NOTHING_TO_TEST = new RegExp(
+  `^(?:${[
+    `(?:(?:there is|there\\Ws) )?(?:no history|nothing|no data|no past ${DEALS}) to hold[ -]?out`,
+    "no hold[ -]out(?: (?:set|data|rows|file))?",
+    "no (?:job[ -](?:change|move) |event |signal |deal )?history(?: with this signal)?",
+    "no (?:past |previous )?(?:job[ -](?:moves|changes)|outcomes|events) (?:(?:recorded|on record)(?: yet)?|yet)",
+    "no backtest(?: is)? possible", "no answer key",
+    "no gold (?:history|data|records) for a\\d+",
+    "(?:the )?(?:client|twin) (?:has|holds) no (?:history|outcomes|past deals)(?: with this signal)?",
+    `only \\d+ (?:closed[- ]won|closed[- ]lost|past|labell?ed) ${DEALS}(?: so far)?`,
+    "(?:this is )?(?:the )?first (?:run|play) for this client",
+    "not needed (?:for|in) (?:a|this) (?:demo|pilot|practice run)",
+  ].join("|")})$`,
+);
+const withoutKnown = (t: string): string => t.split(/([.,;\n]+)/).map((x) => (NOTHING_TO_TEST.test(x.trim()) ? " data" : x)).join("");
+
 /** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
 const PLAIN_REASON = /^[A-Za-z\u00c0-\u024f0-9\s.,;:!'"’‘“”()&%+/#@_$€£·–—-]*$/;
 
@@ -257,7 +286,7 @@ export const asksToWait = (text: string): boolean => HOLDS.test(text.normalize("
  * `--as-is`, and a miss would publish on "once Sam is back".
  */
 export function reasonInDoubt(text: string): boolean {
-  const t = text.normalize("NFKC").toLowerCase().replace(NO_TEST_DATA, "data");
+  const t = withoutKnown(text.normalize("NFKC").toLowerCase()).replace(NO_TEST_DATA, "data");
   return !PLAIN_REASON.test(t) || MARKET.test(text) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
 }
 
