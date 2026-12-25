@@ -247,6 +247,7 @@ It lost all year, not just in one quarter, and is 7% of the value won.
    Plays keep going where 130 of 135 were lost. Holds 75 of 75 past wins, and
    won 75 of 265 (28%) of such companies.
 
+Never: only what is in words, below.
 gw can't check this, so plays may still find such companies: exclude our
 customers.
 
@@ -255,8 +256,8 @@ Check first
 - Canada stays: 1 of 41 won, but nearly all in the industries it loses in
   anyway, so the deals can't say the country is the reason.
 
-Option 1:  gw client icp acme --accept --expect 597bf38f54ca
-Option 2:  gw client icp acme --accept --expect 597bf38f54ca --set rule=stated
+Option 1:  gw client icp acme --accept --expect d2db57677049
+Option 2:  gw client icp acme --accept --expect d2db57677049 --set rule=stated
 To correct a part and see what that saves:  gw client icp acme --set size=50-1,000
 Every count behind this:
 next: gw client icp acme --details
@@ -286,14 +287,16 @@ Not saved yet. With your corrections, every play would follow:
   against deals: exclude our customers.
   130 companies in Clay match it. Its share of the past wins is counted at the
   next reading.
+  Plays target: 50–1,000 employees; United States or Canada; Hospital and Health
+  Care. Never: only what is in words, below.
   gw can't check this, so plays may still find such companies: exclude our
   customers.
   To change what is kept in words, give all of it again with --set also="…".
 
-To save exactly this:  gw client icp acme --accept --expect 7407a392e16d --set size=50-1,000
+To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
 ```
 
-gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and gw suggests no new market at all until you settle it with `--set`. "US only" means the US and nowhere else.
+gw reads a market as a target only when it knows every word around it. "Construction companies in the US, 50-500 employees" is three limits. Beside any other word ("Canada is a stretch", "non-US", "Tier 3") a market is kept in the client's words, targeted by nothing, and quoted under `Check first`. gw then recommends nothing until you settle it with `--set`, since the rest may be wider than what the client said. "US only" means the US and nowhere else.
 
 What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed. What the standard already said about applying the profile ("minus the Do Not Target list") is shown too, and stays after the filter.
 

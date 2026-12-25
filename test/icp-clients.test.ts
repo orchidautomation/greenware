@@ -38,12 +38,13 @@ interface Client {
   crm?: Partial<Scenario>;
   /** The question, or null when there is none to ask. */
   asks: string | null;
-  /** What is recommended when something is asked. "none": no play can run what was stated, and the deals settle nothing else. */
-  recommends?: "focus" | "wider" | "stated" | "none";
+  /** What is recommended when something is asked. "neither": both ways are shown and neither is marked. "none": no play can run what was stated, and the deals settle nothing else. */
+  recommends?: "focus" | "wider" | "stated" | "none" | "neither";
   /** Recommended, but only just: "(suggested)". */
   suggested?: true;
   saves: Saved | string;
   says?: string[];
+  silent?: string[];
 }
 
 const CLIENTS: Client[] = [
@@ -71,13 +72,17 @@ const CLIENTS: Client[] = [
   { what: "a fifth of the companies unread", stated: `${BOTH}, ${US} or ${CA}`, groups: [g(4, 90, 120, US, CO), g(60, 40, 120, US, HC), g(30, 30, 120, CA, CO)], crm: { unreadPast: 160 }, asks: "stop targeting Construction", recommends: "stated", saves: ["51-500", [US, CA], [CO, HC]], says: ["54 of 254 companies couldn't be read from Clay"] },
   // What the profile rules out is never added.
   { what: "most wins in a country it rules out", stated: "51-500 employees in Canada, not in the US", groups: [g(20, 20, 120, CA, HC), g(60, 40, 120, US, HC)], asks: null, saves: ["51-500", [CA], null], says: ["United States isn't added: 60 wins there, but the profile rules it out."] },
-  { what: "an exclusion the CRM spells another way", stated: `${CO}, 51-500 employees; exclude healthcare`, groups: [g(20, 20, 120, US, CO), g(60, 40, 120, US, HC)], asks: null, saves: ["51-500", null, [CO]], says: ['gw couldn\'t tell what "exclude healthcare" rules out, so it suggests no new markets. Check the list above.'] },
+  { what: "an exclusion the CRM spells another way", stated: `${CO}, 51-500 employees; exclude healthcare`, groups: [g(20, 20, 120, US, CO), g(60, 40, 120, US, HC)], asks: null, saves: ["51-500", null, [CO]], says: ['gw couldn\'t tell what "exclude healthcare" rules in or out, so it recommends nothing. Which sizes, countries or industries does it mean?', 'It also wins in Hospital and Health Care (60 of 100). If that isn\'t ruled out: gw client icp acme --set "industries=Construction, Hospital and Health Care"'] },
   { what: "everywhere but one country", stated: `${CO}, 51-500 employees, everywhere but Canada`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", null, [CO]] },
   { what: "nowhere outside the US", stated: `US construction companies, 51-500 employees; no companies outside the US`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ["Canada isn't added: 40 wins there, but the profile rules it out."] },
   { what: "a list under a bold heading", stated: `- ${CO}, ${US}\n- 51-500 employees\n\n**Not a fit**\n- ${RE}\n- ${CA}`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, US, RE), g(20, 10, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ["Retail isn't added: 40 wins there, but the profile rules it out."] },
   { what: "an industry whose name in the CRM is longer", stated: `${CO}, 51-500 employees; exclude software`, groups: [g(10, 20, 120, US, CO), g(10, 5, 120, US, SW), g(40, 40, 120, US, "Computer Software")], asks: null, saves: ["51-500", null, [CO]], says: ["Computer Software isn't added: 40 wins there, but the profile rules it out."] },
   { what: "an excluded size far from the stated one", stated: `${CO}, 51-500 employees; exclude 10,000+ employees`, groups: [g(10, 20, 120, US, CO), g(40, 40, 20_000, US, CO)], asks: null, saves: ["51-500", null, [CO]] },
-  { what: "a word gw doesn't know, beside a market", stated: `${CO}, 51-500 employees, ${US}; Canada is a stretch`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ['gw couldn\'t tell what "Canada is a stretch" rules out'] },
+  { what: "a word gw doesn't know, beside a market", stated: `${CO}, 51-500 employees, ${US}; Canada is a stretch`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ['gw couldn\'t tell what "Canada is a stretch" rules in or out, so it recommends nothing.'], silent: ["It also wins"] },
+  { what: "a clause gw can't read beside an industry that loses", stated: `${CO} or ${RE}, 51-500 employees; exclude agencies`, groups: [g(80, 20, 120, US, CO), g(0, 30, 120, US, RE)], asks: "stop targeting Retail", recommends: "neither", saves: "nothing here can be approved as it stands", says: ['"exclude agencies" rules in or out, so it recommends nothing.'] },
+  // Limits gw couldn't read: the rest of the profile is wider than what was said, so it is never put to a yes.
+  { what: "an industry and a country lost to one unread word", stated: "HVAC and construction contractors in the US, 51-500 employees", groups: [g(30, 30, 120, US, CO), g(45, 30, 120, CA, CO)], asks: "unread", saves: "nothing here can be approved as it stands", says: ["gw can't read all of it, so there is nothing to approve yet", '"HVAC and construction contractors in the US" rules in or out, so it recommends nothing.'] },
+  { what: "a country lost beside an industry that loses", stated: `${CO} or ${RE}, 51-500 employees; HVAC shops in the US`, groups: [g(80, 20, 120, US, CO), g(0, 30, 120, US, RE)], asks: "unread", saves: "nothing here can be approved as it stands", says: ["Retail is won far less often (0 of 30), and gw says nothing about dropping it until it can read the whole profile."] },
   { what: "a heading gw doesn't know", stated: `- ${CO}, ${US}\n- 51-500 employees\n\nTier 3\n- ${CA}`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ['gw doesn\'t know what "Tier 3" says about the lines there, so none of them is a target.'] },
   // Said, or only suggested.
   { what: "a stated market with only open deals", stated: `${CO} or ${RE}, 51-500 employees`, groups: [g(60, 40, 120, US, CO), g(0, 0, 120, US, RE, { open: 60 })], asks: null, saves: ["51-500", null, [CO, RE]], says: ["Retail has only open deals so far (60 companies), so nothing says yet how often it wins there."] },
@@ -100,14 +105,20 @@ for (const c of CLIENTS) {
     setStandard(t.f, "acme", { key: ICP_STANDARD, rule: c.stated });
     await icpPart.collect(t.f, loadClient(t.f, "acme"));
     const d = icpDecision(t.f, "acme")!;
-    expect(d.title).toBe(c.asks ? `Acme: should plays ${c.asks}?` : "Acme: should every play follow the profile it stated?");
+    expect(d.title).toBe(c.asks === "unread" ? "Acme: what does its stated profile limit?" : c.asks ? `Acme: should plays ${c.asks}?` : "Acme: should every play follow the profile it stated?");
     if (c.recommends === "none") expect(d.options.map((o) => [o.choice, o.recommended])).toEqual([["wider", false]]);
+    else if (c.recommends === "neither") expect(d.options.map((o) => [o.choice, o.recommended])).toEqual([["stated", false], ["focus", false]]);
+    else if (c.asks === "unread") expect([d.options, d.accept]).toEqual([[], null]);
     else expect([d.options.length, d.options[0]?.choice, d.options.map((o) => o.recommended)]).toEqual(c.asks ? [2, c.recommends!, [true, false]] : [0, undefined, []]);
     expect(d.options.map((o) => o.suggested)).toEqual(d.options.map((_, i) => Boolean(c.suggested) && i === 0));
     // Every option gw prints is one it takes.
     for (const o of d.options) expect(previewCorrections(t.f, "acme", { rule: o.choice }).sentence).toStartWith("Companies ");
     const all = [...d.checks, ...d.evidence, ...d.options.map((o) => o.cost)].join("\n");
     for (const x of c.says ?? []) expect(all).toContain(x);
+    for (const x of c.silent ?? []) expect(all).not.toContain(x);
+    // What plays target is always said in full, a missing limit too.
+    for (const x of d.options.length ? d.options.map((o) => o.targets) : [d.targets!]) expect(x.split("; ").length).toBe(3);
+    expect(d.never).not.toBe("");
     const yes = () => icpPart.accept(t.f, "acme", { expect: d.hash }, "dana");
     if (typeof c.saves === "string") return expect(yes).toThrow(c.saves);
     yes();

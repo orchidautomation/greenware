@@ -55,15 +55,15 @@ const REFUSING = set("allowed anyone anything approach been but candidate candid
 REFUSING.delete("pay");
 
 const NEGATION =
-  /\b(?:exclud\w*|exclusions?|except\w*|never|not?|none|nothing|nobody|nowhere|zero|neither|nor|with the exception of|without|avoid\w*|cannot|\w+n['’]t|dont|wont|cant|doesnt|isnt|arent|disqualif\w*|(?:other|rather) than|instead of|(?:apart|aside) from|(?:every\w*|any\w*|all(?:\s+\S+){0,2}) but|rul(?:e|es|ed|ing) out|steer\w* clear(?: of)?|(?:stay|keep|shy)\w* away(?: from)?|off[- ]limits|out of scope|skip\w*|minus|ignor\w*|omit\w*|unless|refus\w*|reject\w*|ban(?:s|ned|ning)?|block\w*|drop\w*|remov\w*|outside(?: of)?(?!\s+(?:sales|reps?)\b))(?![\w'’])/i;
+  /\b(?:exclud\w*|excl|exclusions?|except\w*|never|not?|none|nothing|nobody|nowhere|zero|neither|nor|with the exception of|without|avoid\w*|cannot|\w+n['’]t|dont|wont|cant|doesnt|isnt|arent|disqualif\w*|(?:other|rather) than|instead of|(?:apart|aside) from|(?:every\w*|any\w*|all(?:\s+\S+){0,2}) but|rul(?:e|es|ed|ing) out|steer\w* clear(?: of)?|(?:stay|keep|shy)\w* away(?: from)?|off[- ]limits|out of scope|skip(?:s|ped|ping)?|minus|ignor(?:es?|ed|ing)|omit(?:s|ted|ting)?|unless|refus(?:es?|ed|ing)|reject(?:s|ed|ing)?|ban(?:s|ned|ning)?|block(?:s|ed|ing)?|drop(?:s|ped|ping)?|remov(?:es?|ed|ing)|outside(?: of)?(?!\s+(?:sales|reps?)\b))(?![\w'’])/i;
 /** Between a market and one of these, the market is still wanted: "construction without a marketing team". */
-const ATTACHED = /^(?:except\w*|excluding|without|with the exception of|(?:other|rather) than|instead of|(?:apart|aside) from|minus|unless)/i;
+const ATTACHED = /^(?:except\w*|excluding|excl\b|without|with the exception of|(?:other|rather) than|instead of|(?:apart|aside) from|minus|unless)/i;
 /** A second one of these turns an exclusion round again: "no agencies unless they are in retail". */
-const TURNS = /\b(?:unless|except\w*|excluding|with the exception of|without|(?:other|rather) than|instead of|(?:apart|aside) from|outside|beyond|but|minus|not in|only|if|until|when|non|ex)\b/i;
+const TURNS = /\b(?:unless|except\w*|excluding|excl|with the exception of|without|(?:other|rather) than|instead of|(?:apart|aside) from|outside|beyond|but|minus|not in|only|if|until|when|non|ex)\b/i;
 const OUTSIDE = /\b(?:outside(?: of)?|beyond|not (?:(?:based|located|headquartered) )?in)\b/i;
 const ONLY = /\b(?:only|exclusively|solely|strictly)\b/gi;
 /** Lists every client keeps apart from its profile: they name no market, size or place. */
-const NO_MARKET = /\b(?:(?:our|existing|current|active|past|former|open)\s+)*(?:customers?|clients?|competitors?|partners?|opportunit(?:y|ies)|deals?)\b/i;
+const NO_MARKET = /\b(?:do[- ]not[- ](?:contact|target|call)|suppression)\s+lists?\b|\b(?:(?:our|existing|current|active|past|former|open)\s+)*(?:customers?|clients?|competitors?|partners?|opportunit(?:y|ies)|deals?)\b/i;
 /** What a company must have or use: no market, and no list ruled out. */
 const HAS = /^\W*(?:(?:and|ideally|they|companies|accounts|that|who|which)\s+)*(?:(?:must|should|needs? to|has to|have to)\s+)*(?:at least (?:\d+|one|two|three|four|five|ten)|us(?:e|es|ing)|run(?:s|ning)?|ha(?:s|ve|ving)|own(?:s|ing)?|hir(?:e|es|ing)|raised|with)\s/i;
 
@@ -163,6 +163,8 @@ function ruledOut(said: string, industries: readonly string[]): Bars {
   if (label) {
     const mode = headingMode(label[1]!, industries);
     if (mode === "unknown") return unsettled();
+    // "Signals: hiring recruiters" is about reaching a company, not about which ones.
+    if (mode === "reach" && !NEGATION.test(said) && !new Masked(said, industries).items.some(isMarket)) return bars;
     text = `${mode === "refuses" ? "exclude " : ""}${said.slice(label[0].length)}`;
   }
   const m = new Masked(text, industries);
@@ -244,7 +246,45 @@ function headingMode(text: string, industries: readonly string[]): Mode {
 const worst = (modes: Mode[]): Mode => (["refuses", "unknown", "reach", "wants"] as const).find((m) => modes.includes(m)) ?? "wants";
 
 /** Sentences and clauses. An abbreviation's point ends none. */
-const sentences = (line: string): string[] => line.split(/;|(?<!\b(?:[a-z]|inc|ltd|co|corp|vs|etc|e\.g|i\.e))\.(?=\s|$)/i);
+const sentences = (line: string): string[] => line.split(/;|(?<!\b(?:[a-z]|inc|incl|excl|ex|ltd|co|corp|vs|etc|approx|min|max|est|govt|mfg|e\.g|i\.e))\.(?=\s|$)/i);
+/** Words that point at what was said before or comes after, and name nothing themselves. */
+const POINTS = set("it its they them these those this that ever us our out out-of ones one here there anymore now moment today work also just simply really very at all so");
+/** "Not a fit." names nothing, so what it is about is the sentence beside it. */
+const saysNo = (clause: string): boolean => {
+  const bare = clause.replace(new RegExp(REFUSES, "gi"), " ").replace(new RegExp(NEGATION, "gi"), " ");
+  return (NEGATION.test(clause) || REFUSES.test(clause)) && !clause.includes(":") && !unknownIn(bare, (w) => REFUSING.has(w) || POINTS.has(w)).length && !NO_MARKET.test(clause);
+};
+const BULLET = /^\s*(?:[-•*–]|\d+[.)])\s+/;
+/** A line that is never the rest of the one before it: a heading, a table, or what gw wrote itself. */
+const HARD = /^\s*(?:#{1,6}\s|\||(?:\*\*|__)[^*_]+(?:\*\*|__)\s*:?\s*$)/;
+const LABELLED = /^\s*(?:\*\*|__)?[^:*_]{1,60}(?:\*\*|__)?:/;
+/** A line that can't end where it does: "in retail,", "Canada or". */
+const UNFINISHED = /(?:[,(/&–—]|\b(?:and|or|nor|but|in|of|the|an?|to|with|from|for|than|not|no|non|excl\.?|ex|excluding|except|exclude|avoid|outside|unless|only|like|such as))\s*$/i;
+/** Joins a sentence that was wrapped over several lines, before anything is read from half of it. */
+function unwrapped(lines: readonly string[]): string[] {
+  const out: string[] = [];
+  let gap = 0;
+  for (const line of lines) {
+    if (!line.trim()) {
+      out.push(line);
+      gap++;
+      continue;
+    }
+    const at = out.length - 1 - gap;
+    const before = out[at];
+    const fresh = BULLET.test(line) || HARD.test(line) || line.includes(`${ALSO_PREFIX}:`);
+    const goesOn = before !== undefined && !fresh && !HARD.test(before) && !/:\s*$/.test(before) &&
+      (UNFINISHED.test(before) || (!gap && !LABELLED.test(line) && !/[.;!?]\s*$/.test(before) && (/^\s*[a-z(]/.test(line) || before.trim().length >= WRAPPED)));
+    if (goesOn) out.splice(at, out.length - at, `${before.trimEnd()} ${line.trim()}`);
+    else out.push(line);
+    gap = 0;
+  }
+  return out;
+}
+/** A line this long without a full stop was wrapped, not ended. */
+const WRAPPED = 60;
+/** Starts by saying what isn't wanted. */
+const REFUSED = /^(?:exclud(?:es?|ed|ing)|avoid(?:s|ing)?|skip|reject|ignore|omit|block|remove|never|(?:we\s+)?(?:do not|don['’]t|won['’]t|cannot|can['’]t)\s+(?:sell|work|target|serve|pursue|contact|take|want|approach))\b/i;
 const EMPTY = /^(?:none|n\/?a|tbd|unknown|-|–)?\.?$/i;
 
 /** Read a stated profile. `industries` as in `barsIn`: only a whole match is one. */
@@ -271,7 +311,11 @@ export function parseStated(text: string, industries: readonly string[] = []): S
     const kinds = (part: string) => m.in(part).filter(isMarket).map((i) => i.kind);
     const start = (part: string) => (open = { text: part, kinds: new Set(kinds(part)) });
     const close = () => {
-      if (open) keep(m.words(open.text));
+      if (open) {
+        // What came after the comma is as much in doubt as what came before it.
+        if (!NEGATION.test(open.text)) doubted(m.in(open.text), m.words(open.text));
+        keep(m.words(open.text));
+      }
       open = null;
     };
     /** "Canada, Mexico are off limits": what came just before as part of the same list goes with it. */
@@ -358,39 +402,56 @@ export function parseStated(text: string, industries: readonly string[] = []): S
   };
 
   /** One line or cell under what its headings say of it. */
-  const readUnder = (line: string, mode: Mode, under: string) => {
-    for (const raw of sentences(line)) {
-      let clause = squash(raw);
+  const readUnder = (line: string, mode: Mode, under: string, beside: { before?: boolean; after?: boolean; doubt?: boolean } = {}) => {
+    const clauses = sentences(line).map(squash).filter(Boolean);
+    const marketless = (x: string | undefined) => x !== undefined && !new Masked(x, industries).items.some(isMarket);
+    const no = clauses.map((x) => marketless(x) && saysNo(x));
+    /** "Retail. Hard pass." */
+    const curt = (i: number) => marketless(clauses[i]) && clauses[i]!.split(" ").length <= 4 && unknownIn(clauses[i]!).length > 0 && !HAS.test(clauses[i]!) && !/[:\d]/.test(clauses[i]!) && !NEGATION.test(clauses[i]!);
+    const bare = (x: string) => new Masked(x, industries).items.length === 1 && !unknownIn(new Masked(x, industries).text).length && !tokens(new Masked(x, industries).text).some((w) => !/^(?:and|or|the|in)$/.test(w));
+    for (const [i, said] of clauses.entries()) {
+      let clause = said;
+      const turned = beside.doubt || no[i - 1] || no[i + 1] || (i === 0 && beside.before) || (i === clauses.length - 1 && beside.after) || (bare(said) && curt(i + 1));
+      if (mode === "wants" && turned && !marketless(said) && !NEGATION.test(said)) {
+        doubted(new Masked(said, industries).items, said);
+        keep(said);
+        continue;
+      }
       // Research's own note to a person ("confirm the size band with a backtest") is no condition.
       if (EMPTY.test(clause) || (/^confirm\b/i.test(clause) && !NEGATION.test(clause))) continue;
       const label = /^([^:]{1,60}):(?=\s|$)\s*/.exec(clause);
       if (label) {
         const its = headingMode(label[1]!, industries);
         mode = worst([mode === "unknown" && under !== line ? mode : its, its]);
-        if (its === "unknown") {
-          headings.push(kept(label[1]!));
-          under = kept(label[1]!);
-        }
+        if (its === "unknown") headings.push(kept(label[1]!));
+        if (its !== "wants") under = kept(label[1]!);
         // "Employees: 200-2,000" needs its label to read as a size.
         if (its !== "wants" || !/employee|headcount|size/i.test(label[1]!)) clause = clause.slice(label[0].length);
         if (EMPTY.test(squash(clause))) continue;
       }
       if (mode === "wants") read(clause);
       else if (mode === "refuses") {
-        const said = NEGATION.exec(clause)?.index === 0 && !/^outside/i.test(clause) ? clause : `exclude ${clause}`;
+        // Under "Not a fit", "exclude retail" is said twice, and "no sales team" is itself the reason: only its heading says which.
+        const said = REFUSED.test(clause) ? clause : NEGATION.exec(clause)?.index === 0 && !/^outside/i.test(clause) ? `${under || "Not a fit"}: ${clause}` : `exclude ${clause}`;
         const m = new Masked(said, industries);
         found.push(...(onlyInside(m, m.text) ?? []));
-        keep(said);
-      } else keep(mode === "unknown" ? `${under}: ${clause}` : clause);
+        // Under a heading, "Retail, Canada" is one list of what isn't wanted: said one by one, nothing else can be read in it.
+        const parts = clause.split(/,(?!\d{3}(?!\d))/);
+        const each = parts.map((x) => new Masked(x, industries));
+        if (parts.length > 1 && !NEGATION.test(clause) && each.every((x) => x.items.some(isMarket) && !unknownIn(x.text).length)) for (const x of parts) keep(`exclude ${squash(x)}`);
+        else keep(said);
+      } else keep(mode === "unknown" || (under && unknownIn(new Masked(clause, industries).text).length) ? `${under}: ${clause}` : clause);
     }
   };
 
-  const lines = text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\)/gi, ";").replace(/`/g, "").split("\n");
+  const lines = unwrapped(text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\)/gi, ";").replace(/`/g, "").split("\n"));
   const plain = (l: string) => l.replace(/\*\*|__/g, "").replace(/(?<![\w*])\*(?=\S)|(?<=\S)\*(?![\w*])/g, "");
-  const BULLET = /^\s*(?:[-•*–]|\d+[.)])\s+/;
   const indent = (l: string) => /^\s*/.exec(l)![0].replace(/\t/g, "    ").length;
   /** The headings a line is under, outermost first: `#` ones, then bold ones, then short lines, then bullets by their indent. */
-  let above: Array<{ level: number; mode: Mode; text: string }> = [];
+  let above: Array<{ level: number; mode: Mode; text: string; said: boolean }> = [];
+  /** Blank lines and bullets beside it don't end a "no", or a heading gw can't read: only the next heading does. */
+  const holds = (h: { mode: Mode; said: boolean }) => h.mode === "refuses" || (h.mode === "unknown" && h.said);
+  const isPlain = (l: string) => Boolean(l.trim()) && !BULLET.test(l) && !HARD.test(l);
   let ended = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -421,23 +482,43 @@ export function parseStated(text: string, industries: readonly string[] = []): S
     const heads = Boolean(hash || bold || /:$/.test(content) || above_);
     const level = hash ? hash[1]!.length : bold ? 7 : bullet ? 10 + indent(line) : 8;
     if (heads) {
-      above = above.filter((h) => h.level < level);
       const name = kept(content);
+      // "Retail" above a bullet is one more thing under "Not a fit", not the start of something else.
+      const market = new Masked(name, industries).items.some(isMarket);
+      above = above.filter((h) => h.level < level || (market && holds(h)));
       const mode = headingMode(name, industries);
       const list = worst([...above.map((h) => h.mode), mode]);
       if (mode === "unknown") headings.push(name);
       // A heading that names markets wants or refuses them itself.
       const m = new Masked(name, industries);
       if (m.items.some(isMarket)) readUnder(name, mode === "refuses" ? "wants" : list, name);
-      above.push({ level, mode, text: name });
+      above.push({ level, mode, text: name, said: true });
       ended = false;
       continue;
     }
     // A short line's list ends with its bullets; a `#` or bold heading holds until the next one.
-    if (bullet) above = above.filter((h) => h.level < 10 + indent(line));
-    else above = above.filter((h) => h.level < 8 || (h.level === 8 && !ended));
-    const mode = worst(above.map((h) => h.mode));
-    readUnder(content, mode, above.filter((h) => h.mode === mode).at(-1)?.text ?? "");
+    const under = above.filter((h) => (bullet ? h.level < 10 + indent(line) : h.level < 8 || (h.level === 8 && !ended)));
+    const strict = worst(under.map((h) => h.mode));
+    above = above.filter((h) => under.includes(h) || holds(h));
+    let mode = worst(above.map((h) => h.mode));
+    const by = above.filter((h) => h.mode === mode).at(-1)?.text ?? "";
+    // "- Avoid:" and then "- Countries: US" beside it: under it, or the next part of the profile? Nobody can tell.
+    const label = /^([^:]{1,60}):\s/.exec(content);
+    if (mode === "refuses" && strict !== "refuses" && label && headingMode(label[1]!, industries) === "wants") mode = "unknown";
+    // The line a "no" without a market is on its own beside, and one that goes on from a "no" with no full stop between.
+    const near = (step: 1 | -1) => {
+      let j = i + step;
+      while (lines[j] !== undefined && !lines[j]!.trim()) j += step;
+      const at = lines[j];
+      if (at === undefined || HARD.test(at)) return false;
+      const all = sentences(plain(at.replace(BULLET, ""))).filter((x) => x.trim());
+      const x = squash((step === 1 ? all[0] : all.at(-1)) ?? "");
+      const alone = /[.;!]\s*$/.test(plain(at)) || all.length > 1 || !lines.slice(j + 1).some((l) => l.trim());
+      return Boolean(x) && alone && saysNo(x) && !new Masked(x, industries).items.some(isMarket);
+    };
+    const last_ = lines[i - 1] ?? "";
+    const goesOn = isPlain(line) && isPlain(last_) && !/[.;:!?]\s*$/.test(plain(last_)) && !label && NEGATION.test(sentences(plain(last_)).at(-1) ?? "");
+    readUnder(content, mode, by, { before: near(-1), after: near(1), doubt: goesOn });
     ended = false;
     // "…, 50-500 employees. Not a fit" and then "Retail": a line can end with what the next ones are about.
     const last = kept(sentences(content).filter((x) => x.trim()).at(-1) ?? "");
@@ -446,10 +527,10 @@ export function parseStated(text: string, industries: readonly string[] = []): S
     const names = last.replace(new RegExp(NEGATION, "gi"), " ").replace(new RegExp(REFUSES, "gi"), " ");
     // "Exclude our customers" says what it rules out; "Not a fit" leaves that to the lines below.
     if (about === "refuses" && !unknownIn(names).length && !NO_MARKET.test(last)) {
-      above.push({ level: 7, mode: about, text: last });
+      above.push({ level: 7, mode: about, text: last, said: true });
       if (words.at(-1) === last) words.pop();
     }
-    else if ((about === "unknown" || (about === "refuses" && !NEGATION.test(last))) && last === kept(content) && lines[i + 1]?.trim()) (above.push({ level: 8, mode: "unknown", text: last }), headings.push(last));
+    else if ((about === "unknown" || (about === "refuses" && !NEGATION.test(last))) && !bullet && last === kept(content) && lines[i + 1]?.trim()) (above.push({ level: 8, mode: "unknown", text: last, said: false }), headings.push(last));
   }
 
   function readTable(rows: string[][], outer: Mode): void {

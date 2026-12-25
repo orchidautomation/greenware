@@ -182,6 +182,10 @@ export function limitWords(r: Rule, labels: Labels = {}): string {
   return parts.join("; ") || "any size, country and industry";
 }
 
+/** What a play targets, with every limit the rule doesn't have said too: a missing one would read as "same as before". */
+export const targetWords = (r: Rule, labels: Labels = {}): string =>
+  [r.size ? sizeWords(r.size) : "any size", r.countries ? orList(r.countries.map(label(labels))) : "any country", r.industries ? orList(r.industries.map(label(labels))) : "any industry"].join("; ");
+
 /** Countries that take "the" in a sentence. */
 const THE = /^(?:United |Netherlands$|Philippines$|Bahamas$|Maldives$|Gambia$|Czech Republic$|Dominican Republic$|.* Islands$)/;
 /** The whole rule as the client's standard states it. Agents read it, so what only the CRM says is quoted as data. */

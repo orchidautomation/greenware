@@ -47,14 +47,20 @@ function showDecision(d: IcpDecision): void {
     say(`Plays target: ${o.targets}.`, "   ");
     say(o.cost, "   ");
   });
-  if (d.words.length || d.how) {
-    console.log("");
-    showWords(d);
-  }
+  console.log("");
+  // Every limit, the missing ones too: "140 companies match" doesn't say which.
+  if (d.targets) say(`${d.accept || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
+  say(`Never: ${d.never}.`);
+  showWords(d);
   if (d.checks.length) {
     console.log("");
     console.log(bold("Check first"));
-    for (const x of d.checks) wrapHanging(printable(x), termWidth() - 2).forEach((line, i) => console.log(`${i ? " " : "-"} ${line}`));
+    for (const x of d.checks) {
+      // A command stays whole on its own line, so it can be pasted.
+      const [, text, command] = /^(.*?:) (gw client icp .*)$/.exec(printable(x)) ?? [null, printable(x)];
+      wrapHanging(text!, termWidth() - 2).forEach((line, i) => console.log(`${i ? " " : "-"} ${line}`));
+      if (command) console.log(`  ${command}`);
+    }
   }
 }
 
@@ -91,7 +97,7 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   } else if (d.state === "proposed" || d.options.length) d.options.filter((o) => !o.recommended).forEach((o) => console.log(`${o.label}:  ${chooseCommand(cid, d.hash, o)}`));
   // Types can hold commas and spaces, so one is quoted for the shell as it is.
   if (d.nameTypes) console.log(`To name the new-business deal types (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}):  gw client icp ${cid} --accept --expect ${d.hash} --set ${shellArg(`deal_type=${d.nameTypes[0]!}`)}`);
-  const counts = d.state === "proposed" && !details;
+  const counts = d.state !== "confirmed" && !details;
   if (d.state !== "confirmed" && !d.restated && !d.nameTypes) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
   console.log(dim(counts ? "Every count behind this:" : "To read the deals again:"));
   console.log(nextCommand(counts ? `gw client icp ${cid} --details` : `gw client icp ${cid} --refresh`));
@@ -103,7 +109,8 @@ function showPreview(cid: string, p: Preview, set: Record<string, string>): void
   console.log("");
   say(p.sentence, "  ");
   say(`${p.count.toLocaleString("en-US")} ${p.count === 1 ? "company in Clay matches" : "companies in Clay match"} it. Its share of the past wins is counted at the next reading.`, "  ", dim);
-  if (p.words.length || p.how) showWords(p, "  ");
+  say(`Plays target: ${p.targets}. Never: ${p.never}.`, "  ");
+  showWords(p, "  ");
   if (p.words.length && set.also === undefined) say(`To change what is kept in words, give all of it again with --set also="…".`, "  ", dim);
   console.log("");
   console.log(`To save exactly this:  gw client icp ${cid} --accept --expect ${p.hash} ${Object.entries(set).map(([k, v]) => `--set ${shellArg(`${k}=${v}`)}`).join(" ")}`);

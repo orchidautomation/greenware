@@ -941,7 +941,7 @@ Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies,
 
 ### A play at a gate says "replan needed"
 
-At Gate B, `the client's standards changed since Gate A was approved (icp.company.default)` means exactly that: Gate A approved a plan written under other rules, for example before you approved a new customer profile. Its approval no longer counts, and Publish would stop. Run the command it gives, which has the play planned again, or put the standard back as it was.
+At Gate B, `the client's standards changed since Gate A was approved (icp.company.default)` means exactly that: Gate A approved a plan written under other rules, for example before you approved a new customer profile. Its approval no longer counts, and Publish would stop. Run the command it gives, which has the play planned again. Typing the old rule again with `gw client standard` doesn't clear it, because that makes a new version. If the change was a mistake, restore `clients/<id>/standards.json` from git instead.
 
 At either gate:
 
@@ -1625,9 +1625,15 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 Nothing is wrong. A correction is shown before it is saved. Copy the command under `To save exactly this`.
 
-### `gw client icp`: "gw couldn't tell what … rules out"
+### `gw client icp`: "gw couldn't tell what … rules in or out"
 
-The quoted words name something gw can't match, or put a word it doesn't know beside a market ("Canada is a stretch"). They may rule that market out, so gw targets nothing in them and suggests no new market. They are kept in the rule for every play to read. To settle it, say what you mean: `gw client icp <id> --set countries="United States, Canada"`, or reword the conditions with `--set also="never Canada"`.
+The quoted words name something gw can't match, or put a word it doesn't know beside a market ("Canada is a stretch", "HVAC and construction contractors in the US"). They may be a limit, so gw targets nothing in them, and marks nothing `(recommended)` or `(suggested)` until they are settled. They are kept in the rule for every play to read. Say what you mean: `gw client icp <id> --set countries="United States, Canada"`, or reword the conditions with `--set also="never Canada"`.
+
+A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a count, not advice. The command under it shows the profile with that market in it, and saves nothing yet.
+
+### `gw client icp`: "Not saved: nothing here can be approved as it stands"
+
+gw couldn't read which sizes, countries or industries the client means, or it shows options and recommends none. In the first case approving would quietly target all of them, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second, copy the command of the option you want.
 
 A line that says gw doesn't know what "Tier 3" says is the same for a heading, a label or a table column. Rename it to something plain (`Target`, `Not a fit`) where the profile is stated, then `gw client icp <id> --refresh`.
 

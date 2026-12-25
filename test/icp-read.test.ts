@@ -79,6 +79,29 @@ const RULED_OUT: Array<[text: string, never: string[]]> = [
   ["Tier 1: construction, United States. Tier 3: retail, Canada", [RE, CA]],
   ["| Attribute | Target | Avoid |\n|---|---|---|\n| Industry | Construction | Retail |\n| Country | US | Canada |", [RE, CA]],
   ["| Attribute | Target | Someday |\n|---|---|---|\n| Industry | Construction | Retail |\n| Country | US | Canada |", [RE, CA]],
+  // Laid out so the "no" and what it rules out are apart.
+  ["Construction companies in the United States, 50-500 employees.\n\nNot a fit:\n\nRetail, Canada", [RE, CA]],
+  ["Construction, United States.\n\nNot a fit:\n\nRetail\n\nCanada", [RE, CA]],
+  ["Construction, United States.\n\nTier 3:\n\nRetail\n- Canada", [RE, CA]],
+  ["Construction, United States.\nWe do not sell to companies in retail,\nCanada or France.", [RE, CA, "France"]],
+  ["Construction, United States.\nWe do not sell to companies in\nretail or\n\nCanada.", [RE, CA]],
+  ["Construction, United States.\nWe never sell to anyone in the wide world of retail, whoever asks\nCanada and France come up often", [RE, CA, "France"]],
+  ["- Construction, United States\n- Never retail,\n  Canada", [RE, CA]],
+  ["Construction, United States\nNo retail\nCanada", [RE, CA]],
+  ["- Construction, United States\n- Avoid:\n- Retail\n- Canada", [RE, CA]],
+  ["- Construction\n- Avoid:\n- Retail\n- Countries: Canada", [RE, CA]],
+  ["- Construction, United States\n- Avoid:\n  - Retail\n- Canada", [RE, CA]],
+  ["Avoid:\n- Retail\nCanada", [RE, CA]],
+  ["Construction in the United States. North America excl. Canada", [CA]],
+  ["Construction. North America ex. Canada", [CA]],
+  ["Construction, excl. Canada", [CA]],
+  ["Construction in the United States, 50-500 employees. Retail. Not a fit.", [RE]],
+  ["Construction in the United States, 50-500 employees. Not a fit. Retail.", [RE]],
+  ["Construction in the United States.\nRetail.\nNot a fit.", [RE]],
+  ["Construction in the United States.\n\nNever.\nRetail and Canada", [RE, CA]],
+  ["- Construction in the United States\n- Canada\n- Not a fit", [CA]],
+  ["Construction in the United States. Retail. We don't sell to them.", [RE]],
+  ["Construction in the United States. Retail. Hard pass.", [RE]],
   ["| Industry | Sell? |\n|---|---|\n| Construction | yes |\n| Retail | no |", [RE]],
 ];
 
@@ -140,6 +163,10 @@ const ORDINARY: Array<[text: string, limits: string]> = [
   ["no more than 500 employees, construction", `null-500 | | ${CO}`],
   ["Less than 500 employees, no fewer than 50 employees", "50-499 | | "],
   ["Construction, 50-500 employees, without an in-house marketing team, in the United States", `50-500 | ${US} | ${CO}`],
+  ["We sell to construction companies in the\nUnited States with 50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["Construction and retail companies with 50-500 employees that are based\nin the United States or Canada.", `50-500 | ${US},${CA} | ${CO},${RE}`],
+  ["Construction\nUnited States\n50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["- Avoid:\n- existing customers\n\nTarget:\n- Construction\n- United States", ` | ${US} | ${CO}`],
   ["VP Operations at US construction companies with 50-500 employees", `50-500 | ${US} | ${CO}`],
   ["Construction in the United States, 50-500 employees; must run Salesforce; at least two depots", `50-500 | ${US} | ${CO}`],
 ];
@@ -218,6 +245,14 @@ test("every condition is kept in full, however many and however long, and a save
     const again = read(ruleSentence(before)).rule;
     expect([text, limitsOf(again), again.also]).toEqual([text, limitsOf(before), before.also]);
   }
+});
+
+test("what is under a \"no\" keeps it, whatever its own first word is", () => {
+  expect(read("Construction. Not a fit: dropshippers, marketplaces").rule.also).toEqual(["exclude dropshippers, marketplaces"]);
+  expect(read("Construction\n\nNot a fit:\n- blockchain startups\n- Without a sales team\n- no website\n- Exclude agencies").rule.also).toEqual(["exclude blockchain startups", "Not a fit: Without a sales team", "Not a fit: no website", "Exclude agencies"]);
+  // Signs to reach a company by are no limit, and no line among them heads the next.
+  const signs = read("**Industry**: Construction\n\n**Signals**\n- Recently raised funding\n- Hiring SDRs");
+  expect([signs.rule.also, signs.headings, bars(...signs.rule.also).unsettled]).toEqual([["Signals: Recently raised funding", "Signals: Hiring SDRs"], [], []]);
 });
 
 test("an exclusion ends where a new limit starts, and keeps what it is about", () => {

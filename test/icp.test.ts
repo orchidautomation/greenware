@@ -57,7 +57,7 @@ test("wins that contradict the stated size are one question, with the evidence a
     "Keep what was stated. Plays target: 200–2,000 employees; United States; Field Services (136 companies in Clay). Plays skip companies like 44 it won. Holds 46 of 100 past wins, and won 46 of 136 (34%) of such companies.",
   ]);
   expect(asks[0]!.ask!.recommended).toBe(asks[0]!.ask!.options[0]!);
-  expect(asks[0]!.evidence).toBe("Of what was stated, only 46 of its 100 past wins (46%) fit. 51–199 employees: won 44 of 134 (33%). What was stated: 46 of 136 (34%).");
+  expect(asks[0]!.evidence).toBe("Of what was stated, only 46 of its 100 past wins (46%) fit. 51–199 employees: won 44 of 134 (33%). What was stated: 46 of 136 (34%). Never: only what is in words, below.");
   // Share inside, win rate inside and outside, and the samples behind both.
   expect(fact(f, "size").evidence).toContain("46 of its 100 past wins (46%) fit. Won 46 of 136 (34%) inside and 54 of 164 (33%) outside.");
   expect(asks[0]!.says).toBe('Companies with 51–2,000 employees, based in the United States, whose industry is "Field Services". Also, as stated and not checked against deals: exclude competitors.');
@@ -271,7 +271,7 @@ test("the same counts read again keep a yes good", async () => {
 test("a profile stated in Clay is checked again before a yes", async () => {
   const { f } = client({ name: "smaller", context: "200-2,000 employees" });
   await collect(f);
-  expect(icpDecision(f, "acme")!.options.at(-1)!.targets).toStartWith("200–2,000 employees (");
+  expect(icpDecision(f, "acme")!.options.at(-1)!.targets).toStartWith("200–2,000 employees; any country; any industry (");
   crmIsNow(f, { name: "smaller", context: "200-2,000 employees; never union contractors" });
   expect(() => yes(f)).toThrow('Now Clay\'s business context says: "200-2,000 employees; never union contractors"');
   await collect(f);
@@ -476,13 +476,17 @@ Of what was stated, only 46 of its 100 past wins (46%) fit.
 51–199 employees: won 44 of 134 (33%). What was stated: 46 of 136 (34%).
 
 1. Also target 51–199 employees (recommended)
-   Plays target: 51–2,000 employees (270 companies in Clay).
+   Plays target: 51–2,000 employees; any country; any industry (270 companies in
+   Clay).
    Holds 90 of 100 past wins, and won 90 of 270 (33%) of such companies.
 
 2. Keep what was stated
-   Plays target: 200–2,000 employees (136 companies in Clay).
+   Plays target: 200–2,000 employees; any country; any industry (136 companies
+   in Clay).
    Plays skip companies like 44 it won. Holds 46 of 100 past wins, and won 46 of
    136 (34%) of such companies.
+
+Never: nothing is ruled out.
 
 Option 1:  gw client icp acme --accept --expect ${hash}
 Option 2:  gw client icp acme --accept --expect ${hash} --set rule=stated
@@ -501,6 +505,8 @@ next: gw client icp acme --details
   Companies with 50–1,000 employees.
   270 companies in Clay match it. Its share of the past wins is counted at the
   next reading.
+  Plays target: 50–1,000 employees; any country; any industry. Never: nothing is
+  ruled out.
 
 To save exactly this:  gw client icp acme --accept --expect `);
   const asked = icp("--accept", "--expect", hash, "--set", "size=50-1,000");
@@ -555,7 +561,7 @@ test("what a standard says about applying the profile is shown, covered by the y
   expect(d.how).toBe(HOW);
   expect(fact(f, "how").says).toBe(`How to apply it: ${HOW}`);
   // It may rule out a market, so nothing is added.
-  expect([d.options, d.checks.join()]).toEqual([[], expect.stringContaining('gw couldn\'t tell what "Audience aud_1 minus the Do Not Target list" and "never include franchises" rule out')]);
+  expect([d.options, d.checks.join()]).toEqual([[], expect.stringContaining('gw couldn\'t tell what "Audience aud_1 minus the Do Not Target list" and "never include franchises" rule in or out')]);
   // Changed since: the yes was to the other one.
   how("Audience aud_2");
   expect(() => icpPart.accept(f, "acme", { expect: d.hash }, "dana")).toThrow(`You read: "200-2,000 employees ${HOW}"\nNow the icp.company.default standard (v2) says: "200-2,000 employees Audience aud_2"`);
@@ -616,6 +622,34 @@ test("a profile that contradicts itself is never offered, and one that only leav
   setStandard(f, "acme", { key: ICP_STANDARD, rule: "200-2,000 employees, US only" });
   await collect(f);
   expect(() => yes(f, { countries: "United States, France" })).toThrow('it would target France, which the profile rules out ("US only")');
+});
+
+test("limits gw couldn't read are asked for, and never saved as \"any\" in silence", async () => {
+  const { f } = client("smaller", "HVAC and field services contractors in the US, 200-2,000 employees");
+  await collect(f);
+  const d = icpDecision(f, "acme")!;
+  expect([d.title, d.options, d.accept, d.targets]).toEqual(["Acme: what does its stated profile limit?", [], null, "200–2,000 employees; any country; any industry"]);
+  const cant = "nothing here can be approved as it stands, because gw couldn't read which countries and industries the client means";
+  for (const given of [{}, { rule: "stated" }, { size: "50-1,000" }] as Record<string, string>[]) expect(() => yes(f, given)).toThrow(cant);
+  expect(() => previewCorrections(f, "acme", { countries: "United States" })).toThrow("couldn't read which industries the client means");
+  const p = previewCorrections(f, "acme", { countries: "United States", industries: "any" });
+  expect([p.targets, p.words]).toEqual(["200–2,000 employees; United States; any industry", ["HVAC and field services contractors in the US"]]);
+  expect(approvedProfile(f, "acme")).toBeNull();
+  // The page prints what a play would target, limit by limit, and what it never does.
+  const out = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "icp", "acme"], { env: { ...process.env, GW_HOME: f.root, COLUMNS: "200", NO_COLOR: "1" } as Record<string, string> }).stdout.toString();
+  expect(out).toContain("Read so far: 200–2,000 employees; any country; any industry.\nNever: nothing is ruled out.\n");
+});
+
+test("a market it also wins in is named with a command that adds it, and never recommended, while words are unread", async () => {
+  const { f } = client({ name: "made", groups: [{ size: 120, country: "United States", industry: "Construction", won: 30, lost: 30 }, { size: 120, country: "Canada", industry: "Hospital and Health Care", won: 45, lost: 30 }] }, "Construction in the United States, 51-500 employees; exclude agencies");
+  await collect(f);
+  const d = icpDecision(f, "acme")!;
+  expect([d.options, d.targets, d.never]).toEqual([[], "51–500 employees; United States; Construction", "only what is in words, below"]);
+  const line = d.checks.find((x) => x.startsWith("It also wins in Canada"))!;
+  expect(line).toBe('It also wins in Canada (45 of 75). If that isn\'t ruled out: gw client icp acme --set "countries=United States, Canada"');
+  // Each command does what it says, a name with "and" in it too.
+  expect(previewCorrections(f, "acme", { countries: "United States, Canada" }).targets).toBe("51–500 employees; United States or Canada; Construction");
+  expect(previewCorrections(f, "acme", { industries: "Construction, Hospital and Health Care" }).targets).toBe("51–500 employees; United States; Construction or Hospital and Health Care");
 });
 
 test("only what a play may still find is said to be unchecked", async () => {
