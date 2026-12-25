@@ -31,6 +31,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^Not saved: it would target /, "gw-client-icp-not-saved-it-would-target--which-the-profile-rules-out"],
   [/^Not saved: a play couldn't run this profile/, "gw-client-icp-not-saved-a-play-couldnt-run-this-profile"],
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
+  [/^Nothing was saved: (?:the sheet has no line|a correction names|(?:fields|rules)\.\S+: |.*(?:is a field of .*; say which|has no correction after|is corrected twice|is on the sheet twice|is somebody's contact detail))/, "nothing-was-saved-the-sheet-has-no-line--or--holds-no-value-"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "--from--would-undo-an-approved-gate"],
   [/^--from takes a play that waits for you/, "--from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],

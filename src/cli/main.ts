@@ -310,7 +310,18 @@ Clients
       (what's done, what's missing)
   gw client refresh <id> [--branch]
       re-read workspace facts into workspace.json
-      (audiences, counts, field ids)
+      (audiences, counts, field ids), and say what changed on the client's
+      sheet since it was approved; no change, no question
+  gw client sheet <id> [--all] [--json]
+      one page of what Greenware knows about the client
+      (who must never be contacted, its rules, what its fields mean), with
+      questions first and guesses marked. Every line is whole; --all adds each
+      one's key, evidence and full list of values
+  gw client approve <id> --expect <code> [--correct "<line>=<what is right>"]...
+        [--not-a-secret] [--branch] [--json]
+      approve the sheet gw client sheet printed
+      corrections go in the same command. If a line changed since, it shows the
+      change and approves nothing. Only a person can run it, never a stage
   gw client audience list <id> [--json]
       list the client's inventoried audiences (filters, counts,
       owner, plays and signals) from workspace.json, and its
@@ -323,6 +334,7 @@ Clients
         [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
         [--precedes "t_freecheck before findymail"]
         [--write-switch "wf_crmsave:Production=true,Dry Run=false"]
+        [--uses t_abc123]
         [--clear-constraints] [--branch] [--not-a-secret]
       set an always-on client standard
       (versioned; every plan must map it and meet its constraints)
@@ -1003,7 +1015,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { dim, nextLine } = await import("./format.ts");
       console.log("gw start asks you a few questions, so it needs a terminal.");
       console.log(dim("The same steps by hand:"));
-      for (const step of ["gw demo", "gw init ~/factory", "gw client add <id> --domain <company.com>", "gw client login <id>", "gw client research <id>", "gw client standards <id> --accept", 'gw idea <id> "<ask>"']) console.log(`  ${step}`);
+      for (const step of ["gw demo", "gw init ~/factory", "gw client add <id> --domain <company.com>", "gw client login <id>", "gw client research <id>", "gw client sheet <id>", 'gw idea <id> "<ask>"']) console.log(`  ${step}`);
       console.log(nextLine("gw start", "in your own terminal"));
       return 0;
     }
@@ -1893,7 +1905,7 @@ function yesNeedsTerminal(command: string): string {
  * commit subject. Null for a form that writes nothing (standards without --accept, precedent without --forget).
  */
 /** The client subcommands that take --branch. */
-const BRANCH_SUBCOMMANDS = new Set(["research", "functions", "refresh", "standard", "standards", "decide", "precedent"]);
+const BRANCH_SUBCOMMANDS = new Set(["research", "functions", "refresh", "standard", "standards", "decide", "precedent", "approve"]);
 
 function branchChange(sub: string, cid: string, p: Parsed): { slug: string; title: string } | null {
   const key = p.positional[1] ?? "";
@@ -1907,10 +1919,46 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
       return forget.length ? { slug: `precedent-forget-${forget[0]}`, title: `${cid}: forget precedent ${forget.join(", ")}` } : null;
     },
     functions: () => ({ slug: "functions", title: `${cid}: shortlist Clay functions` }),
+    approve: () => ({ slug: "approve-sheet", title: `${cid}: approve the client sheet` }),
     refresh: () => ({ slug: "refresh", title: `${cid}: refresh workspace facts` }),
     research: () => ({ slug: "research", title: `${cid}: onboarding research` }),
   };
   return changes[sub]?.() ?? null;
+}
+
+/**
+ * After `gw client refresh` re-read the workspace: what a person approved and now reads differently, and only that. A
+ * client set up before the sheet existed is told about it once.
+ */
+async function sheetSince(f: Factory, cid: string): Promise<void> {
+  const { offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
+  const { dim, nextCommand, termWidth } = await import("./format.ts");
+  const { sheet, changes } = await refreshSheet(f, cid);
+  const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
+  if (sheet.interrupted) {
+    console.log(wrapHanging(`! An approval by ${sheet.interrupted.by} was cut short on ${sheet.interrupted.at.slice(0, 10)}: some of its lines may be saved, and it isn't on record.`, termWidth()).join("\n"));
+    console.log(nextCommand(`gw client sheet ${cid}`));
+  }
+  if (!sheet.approved) {
+    for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}.`, termWidth()).join("\n")));
+    if (offerSheetOnce(f, cid)) {
+      console.log(wrapHanging(`${cid} has a new page: everything Greenware knows about the client, to read and approve once. Its plays keep working without it.`, termWidth()).join("\n"));
+      console.log(nextCommand(`gw client sheet ${cid}`));
+    }
+    return;
+  }
+  const { approveCommand, changeLines } = await import("./client-sheet.ts");
+  for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
+  if (!changes?.length) {
+    console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
+    return;
+  }
+  recordShown(f, sheet);
+  console.log(`${changes.length} ${changes.length === 1 ? "line" : "lines"} of the client's sheet changed since ${sheet.approved!.by} approved it:`);
+  for (const line of changeLines(changes)) console.log(line);
+  console.log(dim(`Counts that moved aren't listed: gw client sheet ${cid} --all`));
+  console.log(dim(`To fix one while approving, add --correct "${changes[0]!.key}=<what is right>"`));
+  console.log(nextCommand(approveCommand(cid, sheet.hash)));
 }
 
 async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof needFor>, io: Io, onBranch = false): Promise<number> {
@@ -2043,7 +2091,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "research") {
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
-    console.log(nextCommand(`gw client status ${cid}`, "accept the proposed standards, then start a play"));
+    const { sheetLines, showSheet } = await import("./client-sheet.ts");
+    console.log("");
+    for (const line of sheetLines(await showSheet(f, cid, { again: true }))) console.log(line);
     return 0;
   }
   if (sub === "login") {
@@ -2149,6 +2199,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const note = audiencesNote(w);
     if (note) {
       console.log(`${cid}: ${note} → ${join(f.root, "clients", cid, "workspace.json")}`);
+      await sheetSince(f, cid);
       return 0;
     }
     console.log(
@@ -2157,7 +2208,36 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     for (const warning of w.warnings ?? []) {
       for (const [k, l] of wrapHanging(`! ${warning}`, termWidth()).entries()) console.log(yellow(k ? `  ${l}` : l));
     }
+    await sheetSince(f, cid);
     return 0;
+  }
+  if (sub === "sheet") {
+    const { approveCommand, sheetLines, showSheet } = await import("./client-sheet.ts");
+    const sheet = await showSheet(f, cid);
+    // `approve` is always there: correcting an approved page takes its code as well.
+    if (io.json) io.emit({ ...sheet, approve: approveCommand(cid, sheet.hash), next: sheet.approved?.current ? null : approveCommand(cid, sheet.hash) });
+    else for (const line of sheetLines(sheet, termWidth(), p.bool("all"))) console.log(line);
+    return 0;
+  }
+  if (sub === "approve") {
+    const { approve, approveCommand } = await import("./client-sheet.ts");
+    const corrections = p.list("correct");
+    const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
+    const expect = p.str("expect");
+    if (!expect) {
+      for (const c of corrections) refuseSecrets(c, "This correction", vouched);
+      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", corrections, vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
+    }
+    const done = await approve(f, cid, { expect, corrections, vouched, branch: onBranch });
+    const ok = done.outcome.kind === "approved";
+    // The saved correction is committed on its own branch, so the page read with it can only be approved from there.
+    if (onBranch && done.outcome.kind === "reread") done.next = `git switch ${(await import("../core/git-branch.ts")).branchNow(f.root)} && ${done.next}`;
+    if (io.json) io.emit({ ...done.outcome, next: done.next });
+    else {
+      for (const line of done.lines) console.log(line);
+      console.log(nextCommand(done.next));
+    }
+    return ok ? 0 : 1;
   }
   if (sub === "audience forget") {
     const { forgetRecipe } = await import("../core/audience-recipes.ts");
@@ -2310,7 +2390,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const requiresInput = [...p.list("requires-input").map((x) => parseRequiresInput(x)), ...p.list("requires-input-regex").map((x) => parseRequiresInput(x, true))];
     const precedes = p.list("precedes").map(parsePrecedes);
     const writeSwitch = p.list("write-switch").map(parseWriteSwitch);
-    const constrained = requiresInput.length > 0 || precedes.length > 0 || writeSwitch.length > 0 || p.bool("clear-constraints");
+    const uses = p.list("uses");
+    const constrained = uses.length > 0 || requiresInput.length > 0 || precedes.length > 0 || writeSwitch.length > 0 || p.bool("clear-constraints");
     // A new standard needs its rule; an existing one keeps it when only its constraints change.
     const rule = p.str("rule") ?? (constrained && loadStandards(f, cid).some((x) => x.key === key) ? undefined : need(p.str("rule"), '--rule "<the rule>"'));
     const s = setStandard(f, cid, {
@@ -2321,6 +2402,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       requiresInput: requiresInput.length ? requiresInput : undefined,
       precedes: precedes.length ? precedes : undefined,
       writeSwitch: writeSwitch.length ? writeSwitch : undefined,
+      uses: uses.length ? uses : undefined,
       clearConstraints: p.bool("clear-constraints"),
       vouched,
     });
@@ -2335,11 +2417,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "standards") {
     if (p.bool("not-a-secret") && !p.bool("accept")) throw new UsageError("--not-a-secret goes with --accept: gw client standards <id> --accept --not-a-secret");
     const { acceptProposedStandards, loadStandards, shownRule } = await import("../core/standards.ts");
-    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[] }>) =>
+    const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[]; uses?: unknown[] }>) =>
       table(
         ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
         all.map((x) => {
-          const checks = (x.requiresInput?.length ?? 0) + (x.precedes?.length ?? 0) + (x.writeSwitch?.length ?? 0);
+          const checks = (x.requiresInput?.length ?? 0) + (x.precedes?.length ?? 0) + (x.writeSwitch?.length ?? 0) + (x.uses?.length ?? 0);
           return [x.key, `v${x.version}`, shownRule(x.rule), x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
         }),
         { flex: 2 },

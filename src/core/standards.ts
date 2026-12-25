@@ -3,6 +3,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendJsonl, nowIso, readFile, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
+import { oneLine } from "./reasons.ts";
+import { ruleExamples } from "./rule-examples.ts";
 import { findSecrets, refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
@@ -71,6 +73,10 @@ export const Standard = z.object({
   requiresInput: z.array(RequiresInput).min(1).optional(),
   precedes: z.array(Precedes).min(1).optional(),
   writeSwitch: z.array(WriteSwitch).min(1).optional(),
+  /** Functions a plan that applies this standard must call: a node under `## Primitives` calls each one (ORCHID-763). */
+  uses: z.array(FunctionId).min(1).optional(),
+  /** A plan that keeps the checked constraints and one that breaks them, in words. Absent on a prose-only standard. */
+  examples: z.object({ passes: z.string(), fails: z.string() }).optional(),
   version: z.number().int().positive(),
   by: z.string(),
   at: z.string(),
@@ -239,32 +245,37 @@ export const ProposedStandards = z.object({
 /** A rule as a list shows it. One that may hold a password or key is only named: it is in the file. */
 export const shownRule = (rule: string): string => (findSecrets(rule).length ? "(not shown: it looks like it holds a password or key)" : rule);
 
-/** What a person is asked to accept, and the standards it would replace. An acceptance given `seen` takes only that. */
-export function standardsSeen(f: Factory, clientId: string): string {
-  const files = [join(clientDir(f, clientId), "standards.proposed.json"), path(f, clientId)];
-  return JSON.stringify(files.map((x) => (existsSync(x) ? readFile(x) : null)));
-}
-
 /**
  * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like
  * it holds a secret stops all of them. A customer profile a person already approved beside the client's wins stays:
  * research's guess would replace it and cancel the approval.
  */
-export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }, seen?: string): Standard[] {
+export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
     const proposed = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
     const inFile = `It is still in that file, where research wrote it, and gw doesn't change it. A person has to edit it out of the file, and replace it in the tool it is for if it is a real one; then accept the standards again.`;
     for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, { ...vouched, inFile });
-    if (seen !== undefined && seen !== standardsSeen(f, clientId)) throw new FactoryError(`${clientId}'s standards or the proposal changed while this question was open, so nothing was accepted. Read what is there now.\nnext: gw client standards ${clientId}`);
     // Required here because icp.ts imports this module.
     const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
     const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
-    const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched }));
+    const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { ...s, uses: impliedUses(f, clientId, s.implementation), by, vouched }));
     rmSync(p);
     return out;
   });
+}
+
+/**
+ * The functions an `implementation` says apply the rule, so a plan can be held to them: ids the client's catalog lists.
+ * None when the text hedges or gives a choice ("unknown", "t_a or t_b"): that stays prose.
+ */
+export function impliedUses(f: Factory, clientId: string, implementation: string): string[] {
+  const ids = [...new Set(implementation.match(/(?<![A-Za-z0-9_])(?:t|wf)_[A-Za-z0-9]+(?![A-Za-z0-9_])/g) ?? [])];
+  const catalog = join(clientDir(f, clientId), "functions.json");
+  if (!ids.length || !existsSync(catalog) || /\b(?:not|never|don't|unknown|deprecated|old|instead|unless)\b/i.test(implementation) || (ids.length > 1 && /\bor\b/i.test(implementation))) return [];
+  const known = readFileSync(catalog, "utf8");
+  return ids.filter((id) => new RegExp(`"(?:function:|workflow:)?${id}"`).test(known));
 }
 
 function path(f: Factory, clientId: string): string {
@@ -344,6 +355,7 @@ export function setStandard(
     requiresInput?: RequiresInput[];
     precedes?: Precedes[];
     writeSwitch?: WriteSwitch[];
+    uses?: string[];
     /** Drop every machine-checked constraint (the standard becomes prose-only). */
     clearConstraints?: boolean;
     by?: string;
@@ -364,14 +376,24 @@ export function setStandard(
     const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
     // The customer profile's filter was counted for its rule: a rule typed by hand doesn't keep it, only what a person said beside it.
     const kept = prev && rule.trim() !== prev.rule ? howToApply(prev.implementation) : prev?.implementation;
-    const next = Standard.parse({
-      key: s.key,
-      rule: rule.trim(),
-      implementation: (s.implementation ?? kept ?? "").trim(),
-      golden: s.golden ?? prev?.golden ?? [],
+    const implementation = (s.implementation ?? kept ?? "").trim();
+    // A new implementation takes its check with it: a plan is never held to the function the old one named.
+    const moved = prev?.uses && !s.clearConstraints && implementation !== prev.implementation ? impliedUses(f, clientId, implementation) : undefined;
+    const uses = keep(s.uses ?? moved, prev?.uses);
+    const checks = {
       ...(requiresInput?.length ? { requiresInput } : {}),
       ...(precedes?.length ? { precedes } : {}),
       ...(writeSwitch?.length ? { writeSwitch } : {}),
+      ...(uses?.length ? { uses } : {}),
+    };
+    const examples = ruleExamples(checks);
+    const next = Standard.parse({
+      key: s.key,
+      rule: rule.trim(),
+      implementation,
+      golden: s.golden ?? prev?.golden ?? [],
+      ...checks,
+      ...(examples ? { examples } : {}),
       version: (prev?.version ?? 0) + 1,
       by: s.by ?? process.env.USER ?? "human",
       at: nowIso(),
@@ -398,7 +420,8 @@ export function constraintLines(s: Standard): string {
   );
   const order = (s.precedes ?? []).map((c) => `- Order: \`${c.first}\` runs before \`${c.then}\` on every path of workflow.mmd (quote the \`${c.first}\` node in this standard's ## Standards row)\n`);
   const switches = (s.writeSwitch ?? []).map((w) => `- Write switch: \`${w.function}\` writes only when ${switchLine(w, true)}. Plans start in dry run: every node that calls it passes ${switchLine(w, false)} (real booleans, never "true" in quotes), the ## Standards row quotes those values, and contract.json has a deterministic \`switch:${w.function}\` assertion that Verify proves in dry run. Writes go on only as a golive.md edit\n`);
-  return [...req, ...order, ...switches].join("");
+  const uses = (s.uses ?? []).map((id) => `- Uses: a node under ## Primitives calls \`${id}\`, before anything is sent, or this standard's ## Standards row says "n/a" and why\n`);
+  return [...uses, ...req, ...order, ...switches, ...(s.examples ? [`- Passes: ${s.examples.passes}\n- Fails: ${s.examples.fails}\n`] : [])].join("");
 }
 
 export function renderStandards(f: Factory, clientId: string): void {
@@ -407,7 +430,7 @@ export function renderStandards(f: Factory, clientId: string): void {
     ? all
         .map(
           (s) =>
-            `### \`${s.key}\` (v${s.version})\n- Rule: ${s.rule}\n${s.implementation ? `- Implementation: ${s.implementation}\n` : ""}${
+            `### \`${s.key}\` (v${s.version})\n- Rule: ${oneLine(s.rule)}\n${s.implementation ? `- Implementation: ${oneLine(s.implementation)}\n` : ""}${
               s.golden.length ? `- Golden records: ${s.golden.map((g) => `${g.entityType} ${g.recordId} → ${g.expect}`).join("; ")}\n` : ""
             }${constraintLines(s)}- Set by ${s.by}, ${s.at.slice(0, 10)}`,
         )

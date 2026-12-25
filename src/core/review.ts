@@ -12,6 +12,7 @@ import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
+import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
@@ -31,7 +32,7 @@ import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
-import { declaredWriteSwitches } from "./standard-constraints.ts";
+import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
@@ -326,6 +327,16 @@ function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest
   return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
 }
 
+/** What the plan checks on the client's rules and field meanings leave to a person: a departure, or something gw can't tell (ORCHID-763). */
+function fieldMeaningLines(f: Factory, play: PlayState): ReviewLine[] {
+  try {
+    const dir = playDir(f, play);
+    return [...meaningLines(dir), ...lateUses(dir)].map((text): ReviewLine => ({ text, tone: "warn" }));
+  } catch (e) {
+    return [{ text: `The client's rules and field meanings can't be read for this play: ${(e as Error).message}`, tone: "warn" }];
+  }
+}
+
 /** What Gate A needs from the person: the one list every view and the refusal share (gate-asks.ts). */
 function listLines(f: Factory, play: PlayState): ReviewLine[] {
   let lines: ReviewLine[];
@@ -369,7 +380,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", st
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...lead, ...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), ...reps, target, ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
+    return plainLines([...lead, ...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), ...reps, target, ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
   }
   const report = gateBReport(f, play, steps);
   const trusts = trustsListLine(f, play);

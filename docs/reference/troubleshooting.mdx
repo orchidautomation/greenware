@@ -2335,6 +2335,51 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 `gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal, so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.
 
+### "Nothing was approved: …'s sheet changed since you read it"
+
+`gw client approve` takes the code of the page you read. Something on it reads differently now (a refresh moved a count, a rule somebody set, a file edited by hand), so your yes would have covered a line you never saw. The command prints each change as `was` and `now`, and ends with the same command for the page as it is, your corrections included: read the changes, then run it. "isn't the code of …'s sheet as it stands" is the same refusal for a page this factory has no record of showing; the current page is printed under it. "Nothing was approved again" means somebody already said yes to the sheet; send a correction with the new code if you still want one.
+
+### "Nothing was saved: the sheet has no line …" or "… holds no value …"
+
+A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) couldn't be taken, so none was. The message says what is wrong and ends with your words in the command to fix and send again:
+
+- `the sheet has no line "…"`: use a key as `gw client sheet <client> --all` shows it, such as `fields.closed_won`.
+- `"Stage" holds no value "…"`: a field's meaning is one or more of its own values, separated by commas, or `none`. The message lists the values. If the stage is new in Clay, run `gw client refresh <client>` first.
+- `… aren't among the values of "Stage" that were read`: the field holds more values than gw reads. Put a value in double quotes to use it exactly as typed (`closed_won=Closed Won, "Signed"`).
+- `"Signed" can't be both closed-won and closed-lost`: two corrections name the same stage. Name it in one.
+- `"DNC Code" is a number field, and gw doesn't read which of its values count` (on the page): name the values yourself in double quotes, such as `--correct 'fields.do_not_contact_value="1"'`, or give a yes/no or text field.
+- `rules.persona.default still has the blank <what is right> in it`: the printed command was sent without filling it in.
+- `Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it` (on the page): take it out of `clients/<client>/standards.proposed.json`, or correct that line in your own words. If you have read it there and it is no secret, `gw client standards <client> --accept --not-a-secret` adopts it with the other proposals.
+- `"Email Status" is a field of companies and people; say which`: use the correction it prints, such as `--correct "fields.do_not_contact=people: Email Status"`.
+- `"(email left out)" stands for an address this page doesn't show`: leave that line as it is, or write the rule without the address. `gw client standard <client> <key> --rule "…"` changes one that has to name it.
+- `… is somebody's contact detail`: the sheet's files are committed. Put people to leave out on a list with `gw client suppression`.
+
+### A plan fails with "leaves out …, but the client's closed-won is …"
+
+The plan cuts by part of a field meaning a person approved, or counts a value that isn't part of it (`counts "…" as closed-won too`). `gw retry` plans again with the error in front of the agent. If this play really means something else, the plan says so with the line the error prints, ``- Departs from `fields.closed_won`: <why>`` under `## Risks`, and you read it at Gate A next to what the cut leaves out. Naming the meaning in `spec.md` or in passing changes nothing. A segment or a search says it as `departsFrom` in `segment.json` or `search.json`. If the meaning itself is wrong, fix it for every later play with `gw client sheet <client>` and `gw client approve … --correct "fields.closed_won=…"`; a play already running keeps the version it started with.
+
+`writes "closed won", but the stored value is "Closed Won"` and `matches nothing` are the same failure: the cut wouldn't find the records. `cuts by "Is Won", which doesn't pick the same deals` is the one for the CRM's own flag, with the counts that differ, and `questions.json: Q1 asks what closed-won means, which the client's sheet already settles` is Clarify asking what you have already answered.
+
+### "An approval by … was cut short"
+
+`gw client approve` stopped partway, because its process was killed or the computer went off. Some of its lines may be saved, and nothing records that anybody approved them. The page under the message is what holds now: read it, correct it and approve it. The message goes away once an approval goes through.
+
+### Gate A says "… so gw can't tell whether it uses the values a person approved"
+
+Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the play's `client-facts.md`. Other lines of the same kind: `"Won" is not a value "Stage" held when it was read` (a typo, or a stage added since: `gw client refresh <client>`), and `cuts by "Is Won" … but not every deal could be compared`. Approve if the cut is right, or `gw reject … --gate A --comment "…"` with what it should say.
+
+`plan.md reuses "…" (audseg_…), whose filter compares "Stage" …` is the same for a saved audience: the line holds its filter, to compare with `client-facts.md`. If gw hasn't read the filter, open the audience in Clay, or run `gw client refresh <client>` and plan again.
+
+`This play means closed-won differently from the client's sheet: …` is the reason the plan gives for doing so on purpose, followed by what its cut leaves out or adds.
+
+### Gate A says a rule "is applied by … in step 5, after step 3 already seems to send"
+
+A client rule goes through a Clay function, and the plan calls it only after a step whose words sound like sending. gw judges by the words, so it refuses nothing: check that nobody is reached before the rule is applied, or reject to Plan.
+
+### A plan fails with "is applied by …, but no node under "## Primitives" calls it"
+
+A client standard says a Clay function applies it (`Uses:` in `standards.md`), and the plan never calls that function, or a step names it only to say it isn't called (`names it without calling it`). The plan needs the step, or `n/a` and why in that standard's `## Standards` row. If the rule no longer goes through that function, change it: `gw client standard <client> <key> --uses <function id>`, or `--clear-constraints`.
+
 ### "a newer research proposal is waiting"
 
 Running `gw client research` again never overwrites a `CLAUDE.md` that is already written: it writes `CLAUDE.proposed.md`. This is not a hand edit. Accept the proposal with `gw client research <client> --accept-proposal` (it replaces `CLAUDE.md`), discard it with `gw client research <client> --discard-proposal`, or rerun research for a fresh one. A real edit to `CLAUDE.md` is still kept and reported as one; if you edit `CLAUDE.md` after the proposal was written, accept refuses rather than dropping the edit, so rerun research or discard the proposal. `gw client functions <client> --accept-proposal` and `--discard-proposal` do the same for `functions.proposed.md`, and accept refuses there too if `functions.md` changed since the proposal was written.

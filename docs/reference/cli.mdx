@@ -42,7 +42,7 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 
 ## Output for scripts and agents
 
-`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
+`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client sheet`, `client approve`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
 Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
 
@@ -312,6 +312,50 @@ Re-reads workspace facts (audiences with their filters, member counts, ownership
 acme: companies 3, people 3, deals 3; 2 saved audiences; 6 fields → ~/factory/clients/acme/workspace.json
 ```
 
+For a client with an approved [client sheet](#gw-client-sheet), it then reads the sheet's facts again, with free calls, and prints only the lines that read differently, each with what it was, and the command that approves them. When nothing changed it says so and asks nothing. A count that moved is not a change to approve again. A client set up before the sheet existed is told about it once.
+
+```txt
+Nothing changed on the client's sheet since dana approved it on 2026-12-25.
+```
+
+### gw client sheet
+
+```bash
+gw client sheet <id> [--all] [--json]
+```
+
+One page of what Greenware knows about the client: who must never be contacted, the rules every play follows, what the client decided, and what its fields mean. Questions come first, then guesses with their evidence. A **known** line (a person approved it, or every record agrees) goes without its evidence. Every line is shown whole. The breakdown behind a line may be counted instead of shown, but never a rule, a question or a gap. `--all` shows every line with its key, its evidence and every value a field holds. The page ends with the command that approves it, its code included, also when it is already approved: correcting a line takes the code too. The first time, it reads the client's fields with free, read-only Clay calls. After that it makes none, unless the last reading failed or found nothing; `gw client refresh` and `gw client research` always read again. [The guide](/guides/onboarding#4-read-the-client-sheet-and-approve-it) shows a page.
+
+`--json`: `{client, name, sections:[{id, title, hash, facts:[{key, says, evidence, rest?, words?, state, settled?, detail?, asOf, ask?:{question, options, recommended}}]}], gaps:[{id, title, why}], unread:[{id, title, why}], hash, approved:{at, by, current}|null, approve, next}`. `state` is `confirmed`, `proposed` or `gap`; `rest` lists every value a line shortens; `words` is a fingerprint of a rule whose exact words aren't shown, because they hold an address. `hash` is the code `gw client approve --expect` takes, and `approve` the command with it, always there; `next` is `null` when the approved page still holds.
+
+### gw client approve
+
+```bash
+gw client approve <id> --expect <code> [--correct "<line>=<what is right>"]... [--not-a-secret] [--branch] [--json]
+```
+
+Approves the page `gw client sheet` printed, with your corrections in the same command. `--expect` is that page's code and covers everything on it, evidence and counts included: if anything reads differently since (a refresh, somebody else's yes, a file edited by hand), the command prints the change, approves nothing, exits `1` and ends with the command for the page as it is now, your corrections included. Repeat `--correct` for each line to fix. `<line>` is the key the page shows (`fields.closed_won`; `closed_won` alone works when only one line has that name), and for a line with a question you can answer with the option's number. For a field that two kinds of record have, name one: `--correct "fields.do_not_contact=people: Email Status"`.
+
+```bash
+gw client approve acme --expect 2825dc05a296 \
+  --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
+```
+
+```txt
+✓ Approved acme's sheet: 9 facts. Every play started from now on uses it.
+
+Corrected:
+  rules.persona.default
+    was: Field service leaders: VP or Director of Field Service, Head of
+           Service Operations, COO.
+    now: Heads of field service at companies with 50 or more technicians.
+next: gw idea acme "<the ask, in the client's words>"
+```
+
+Each fact is written to its one home ([the list](/guides/onboarding#every-fact-has-one-home)), and the approval is added to `clients/<id>/sheet-approvals.jsonl`. If one correction can't be taken, nothing is saved, and the error ends with your words in the command to send again. Plays already running keep the field meanings they started with. A changed rule or mapped field makes Gate A ask again for a play that is at it or past it, as `gw client standard` does, and the command names those plays, each with its next command. The corrections are saved as you typed them; one that says what the line already says changes nothing, and the output says so. It also names each rule nobody has set, such as who must never be contacted. A correction to `fields.customer` or `fields.do_not_contact` changes what everything after it counts; it is saved alone, the client is read again, and the new page is shown for you to approve.
+
+Only a person can approve: it is refused inside a play stage. A person's email address or phone number is refused as a correction, because these files are committed. `--not-a-secret` lets through a word that only looks like a password. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)); when a correction made gw read the client again, the next command switches to that branch first, because the correction is only there. A correction that gives a deal stage a new meaning takes it out of the old one, printed under `Changed with it:` (`moved`). `--json`: `{kind:"approved", sheet, corrected:[{key, before, after}], moved:[{key, before, after}], same:[key], asksAgain:[play], next}`, or `{kind:"changed", sheet, changes, next}`, or `{kind:"reread", sheet, saved, kept, asksAgain, next}`.
+
 ### gw client audience list
 
 ```bash
@@ -353,7 +397,7 @@ next: gw client audience list acme   # see what is left
 ```bash
 gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
   [--requires-input "<function id>:<input>=<exact value>"] [--requires-input-regex "<function id>:<input>=<regex>"]
-  [--precedes "<first> before <then>"] [--write-switch "<function id>:<input>=<true|false>,…"] [--clear-constraints] [--branch] [--not-a-secret]
+  [--precedes "<first> before <then>"] [--write-switch "<function id>:<input>=<true|false>,…"] [--uses <function id>] [--clear-constraints] [--branch] [--not-a-secret]
 ```
 
 Sets an always-on client standard. Each change is a new version; every plan must map it. Nothing is saved when one of its texts holds a password, key or login ([`--not-a-secret`](#gw-answer)). `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
@@ -370,7 +414,9 @@ A standard can also carry constraints Plan checks for you, so a plan that breaks
 
 - `--write-switch "wf_crmsave:Production=true,Dry Run=false"`: the function writes to a system of record only when every listed input holds the real boolean given. A plan that calls it must pass every switch input explicitly, as a real boolean (`true`/`false`, never `"true"`), at its dry-run value (`Production: false`, `Dry Run: true`), and its contract needs a deterministic `switch:wf_crmsave` assertion that Verify proves in dry run. Writes go on only through `golive.md`. The same switch can be declared on the function's entry in `functions.md` instead (`- Write switch: \`Production\`=true, \`Dry Run\`=false`).
 
-Each flag is repeatable. Given, a flag replaces that list; left out, the previous version's constraints carry over, and `--rule` may be left out when only the constraints of an existing standard change. `--clear-constraints` makes the standard prose-only again. A malformed value is refused with an example (exit 1).
+- `--uses t_suppress`: some node of the plan must call that function (one that says it doesn't call it doesn't count), or the standard's `## Standards` row says `n/a` and why. A standard adopted from research gets this by itself when its implementation names one function the client has.
+
+`standards.md` shows an example that passes and one that fails for each of these. Each flag is repeatable. Given, a flag replaces that list; left out, the previous version's constraints carry over, and `--rule` may be left out when only the constraints of an existing standard change. `--clear-constraints` makes the standard prose-only again. A malformed value is refused with an example (exit 1).
 
 ```bash
 gw client standard acme persona.buckets --rule "Pass the persona buckets to person verification; blank widens to every bucket" \
@@ -389,7 +435,7 @@ gw client standard acme persona.buckets --rule "Pass the persona buckets to pers
 gw client standards <id> [--accept [--branch] [--not-a-secret]]
 ```
 
-Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`, or none of them when one looks like it holds a password, key or login: take it out of that file, or, when you have read it and it is no secret, add `--not-a-secret` ([what it lets through](#gw-answer)). A rule like that is listed without its text; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
+Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`, `--uses`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`, or none of them when one looks like it holds a password, key or login: take it out of that file, or, when you have read it and it is no secret, add `--not-a-secret` ([what it lets through](#gw-answer)). A rule like that is listed without its text. Approving the [client sheet](#gw-client-sheet) adopts the proposals too, with your corrections and beside everything else about the client, and leaves one like that out. With `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client icp
 

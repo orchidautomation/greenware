@@ -3,12 +3,15 @@ import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
 import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
+import { CLIENT_FACTS_FILE, clientFactsMarkdown } from "./client-sheet.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
 import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
+import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
 import { holdsMarker } from "./private-data.ts";
+import { APPROVALS_FILE } from "./sheet-approvals.ts";
 import { readWorkspaceFacts, workspaceRulesMarkdown } from "./workspace.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -21,7 +24,7 @@ export interface StageContextDirs {
 }
 
 /** Client files a stage may never read: holdouts (Verify only), Clay credentials, the spend ledger. */
-const CLIENT_EXCLUDE = new Set(["gold", ".clay", "ledger.jsonl"]);
+const CLIENT_EXCLUDE = new Set(["gold", ".clay", "ledger.jsonl", APPROVALS_FILE, MEANINGS_FILE]);
 
 /** Onboarding proposals (CLAUDE.proposed.md, standards.proposed.json, …) wait for a person's review, so no stage may read them as client context. */
 const PROPOSED = /\.proposed\./;
@@ -45,6 +48,22 @@ function realOrSelf(p: string): string {
   } catch {
     return resolve(p);
   }
+}
+
+/**
+ * What a person approved on the client's sheet, as it stood when this play started: a running play never changes under
+ * its agents because somebody approved a new one (ORCHID-763). CLAUDE.md is what every stage reads first, so the
+ * snapshot's copy points there; the client's own file is left alone.
+ */
+function writeClientFacts(f: Factory, play: PlayState, client: string): void {
+  const facts = clientFactsMarkdown(f, play.client, play.createdAt);
+  if (!facts) return;
+  writeFileSync(join(client, CLIENT_FACTS_FILE), facts);
+  const meanings = meaningsSnapshot(f, play.client, play.createdAt);
+  if (meanings) writeJson(join(client, MEANINGS_FILE), meanings);
+  const context = join(client, "CLAUDE.md");
+  const note = `> A person reviewed this client's facts. Read \`${CLIENT_FACTS_FILE}\` next to this file first: it wins wherever this file says something else.\n\n`;
+  writeFileSync(context, note + (existsSync(context) ? readFileSync(context, "utf8") : ""));
 }
 
 /**
@@ -73,6 +92,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
   if (facts && holdsMarker(readFileSync(join(src, "workspace.json"), "utf8"))) writeJson(join(dirs.client, "workspace.json"), facts);
   writeRecipesContext(f, play.client, join(dirs.client, RECIPES_FILE));
   writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(facts, play.client));
+  writeClientFacts(f, play, dirs.client);
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
   const skills = opts.officialSkills ?? CLAY_SKILLS;
   if (existsSync(skills)) cpSync(skills, dirs.claySkills, {

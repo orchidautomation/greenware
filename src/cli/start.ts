@@ -5,7 +5,6 @@ import { addClient, cleanClientId, type Factory, findFactoryRoot, homeDir, initF
 import { FactoryError } from "../core/fsutil.ts";
 import { printable } from "../core/printable.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
-import { acceptProposedStandards, standardsSeen } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "../herdr/version.ts";
@@ -228,7 +227,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
         return finish(log, `gw client login ${cid}`, cid);
       }
     }
-    if (missing("context") || missing("workspace") || missing("functions")) {
+    const unresearched = missing("context") || missing("workspace") || missing("functions");
+    if (unresearched) {
       // Scripted research replays fixtures, so only real agents need Claude Code.
       if (!claude && f.config.runner !== "scripted") return finish(log, `gw client research ${cid}`, cid, "once Claude Code is installed");
       log(dim("  Agents read the website and the Clay workspace (read-only), 5–10 minutes."));
@@ -237,21 +237,10 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       }
       await (deps.research ?? ((ff, i) => researchClient(ff, i, { log: (l) => log(`  ${l}`) })))(f, cid);
     }
-    const seen = standardsSeen(f, cid);
-    const proposed = proposedStandards(f, cid);
-    if (proposed.length) {
-      log("\n  Research proposed these standards, rules every play for this client follows:");
-      for (const s of proposed) log(`   · ${s}`);
-      log(dim("  (confirm) marks an inference; change any later with gw client standard."));
-      if (await yes("  Accept them?")) {
-        try {
-          acceptProposedStandards(f, cid, undefined, undefined, seen);
-        } catch (e) {
-          log(failed((e as Error).message.split("\nnext: ")[0]!));
-          return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
-        }
-        log(done("Standards accepted"));
-      } else return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
+    if (unresearched || proposedStandards(f, cid).length) {
+      const { reviewSheet } = await import("./client-sheet.ts");
+      log("");
+      if (!(await reviewSheet(f, cid, (q) => r.question(`  ${q}`), log))) return finish(log, `gw client sheet ${cid}`, cid);
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {

@@ -74,9 +74,11 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client callers": { boolean: ["json"], positionals: ["<id>", "<function-id>"] },
   "client status": { boolean: ["json"], positionals: ["<id>"] },
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
+  "client sheet": { boolean: ["all", "json"], positionals: ["<id>"] },
+  "client approve": { value: ["expect"], repeatable: ["correct"], boolean: ["not-a-secret", "branch", "json"], positionals: ["<id>"] },
   "client audience list": { boolean: ["json"], positionals: ["<id>"] },
   "client audience forget": { positionals: ["<id>", "<key>"] },
-  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["not-a-secret", "clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch", "uses"], boolean: ["not-a-secret", "clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["not-a-secret", "accept", "branch"], positionals: ["<id>"] },
   "client icp": { value: ["expect"], boolean: ["refresh", "accept", "details", "json"], repeatable: ["set"], positionals: ["<id>"] },
   "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
@@ -203,7 +205,7 @@ const LONG_DASH = /^[\u2010-\u2015\u2212]+-?([A-Za-z][A-Za-z0-9_-]*)(=.*)?$/s;
 const OPENS_CURLY = /^[“”„‟«]/;
 const CLOSES_CURLY = /[“”‟»]$/;
 /** Flags whose value is the person's own sentence: curly quotes there are theirs to use. */
-export const PROSE: ReadonlySet<string> = new Set(["comment", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
+export const PROSE: ReadonlySet<string> = new Set(["comment", "correct", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
 
 /** A command as typed, with the dashes and quotes a shell reads: `—gate “A”` becomes `--gate A`. Only ever printed. */
 function straightened(command: string, spec: CommandSpec, argv: readonly string[]): string {
