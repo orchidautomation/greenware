@@ -132,7 +132,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const moved = todos.filter((x) => x.readAsLaunch && !x.done);
   if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
-  for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
   // A suggestion, never a stop: undeclared, it counts as a write, and what needs a made event reaches Gate B unproven.
   const open = openDeclarations(f, play);
   if (open.length) {

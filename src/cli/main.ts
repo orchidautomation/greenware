@@ -21,7 +21,7 @@ import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { owedLines } from "../core/owed.ts";
+import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -1596,7 +1596,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; Build reads it from there`));
+      const late = notLiveYet(f, ref).has(rec.key);
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; ${late ? "the workflow is already live without it" : "Build reads it from there"}`));
+      if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;
     }

@@ -490,7 +490,7 @@ The check read the function's contract but couldn't compare it: its workflow cou
 
 ### Plan fails on a Clay table: "with no id yet"
 
-The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
+The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
 
 ### Plan fails: "not a callable workflow function"
 
@@ -731,7 +731,7 @@ A plan names each node's data paths after `inputs:` and `outputs:`, for example 
 
 ### Plan fails on `neededBy`
 
-`neededBy` is one of `gate_a`, `build`, `verify`, `gate_b` or `launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `build` needs a `reason`, below.
+`neededBy` is one of `gate_a`, `build`, `verify`, `gate_b`, `launch` or `after_launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `after_launch` is for what can only be done once the workflow is live, like resuming its signal, and is the only one that doesn't hold the publish. `build` needs a `reason`, below.
 
 ### Plan fails: "says neededBy \"build\", but …"
 

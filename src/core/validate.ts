@@ -234,7 +234,7 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
         /* the schema check reports a missing or broken prereqs.json */
       }
       if (todos < unnamed.length) {
-        errors.push(`prereqs.json: the breakdown asks for results in ${unnamed.length} Clay table${unnamed.length === 1 ? "" : "s"} with no id yet (${unnamed.join("; ")}), and workflows can't create tables or write rows. Send results to the run export (deliverables/results.csv) and add one person's to-do per table to "external", e.g. {"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}; leave it out of existingTables. A table that already exists is named "Existing Clay table t_ID (manual import)" with destination:t_ID in existingTables.`);
+        errors.push(`prereqs.json: the breakdown asks for results in ${unnamed.length} Clay table${unnamed.length === 1 ? "" : "s"} with no id yet (${unnamed.join("; ")}), and workflows can't create tables or write rows. Send results to the run export (deliverables/results.csv) and add one person's to-do per table to "external", e.g. {"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch"}; leave it out of existingTables. A table that already exists is named "Existing Clay table t_ID (manual import)" with destination:t_ID in existingTables.`);
       }
     }
   }

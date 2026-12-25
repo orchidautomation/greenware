@@ -104,7 +104,7 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
     return "";
   };
   const both = refusal({});
-  expect(both).toContain("Still open: 1. Keep the 25 cap per seed? (cap) Later, after go-live: Ask again next month (recommended: Yes, 25); 2. Include EU contacts?");
+  expect(both).toContain("Still open: 1. Keep the 25 cap per seed? (recommended: Yes, 25); 2. Include EU contacts?");
   expect(both).toContain(`Build also needs a to-do only you can do, and stops until it is done: crm.attio: ${TODO}.`);
   expect(both).toContain('gw approve acme/todo-and-ruling --gate A --comment "all as recommended" --ack-todo crm.attio.');
   // What was already given stays in the command, and only what is missing is named.

@@ -260,10 +260,10 @@ The draft you tested held an empty value, so Build puts yours in and Verify test
 
 ### What still needs you at Gate B
 
-Some to-dos have no value: connect Slack, load the champion list, confirm which Salesforce org is connected. Greenware first asks Clay about the ones Clay can answer, and records those done itself (a connection that exists, a named audience with members). Gate B opens with the rest, before anything else:
+Some to-dos have no value: connect Slack, load the champion list, confirm which Salesforce org is connected. Greenware first asks Clay about the ones Clay can answer. It records one done itself only when the to-do is exactly "Connect Slack" and Clay has the connection. A to-do that says anything more ("Connect Salesforce, and confirm it's the production org") stays open for you to confirm, with what Clay showed beside it. Gate B opens with every open one, before anything else:
 
 ```txt
-Still needs you: 2 things, and 1 holds the publish
+Still needs you: 2 things, and they hold the publish
   slack.connect: Connect Slack in Clay
     until then: no step that uses slack works. Clay has no slack connection
     once it's done: gw todo done acme/p slack.connect
@@ -271,17 +271,24 @@ Still needs you: 2 things, and 1 holds the publish
   slack.channel: Create the #ae-lookalikes Slack channel
     until then: the plan doesn't say what depends on it
     once it's done: gw todo done acme/p slack.channel
+    to publish without it, approve with --ack-todo slack.channel
 ```
 
-A connection, a list or an account the live workflow can't work without **holds the publish**. Do it and approve, or say in the same command that you publish without it:
+Every open to-do **holds the publish**, unless the plan marked it for after go-live (`neededBy` `after_launch`, such as resuming the signal that starts the workflow) or as optional. Do it and approve, or say in the same command that you publish without it:
 
 ```bash
-gw approve acme/p --gate B --accept-unverified "No gold history" --ack-todo slack.connect
+gw approve acme/p --gate B --accept-unverified "No gold history" --ack-todo slack.connect --ack-todo slack.channel
 ```
 
 When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
 
-What is still open after the publish stays in `gw show`, on the board, and under "Still to do, by a person" in `ops.md` and `deliverables/README.md`. `gw todo done` takes it out of all four.
+What is still open after the publish stays in `gw show`, on the board, and under "Still to do, by a person" in `ops.md` and `deliverables/README.md`. `gw todo done` takes it out of all four. A value is the exception: recorded after the publish, it isn't in the live workflow, so the to-do stays listed with the command that starts the play to put it in:
+
+```txt
+  slack.owner: Say who gets the handoffs
+    until then: the live workflow doesn't have the value: it was recorded on 2026-09-02, after the publish
+    to put it in: gw idea acme "change acme/p: use the value recorded for slack.owner"
+```
 
 A play planned by an older Greenware may say a to-do is due before Build or before Gate A. It is read as due before go-live, and `gw show` says so. Approving Gate A no longer marks such a to-do done.
 
