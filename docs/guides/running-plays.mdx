@@ -234,6 +234,23 @@ $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
 ```
 
+### Other plays that could reach the same people
+
+Two plays built for one client can end up contacting the same people. So both gates list the client's other unfinished workflow plays, the ones that overlap with this one first:
+
+```txt
+acme's other unfinished plays, and whether they could reach the same people:
+  acme/lookalikes-02 (Gate A, gate): same source audience audseg_closedwon45d; same destination "Audiences: pending_ae_review", "Rep task to seed AE"; 3 records in both source audiences (Clay, 2026-12-25 19:21 UTC)
+  acme/winback-01 (Decompose, ready): records in both: not known, because it has no plan yet
+  Destinations are compared as each play wrote them. Nothing here stops the play: to keep two apart, finish or stop one, or reject this one with what to leave out.
+```
+
+- **Same source audience** means the same saved audience, table, filter or query, whatever each play calls it.
+- **Records in both** is counted in Clay when a play reaches the gate, with a read that costs nothing. It compares the audiences the two plays start from, not who each will contact in the end. `at least 2` means one of the audiences couldn't be counted.
+- **Not known** means there is no number, not that there is no overlap. The line says why: the other play has no plan yet, one plan starts from people and the other from companies, Clay couldn't run the count, or a plan changed since it was counted.
+
+When a play is known to overlap, the gate's status line says it too: `may reach the same people as acme/lookalikes-02 (3 records in both), not finished yet either (gw show acme/lookalikes-01)`. A stopped play is listed only when it is known to share something. Workflows that are already published are checked [at Gate B and again at Publish](#changing-a-published-workflow).
+
 ### What only you can supply
 
 Some things only a person has: the Salesforce user who gets unowned leads, a Slack channel id, a sending domain. None of them stops the play. They are due **before go-live**, and `gw show` lists each at Gate A with where to find it:
@@ -1030,6 +1047,14 @@ Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin
 
 Unpublish the old workflow in Clay, then approve. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
 
+Publish makes the same check again just before it publishes, and one client's workflows publish one at a time. If you approved two plays before either was live, the first publishes and the second goes back to Gate B, naming the first:
+
+```txt
+acme/lookalikes-02  Gate B · gate · Not published: acme/lookalikes-01: wf_twin1 "Closed-won lookalikes" (same name) is live now and wasn't when Gate B was approved, so both could reach the same people · Gate B: approve publishing wf_twin34 …
+```
+
+Nothing was published, and the earlier approval no longer counts. Decide again: approve with `--ack-live wf_twin1` to run both, or reject.
+
 ## When a play stops for you
 
 | You see | Do |
@@ -1148,6 +1173,19 @@ gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stag
 `--from` must be the current stage or an earlier agent stage, and can't undo an approved gate (reject at the gate with `--to`, or `gw reopen` once it is approved). `gw retry <play> --clear-rows` drops the test rows a Gate B rejection required with `--rows` (a row was deleted in Clay, say). Build stopped on "No Clay changes" after a Gate B rejection that only asks for new test runs? `gw retry <play> --from verify` runs the tested draft again; next time reject with `--to verify`. A stopped play resumes exactly where it was.
 
 A plain retry keeps the build loop count: a crash or a Clay error in the middle of the loops doesn't hand out a second budget. Only `--from <stage>` and `--fresh-budget` start a fresh one (`gw show` prints `build loops N/max`). A play that Verify or Audit stopped on for your ruling (a needs-a-human finding with no ruling yet) refuses a plain retry, since re-running the stage would drop the stop without anyone deciding it: rule with `gw accept` or `gw accept --fix`, or re-run on purpose with `--from`.
+
+### If gw stops partway
+
+A closed terminal or a reboot can stop `gw` after it saved your answer or decision and before the play moved on. Run the command `gw show` suggests; it finishes what was saved:
+
+```txt
+$ gw show acme/lookalikes-01
+next: Greenware was stopped before the decision on record moved the play: running it does that, and goes on. If anything approved has changed since, it waits at the gate again → gw run acme/lookalikes-01 --detach
+```
+
+- **Your answers at Clarify**: `gw run` goes on with them. They aren't asked again.
+- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. If something changed since, the play waits at the gate, says what changed, and needs a new approval.
+- **A rejection or a reopening**: `gw show` suggests the same command again, with your words in it.
 
 ### Stop
 

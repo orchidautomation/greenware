@@ -264,7 +264,7 @@ test("an approval on record is never applied to files that changed since", async
     writeFileSync(path, `${readFileSync(path, "utf8")}\nOne more thing nobody approved.\n`);
     const play = await advance(f, ref, { runner });
     expect([play.stage, play.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
-    expect(play.statusMessage).toStartWith(`gw was stopped before it applied your approval, and it no longer applies: Gate ${gate} changed since you reviewed it`);
+    expect(play.statusMessage).toStartWith(`Greenware was stopped before it applied your approval, and it no longer applies: Gate ${gate} changed since you reviewed it`);
     // It is spent: putting the file back doesn't bring it back, and the person decides again.
     writeFileSync(path, readFileSync(path, "utf8").replace("\nOne more thing nobody approved.\n", ""));
     expect((await advance(f, ref, { runner })).status).toBe("gate");

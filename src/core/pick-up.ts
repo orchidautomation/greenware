@@ -105,7 +105,7 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     if (e instanceof ClayUnavailableError) return setStatus(f, now, "gate", `${was} · ${UNAVAILABLE} (${e.message}); it still stands, and gw run ${refString(play)} tries again`);
     if (!(e instanceof FactoryError)) throw e;
     // The play first: killed before the approval is voided, it is only checked, and refused, once more.
-    const back = setStatus(f, now, "gate", `gw was stopped before it applied your approval, and it no longer applies: ${e.message.split("\n")[0]} · ${was}`);
+    const back = setStatus(f, now, "gate", `Greenware was stopped before it applied your approval, and it no longer applies: ${e.message.split("\n")[0]} · ${was}`);
     voidApproval(f, play, a.gate, e.message);
     return back;
   }
@@ -119,14 +119,14 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
   if (halfMoved(play) || unapplied(f, play)) {
     const r = run();
     if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `pid ${r.lease!.pid} on ${r.lease!.host} is applying the decision` };
-    const waits = play.statusMessage?.includes(UNAVAILABLE) ? "Clay was unavailable, so the approval on record isn't applied yet" : "gw was stopped before the decision on record moved the play";
+    const waits = play.statusMessage?.includes(UNAVAILABLE) ? "Clay was unavailable, so the approval on record isn't applied yet" : "Greenware was stopped before the decision on record moved the play";
     return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${waits}: running it does that, and goes on. If anything approved has changed since, it waits at the gate again` };
   }
   const again = (command: string, gate: "A" | "B", comment: string): Next => ({
     action: command === "reject" ? "reject_gate" : "reopen",
     command: `gw ${command} ${ref} --gate ${gate}${comment}`,
     needsHuman: true,
-    reason: `gw was stopped before it finished ${command === "reject" ? "rejecting" : "reopening"} Gate ${gate}: this is the same decision again, in the words on record`,
+    reason: `Greenware was stopped before it finished ${command === "reject" ? "rejecting" : "reopening"} Gate ${gate}: this is the same decision again, in the words on record`,
   });
   const words = (a: Approval) => quoteArg((a.comment ?? "").trim());
   const here = decidedHere(f, play);
