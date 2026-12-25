@@ -270,7 +270,7 @@ If something is missing, nothing is approved, and one message names all of it:
 $ gw approve acme/crm --gate A
 gw: Gate A needs your yes to one more thing, so nothing was approved. Approving starts Build right away:
 - crm.attio: Build stops until you do this: Connect Attio in Clay, so Build can write to it
-If that is right, this says yes to it: gw approve acme/crm --gate A --ack-todo crm.attio
+If that is right, this says yes to it: gw approve acme/crm --gate A --ack-todo crm.attio --expect 4bdb7d13…
 To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
 ```
 
