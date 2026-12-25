@@ -23,7 +23,8 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
 | `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
-| `plays/*/*/test-rows/`, `plays/*/*/build/`, `plays/*/*/evidence/` | the rows you gave to test with, the settings Build sent to Clay (they can hold a suppression list), and what Verify read back |
+| `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |
+| `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json` is the committed record of what was built |
 | Data files anywhere in a play: `*.csv`, `*.tsv`, `*.xls`, `*.xlsx`, `*.ndjson`, `*.parquet`, every `*.jsonl` but `events.jsonl`, and `*.json` files with results, rows, records, people, contacts, leads or accounts in their name | an agent may write what it found under any name |
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
@@ -62,7 +63,7 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
-| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build.*`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
+| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build.*`, `build/graph.json`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
 
 ### What the committed records leave out
 
@@ -76,8 +77,9 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[inp
 
 - **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
 - **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
+- **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. No stage can edit it. Go-live edits come later and are in `golive.md`.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
-- **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `plan.md`, `verification.md`) can name a person or an example company, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
+- **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `plan.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
 
 An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.
 

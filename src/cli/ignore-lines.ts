@@ -43,7 +43,7 @@ const PLAY: readonly Sample[] = [
   { path: "results.json", pattern: "plays/*/*/results.json" },
   { path: ".table-export-x/runs.csv", pattern: "plays/*/*/.table-export-*/" },
   { path: "test-rows/start.json", pattern: "plays/*/*/test-rows/" },
-  { path: "build/node.json", pattern: "plays/*/*/build/" },
+  { path: "build/node.json", pattern: "plays/*/*/build/*" },
   { path: "evidence/run.json", pattern: "plays/*/*/evidence/" },
   ...["csv", "tsv", "xls", "xlsx", "ndjson", "parquet"].map((ext) => ({ path: `notes/people.${ext}`, pattern: `plays/**/*.${ext}` })),
   { path: "notes/people.jsonl", pattern: "plays/*/*/*/**/*.jsonl" },
@@ -205,7 +205,7 @@ export function ignoreLinesCheck(f: Factory): Check | null {
         : untrack.length
           ? `git -C ${shellArg(f.root)} rm -r --cached -- ${untrack.slice(0, 5).map(shellArg).join(" ")} && git -C ${shellArg(f.root)} commit -m "stop tracking ${had.length ? "logins" : "private data"}"${untrack.length > 5 ? "   # the first 5; run gw doctor again for the rest" : ""}`
           : logs.length
-            ? commented("gw doctor --fix", "takes the private data out of those event logs; then commit them")
+            ? commented("gw doctor --fix", "takes the private data out of those event logs, then commit them")
             : `take the key out of ${printable(others[0]!.path)} by hand, then commit it`;
   return { name: NAME, ok: x.inGit && (x.key || had.length > 0 || holds.key) ? false : null, detail, fix };
 }

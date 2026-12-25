@@ -4,7 +4,10 @@ import { join } from "node:path";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { gwClay } from "../src/cli/gw-clay.ts";
 import { ignoreLinesCheck, ignoreLinesFixed } from "../src/cli/ignore-lines.ts";
+import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
 import { FACTORY_GITIGNORE, loadClient } from "../src/core/factory.ts";
+import { collectFunctions } from "../src/core/functions.ts";
+import { collectClayFacts } from "../src/core/onboard.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { acquireLease, newRunId } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay, setStatus } from "../src/core/play.ts";
@@ -209,6 +212,31 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
     expect(holdsMarker("hidden by the greenware team")).toBe(false);
   });
 
+  test("the files onboarding keeps for its agents hold no credential, not even half of one where a layout is cut", async () => {
+    t = tempFactory();
+    t.f.config.clay = "live";
+    const ws = { workspace: { id: "ws_demo" } };
+    // The key straddles the 40,000 characters that are kept.
+    const start = `<step name="Enrich">${"x ".repeat(19_960)}</step><header "X-Api-Key": "`;
+    const layout = `${start}${KEY}"/>`;
+    expect(layout.slice(0, 40_000)).toContain(KEY.slice(0, 8));
+    const answer = (name: string, value: object) => (writeFileSync(join(t.f.root, `${name}.json`), JSON.stringify({ ...value, ...ws })), `cat "${join(t.f.root, `${name}.json`)}"`);
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
+      `  "functions list") ${answer("list", { data: [{ id: "t_1", name: "Enrich", kind: "table", description: `Uses api_key: ${TOKEN}` }] })};;`,
+      `  "functions get") ${answer("get", { id: "t_1", schema: layout })};;`,
+      `  "workflows list") ${answer("wfs", { data: [{ id: "wf_1", name: "Route", description: `Posts to ${SLACK}` }] })};;`,
+      `  "workflows diagram") ${answer("diagram", { diagram: `graph TD; A["fetch https://api.example.com/x?api_key=${KEY}"]` })};;`,
+    ].join("\n"));
+    const facts = join(t.f.root, "facts");
+    const catalog = await collectFunctions(t.f, loadClient(t.f, "acme"), join(facts, "functions"));
+    await collectClayFacts(t.f, loadClient(t.f, "acme"), facts);
+    clean(JSON.stringify(catalog));
+    for (const file of filesUnder(facts)) clean(readFileSync(join(facts, file), "utf8"));
+    expect(readFileSync(join(facts, "functions", "t_1.json"), "utf8")).not.toContain(KEY.slice(0, 8));
+    expect(readFileSync(join(facts, "diagrams", "wf_1.mmd"), "utf8")).toContain("graph TD");
+    expect(catalog.functions[0]).toMatchObject({ id: "t_1", name: "Enrich" });
+  });
+
   test("a go-live edit that would write a placeholder is refused when the plan is read, not at Publish", () => {
     const plan = parseGoLive(`- node "Enrich" inputMappingConfig.url.value: "[${HIDDEN_MARK}: an API key, url]" → "https://api.example.com"`);
     expect(plan.edits).toEqual([]);
@@ -224,9 +252,9 @@ describe("a factory that is already in git", () => {
   test("git add -A on a new factory stages no data file a stage wrote, and still stages the play's history", () => {
     t = tempFactory();
     const dir = `plays/acme/${createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" }).id}`;
-    const data = ["deliverables/people.csv", "out/leads.csv", "new-results.json", "notes/enriched-contacts-2.json", "rows.jsonl", "enriched.jsonl", "out/a/events.jsonl", "test-rows/start.csv", "test-rows/start.csv.set-aside", "build/node.json", "evidence/run.json", "export.xlsx"];
+    const data = ["deliverables/people.csv", "out/leads.csv", "new-results.json", "notes/enriched-contacts-2.json", "rows.jsonl", "enriched.jsonl", "out/a/events.jsonl", "test-rows/start.csv", "test-rows/start.csv.set-aside", "build/node.json", "build/out/graph.json", "evidence/run.json", "export.xlsx"];
     for (const path of data) write(`${dir}/${path}`, `"${EMAIL}"`);
-    const keep = ["events.jsonl", "state.json", "contract.json", "build.json", "verification.json", "snapshot.json", "segment-count.json", "requirements.json", "deliverables/README.md"];
+    const keep = ["events.jsonl", "state.json", "contract.json", "build.json", "verification.json", "snapshot.json", "segment-count.json", "build/graph.json", "requirements.json", "deliverables/README.md"];
     for (const path of keep.filter((p) => !existsSync(join(t.f.root, dir, p)))) write(`${dir}/${path}`, "{}");
     git("init", "-q");
     git("add", "-A");
@@ -295,8 +323,31 @@ describe("a factory that is already in git", () => {
     t = tempFactory();
     writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE.split("\n").filter((l) => !/^plays\/(?:\*\*|.*(?:test-rows|build|evidence|jsonl))/.test(l)).join("\n"));
     const check = ignoreLinesCheck(t.f)!;
-    for (const line of ["plays/*/*/test-rows/", "plays/*/*/build/", "plays/*/*/evidence/", "plays/**/*.csv", "plays/**/*results*.json", "plays/*/*/[!e]*.jsonl"]) expect(check.detail).toContain(line);
+    for (const line of ["plays/*/*/test-rows/", "plays/*/*/build/*", "plays/*/*/evidence/", "plays/**/*.csv", "plays/**/*results*.json", "plays/*/*/[!e]*.jsonl"]) expect(check.detail).toContain(line);
     expect(ignoreLinesFixed(t.f.root)).toStartWith("✓ Added ");
     expect(ignoreLinesCheck(t.f)).toBeNull();
+    // The record of what was built is still committed.
+    git("init", "-q");
+    for (const file of ["graph.json", "node.json"]) write(`plays/acme/p-01/build/${file}`, "{}");
+    git("add", "-A");
+    expect(staged().filter((p) => p.includes("/build/"))).toEqual(["plays/acme/p-01/build/graph.json"]);
+    expect(ignoreLinesCheck(t.f)).toBeNull();
+  });
+
+  test("the committed record of what was built keeps the nodes and wiring, without keys, contacts or suppressed companies", () => {
+    t = tempFactory();
+    const ref = createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" });
+    write("clients/acme/suppression/customers.csv", "domain\nglobex.example\ninitech.example\n");
+    const code = { id: "wfn_2", name: "[GREENWARE] suppress: customers", code: 'SUPPRESSED = frozenset(["globex.example","initech.example"])\n\ndef handler(context):\n    return {}' };
+    const prompt = { id: "wfn_3", name: "Score", prompt: `Skip www.Globex.example, ask ${EMAIL}. Compare with northwind.example.` };
+    writeBuiltGraph(t.f, ref, { workflowId: "wf_1", snapshotId: "snap_1" }, { summary: { edges: [{ id: "wfe_1", sourceNodeId: "wfn_2", targetNodeId: "wfn_3" }], triggers: [{ id: "trg_1" }] }, nodes: [node, code, prompt] });
+    const text = readFileSync(join(playDir(t.f, ref), BUILT_GRAPH), "utf8");
+    clean(text);
+    for (const company of ["globex", "initech"]) expect(text.toLowerCase()).not.toContain(company);
+    const built = JSON.parse(text);
+    expect(built).toMatchObject({ workflowId: "wf_1", snapshotId: "snap_1", triggers: [{ id: "trg_1" }], edges: [{ sourceNodeId: "wfn_2", targetNodeId: "wfn_3" }] });
+    expect(built.nodes.map((n: { id: string }) => n.id)).toEqual([node.id, "wfn_2", "wfn_3"]);
+    expect(built.nodes[1].code).toContain('frozenset(["[2 suppression entries hidden]"])');
+    expect(built.nodes[2].prompt).toContain("Compare with northwind.example.");
   });
 });

@@ -371,7 +371,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
   }
   const listed = Object.values(audiences).reduce((n, a) => n + a.length, 0);
   if (Object.keys(audiences).length || Object.values(counts).some((n) => n !== null)) {
-    writeJson(join(factsDir, "audiences.json"), { recordCounts: counts, audiences });
+    writeJson(join(factsDir, "audiences.json"), hideClay({ recordCounts: counts, audiences }));
     record(
       "clay audiences list / records search-count",
       true,

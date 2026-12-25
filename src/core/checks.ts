@@ -5,7 +5,8 @@ import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable }
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
-import { hideClay } from "./private-data.ts";
+import { writeBuiltGraph } from "./built-graph.ts";
+import { hideClay, hideClayText } from "./private-data.ts";
 import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -323,9 +324,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
   );
+  writeBuiltGraph(f, play, { workflowId: wf, snapshotId: latest.id }, freeze.graph);
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
   const diagram = (d.json as { diagram?: string } | undefined)?.diagram;
-  if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), `${diagram}\n`);
+  if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), hideClayText(`${diagram}\n`));
   return [];
 }
 

@@ -80,6 +80,15 @@ export function signRecord<T extends Record<string, unknown>>(root: string, reco
   return { ...(body as T), mac };
 }
 
+/**
+ * A value's hash under the factory's secret: equal values match, and without the secret nobody can guess the value from
+ * it, as they could from a plain hash of a short filter. Null in a factory without its secret, where none is made.
+ */
+export function keyedHash(root: string, value: string): string | null {
+  const key = readFactorySecret(root);
+  return key && createHmac("sha256", key).update(value).digest("hex");
+}
+
 export function verifyRecord(root: string, record: Record<string, unknown>): boolean {
   const { mac, ...body } = record;
   if (typeof mac !== "string" || mac.length !== 64) return false;

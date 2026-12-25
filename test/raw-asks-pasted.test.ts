@@ -497,8 +497,8 @@ describe("a factory made before the newer ignore lines", () => {
     expect(missing).not.toContain("clients/*/.clay/"); // there, whatever its line end
     expect(missing).not.toContain("clients/*/gold/"); // there, as /clients/*/gold/
     const check = ignoreLinesCheck(f)!;
-    // Git's own answer: the .greenware/ that is there covers the plays' too.
-    for (const line of missing.filter((l) => l !== "plays/*/*/.greenware/")) expect(check.detail).toContain(line);
+    // Git's own answer: the .greenware/ that is there covers the plays' too, and a line that lets a file in keeps nothing out.
+    for (const line of missing.filter((l) => l !== "plays/*/*/.greenware/" && !l.startsWith("!"))) expect(check.detail).toContain(line);
     expect(check.ok).toBeNull();
     expect(check.fix).toStartWith("gw doctor --fix");
   });

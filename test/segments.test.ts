@@ -6,6 +6,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
+import { keyedHash } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { SegmentContract } from "../src/core/schemas.ts";
@@ -79,9 +80,20 @@ test("the counted filter and entity are sent unchanged to create; retry reads ba
   expect(saveSegment(t.f, ref)).toBe("audseg_new");
   expect(creates()).toBe(1);
   const ledger = readFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
-  const counted = ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--entity-type").args;
-  expect(ledger.find((entry) => entry.args[2] === "search-count" && entry.args[3] === "--query").args[4]).toBe(contract.query);
-  expect(JSON.parse(counted[6])).toEqual({
+  // What Clay was sent: the counted filter, and the same one again to create.
+  const sent = readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").trim().split("\n");
+  expect(sent).toContain(`audiences records search-count --query ${contract.query}`);
+  const counted = sent.find((line) => line.startsWith("audiences records search-count --entity-type companies --filter "))!.split(" --filter ")[1]!;
+  expect(sent.filter((line) => line.startsWith("audiences create ")).map((line) => line.split(" --filter ")[1])).toEqual([counted]);
+  // The ledger proves the same without keeping the filter: its hash is made with the factory's secret (ORCHID-765).
+  const call = (...words: string[]) => ledger.find((entry) => words.every((w) => entry.args.includes(w)));
+  const mac = (value: string) => keyedHash(t.f.root, value);
+  expect(call("search-count", "--query")).toMatchObject({ args: ["audiences", "records", "search-count", "--query", "[query hidden]"], inputMacs: { "--query": mac(contract.query) } });
+  expect(call("search-count", "--filter").inputMacs).toEqual({ "--filter": mac(counted) });
+  expect(call("create").inputMacs).toEqual({ "--filter": mac(counted) });
+  expect(mac(counted)).not.toBe(mac(counted.replace("2888755680", "2888755681")));
+  expect(JSON.stringify(ledger)).not.toContain("2888755680");
+  expect(JSON.parse(counted)).toEqual({
     type: "GroupOp", combinationMode: "And", items: [{
       type: "BinOp", key: "origin_source_id", dataPath: ["account_entity_field_values", "field", "origin_source_id"],
       operator: "Equal", value: "2888755680", entityType: "ACCOUNT",

@@ -280,10 +280,12 @@ plays/*/*/deliverables/*.csv
 plays/*/*/deliverables/results.json
 plays/*/*/results.json
 plays/*/*/.table-export-*/
-# Rows a person gave to test with, what Build sent to Clay, and what Verify read back
+# Rows a person gave to test with, and what Verify read back
 plays/*/*/test-rows/
-plays/*/*/build/
 plays/*/*/evidence/
+# What Build sent to Clay (it can hold a suppression list); graph.json is what it built, without private data
+plays/*/*/build/*
+!plays/*/*/build/graph.json
 # Data files, wherever in a play a stage put them (events.jsonl, the play's history, is yours to commit)
 plays/**/*.csv
 plays/**/*.tsv
@@ -326,6 +328,9 @@ export function missingIgnores(root: string): string[] {
   return FACTORY_GITIGNORE.split("\n").filter((line) => line && !line.startsWith("#") && !have.has(line));
 }
 
+const BUILD_FILES = "plays/*/*/build/*";
+const BUILT = "plays/*/*/build/graph.json";
+
 /** What a pattern this factory needs, and FACTORY_GITIGNORE lacks, is for. */
 const LOGIN_NOTE = "# The folder a client's Clay login is kept in (clayConfigHome in its client.yaml)";
 
@@ -341,6 +346,8 @@ export function addMissingIgnores(root: string, patterns: readonly string[] = mi
     const at = shellArg(path);
     throw new FactoryError(`${path} is a link, and git doesn't read a .gitignore through one, so nothing in it counts. Put the file itself there: cp ${at} ${shellArg(`${path}.new`)} && mv ${shellArg(`${path}.new`)} ${at}`);
   }
+  // The last line that matches wins, so what a line leaves in goes after it, there already or not.
+  if (patterns.includes(BUILD_FILES) && !patterns.includes(`!${BUILT}`)) patterns = [...patterns, `!${BUILT}`];
   const own = FACTORY_GITIGNORE.split("\n").filter(Boolean);
   const more = patterns.filter((p) => !own.includes(p));
   const made = !existsSync(path);

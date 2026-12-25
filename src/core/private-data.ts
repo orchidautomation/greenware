@@ -204,6 +204,16 @@ export function hideArgs(args: readonly string[]): string[] {
   });
 }
 
+/** Each value hideArgs leaves out, with its flag: `["--filter", "{…}"]`. */
+export function hiddenArgs(args: readonly string[]): Array<[name: string, value: string]> {
+  return hideArgs(args).flatMap((kept, i): Array<[string, string]> => {
+    const arg = args[i]!;
+    if (kept === arg) return [];
+    const flag = /^(--[A-Za-z][\w-]*)=/.exec(arg)?.[1];
+    return [[flag ?? (FLAG.test(args[i - 1] ?? "") ? args[i - 1]! : "text"), flag ? arg.slice(flag.length + 1) : arg]];
+  });
+}
+
 /** What was hidden, by its size: enough to see that a file was written empty. */
 const sized = (what: string, value: unknown) => `[${(typeof value === "string" ? value : (JSON.stringify(value) ?? "")).length} characters of ${what} hidden]`;
 const isSized = (value: unknown) => typeof value === "string" && /^\[\d+ characters of [\w -]{1,60} hidden\]$/.test(value);
@@ -273,7 +283,7 @@ export function hideToolInput(input: unknown): unknown {
 }
 
 /** Every string in a value through `hide`; keys, numbers and ids are as they were. */
-function eachString(value: unknown, hide: (text: string) => string): unknown {
+export function eachString(value: unknown, hide: (text: string) => string): unknown {
   if (typeof value === "string") return hide(value);
   if (Array.isArray(value)) return value.map((v) => eachString(v, hide));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, eachString(v, hide)]));

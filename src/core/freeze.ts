@@ -29,6 +29,8 @@ export interface DraftFreeze {
   triggerSettings: Record<string, Settings>;
   workflowSettings: Settings;
   draftNodes: Fingerprints;
+  /** The graph as Clay answered it, for the committed record of what was built (core/built-graph.ts). */
+  graph: Settings;
 }
 
 /** Fields Clay recomputes or rotates; they say nothing about how the trigger behaves. */
@@ -79,7 +81,7 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
     // snapshot.json is committed and shown at Gate B, so it never holds a credential typed into a trigger.
     triggerSettings[id] = hideClay(Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key))));
   }
-  return { triggerSettings, workflowSettings, draftNodes };
+  return { triggerSettings, workflowSettings, draftNodes, graph: body as Settings };
 }
 
 function short(value: unknown): string {

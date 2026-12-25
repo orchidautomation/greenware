@@ -22,6 +22,7 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
+import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -697,7 +698,7 @@ function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
       return entry.isDirectory() ? collect(path) : entry.isFile() ? [path] : [];
     });
   };
-  const candidates = [...collect("build"), ...collect("evidence")];
+  const candidates = [...collect("build"), ...collect("evidence")].filter((p) => p !== BUILT_GRAPH);
   if (!candidates.length) return [];
   const candidateSet = new Set(candidates);
   const otherFiles: string[] = [];

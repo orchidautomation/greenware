@@ -74,7 +74,10 @@ function matchesIgnores(paths: string[]): Set<string> {
     if (git(scratch, ["init", "-q"]) === null) return new Set();
     writeFileSync(join(scratch, ".gitignore"), FACTORY_GITIGNORE);
     const rules = decided(scratch, paths);
-    return new Set(paths.filter((p) => ![undefined, null, "*.tmp", "prereqs/"].includes(rules?.get(p)?.pattern ?? null)));
+    return new Set(paths.filter((p) => {
+      const pattern = rules?.get(p)?.pattern;
+      return pattern !== undefined && !pattern.startsWith("!") && pattern !== "*.tmp" && pattern !== "prereqs/";
+    }));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
