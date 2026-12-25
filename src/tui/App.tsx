@@ -22,8 +22,8 @@ import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
-  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). */
-  kick(ref: { client: string; id: string }): void;
+  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). `byItself`: nobody asked, the play goes on after a wait or a dead run. */
+  kick(ref: { client: string; id: string }, byItself?: boolean): void;
   retry(ref: { client: string; id: string }): void;
   quit(): void;
 }
@@ -172,7 +172,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       if (carriedOn.has(key) || !goesOnByItself(f, play)) continue;
       carriedOn.add(key);
       try {
-        props.actions.kick(play);
+        props.actions.kick(play, true);
       } catch (e) {
         say(`✗ ${(e as Error).message}`);
       }

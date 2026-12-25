@@ -4,7 +4,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, openSync } from "node:fs";
 import { basename, join } from "node:path";
 import { render, useRenderer } from "@opentui/solid";
-import { gwProcess } from "../cli/drive.ts";
+import { gwProcess, KEEP_WAITING } from "../cli/drive.ts";
 import { resetForRetry } from "../core/engine.ts";
 import { loadFactory, playConfigFile } from "../core/factory.ts";
 import { loadPlay, playDir, refString } from "../core/play.ts";
@@ -15,7 +15,7 @@ import { App, type BoardActions } from "./App.tsx";
 const f = loadFactory();
 
 /** Outside Herdr nothing else drives plays, so the board starts a detached `gw run <play>`. */
-function kick(ref: { client: string; id: string }) {
+function kick(ref: { client: string; id: string }, byItself = false) {
   const play = loadPlay(f, ref);
   if (usingHerdr(f)) {
     const h = herdrFor(f);
@@ -31,7 +31,7 @@ function kick(ref: { client: string; id: string }) {
   const dir = join(playDir(f, play), ".greenware");
   mkdirSync(dir, { recursive: true });
   const out = openSync(join(dir, "run.log"), "a");
-  const child = spawn(argv[0]!, argv.slice(1), { cwd, detached: true, stdio: ["ignore", out, out], env });
+  const child = spawn(argv[0]!, argv.slice(1), { cwd, detached: true, stdio: ["ignore", out, out], env: byItself ? { ...env, [KEEP_WAITING]: "1" } : env });
   child.unref();
 }
 

@@ -75,7 +75,7 @@ import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
 import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workStarted } from "./wait-out.ts";
-import type { Passing } from "./passing.ts";
+import { clayPassing, type Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
 
 export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
@@ -511,7 +511,7 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown, now:
   const passing = passingOf(e);
   if (passing && open?.runId === run.runId) {
     const finish = (outcome: "interrupted" | "blocked") => finishAttempt(f, ref, run, { runId: run.runId, stage: open.stage, attempt: open.attempt }, outcome, [reason]);
-    return waitOrStop(f, play, { passing, message: reason, now, since: open.startedAt, finish });
+    return waitOrStop(f, play, { passing, message: reason, now, since: open.startedAt, ran: true, finish });
   }
   if (open && open.runId === run.runId) {
     const attempts = [...play.attempts];
@@ -996,7 +996,7 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
       play = loadPlay(f, ref);
       // One that may have reached Clay, or that running again wouldn't continue, stops with the message that says what to do.
       const passing = r.final || unknownWrite(f, play, since) ? null : clayTrouble(f, play, since);
-      return passing ? waitOrStop(f, play, { passing, message: `Publish: ${r.error}`, now, since }) : setStatus(f, play, "blocked", `Publish: ${r.error}`);
+      return passing ? waitOrStop(f, play, { passing, message: `Publish: ${r.error}`, now, since, ran: false }) : setStatus(f, play, "blocked", `Publish: ${r.error}`);
     }
     refreshOwedDocs(f, ref);
     appendEvent(f, ref, "note", { published: true, version: r.versionNumber }, "publish");
@@ -1213,7 +1213,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     play = loadPlay(f, ref);
     // A create that may have reached Clay stops with the message that says how to settle it.
     const passing = stop && !unknownWrite(f, play, since) ? clayTrouble(f, play, since) : null;
-    if (stop && passing) return waitOrStop(f, play, { passing, message: stop, now: clockNow(opts), since });
+    if (stop && passing) return waitOrStop(f, play, { passing, message: stop, now: clockNow(opts), since, ran: false });
     if (stop) return setStatus(f, play, "blocked", stop);
     // What only a person can put right is asked of Clay and setup.json, not of an agent: no attempt, no model call.
     const missing = existsSync(join(playDir(f, play), RECHECK_FILE)) ? null : buildStopBeforeAgent(f, play);
@@ -1263,8 +1263,9 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   play = setStatus(f, play, "running", `${def.title}${round} (attempt ${attempt} of this visit, ${totalAttempt} total)`);
   appendEvent(f, ref, "stage.started", { attempt, totalAttempt, runner: runner.name, engine: VERSION }, play.stage);
   /** End this attempt on something that passes with time: no retry is used, and the stage starts again by itself (wait-out.ts). */
+  let agentRan = false;
   const waitOut = (passing: Passing, message: string, sessionId?: string, kept?: (p: PlayState, waits: boolean) => void) =>
-    waitOrStop(f, play, { passing, message, now: clockNow(opts), since: attemptStartedAt, kept, finish: (outcome) => finishAttempt(f, ref, run, key, outcome, [message], sessionId) });
+    waitOrStop(f, play, { passing, message, now: clockNow(opts), since: attemptStartedAt, ran: agentRan && !kept, kept, finish: (outcome) => finishAttempt(f, ref, run, key, outcome, [message], sessionId) });
 
   // A machine whose agent settings or version would let a stage out of its rules doesn't run it (src/runner/harness.ts).
   const problem = recheck ? null : harnessProblem(f.config.runner, def.title, refString(play), f.root);
@@ -1386,6 +1387,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     takeBackAudienceResolution(dir, facts);
     for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(dir, name), "utf8")]));
   }
+  agentRan = !recheck;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).
@@ -1572,10 +1574,18 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
   if (play.died) play = savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
   if (recovered && !from && !opts.freshBudget) return play;
+  if (play.status === "ready" && pendingWait(play) && (from || opts.freshBudget || opts.clearRows)) {
+    const name = refString(play);
+    const flags = `${from ? ` --from ${from}` : ""}${opts.freshBudget ? " --fresh-budget" : ""}${opts.clearRows ? " --clear-rows" : ""}`;
+    throw new FactoryError(`${name} is waiting to try again by itself, so nothing was changed. Stop it first: gw stop ${name} --comment "retrying it myself" && gw retry ${name}${flags}`);
+  }
   // Signed in again: the stage goes on from the attempts and finished files it has, as it does by itself.
   if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play);
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
-  if (play.status === "stopped" && (!from || stoppedWhileHeld(f, play))) return resumeStopped(f, play);
+  if (play.status === "stopped" && (!from || stoppedWhileHeld(f, play))) {
+    const back = resumeStopped(f, play);
+    return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
+  }
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
     throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
   }
@@ -1646,6 +1656,23 @@ function resumeAnsweredClarify(f: Factory, play: PlayState): PlayState | null {
 }
 
 /**
+ * Before a try nobody asked for: a cheap look at whether what the play waited for is back, so an outage doesn't cost an
+ * agent run each time (wait-out.ts). Returns the play, waiting again or stopped, when it isn't; null when it is, or when
+ * nothing cheap tells.
+ */
+async function stillAway(f: Factory, play: PlayState, opts: RunStageOptions): Promise<PlayState | null> {
+  const w = pendingWait(play);
+  // Publish and a stage whose agent has finished begin with reads of their own, and a lock is asked for before it costs anything.
+  if (!w || stageDef(play.stage, play.deliverable).system || w.kind === "lock" || existsSync(join(playDir(f, play), RECHECK_FILE))) return null;
+  let passing: Passing | null = null;
+  if (w.source === "clay") {
+    if (w.kind === "login") return null; // the ledger said it works again
+    passing = clayPassing(clayx(["whoami"], { factory: f, client: loadClient(f, play.client), play, stage: play.stage, mode: f.config.clay }));
+  } else if (await (opts.runner ?? createRunner(f)).stillAway?.(w.kind)) passing = { kind: w.kind, source: "model" };
+  return passing && waitOrStop(f, play, { passing, message: "gw looked before starting the agent again, and it isn't back", now: clockNow(opts), since: nowIso(), ran: false });
+}
+
+/**
  * Advance a play until it needs a human, finishes, or hits a stop. Holds the play's run lease throughout:
  * a second concurrent advance throws PlayBusyError (CLI exit 4). A play left `running` by a dead process
  * is recovered first. Aborting `opts.signal` kills the stage agent and leaves the play `ready` with the
@@ -1660,6 +1687,8 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
   try {
     const found = loadPlay(f, ref);
     if (opts.mayGoOn && !opts.mayGoOn(found)) return found;
+    const away = opts.mayGoOn ? await stillAway(f, found, opts) : null;
+    if (away) return away;
     let play = carryOnIfDead(f, found, inspected);
     if (opts.mayGoOn && loginWait(play)) play = goOnAfterLogin(f, play);
     if (play.status === "waiting_human" && clarifyAnswered(f, play)) play = setStatus(f, play, "ready", "All questions answered");

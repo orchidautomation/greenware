@@ -1,12 +1,15 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { classify } from "../clay/classes.ts";
-import { ClayUnavailableError, definitelyNotAccepted, readsBackFirst } from "../clay/clayx.ts";
+import { ClayUnavailableError, definitelyNotAccepted, readsBackFirst, startsRuns } from "../clay/clayx.ts";
 import { loginExpired } from "./cuts.ts";
-import type { Factory } from "./factory.ts";
+import { type Factory, factoryAt, loadClient } from "./factory.ts";
+import { writeAtomic } from "./fsutil.ts";
 import { type LedgerCall, type LedgerStart, readLedger, resolveCallCommand } from "./ledger.ts";
-import { bootId, hostName, inspectRun, procStartTime, type RunInspection, sameProcess } from "./lease.ts";
+import { acquireLease, bootId, hostName, inspectRun, newRunId, openAttempt, procStartTime, type RunInspection, sameProcess } from "./lease.ts";
 import type { Passing } from "./passing.ts";
 import { stageDef } from "./pipeline.ts";
-import { appendEvent, readEvents, refString, savePlay, setStatus } from "./play.ts";
+import { appendEvent, type PlayRef, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import type { PlayState, PlayWait } from "./schemas.ts";
 
 /**
@@ -16,24 +19,29 @@ import type { PlayState, PlayWait } from "./schemas.ts";
  * drives the play (drive.ts, the Herdr viewer, the board, the next `gw run`) starts it again once it is due. The lease
  * is free meanwhile, so a person can stop the play, or try at once.
  *
- * Every wait ends: after MAX_WAIT_MS of waiting, after MAX_RESETS usage limits, or at once when a call that may have
- * changed Clay has no known result. Then the play stops for a person, with the reason.
+ * Every wait ends: after MAX_WAIT_MS of waiting, after MAX_AGENT_RUNS agent runs, or at once when a call that may have
+ * changed Clay or spent credits has no known result. Then the play stops for a person, with the reason.
  */
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
-/** The wait before each new try; the last one repeats. */
+/** The waits between cheap looks (a read that says whether the service is back, or the engine's own checks); the last one repeats. */
 export const BACKOFF_MS = [1, 2, 5, 10, 20, 30].map((m) => m * MINUTE);
+/** The wait after each agent run that ended this way. One more after the last stops for a person: agent runs cost. */
+export const AGENT_WAITS_MS = [1, 15, 90].map((m) => m * MINUTE);
+export const MAX_AGENT_RUNS = AGENT_WAITS_MS.length + 1;
 /** The most a stage waits in all before a person is asked. Planned waiting counts, so a sleeping laptop uses none of it up. */
 export const MAX_WAIT_MS = 4 * HOUR;
 /** How long after a usage limit's reset the next try starts. */
 const RESET_MARGIN_MS = MINUTE;
 /** The longest usage limit is a week's. A later reset is not a wait anyone meant. */
 const MAX_RESET_MS = 8 * 24 * HOUR;
-/** Usage limits waited out in a row, with nothing finished in between, before a person is asked. */
-export const MAX_RESETS = 5;
 /** How often a stage that already paid for test runs starts over by itself: it may pay for them again. */
 const MAX_PAID_RESTARTS = 1;
+/** A run that died longer ago than this is a person's to start again: nobody expects it to go on by itself any more. */
+export const MAX_DEAD_MS = 24 * HOUR;
+/** The time between two plays that go on after a usage limit: they all wait for the same reset. */
+export const TURN_MS = 2 * MINUTE;
 
 /** The time, and waiting for it: a test passes its own, so no test really waits. */
 export interface Clock {
@@ -122,18 +130,86 @@ export function waiterAlive(w: PlayWait, now = Date.now()): boolean {
  */
 export function goesOnByItself(f: Factory, play: PlayState, run: RunInspection = inspectRun(f, play), now = Date.now()): boolean {
   if (run.state === "live") return false;
-  if (play.status === "running") return run.state === "stale";
+  if (play.status === "running") return run.state === "stale" && !diedLongAgo(play, run, now);
   const w = pendingWait(play);
-  if (!w || waiterAlive(w, now)) return false;
+  return w !== undefined && !waiterAlive(w, now) && isOver(f, play, w, now) && (w.kind !== "usage_limit" || nextTurn(f, now) <= now);
+}
+
+/** Whether the wait is over: its time has come, or the Clay login works again. */
+function isOver(f: Factory, play: PlayState, w: PlayWait, now: number): boolean {
   if (w.kind === "login" && w.source === "clay") return f.config.clay === "live" && !loginExpired(f, play.client);
   return now >= Date.parse(w.until!);
+}
+
+/** When a dead run last showed a sign of life. */
+function lastAlive(play: PlayState, run: RunInspection): number {
+  return Math.max(...[run.lease?.heartbeatAt, openAttempt(play)?.startedAt, play.updatedAt].map((x) => Date.parse(x ?? "")).filter((x) => !Number.isNaN(x)));
+}
+
+/** Whether a play is left `running` by a process that died too long ago for it to go on by itself. */
+export function diedLongAgo(play: PlayState, run: RunInspection, now = Date.now()): boolean {
+  return play.status === "running" && run.state === "stale" && now - lastAlive(play, run) > MAX_DEAD_MS;
+}
+
+/** Why nothing starts such a play by itself, in words. */
+export const longDead = (play: PlayState, run: RunInspection, now = Date.now()): string =>
+  `${stageDef(play.stage, play.deliverable).title} stopped partway at ${clockTime(lastAlive(play, run), now)}: the gw process that ran it is gone. That is more than ${MAX_DEAD_MS / HOUR} hours ago, so it isn't started again by itself`;
+
+const turnPath = (f: Factory): string => join(f.root, ".greenware", "locks", "after-usage-limit.json");
+
+/** When the next play that waited for a usage limit may start. */
+function nextTurn(f: Factory, now: number): number {
+  try {
+    const at = Date.parse((JSON.parse(readFileSync(turnPath(f), "utf8")) as { at: string }).at);
+    return at <= now ? at + TURN_MS : 0; // a time ahead is another clock's: it says nothing
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * One play at a time goes on after a usage limit, TURN_MS apart: they all waited for the same reset, and together they
+ * would use the new allowance up at once. Returns `now` when this play may start (the turn is taken), else when to ask again.
+ */
+export function takeTurn(f: Factory, now: number): number {
+  const lease = acquireLease(f, { client: "gw", id: "after-usage-limit" }, newRunId());
+  if ("busy" in lease) return now + 1000;
+  try {
+    const at = nextTurn(f, now);
+    if (at > now) return at;
+    writeAtomic(turnPath(f), JSON.stringify({ at: new Date(now).toISOString() }));
+    return now;
+  } finally {
+    lease.release();
+  }
 }
 
 /**
  * `advance`'s check for a driver nobody told to start the play, made once it holds the play's lease. Two that saw the same
  * wait end, or the same dead run, take the lease in turn: the first goes on, and the second finds the play changed.
  */
-export const stillGoesOn = (f: Factory) => (play: PlayState): boolean => goesOnByItself(f, play, { state: play.status === "running" ? "stale" : "idle", reason: "this process holds the lease" });
+export const stillGoesOn = (f: Factory) => (play: PlayState): boolean => {
+  if (play.status === "running") return true;
+  const now = Date.now();
+  const w = pendingWait(play);
+  return w !== undefined && !waiterAlive(w, now) && isOver(f, play, w, now) && (w.kind !== "usage_limit" || takeTurn(f, now) <= now);
+};
+
+/**
+ * Read factory.yaml and the client again before a play goes on: the wait may have lasted days, and a credit limit lowered
+ * meanwhile holds for the next try. Throws, naming the file, when one can't be read.
+ */
+export function readSettingsAgain(f: Factory, ref: PlayRef): void {
+  const file = join(f.root, "factory.yaml");
+  if (!existsSync(file)) throw new Error(`${file} is missing. Restore it from git`);
+  Object.assign(f, factoryAt(f.root));
+  loadClient(f, ref.client);
+}
+
+/** The play can't go on after its wait, for a reason that isn't the one it waited for. */
+export function stopWaiting(f: Factory, play: PlayState, why: string): PlayState {
+  return setStatus(f, { ...play, wait: undefined }, "blocked", `${stageDef(play.stage, play.deliverable).title} stopped waiting: ${why.replace(/\.$/, "")}. Nothing was started. Then: gw retry ${refString(play)}`);
+}
 
 /** A try is starting: the wait is over, and its count stays until the stage ends another way. */
 export function tryNow(f: Factory, play: PlayState): PlayState {
@@ -145,37 +221,54 @@ export function goOnAfterLogin(f: Factory, play: PlayState): PlayState {
   return setStatus(f, tryNow(f, play), "ready", `Going on with ${stageDef(play.stage, play.deliverable).title} after the login`);
 }
 
-/** Records which process sits the wait out. The caller holds the play's lease. */
-export function holdWait(f: Factory, play: PlayState): PlayState {
-  return play.wait ? savePlay(f, { ...play, wait: { ...play.wait, by: { pid: process.pid, host: hostName(), bootId: bootId(), start: procStartTime(process.pid) } } }) : play;
+/** Records which process sits the wait out (default: this one). The caller holds the play's lease. */
+export function holdWait(f: Factory, play: PlayState, pid = process.pid): PlayState {
+  return play.wait ? savePlay(f, { ...play, wait: { ...play.wait, by: { pid, host: hostName(), bootId: bootId(), start: procStartTime(pid) } } }) : play;
 }
+
+/** Whether another process already sits this wait out. */
+export const heldByAnother = (w: PlayWait, now = Date.now()): boolean => waiterAlive(w, now) && !(w.by!.host === hostName() && w.by!.pid === process.pid);
 
 type NextTry = { wait: PlayWait } | { stop: string };
 
-/** When to try again after `p`, or why not. */
-export function nextTry(play: PlayState, p: Passing, now: number, paidTests = false): NextTry {
+const PAID_TWICE = "it had already started over once after paying for test runs. Starting over again may pay for them again";
+/** How often the play's deaths in this stage came after test runs it had paid for. */
+const diedPaid = (play: PlayState): number => (play.died?.stage === play.stage ? play.died.paid : 0);
+
+/**
+ * When to try again after `p`, or why not. `ran`: the stage's agent ran, so the next try runs it again. Without it, only a
+ * read or the engine's own work failed, which costs next to nothing to try again.
+ */
+export function nextTry(play: PlayState, p: Passing, now: number, ran: boolean, paidTests = false): NextTry {
   const before = play.wait?.stage === play.stage ? play.wait : undefined;
   const tries = (before?.tries ?? 0) + 1;
   // A login keeps the time it was first asked for through the tries gw makes by itself, so it is one ask (and one notice).
   const same = before && (before.kind === "login") === (p.kind === "login") && !(p.kind === "login" && p.source === "clay");
-  const base = { kind: p.kind, source: p.source, stage: play.stage, since: same ? before.since : new Date(now).toISOString(), tries, waitedMs: before?.waitedMs ?? 0, resets: before?.resets ?? 0, paid: (before?.paid ?? 0) + (paidTests ? 1 : 0) };
+  const base = { kind: p.kind, source: p.source, stage: play.stage, since: same ? before.since : new Date(now).toISOString(), tries, waitedMs: before?.waitedMs ?? 0, runs: (before?.runs ?? 0) + (ran ? 1 : 0), checks: ran ? 0 : (before?.checks ?? 0) + 1, paid: (before?.paid ?? 0) + (paidTests ? 1 : 0) };
+  const title = stageDef(play.stage, play.deliverable).title;
   const at = (ms: number) => new Date(ms).toISOString();
-  if (paidTests && p.kind !== "login" && base.paid > MAX_PAID_RESTARTS) return { stop: "it had already started over once after paying for test runs. Starting over again may pay for them again" };
+  const tooManyRuns = ran && base.runs >= MAX_AGENT_RUNS;
+  // Only a person ends a Clay login's wait, and gw client login tells the play. The first try after it starts the count again.
+  if (p.kind === "login" && p.source === "clay") return { wait: { ...base, waitedMs: 0, runs: 0, checks: 0, until: at(now) } };
+  if (paidTests && base.paid + diedPaid(play) > MAX_PAID_RESTARTS) return { stop: PAID_TWICE };
+  if (tooManyRuns) return { stop: `${title}'s agent ran ${base.runs} times without finishing, over ${span(base.waitedMs)} of waiting. Each run costs, so it isn't started again by itself` };
   const reset = p.kind === "usage_limit" ? Date.parse(p.resetsAt ?? "") : Number.NaN;
   if (reset > now) {
     if (reset - now > MAX_RESET_MS) return { stop: `it resets only at ${clockTime(reset, now)}` };
-    if (base.resets >= MAX_RESETS) return { stop: `it was reached ${base.resets + 1} times without ${stageDef(play.stage, play.deliverable).title} finishing once` };
-    return { wait: { ...base, resets: base.resets + 1, until: at(reset + RESET_MARGIN_MS) } };
+    return { wait: { ...base, until: at(reset + RESET_MARGIN_MS) } };
   }
-  const step = Math.min(Math.max(BACKOFF_MS[Math.min(tries - 1 - base.resets, BACKOFF_MS.length - 1)] ?? BACKOFF_MS[0]!, p.retryAfterMs ?? 0), Math.max(MAX_WAIT_MS - base.waitedMs, 0));
-  // Only a person ends a Clay login's wait, and gw client login tells the play. The first try after it starts the count again.
-  if (p.kind === "login" && p.source === "clay") return { wait: { ...base, waitedMs: 0, until: at(now) } };
+  const planned = ran ? AGENT_WAITS_MS[base.runs - 1]! : BACKOFF_MS[Math.min(base.checks - (base.runs ? 0 : 1), BACKOFF_MS.length - 1)]!;
+  const step = Math.min(Math.max(planned, p.retryAfterMs ?? 0), Math.max(MAX_WAIT_MS - base.waitedMs, 0));
   if (step < (p.retryAfterMs ?? 1)) return { stop: `it still failed after ${tries} tries over ${span(base.waitedMs)} of waiting` };
   return { wait: { ...base, waitedMs: base.waitedMs + step, until: at(now + step) } };
 }
 
-/** A call of this play that may have changed Clay, with no known result, that gw doesn't settle by reading before it could be sent again. */
-export function unknownWrite(f: Factory, play: PlayState, since: string): { callId?: string; args: string[] } | null {
+/**
+ * A call of this play that may have changed Clay or spent credits, with no known result, that gw doesn't settle by reading
+ * before it could be sent again. `startsOver`: the stage's agent would run again. It would start its test runs anew, not
+ * look for the one that got no answer, so a test run that may have been paid for counts too.
+ */
+export function unknownWrite(f: Factory, play: PlayState, since: string, startsOver = true): { callId?: string; args: string[] } | null {
   const ref = refString(play);
   const { calls, interrupted, inFlight } = readLedger(f, play.client);
   const from = Date.parse(since);
@@ -186,18 +279,28 @@ export function unknownWrite(f: Factory, play: PlayState, since: string): { call
   };
   // Publish reads the workflow, and each go-live value, before it sends anything (runPublish, applyGoLive).
   const readFirst = (c: LedgerCall | LedgerStart, answered: boolean) =>
-    (c.stage === "publish" && /^workflows (?:publish|nodes update|triggers update) /.test(`${c.args.join(" ")} `)) || readsBackFirst(c.args, answered);
+    !(startsOver && startsRuns(c.args)) && (c.stage === "publish" && /^workflows (?:publish|nodes update|triggers update) /.test(`${c.args.join(" ")} `)) || readsBackFirst(c.args, answered);
   // Clay named what it refused: the result is known. A 5xx, a lost connection or a timeout leaves it open.
-  const open = (c: LedgerCall) => c.exitCode !== 0 && !definitelyNotAccepted({ exitCode: c.exitCode, ...(c.denied ? { denied: c.denied } : {}) }) && (c.exitCode !== 1 || !c.code || c.code === "server_error");
+  const open = (c: LedgerCall) => c.exitCode !== 0 && !(startsRuns(c.args) && Array.isArray(c.started)) && !definitelyNotAccepted({ exitCode: c.exitCode, ...(c.denied ? { denied: c.denied } : {}) }) && (c.exitCode !== 1 || !c.code || c.code === "server_error");
   return [...interrupted, ...inFlight].find((c) => ours(c) && !readFirst(c, false)) ?? calls.find((c) => ours(c) && open(c) && !readFirst(c, true)) ?? null;
 }
 
 const unknownWords = (play: PlayState, c: { callId?: string; args: string[] }, unanswered: boolean): string =>
   `\`clay ${c.args.slice(0, 3).join(" ")}\` may or may not have reached Clay, so nothing is sent again by itself. Look in Clay, ${unanswered && c.callId ? `record what you find (${resolveCallCommand(play.client, c.callId)}), ` : ""}then gw retry ${refString(play)}`;
 
-/** Why this play may not go on by itself: a call since `since` with no known result. */
-function unsettled(f: Factory, play: PlayState, since: string): string | null {
-  const c = unknownWrite(f, play, since);
+/** The publish Clay holds for approval, when gw ended before it approved it: publishing again would ask for a second approval. */
+function heldPublish(f: Factory, play: PlayState, since: string): boolean {
+  if (play.stage !== "publish") return false;
+  const ref = refString(play);
+  const ours = readLedger(f, play.client).calls.filter((c) => c.play === ref && c.stage === "publish" && Date.parse(c.ts) >= Date.parse(since) && !classify(c.args).help);
+  const held = ours.findLastIndex((c) => c.code === "approval_required");
+  return held >= 0 && !ours.slice(held + 1).some((c) => c.exitCode === 0 && c.args[0] === "approvals" && c.args[1] === "approve");
+}
+
+/** Why this play may not go on by itself: a call since `since` with no known result, or a publish Clay holds. */
+function unsettled(f: Factory, play: PlayState, since: string, startsOver: boolean): string | null {
+  if (heldPublish(f, play, since)) return `Clay holds the publish for approval, so nothing is sent again by itself. Approve or decline it in Clay, then gw retry ${refString(play)}`;
+  const c = unknownWrite(f, play, since, startsOver);
   return c && unknownWords(play, c, "phase" in c);
 }
 
@@ -210,11 +313,11 @@ export function workStarted(f: Factory, play: PlayState): string {
   return [...readEvents(f, play)].reverse().find((e) => e.type === "status.changed" && e.data.to === "running")?.ts ?? play.updatedAt;
 }
 
-/** Whether the play's agent started test runs since `since`: an agent that starts over may run them again. */
+/** Whether the play's agent started test runs since `since`: an agent that starts over may run them again. Ones with no clear answer are unknownWrite's. */
 function paidTests(f: Factory, play: PlayState, since: string): boolean {
   const ref = refString(play);
   const from = Date.parse(since);
-  return readLedger(f, play.client).calls.some((c) => c.play === ref && c.class === "spend" && c.exitCode === 0 && (c.stage === "build" || c.stage === "verify") && Date.parse(c.ts) >= from);
+  return readLedger(f, play.client).calls.some((c) => c.play === ref && c.stage !== "human" && c.stage !== "publish" && startsRuns(c.args) && (c.exitCode === 0 || Boolean(c.started?.length)) && Date.parse(c.ts) >= from);
 }
 
 /** What the play's last Clay call since `since` failed on, when that passes with time. A later call that worked means it has passed. */
@@ -237,6 +340,8 @@ export interface PassingStop {
   now: number;
   /** When the failed work began: calls since then with no known result keep the play from going on. */
   since: string;
+  /** The stage's agent ran, and the next try runs it again. */
+  ran: boolean;
   /** Closes the attempt, when the stage has one. */
   finish?: (outcome: "interrupted" | "blocked") => PlayState;
   /** Called with the closed attempts, to keep the agent's finished files for the next try: that one runs only the checks, so it pays for no test. */
@@ -246,21 +351,22 @@ export interface PassingStop {
 /** End work that failed on something that passes with time: wait, ask for the login, or stop for a person with the reason. */
 export function waitOrStop(f: Factory, play: PlayState, s: PassingStop): PlayState {
   const title = stageDef(play.stage, play.deliverable).title;
-  const open = unsettled(f, play, s.since);
-  const next: NextTry = open ? { stop: open } : nextTry(play, s.passing, s.now, !s.kept && paidTests(f, play, s.since));
+  const open = unsettled(f, play, s.since, s.ran);
+  const next: NextTry = open ? { stop: open } : nextTry(play, s.passing, s.now, s.ran, s.ran && paidTests(f, play, s.since));
   const waits = "wait" in next;
   const closed = s.finish?.(waits ? "interrupted" : "blocked") ?? play;
   s.kept?.(closed, waits);
   if (!waits) return setStatus(f, { ...closed, wait: undefined }, "blocked", open ? `${title} stopped: ${whatFailed(s.passing)}, and ${open} · ${s.message}` : `${title} stopped waiting: ${whatFailed(s.passing)}, and ${next.stop}. When it works again: gw retry ${refString(play)} · ${s.message}`);
   const { wait } = next;
   const held = { ...closed, wait };
-  appendEvent(f, play, "note", { wait: { kind: wait.kind, source: wait.source, until: wait.until, tries: wait.tries, error: s.message.slice(0, 500) } }, play.stage);
+  appendEvent(f, play, "note", { wait: { kind: wait.kind, source: wait.source, until: wait.until, tries: wait.tries, runs: wait.runs, error: s.message.slice(0, 500) } }, play.stage);
   if (wait.kind === "login") {
     const again = wait.source === "clay" ? "goes on by itself once you have" : `tries again by itself until ${clockTime(s.now + MAX_WAIT_MS - wait.waitedMs, s.now)}, next at ${clockTime(Date.parse(wait.until!), s.now)}`;
     return setStatus(f, held, "blocked", `${title} needs you to sign in: ${whatFailed(s.passing)}. Run ${loginCommand(play, wait.source)}; the play ${again}`);
   }
   const limit = wait.kind === "usage_limit" ? "" : `, and stops for you after ${span(MAX_WAIT_MS)} of waiting (${span(wait.waitedMs)} so far)`;
-  return setStatus(f, held, "ready", `Waiting until ${clockTime(Date.parse(wait.until!), s.now)}: ${whatFailed(s.passing)}. ${title} then starts again by itself (${wait.tries === 1 ? "1 try" : `${wait.tries} tries`} so far)${limit}`);
+  const used = wait.runs ? `${wait.runs} of ${MAX_AGENT_RUNS} agent runs used` : `${wait.tries === 1 ? "1 try" : `${wait.tries} tries`} so far`;
+  return setStatus(f, held, "ready", `Waiting until ${clockTime(Date.parse(wait.until!), s.now)}: ${whatFailed(s.passing)}. ${title} then starts again by itself (${used})${limit}`);
 }
 
 /**
@@ -271,16 +377,19 @@ export function afterDeath(f: Factory, closed: PlayState, since: string): PlaySt
   if (closed.status !== "ready") return closed;
   const title = stageDef(closed.stage, closed.deliverable).title;
   const times = closed.died?.stage === closed.stage ? closed.died.times + 1 : 1;
-  const counted = savePlay(f, { ...closed, died: { stage: closed.stage, times } });
+  const paid = paidTests(f, closed, since);
+  const paidBefore = diedPaid(closed) + (closed.wait?.stage === closed.stage ? closed.wait.paid : 0);
+  const counted = savePlay(f, { ...closed, died: { stage: closed.stage, times, paid: diedPaid(closed) + (paid ? 1 : 0) } });
   const why = (closed.statusMessage ?? "").replace(/^Interrupted: /, "").replace(/; gw run resumes$/, "");
-  const open = unsettled(f, counted, since);
+  const open = unsettled(f, counted, since, true);
   if (open) return setStatus(f, counted, "blocked", `${title} was cut off (${why}), and ${open}`);
   if (times > 1) return setStatus(f, counted, "blocked", `${title} was cut off ${times} times without finishing, so it isn't started again by itself: ${why}. gw logs ${refString(closed)} has what it was doing; then gw retry ${refString(closed)}`);
+  if (paid && paidBefore >= MAX_PAID_RESTARTS) return setStatus(f, counted, "blocked", `${title} was cut off (${why}), and ${PAID_TWICE}. To go on: gw retry ${refString(closed)}`);
   return counted;
 }
 
 /** Whether a play stopped here for a person: its wait ran out, its run died twice, or a call to Clay has no known result. */
-export const gaveUp = (play: PlayState): boolean => play.status === "blocked" && / stopped waiting: | was cut off |` may or may not have reached Clay, /.test(play.statusMessage ?? "");
+export const gaveUp = (play: PlayState): boolean => play.status === "blocked" && / stopped waiting: | was cut off |` may or may not have reached Clay, | Clay holds the publish for approval, /.test(play.statusMessage ?? "");
 
 /** The plays of a client whose stage waits for its Clay login. */
 export const awaitsClayLogin = (play: PlayState, clientId: string): boolean => play.client === clientId && loginWait(play)?.source === "clay";

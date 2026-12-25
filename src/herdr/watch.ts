@@ -23,9 +23,9 @@ import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
-import { goesOnByItself, pendingWait, stillGoesOn } from "../core/wait-out.ts";
+import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
-import { hostName } from "../core/lease.ts";
+import { hostName, withPlayLease } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -75,7 +75,8 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
  */
 function recoverIfStale(f: Factory, ref: PlayRef): void {
   const p = loadPlay(f, ref);
-  if (p.status !== "running" || inspectRun(f, p).state !== "stale") return;
+  const run = inspectRun(f, p);
+  if (p.status !== "running" || run.state !== "stale" || diedLongAgo(p, run)) return;
   try {
     recoverInterrupted(f, ref, "resumed by gw watch");
   } catch (e) {
@@ -434,6 +435,16 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
     const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
     if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !reloadFailed && !reloadWaits) {
+      if (goesOn && pendingWait(play)) {
+        // The wait may have lasted days: what the person set meanwhile holds for this try.
+        try {
+          readSettingsAgain(f, ref);
+        } catch (e) {
+          withPlayLease(f, ref, () => stopWaiting(f, loadPlay(f, ref), (e as Error).message));
+          void tellAboutWait(f, ref);
+          return;
+        }
+      }
       advancing = (o.advance ?? advance)(f, ref, goesOn ? { mayGoOn: stillGoesOn(f) } : {})
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.

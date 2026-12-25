@@ -51,4 +51,6 @@ export interface StageRunResult {
 export interface Runner {
   readonly name: string;
   runStage(ctx: StageContext): Promise<StageRunResult>;
+  /** Whether the model is plainly still out of reach (no network, not signed in), found without a model call. False when nothing cheap tells. */
+  stillAway?(kind: Passing["kind"]): Promise<boolean>;
 }

@@ -220,6 +220,11 @@ export function loadFactory(start?: string): Factory {
     if (was) throw new NotFoundError(lostFactoryMessage(was));
     throw new FactoryError("No factory yet. Run `gw start` to set one up (or `gw init <folder>`).");
   }
+  return factoryAt(root);
+}
+
+/** The factory in this folder, with its settings as factory.yaml has them now. */
+export function factoryAt(root: string): Factory {
   let config: FactoryConfig;
   try {
     config = FactoryConfig.parse(parseYaml(readFileSync(join(root, "factory.yaml"), "utf8")));
