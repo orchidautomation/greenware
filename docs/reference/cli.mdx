@@ -472,9 +472,9 @@ You vouch for the function or the agent as it is that day, so Greenware keeps a 
 
 "Clay doesn't show this", because of the client's Clay plan or the login's rights, is an answer too, and your word goes on fitting it. A read that failed isn't: while Clay times out, limits requests or can't be reached, no declaration counts, and [the test is refused until Clay answers](/reference/troubleshooting#a-test-is-refused-made_event_write). You aren't asked again for that.
 
-<Warning>
+:::caution
 A wrong declaration could let a test send something real. Before you declare one, check in Clay that nothing in it writes, sends or calls a web address.
-</Warning>
+:::
 
 The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them. One that is over reads `over`, with the reason under the table:
 

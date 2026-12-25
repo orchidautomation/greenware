@@ -4,7 +4,7 @@
  * of the Herdr table) that names every flag the entry takes.
  */
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
 import { DOCS_BASE, docsFor } from "../src/cli/docs-links.ts";
@@ -284,4 +284,15 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
   expect(anchors.has("everything-after-the--would-be-lost-so-nothing-was-done")).toBe(true);
   expect(anchors.has("a-mistyped-command-or-flag")).toBe(true);
   expect(docsFor("something with no entry")).toBe(DOCS_BASE);
+});
+
+// The docs site knows only these; any other component passes `blume validate` and then fails its build. A callout is `:::caution`.
+test("the docs use only components the docs site has", () => {
+  const pages = readdirSync(join(ROOT, "docs"), { recursive: true, encoding: "utf8" }).filter((p) => p.endsWith(".mdx"));
+  const used = pages.flatMap((p) => {
+    const text = readFileSync(join(ROOT, "docs", p), "utf8").replace(/^( *)(`{3,}|~{3,})[\s\S]*?^\1\2/gm, "").replace(/`[^`\n]*`/g, "");
+    return [...text.matchAll(/<([A-Z][A-Za-z]*)/g)].map((m) => `${p}: ${m[1]}`);
+  });
+  expect(used.filter((x) => !/: (?:Card|CardGroup)$/.test(x))).toEqual([]);
+  expect(pages.length).toBeGreaterThan(5);
 });
