@@ -301,12 +301,14 @@ describe("passwords as chat apps and documents write them", () => {
     ["an address, then the next line", `ops@acme.com\n${V}`],
     ["a # before it", `password: # ${V}`],
     ["numbered", `password #1: ${T}`],
+    ["numbered, with a space", `password # 1: ${V}`],
+    ["a numbered # before it", `password: #1 ${V}`],
     ["numbered without a #", `password 2 is ${V}`],
   ];
   for (const [name, text] of pasted) test(name, () => expect(secretKinds(`Notes from the call.\n${text}\nThanks!`)).toEqual(["a password"]));
 
   test("an API key the same ways", () => {
-    for (const text of [`API key — ${hex(32)}`, `API key #2: ${hex(32)}`, `api key: # ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
+    for (const text of [`API key — ${hex(32)}`, `API key #2: ${hex(32)}`, `api key: # ${hex(32)}`, `api key #3: ${V}`, `api key # 3: ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
   });
 
   test("the saved idea keeps the characters the check reads past", () => {
@@ -345,6 +347,8 @@ describe("ideas about security, identity and IT are ideas", () => {
   // The first four are the review's; the rest are asks a security, identity or IT vendor's team would make.
   const ideas = [
     "password: # of resets per month, by department",
+    "password: #1 priority for CISOs",
+    "API key management for HubSpot and Salesforce admins",
     "Password managers: #1 1Password, #2 LastPass. Password 1: weak, password 2: reused",
     "Passwords are dead. Find CISOs who just hired a Head of Identity.",
     "passwords are IT's #1 support ticket, target IT directors at 500+ companies",

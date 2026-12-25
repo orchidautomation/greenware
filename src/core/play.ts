@@ -206,10 +206,13 @@ export function checkIdea(idea: string, client = "<client>", opts: { notASecret?
   if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
+/** The status message of a play whose words are still being moved from another: see movingFrom in hold.ts. */
+export const MOVING_FROM = "Being moved here from ";
+
 /**
  * Starts a play from the person's own words, which are saved exactly as given. With `namesClients` (other clients the
  * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts. `movedFrom` is
- * the held play whose words these are.
+ * the held play whose words these are: the new play is held too, until moveHeld lets it go.
  */
 export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef } = {}): PlayState {
   checkIdea(idea, findClient(f, named) ?? undefined, opts);
@@ -235,19 +238,17 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
   const ts = nowIso();
   const others = opts.namesClients ?? [];
+  const from = opts.movedFrom;
   const state = PlayState.parse({
     schema: "greenware.play/v1",
     id,
     client,
     idea,
     stage: "decompose",
-    ...(others.length ? { status: "waiting_human", statusMessage: `The idea names ${listed([...new Set(others.map((o) => o.name))], "and")} too: which client is it for?` } : { status: "ready" }),
+    ...(from ? { status: "waiting_human", statusMessage: `${MOVING_FROM}${refString(from)}` } : others.length ? { status: "waiting_human", statusMessage: `The idea names ${listed([...new Set(others.map((o) => o.name))], "and")} too: which client is it for?` } : { status: "ready" }),
     createdAt: ts,
     updatedAt: ts,
   });
-  // The play it comes from says where its words went before they are there, so a move that is cut short can be finished.
-  const from = opts.movedFrom;
-  if (from) appendEvent(f, from, "note", { movingTo: refString(ref) });
   writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
   recordCreated(f, state, opts);

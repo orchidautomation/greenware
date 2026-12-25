@@ -101,10 +101,10 @@ const CURL_LOGIN = /(?<![A-Za-z0-9])curl(?![A-Za-z0-9])(?:[^\n|]|\\\n){0,400}?\s
 
 /** Emphasis in pasted notes: `**API Key:** …`. */
 const STARS = "[*_`]{0,3}";
-/** `password #1: …`, `api key 2 is …`. */
-const NTH = "(?:[ \\t]{0,3}#?\\d{1,2}(?=[ \\t]{0,3}[:=]|[ \\t]{1,3}(?:is|was)[ \\t]))?";
-/** A # between "password:" and the value, as in a list or behind a comment sign. */
-const HASH = "(?:#[ \\t]{1,3})?";
+/** `password #1: …`, `password # 1: …`, `api key 2 is …`. */
+const NTH = "(?:[ \\t]{0,3}(?:#[ \\t]{0,2})?\\d{1,2}(?=[ \\t]{0,3}[:=]|[ \\t]{1,3}(?:is|was)[ \\t]))?";
+/** A # or #1 between "password:" and the value, as in a list or behind a comment sign. */
+const HASH = "(?:#\\d{0,2}[ \\t]{1,3})?";
 /** What may stand between the word and its value: `password (HubSpot): …`, `password for the CRM: …`. */
 const ASIDE = "(?:[ \\t]{0,3}\\([^)\\n]{1,60}\\))?(?:[ \\t]{1,3}(?:for|to|on|of|in|at|from)[ \\t][^\\n.:;=|]{1,40}?)?" + NTH;
 /** `password HubSpot: …`. */
@@ -117,7 +117,7 @@ const COLON = "[ \\t]{0,3}(?::=|=>|[:=]-?)[ \\t]{0,3}";
 const DASH = "[ \\t]{1,3}-{1,2}[ \\t]{1,3}|[ \\t]{0,3}(?:-{1,2}>|[→⇒➜➔»>|~])[ \\t|]{0,4}|[ \\t]{0,3}\\n[ \\t\\n]{0,8}|[ ]{0,3}\\t[ \\t]{0,3}";
 
 const KEY_GIVES = `${STARS}["']?(?:${SET_TO}|${IS}|${COLON}|${DASH}|[ \\t]{1,3})${STARS}\\s{0,8}${HASH}["'“‘\`]?`;
-const VALUE = "(?<value>[^\\s\"'”’`,;&|]{12,400})";
+const VALUE = "(?<value>[^\\s\"'”’`,;&|]{10,400})";
 
 /** `api key: …`, `HUBSPOT_API_KEY=…`, `client secret is …`, `security token …`. */
 const NAMED_KEY =

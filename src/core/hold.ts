@@ -4,50 +4,49 @@
  * state.json from the first write, and everything that starts ready plays without naming one passes it by, an older gw
  * included. Only a person naming the play clears it (releaseHold).
  */
-import { type Factory, FactoryError, listClients, newIdProblem } from "./factory.ts";
+import { type Factory, FactoryError, listClients } from "./factory.ts";
 import { withPlayLease } from "./lease.ts";
 import type { Next } from "./next.ts";
-import { assertNotRetired, listPlays, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
-import { listed } from "./printable.ts";
+import { assertNotRetired, listPlays, loadPlay, MOVING_FROM, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
+import { listed, printable } from "./printable.ts";
 import type { PlayState } from "./schemas.ts";
 
 export const isHeld = (play: Pick<PlayState, "stage" | "status">): boolean => play.stage === "decompose" && play.status === "waiting_human";
 
-/** A move of a play's words to another client that was cut short between two of its writes. */
-export interface Move {
-  to: PlayRef;
-  /** The play it had started there, or null when it was cut short before that. */
-  copy: PlayState | null;
-  /** The one command that finishes it. */
-  finish: string;
-}
-
 /**
- * The unfinished move of a play, or null. moveHeld (engine.ts) first notes on the old play where its words go, and the
- * last thing it writes is that play's `status.changed`. So a move is unfinished exactly while its note is the later of
- * the two, and until then only the same move goes on: the words may already run at the other client.
+ * The play a new play's words are being moved from (`acme/p-01`), or null. moveHeld (engine.ts) creates the new play
+ * held, with this in its signed state, and lets it go in its last write, once the old play is stopped. So a move cut
+ * short anywhere leaves at most the old play able to run, and nothing but finishing the move starts the new one.
  */
-export function unfinishedMove(f: Factory, play: PlayState): Move | null {
-  if (!isHeld(play) && !(play.stage === "decompose" && play.status === "stopped")) return null;
-  const last = readEvents(f, play).filter((e) => e.type === "status.changed" || typeof e.data.movingTo === "string").at(-1);
-  // The event is a file in the play's folder: only a client this factory has and a valid id are taken from it.
-  const [client, id] = last && last.type !== "status.changed" ? (last.data.movingTo as string).split("/") : [];
-  if (!client || !id || newIdProblem(id) || !listClients(f).includes(client)) return null;
-  const name = refString(play);
-  const there = listPlays(f, client).find((p) => p.id === id);
-  const from = there && readEvents(f, there).find((e) => e.type === "play.created")?.data;
-  // Cut short before it made the play, and since then someone else's took the name: the words went nowhere.
-  if (there && (there.idea !== play.idea || (from && from.movedFrom !== name))) return null;
-  return { to: { client, id }, copy: there ?? null, finish: `gw idea ${client} --from ${name}` };
+export const movingFrom = (play: PlayState): string | null => (isHeld(play) && play.statusMessage?.startsWith(MOVING_FROM) ? play.statusMessage.slice(MOVING_FROM.length) : null);
+
+/** A move that was cut short, seen from either of its plays. */
+export interface Move {
+  from: string;
+  to: PlayRef;
+  /** The old play was dropped, retired, started or moved elsewhere since, or its client is gone: the new one can only be dropped. */
+  dropped: boolean;
+  /** The one command that finishes it, or drops the new play. */
+  command: string;
 }
 
-/** What everything but the same move says while one is unfinished. */
-export const cutShort = (play: PlayRef, m: Move): string => `The move of ${refString(play)} to ${refString(m.to)} was cut short; only finishing it goes on.`;
+export function unfinishedMove(f: Factory, play: PlayState): Move | null {
+  const waits = (from: PlayState, copy: PlayState) =>
+    movingFrom(copy) === refString(from) && (isHeld(from) || (from.stage === "decompose" && from.status === "stopped" && Boolean(from.statusMessage?.endsWith(`: Moved to ${refString(copy)}`))));
+  const source = movingFrom(play);
+  if (source === null) {
+    if (!isHeld(play) && !(play.stage === "decompose" && play.status === "stopped")) return null;
+    const copy = listPlays(f).find((p) => waits(play, p));
+    return copy ? { from: refString(play), to: { client: copy.client, id: copy.id }, dropped: false, command: `gw idea ${copy.client} --from ${refString(play)}` } : null;
+  }
+  const dropped = !listPlays(f).some((p) => waits(p, play));
+  return { from: source, to: { client: play.client, id: play.id }, dropped, command: dropped ? `gw stop ${refString(play)} --comment "Its move was dropped"` : `gw idea ${play.client} --from ${source}` };
+}
 
-/** Refuses to start, retry or move a play elsewhere while its words may already be a play of another client. */
+/** Refuses to start, retry or move either play of a move that was cut short. */
 export function refuseWhileMoving(f: Factory, play: PlayState): void {
   const m = unfinishedMove(f, play);
-  if (m) throw new FactoryError(`${cutShort(play, m)}\nnext: ${m.finish}`);
+  if (m) throw new FactoryError(`The move of ${printable(m.from)} to ${refString(m.to)} was ${m.dropped ? `dropped, so ${refString(m.to)} can't start.` : "cut short; only finishing it goes on."}\nnext: ${m.command}`);
 }
 
 /** A held play and the two commands that settle it. */
@@ -59,14 +58,17 @@ export interface Held {
   run: string;
   /** Starts the same words for the client they name, and stops this one (moveHeld in engine.ts). Several names: it asks which. */
   move: string;
-  /** Set while a move to another client is unfinished (`globex/p-01`): `run` and `move` are both the command that finishes it. */
-  movingTo?: string;
+  /** Set on both plays of a move that was cut short, and says so: `run` and `move` are then both the one command that goes on. */
+  cutShort?: string;
 }
 
 export function heldPlay(f: Factory, play: PlayState): Held {
   const ref = refString(play);
   const m = unfinishedMove(f, play);
-  if (m) return { ref, clients: [m.to.client], run: m.finish, move: m.finish, movingTo: refString(m.to) };
+  if (m) {
+    const cutShort = m.from === ref ? `Its move to ${refString(m.to)} was cut short.` : m.dropped ? `It was being moved from ${printable(m.from)}, and that was dropped.` : `Its move from ${m.from} was cut short.`;
+    return { ref, clients: [m.to.client], run: m.command, move: m.command, cutShort };
+  }
   // The event is a file in the play's folder, so only names of clients this factory has are taken from it.
   const said = (readEvents(f, play).find((e) => e.type === "play.created")?.data.namesClients ?? []) as unknown;
   const clients = Array.isArray(said) ? listClients(f).filter((id) => id !== play.client && said.includes(id)) : [];
@@ -76,22 +78,24 @@ export function heldPlay(f: Factory, play: PlayState): Held {
 /** Every held play, oldest first: what a command that starts ready plays leaves alone and says so. */
 export const heldPlays = (f: Factory): Held[] => listPlays(f).filter(isHeld).map((p) => heldPlay(f, p));
 
+const onward = (h: Held) => (h.move.startsWith("gw stop ") ? "drop it" : "finish it");
+
 /** "If it is for acme: gw run acme/p-01. If it is for globex: gw stop …" */
-export const waysOn = (h: Held): string => h.movingTo ? `Its move to ${h.movingTo} was cut short. Finish it: ${h.move}` : `If it is for ${h.ref.split("/")[0]}: ${h.run}. If it is for ${h.clients.length ? listed(h.clients, "or") : "another client"}: ${h.move}`;
+export const waysOn = (h: Held): string => h.cutShort ? `${h.cutShort} To ${onward(h)}: ${h.move}` : `If it is for ${h.ref.split("/")[0]}: ${h.run}. If it is for ${h.clients.length ? listed(h.clients, "or") : "another client"}: ${h.move}`;
 
 /** The line a command prints for a held play it did not start. */
-export const heldLine = (h: Held): string => h.movingTo ? `${h.ref} was not started. ${waysOn(h)}` : `${h.ref} was not started: its idea names ${h.clients.length ? listed(h.clients, "and") : "another client"} too. ${waysOn(h)}`;
+export const heldLine = (h: Held): string => h.cutShort ? `${h.ref} was not started. ${waysOn(h)}` : `${h.ref} was not started: its idea names ${h.clients.length ? listed(h.clients, "and") : "another client"} too. ${waysOn(h)}`;
 
 /** What a held play waits for, in a sentence or two. */
-export const heldFor = (h: Held, play: PlayState): string => h.movingTo ? `Its move to ${h.movingTo} was cut short.` : `${play.statusMessage ?? "Which client is it for?"} It hasn't started.`;
+export const heldFor = (h: Held, play: PlayState): string => h.cutShort ?? `${play.statusMessage ?? "Which client is it for?"} It hasn't started.`;
 
 /** Its commands, one a line and never wrapped, so each pastes whole. */
-export const settleLines = (h: Held): string[] => h.movingTo ? [`finish it: ${h.move}`] : [`for ${h.ref.split("/")[0]}: ${h.run}`, `for ${h.clients.join(" or ") || "another client"}: ${h.move}`];
+export const settleLines = (h: Held): string[] => h.cutShort ? [`${onward(h)}: ${h.move}`] : [`for ${h.ref.split("/")[0]}: ${h.run}`, `for ${h.clients.join(" or ") || "another client"}: ${h.move}`];
 
 /** The next step of a held play: a person's ruling, never an agent's. */
 export function heldStep(f: Factory, play: PlayState): Next {
   const h = heldPlay(f, play);
-  if (h.movingTo) return { action: "rule", command: h.move, needsHuman: true, reason: `its move to ${h.movingTo} was cut short, and this finishes it` };
+  if (h.cutShort) return { action: "rule", command: h.move, needsHuman: true, reason: `${h.cutShort[0]!.toLowerCase()}${h.cutShort.slice(1, -1)}: ${onward(h)}` };
   const names = h.clients.length ? listed(h.clients, "and") : "another client";
   return {
     action: "rule",

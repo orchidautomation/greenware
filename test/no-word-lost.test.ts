@@ -14,6 +14,7 @@ import { humanNext } from "../src/cli/views.ts";
 import { canFollow, onlyShows, ownComments } from "../src/core/comments.ts";
 import { moveHeld, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { addClient, clientDir, type Factory, initFactory, loadClient } from "../src/core/factory.ts";
+import { retirePlay } from "../src/core/actions.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { heldPlay, heldPlays, isHeld, releaseHold, settleLines, unfinishedMove, waysOn } from "../src/core/hold.ts";
 import { playItems } from "../src/core/inbox.ts";
@@ -302,51 +303,128 @@ describe("a held play's move, killed after each of its writes", () => {
   };
   const plays = (f: Factory) => listPlays(f).map((p) => [p.client, p.status, p.idea]).sort();
   const moved = [["acme", "stopped", "lookalikes of Globex"], ["globex", "ready", "lookalikes of Globex"]];
-  const WRITES = 9;
+  const canRun = (f: Factory) => listPlays(f).filter((p) => p.status === "ready").map(refString);
+  const WRITES = 10;
+  /** The new play is on disk after its second write, and may run after the ninth; the last is only the event that says so. */
+  const [MADE, LET_GO] = [2, 9];
 
-  test("the whole move is nine writes, and the last one is what finishes it", () => {
+  test("the new play may run only once the old one is stopped: the last thing the move saves", () => {
+    for (let n = 0; n <= WRITES; n++) {
+      const f = start();
+      expect(killedAfter(n, () => moveHeld(f, held, "globex"))).toBe(n);
+      expect([n, listPlays(f).length, canRun(f).length, isHeld(loadPlay(f, held))]).toEqual([n, n < MADE ? 1 : 2, n < LET_GO ? 0 : 1, n < 7]);
+    }
     const f = start();
     expect(killedAfter(Infinity, () => moveHeld(f, held, "globex"))).toBe(WRITES);
     expect(plays(f)).toEqual(moved);
-    expect(readEvents(f, held).at(-1)).toMatchObject({ type: "status.changed", data: { to: "stopped" } });
     expect(unfinishedMove(f, loadPlay(f, held))).toBeNull();
   });
 
-  const then: Record<string, (f: Factory) => unknown> = {
-    "the same move": (f) => moveHeld(f, held, "globex"),
-    "a move to another client": (f) => moveHeld(f, held, "initech"),
-    "the same move with another --id": (f) => moveHeld(f, held, "globex", { id: "g-9" }),
-    "gw run": (f) => releaseHold(f, held),
-    "gw retry": (f) => resetForRetry(f, held),
-    "gw retry --from": (f) => resetForRetry(f, held, "decompose"),
-  };
-  for (const [name, run] of Object.entries(then))
-    test(`then ${name}: exactly one play can run`, () => {
-      for (let n = 1; n < WRITES; n++) {
-        const f = start();
-        expect(killedAfter(n, () => moveHeld(f, held, "globex"))).toBe(n);
-        const begun = unfinishedMove(f, loadPlay(f, held))!;
-        // Everything that shows the play has only the command that finishes the move.
-        const now = loadPlay(f, held);
+  test("while it is unfinished, everything that shows either play has only the command that finishes it", () => {
+    for (let n = MADE; n < LET_GO; n++) {
+      const f = start();
+      killedAfter(n, () => moveHeld(f, held, "globex"));
+      for (const ref of [held, listPlays(f, "globex")[0]!]) {
+        const now = loadPlay(f, ref);
         const shown = [nextStep(f, now), settleLines(heldPlay(f, now)), waysOn(heldPlay(f, now)), nowLines(f, now), heldPlays(f), playItems(f, now), renderPlay(f, now, { color: false, width: 100, height: 40 })];
         for (const x of shown.slice(0, 4)) expect([n, JSON.stringify(x)]).toEqual([n, expect.stringContaining(FINISH)]);
         expect([n, JSON.stringify(shown)]).toEqual([n, expect.not.stringMatching(/gw (run|retry) /)]);
+      }
+    }
+  });
+
+  const cutOff = `The move of acme/held-01 to globex/lookalikes-of-globex-01 was cut short; only finishing it goes on.\nnext: ${FINISH}`;
+  /** What each command says while the move is unfinished: "" goes through. */
+  const then: Record<string, [run: (f: Factory) => unknown, says: string | RegExp]> = {
+    "the same move": [(f) => moveHeld(f, held, "globex"), ""],
+    "a move to another client": [(f) => moveHeld(f, held, "initech"), cutOff],
+    "the same move with another --id": [(f) => moveHeld(f, held, "globex", { id: "g-9" }), cutOff],
+    "gw run": [(f) => releaseHold(f, held), cutOff],
+    "gw run of the new play": [(f) => releaseHold(f, listPlays(f, "globex")[0]!), cutOff],
+    "a move of the new play": [(f) => moveHeld(f, listPlays(f, "globex")[0]!, "initech"), cutOff],
+    "a move of the new play to where it is": [(f) => moveHeld(f, listPlays(f, "globex")[0]!, "globex"), cutOff],
+    "gw retry": [(f) => resetForRetry(f, held), cutOff],
+    "gw retry --from": [(f) => resetForRetry(f, held, "decompose"), cutOff],
+    "gw stop": [(f) => stopPlay(f, held, { comment: "never mind this" }), ""],
+    "gw stop of the new play": [(f) => stopPlay(f, listPlays(f, "globex")[0]!, { comment: "never mind this" }), ""],
+    "gw retire": [(f) => retirePlay(f, held, true), /^$|Stop this play with gw stop/],
+    "its client removed": [(f) => fs.rmSync(join(f.root, "plays", "acme"), { recursive: true }), ""],
+    "stop, retry, a move to another client": [(f) => (stopPlay(f, held, { comment: "never mind this" }), resetForRetry(f, held), moveHeld(f, held, "initech")), ""],
+  };
+  for (const [name, [run, says]] of Object.entries(then))
+    test(`then ${name}: never two plays that can run, and none that was dropped`, () => {
+      for (let n = 1; n <= WRITES; n++) {
+        const f = start();
+        killedAfter(n, () => moveHeld(f, held, "globex"));
         const said = message(() => run(f));
-        if (name === "the same move") expect([n, said]).toEqual([n, ""]);
-        else {
-          expect([n, said]).toEqual([n, `The move of acme/held-01 to ${refString(begun.to)} was cut short; only finishing it goes on.\nnext: ${FINISH}`]);
-          expect(listPlays(f).filter((p) => p.status === "ready").length).toBeLessThanOrEqual(1);
+        const unfinished = n >= MADE && n < LET_GO;
+        if (unfinished) expect([n, said]).toEqual([n, typeof says === "string" ? says : expect.stringMatching(says)]);
+        // Then a person names each play there is, and gw run starts the rest. After a finished move, naming the old one again is a new choice.
+        if (n < LET_GO) for (const p of listPlays(f)) message(() => releaseHold(f, p));
+        const running = canRun(f);
+        expect([n, running.length <= 1]).toEqual([n, true]);
+        if (!unfinished) continue;
+        if (/^gw (stop|retire)$|removed/.test(name)) expect([n, running]).toEqual([n, []]);
+        if (name === "gw stop") expect([n, listPlays(f).map((p) => p.status)]).toEqual([n, ["stopped", "stopped"]]);
+        if (name.startsWith("stop, retry")) expect([n, running]).toEqual([n, ["initech/lookalikes-of-globex-01"]]);
+        if (says === cutOff) {
+          expect([n, running]).toEqual([n, []]);
           moveHeld(f, held, "globex"); // what it printed
         }
-        expect([n, plays(f)]).toEqual([n, moved]);
-        const copy = listPlays(f, "globex")[0]!;
-        expect(refString(copy)).toBe(refString(begun.to));
-        expect(readEvents(f, copy).filter((e) => e.type === "play.created").map((e) => e.data.movedFrom)).toEqual(["acme/held-01"]);
-        // Finished: a retry holds the old play again, as it was.
-        expect(unfinishedMove(f, loadPlay(f, held))).toBeNull();
-        expect(isHeld(resetForRetry(f, held))).toBe(true);
+        if (says === cutOff || name === "the same move") {
+          expect([n, plays(f)]).toEqual([n, moved]);
+          expect(readEvents(f, listPlays(f, "globex")[0]!).filter((e) => e.type === "play.created").map((e) => e.data.movedFrom)).toEqual(["acme/held-01"]);
+          expect(isHeld(resetForRetry(f, held))).toBe(true); // finished: a retry holds the old play again, as it was
+        }
       }
     });
+
+  test("a new play left behind can only be dropped, and says so", () => {
+    for (const leave of [(f: Factory) => retirePlay(f, held, true), (f: Factory) => fs.rmSync(join(f.root, "plays", "acme"), { recursive: true })]) {
+      const f = start();
+      killedAfter(8, () => moveHeld(f, held, "globex"));
+      leave(f);
+      const copy = listPlays(f, "globex")[0]!;
+      const drop = `gw stop ${refString(copy)} --comment "Its move was dropped"`;
+      expect(nextStep(f, copy)).toMatchObject({ command: drop, reason: "it was being moved from acme/held-01, and that was dropped: drop it" });
+      for (const shown of [nowLines(f, copy), playItems(f, copy), heldPlays(f)]) expect(JSON.stringify(shown)).toContain(JSON.stringify(drop).slice(1, -1));
+      for (const start of [() => releaseHold(f, copy), () => moveHeld(f, copy, "initech"), () => resetForRetry(f, copy)])
+        expect(message(start)).toBe(`The move of acme/held-01 to ${refString(copy)} was dropped, so ${refString(copy)} can't start.\nnext: ${drop}`);
+      expect(gw(f, pasted(drop)).code).toBe(0);
+      expect(loadPlay(f, copy).status).toBe("stopped");
+    }
+  });
+
+  test("dropped and brought back after the old play went elsewhere: it still can't start", () => {
+    const f = start();
+    killedAfter(4, () => moveHeld(f, held, "globex"));
+    const copy = listPlays(f, "globex")[0]!;
+    stopPlay(f, held, { comment: "never mind this" });
+    resetForRetry(f, held);
+    moveHeld(f, held, "initech");
+    expect(isHeld(resetForRetry(f, copy))).toBe(true);
+    expect(message(() => releaseHold(f, copy))).toContain("was dropped, so globex/");
+    expect(message(() => moveHeld(f, held, "globex"))).toContain("Moved to initech/");
+    expect(canRun(f)).toEqual(["initech/lookalikes-of-globex-01"]);
+  });
+
+  test("dropped while the move is being made: it says what the new play is, not that it was created", () => {
+    const f = start();
+    const real = fs.appendFileSync;
+    const spy = spyOn(fs, "appendFileSync").mockImplementation(((path: string, text: string) => {
+      real(path, text);
+      if (path.includes("/acme/") && text.includes('"status.changed"')) {
+        const copy = listPlays(f, "globex")[0]!;
+        savePlay(f, { ...copy, status: "stopped", statusMessage: "Stopped by sam: no" });
+      }
+    }) as never);
+    try {
+      expect(message(() => moveHeld(f, held, "globex", { id: "g-1" }))).toBe("globex/g-1 is stopped already, so nothing was started.\nnext: gw show globex/g-1");
+    } finally {
+      spy.mockRestore();
+    }
+    expect(canRun(f)).toEqual([]);
+  });
 
   test("a finished move is never picked up again: a new one makes a new play, with the --id it is given", () => {
     const f = start();
@@ -360,14 +438,6 @@ describe("a held play's move, killed after each of its writes", () => {
       expect(loadPlay(f, held).status).toBe("stopped");
     }
     expect(listPlays(f).map((p) => `${refString(p)} ${p.status}`).sort()).toEqual(["acme/held-01 stopped", "globex/g-1 retired", "globex/g-2 ready", "globex/g-3 ready", "initech/i-1 ready"]);
-  });
-
-  test("killed before the new play was there, and its name taken by another since: the words went nowhere, so the play waits as before", () => {
-    const f = start();
-    killedAfter(1, () => moveHeld(f, held, "globex", { id: "g-1" }));
-    createPlay(f, "globex", "something else", { id: "g-1" });
-    expect(unfinishedMove(f, loadPlay(f, held))).toBeNull();
-    expect(moveHeld(f, held, "globex", { id: "g-2" }).id).toBe("g-2");
   });
 
   test("gw itself: show, run, retry and --from without a client all give the finishing command, and nothing starts", () => {
@@ -385,6 +455,17 @@ describe("a held play's move, killed after each of its writes", () => {
     expect(everything(f.root)).toEqual(before);
     expect(gw(f, [...FINISH.split(" ").slice(1), "--no-run"]).code).toBe(0);
     expect(plays(f)).toEqual(moved);
+    // gw stop drops both, and names both.
+    for (const json of [false, true]) {
+      const g = start();
+      killedAfter(6, () => moveHeld(g, held, "globex"));
+      const r = gw(g, ["stop", "acme/held-01", "--comment", "never mind this", ...(json ? ["--json"] : [])]);
+      expect(r.code).toBe(0);
+      if (json) expect(JSON.parse(r.out)).toMatchObject({ ref: "acme/held-01", alsoStopped: "globex/lookalikes-of-globex-01" });
+      else expect(r.out).toMatch(/Stopped acme\/held-01[^]*Stopped globex\/lookalikes-of-globex-01/);
+      expect(gw(g, ["run"]).code).toBe(0);
+      expect(listPlays(g).map((p) => [p.status, p.attempts.length])).toEqual([["stopped", 0], ["stopped", 0]]);
+    }
   });
 });
 

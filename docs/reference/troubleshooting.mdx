@@ -280,7 +280,7 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 ### "The move of … was cut short; only finishing it goes on"
 
-`gw idea <client> --from <client>/<play>` was stopped partway, so its words may already be a play of the other client. Starting, retrying or moving the first play now could run the same idea twice, so gw refuses and changes nothing:
+`gw idea <client> --from <client>/<play>` was stopped partway. The other client's play may be there already, but it can't run until the move is finished, so nothing runs twice. Starting, retrying or moving either play is refused and changes nothing:
 
 ```text
 $ gw run acme/lookalikes-01
@@ -288,7 +288,9 @@ gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short; only f
 next: gw idea globex --from acme/lookalikes-01
 ```
 
-Run that command. It uses the play it had started, or makes it, and stops the first one. If the idea was for neither client, finish the move and stop the new play too.
+Run that command to finish the move. To drop the idea instead, run `gw stop acme/lookalikes-01 --comment "<why>"`: it stops both plays.
+
+"The move of … was dropped, so … can't start" means the first play was retired, or its client removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 

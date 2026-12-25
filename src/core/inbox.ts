@@ -84,7 +84,7 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
     case "waiting_human": {
       if (isHeld(play)) {
         const held = heldPlay(f, play);
-        return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: held.movingTo ? heldFor(held, play) : (play.statusMessage ?? "which client is it for?"), next: `gw show ${ref}`, detail: waysOn(held) }];
+        return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: held.cutShort ? heldFor(held, play) : (play.statusMessage ?? "which client is it for?"), next: `gw show ${ref}`, detail: waysOn(held) }];
       }
       const open = openQuestions(loadQuestions(f, play)).length;
       const what = play.stage === "plan" ? (play.statusMessage ?? "a suppression list is needed") : `${open} question${open === 1 ? "" : "s"} waiting`;

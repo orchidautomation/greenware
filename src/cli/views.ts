@@ -13,7 +13,7 @@ import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
-import { isHeld } from "../core/hold.ts";
+import { isHeld, movingFrom } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
@@ -375,7 +375,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
   if (!n.command) return null;
   const ref = refString(play);
   // Never the bare gw run: a person says which client first, and gw show has both commands.
-  if (isHeld(play)) return { command: `gw show ${ref}`, hint: "say which client it is for" };
+  if (isHeld(play)) return { command: `gw show ${ref}`, hint: movingFrom(play) ? "its move was cut short" : "say which client it is for" };
   const gate = stageDef(play.stage).gate;
   if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: n.replan ? `Gate ${gate} needs a replan: see why, then reject` : gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
   // None for a command that decides or keeps a person's words: a # there is theirs (src/core/comments.ts).

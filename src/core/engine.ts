@@ -16,7 +16,7 @@ export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { isHeld, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
+import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
@@ -1443,12 +1443,12 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
  * after 5 s), the attempt is recorded as interrupted, and the play stops.
  */
 /** `killGraceMs` (default KILL_GRACE_MS) is how long a forced stop waits between SIGTERM and SIGKILL. */
-export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number; vouched?: Vouched }): PlayState {
+export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number; vouched?: Vouched; alsoStopped?: (copy: PlayRef) => void }): PlayState {
   refuseInStage("Stopping a play");
   refuseSecrets(d.comment, "--comment", d.vouched);
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be stopped");
-  if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);
+  if (before.status === "done" || (before.status === "stopped" && !unfinishedMove(f, before))) throw new FactoryError(`${refString(before)} is already ${before.status}.`);
   if (!d.comment.trim()) throw new FactoryError("Stopping a play needs a comment: why.");
   requireSubstance(d.comment, "A stop comment");
   const by = d.by ?? process.env.USER ?? "human";
@@ -1482,6 +1482,13 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
         play = setStatus(f, { ...play, attempts, attention: undefined }, "ready", `Interrupted: ${reason}; gw run resumes`);
       }
     }
+    // A move of it that was cut short is dropped with it: the play it had made there first, so that it can't be left behind.
+    const move = unfinishedMove(f, play);
+    if (move?.from === refString(play)) {
+      stopPlay(f, move.to, { ...d, alsoStopped: undefined });
+      d.alsoStopped?.(move.to);
+      if (play.status === "stopped") return play;
+    }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
     return recordStop(f, play, by, d.comment.trim());
   } finally {
@@ -1514,9 +1521,9 @@ export function assertHeld(f: Factory, play: PlayState): void {
 
 /**
  * `gw idea <client> --from <client>/<play>`: a person says a held play is for another client. Its words, as the engine
- * signed them, start a play there, then the held one is stopped. In that order, under its lease: when the new play can't
- * be created, the held one still waits and nothing is lost. Cut short in between, only the same move goes on
- * (unfinishedMove in hold.ts), and it takes up the play it had started. Once finished it is never looked at again.
+ * signed them, become a play there that can't run yet, then the held one is stopped, then the new one may run. When the
+ * new play can't be created, the held one still waits and nothing is lost. Cut short in between, the same move finishes
+ * it, with the play it had made (unfinishedMove in hold.ts), and gw stop drops it.
  */
 export function moveHeld(f: Factory, ref: PlayRef, client: string, opts: { id?: string; by?: string } = {}): PlayState {
   refuseInStage("Which client an idea is for");
@@ -1525,16 +1532,19 @@ export function moveHeld(f: Factory, ref: PlayRef, client: string, opts: { id?: 
     const name = refString(play);
     assertHeld(f, play);
     const begun = unfinishedMove(f, play);
-    if (begun && (client !== begun.to.client || (opts.id ?? begun.to.id) !== begun.to.id)) refuseWhileMoving(f, play);
+    if (begun && (begun.from !== name || client !== begun.to.client || (opts.id ?? begun.to.id) !== begun.to.id)) refuseWhileMoving(f, play);
     if (client === play.client) throw new FactoryError(`${name} is ${client}'s already, so nothing was moved.\nnext: gw run ${name}`);
     // Its words were checked, or cleared by a person, when they were saved. A known key is refused all the same.
     const words = { notASecret: true, movedFrom: ref };
-    const moved = begun?.copy ?? createPlay(f, client, play.idea, { ...words, id: opts.id ?? begun?.to.id });
-    if (!readEvents(f, moved).some((e) => e.type === "play.created")) recordCreated(f, moved, words);
-    // Cut short after the stop was saved, only its event is missing.
-    if (play.status === "stopped") setStatus(f, play, "stopped", play.statusMessage);
-    else recordStop(f, play, opts.by ?? process.env.USER ?? "human", `Moved to ${refString(moved)}`);
-    return moved;
+    const copy = begun ? loadPlay(f, begun.to) : createPlay(f, client, play.idea, { ...words, id: opts.id });
+    if (!readEvents(f, copy).some((e) => e.type === "play.created")) recordCreated(f, copy, words);
+    if (play.status !== "stopped") recordStop(f, play, opts.by ?? process.env.USER ?? "human", `Moved to ${refString(copy)}`);
+    // Last, because from here on the new play can run.
+    return withPlayLease(f, copy, () => {
+      const now = loadPlay(f, copy);
+      if (movingFrom(now) !== name) throw new FactoryError(`${refString(copy)} is ${now.status} already, so nothing was started.\nnext: gw show ${refString(copy)}`);
+      return setStatus(f, now, "ready", `Moved from ${name}`);
+    });
   });
 }
 
