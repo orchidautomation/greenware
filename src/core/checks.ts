@@ -34,6 +34,7 @@ import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits,
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
+import { firstLiveCheck } from "./first-live-check.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -771,7 +772,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
     );
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
     recordFunctionContracts(f, play, snap.workflowId, (args) => {

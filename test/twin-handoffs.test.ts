@@ -1,11 +1,14 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { actionReach } from "../src/clay/action-reach.ts";
-import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
+import { clayx } from "../src/clay/clayx.ts";
+import { addResource } from "../src/clay/resources.ts";
+import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
-import { outsideSteps } from "../src/core/golive.ts";
-import { PACKAGE_ROOT } from "../src/core/factory.ts";
+import { editDoor, nodeFacts, outsideSteps, parseGoLive, stepsBefore } from "../src/core/golive.ts";
+import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { createPlay, refString } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Handing work to a rep on simulated Clay, with the actions Clay really has (ORCHID-773). */
@@ -91,20 +94,30 @@ const rule = (id: string, ...items: object[]) => ({ id, name: id, condition: { t
 const is = (field: string, value: string) => ({ dataPath: [field], operator: "Equal", value });
 const task = (link: string, id: string) => ({ object_type: lit("Task"), "object_fields|OwnerId": ref("{{owner}}"), [`object_fields|${link}`]: ref(`{{${id}}}`), "object_fields|Subject": ref("Lookalike review: {{domain}}") });
 
-function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object } = {}) {
+/** `runMode`: the draft Build leaves, with every write behind a rules step that needs run_mode "live", and one merge step that fixes it at this value. */
+function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object; runMode?: string } = {}) {
   const d = draft(settings);
   const ids: Record<string, string> = {};
   const made = (name: string, spec: object) => (ids[name] = d.node({ name, ...spec }));
   const row = (name: string) => pin(d.start, `$.${name}`);
   const from = (sourceNode: string, edge: object = {}) => ({ incomingEdges: [{ sourceNode, ...edge }] });
   const code = (name: string, properties: object, after: object) => made(name, { nodeType: "code", code: codeOf(name), inputSchema: inputs(properties), ...after });
-  const choose = (name: string, properties: object, after: object) => made(name, { nodeType: "conditional", conditionalMode: "code", code: codeOf(name), inputSchema: inputs(properties), ...after });
+  const choose = (name: string, properties: object, after: object) => made(name, { nodeType: "conditional", conditionalMode: "code", code: mode ? codeOf(name).replace(/transition_to\("(Create [^"]+)"/g, 'transition_to("Live run? $1"') : codeOf(name), inputSchema: inputs(properties), ...after });
   const rules = (name: string, properties: object, list: object[], after: object) => made(name, { nodeType: "conditional", conditionalMode: "rules", inputSchema: inputs(properties), rulesConditionalConfig: { rules: list }, ...after });
   const find = (name: string, soql: string, properties: object, after: object) => made(name, { nodeType: "tool", tools: tool("salesforce-lookup-via-soql", { soql_query: ref(soql) }), inputSchema: inputs(properties), ...after });
   const create = (name: string, values: object, properties: object, after: object) => made(name, { nodeType: "tool", tools: tool("create-object", values), inputSchema: inputs(properties), ...after });
   const whole = (id: string) => pin(id, "$", "object");
+  const mode = settings.runMode === undefined ? undefined : made("Set run mode", { nodeType: "merge", inputSchema: inputs({ run_mode: { type: "string" } }), mergeInputMappingConfig: { run_mode: lit(settings.runMode) }, ...from(d.start) });
+  const stops: string[] = [];
+  /** Where a write is wired in: straight in, or through its own live-run check. */
+  const live = (write: string, after: { incomingEdges: object[] }) => {
+    if (!mode) return after;
+    const check = rules(`Live run? ${write}`, { run_mode: pin(mode, "$.run_mode") }, [rule("live", is("run_mode", "live"))], after);
+    stops.push(check);
+    return from(check, { ruleId: "live" });
+  };
 
-  const clean = code("Clean the domain", { domain: row("domain") }, from(d.start));
+  const clean = code("Clean the domain", { domain: row("domain") }, from(mode ?? d.start));
   const domain = pin(clean, "$.domain");
   const safe = rules("Safe to search?", { ok: pin(clean, "$.ok", "boolean") }, [rule("safe", { dataPath: ["ok"], operator: "True" })], from(clean));
   const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain }, from(safe, { ruleId: "safe" }));
@@ -113,21 +126,21 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
   const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain };
   const open = find("Find open account task", ACCOUNT_TASK, accountPins, from(who, { ruleId: "owner" }));
   const fresh = choose("New account task?", { tasks: whole(open) }, from(open));
-  create("Create account task", task("WhatId", "account"), accountPins, from(fresh, { transitionId: "new" }));
+  create("Create account task", task("WhatId", "account"), accountPins, live("Create account task", from(fresh, { transitionId: "new" })));
   const leads = find("Find open leads", LEADS, { domain }, from(who, { ruleId: "none" }));
   const lead = code("Pick the lead", { found: whole(leads), domain }, from(leads));
   const known = rules("Lead already?", { route: pin(lead, "$.route") }, [rule("lead", is("route", "lead")), rule("none", is("route", "none"))], from(lead));
   const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain };
   const openLead = find("Find open lead task", LEAD_TASK, leadPins, from(known, { ruleId: "lead" }));
   const freshLead = choose("New lead task?", { tasks: whole(openLead) }, from(openLead));
-  create("Create lead task", task("WhoId", "lead"), leadPins, from(freshLead, { transitionId: "new" }));
+  create("Create lead task", task("WhoId", "lead"), leadPins, live("Create lead task", from(freshLead, { transitionId: "new" })));
   const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain }, from(known, { ruleId: "none" }));
   const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain }, from(contacts));
   const people = code("Who is known there", { contacts: whole(contacts), leads: whole(emailLeads), new_owner: row("new_owner") }, from(emailLeads));
   const unknown = rules("New to the CRM?", { route: pin(people, "$.route") }, [rule("new", is("route", "new"))], from(people));
   const rep = find("Find the rep", FIND_REP, { new_owner: row("new_owner") }, from(unknown, { ruleId: "new" }));
   const active = choose("Rep active?", { rep: whole(rep) }, from(rep));
-  const newLead = create("Create lead", { object_type: lit("Lead"), "object_fields|Company": ref("{{company}}"), "object_fields|LastName": lit("Unknown"), "object_fields|Website": ref("https://{{domain}}"), "object_fields|OwnerId": ref("{{new_owner}}") }, { company: row("company"), domain, new_owner: row("new_owner") }, from(active, { transitionId: "active" }));
+  const newLead = create("Create lead", { object_type: lit("Lead"), "object_fields|Company": ref("{{company}}"), "object_fields|LastName": lit("Unknown"), "object_fields|Website": ref("https://{{domain}}"), "object_fields|OwnerId": ref("{{new_owner}}") }, { company: row("company"), domain, new_owner: row("new_owner") }, live("Create lead", from(active, { transitionId: "active" })));
   const created = code("Lead created?", { made: whole(newLead) }, from(newLead));
   create("Create task for the new lead", task("WhoId", "lead"), { lead: pin(created, "$.lead"), owner: row("new_owner"), domain }, from(created));
   const first = (field: string, steps: string[], last: string) => ({ type: "coalesce", candidates: [...steps.map((n) => ({ type: "reference", expression: `{{${field}}}`, sourceBindings: { [field]: { sourceNodeId: n, sourcePath: `$.${field}` } } })), lit(last)] });
@@ -136,9 +149,10 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
     incomingEdges: [safe, who, known, unknown, active].map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
   const told = rules("Told already?", { told: row("told") }, [rule("told", { dataPath: ["told"], operator: "NotEmpty" })], from(held));
   made("Already handed over", { nodeType: "code", code: 'def handler(context):\n    return {"status": "skipped"}\n', incomingEdges: [{ sourceNode: fresh, isDefaultRoute: true }, { sourceNode: freshLead, isDefaultRoute: true }, { sourceNode: told, ruleId: "told" }] });
-  const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ company: row("company"), domain: row("domain"), reason: pin(held, "$.reason"), check: pin(held, "$.check") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{company}} ({{domain}}): {{reason}}. Check: {{check}}") }), ...from(told, { isDefaultRoute: true }) });
+  const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ company: row("company"), domain: row("domain"), reason: pin(held, "$.reason"), check: pin(held, "$.check") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{company}} ({{domain}}): {{reason}}. Check: {{check}}") }), ...live("Tell the team", from(told, { isDefaultRoute: true })) });
   const sent = code("Message sent?", { sent: whole(tell) }, from(tell));
   made("Mark as told", { nodeType: "tool", inputSchema: inputs({ record: row("record"), reason: pin(held, "$.reason") }), tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{record}}"), "recordFields|selectedRecordFields": lit(["handoff_told"]), "recordFields|handoff_told": ref("{{reason}}") } }], ...from(sent) });
+  if (stops.length) made("Test run: nothing written", { nodeType: "code", code: 'def handler(context):\n    return {"status": "test"}\n', incomingEdges: stops.map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
 
   const run = (...given: (string | Json)[]) => {
     const all = given.map((g) => ({ company: "New Company", new_owner: OWNER_ID, record: "9001", told: "", ...(typeof g === "string" ? { domain: g } : g) }));
@@ -305,6 +319,64 @@ test("a test run is told which of these steps reach outside Clay: every write, n
   expect(outsideSteps(graph.nodes, graph.edges ?? []).map((s) => s.name).sort()).toEqual(["Create account task", "Create lead", "Create lead task", "Create task for the new lead", "Tell the team"]);
   const WRITES = ["add-lead-to-campaign", "create-object", "google-sheets-add-row-v2", "hubspot-create-association", "hubspot-create-object", "outreach-create-task", "send-message-to-channel-botname", "slack-send-message-to-dm", "update-object", "upsert-object"];
   expect(recording.actions.filter((a) => actionReach(a.packageId, a.actionKey).reach === "outside").map((a) => a.actionKey).sort()).toEqual(WRITES);
+});
+
+test("the graph tests end to end up to its live-run checks: no stop, every branch decided, and nothing leaves Clay (ORCHID-752)", () => {
+  const play = createPlay(t.f, "acme", "Route to reps");
+  const client = loadClient(t.f, "acme");
+  const o = { factory: t.f, client, play, stage: "verify" as const, mode: "twin" as const };
+  const verify = (...args: string[]) => {
+    const r = clayx(args, o);
+    return { code: r.exitCode, json: r.json as Json, error: r.exitCode ? (JSON.parse(r.stderr).error as Json) : undefined };
+  };
+  const owned = (runMode?: string) => {
+    const d = routing(runMode === undefined ? {} : { runMode });
+    addResource(t.f, client, { kind: "workflow", id: d.wf, name: "Handoff", createdAt: "x", stage: "build", play: refString(play), workspaceId: client.clayWorkspaceId!, mode: "twin" });
+    const rows = (...domains: string[]) => (verify("workflows", "test-data", "add", d.wf, "--rows", JSON.stringify(domains.map((domain) => ({ inputs: { domain, company: "New Company", new_owner: OWNER_ID, record: "9001", told: "" } })))).json.data as Json[]).map((r) => r.id as string);
+    return { ...d, rows };
+  };
+  const calls = () => (existsSync(outsideCallsPath(t.f.root)) ? readFileSync(outsideCallsPath(t.f.root), "utf8").trim().split("\n") : []);
+  const writes = ["Create account task", "Create lead task", "Create lead", "Tell the team"];
+
+  const d = owned("test");
+  // One domain for each way a row can end: an account, an open lead, a stranger, one to hold, one already handled.
+  const cases: [string, string][] = [["northwind.example", "Create account task"], ["fernwood.example", "Create lead task"], ["bolt.example", "Create lead"], ["globex.example", "Tell the team"], ["larkspur.example", "Already handed over"]];
+  const rows = d.rows(...cases.map(([domain]) => domain));
+  // One row at a time, as a new draft whose cost isn't known yet is tested.
+  const runs = rows.map((row) => {
+    const started = verify("workflows", "test-data", "run", d.wf, "--rows", row);
+    expect(started.error).toBeUndefined();
+    const id = started.json.data[0].run.id as string;
+    for (let i = 0; i < 10 && verify("workflows", "runs", "get", id).json.status === "running"; i++);
+    return verify("workflows", "runs", "get", id, "--verbose").json;
+  });
+  for (const [i, [domain, end]] of cases.entries()) {
+    const status = (name: string) => (runs[i]!.nodes as Json[]).find((n) => n.nodeName === name)?.status;
+    // The step before the write decided it would run, and the check stopped it there.
+    const reached = writes.includes(end) ? `Live run? ${end}` : end;
+    expect([domain, runs[i]!.status, status(reached), status("Test run: nothing written")]).toEqual([domain, "completed", "completed", writes.includes(end) ? "completed" : "skipped"]);
+    for (const write of [...writes, "Create task for the new lead", "Mark as told"]) expect([domain, write, status(write)]).toEqual([domain, write, "skipped"]);
+  }
+  expect(calls()).toEqual([]);
+
+  // As printed, with no check, the same call is refused and names all five writes.
+  const bare = owned();
+  const refused = verify("workflows", "test-data", "run", bare.wf, "--rows", bare.rows("northwind.example")[0]!);
+  expect(refused.error!.code).toBe("test_writes_outside");
+  expect(refused.error!.details.outsideSteps.map((s: Json) => s.name).sort()).toEqual([...writes, "Create task for the new lead"].sort());
+  expect(calls()).toEqual([]);
+});
+
+test("the edit that opens the graph's live-run checks is one-way: everything it lets through can't be taken back (ORCHID-752)", () => {
+  const d = routing({ runMode: "test" });
+  const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
+  const before = stepsBefore(graph.nodes, graph.summary.edges)!;
+  const nodes = Object.fromEntries((graph.nodes as Json[]).map((n) => [n.id, { name: n.name, ...nodeFacts(n), from: before.get(n.id) ?? [] }]));
+  const [edit] = parseGoLive('- node "Set run mode" mergeInputMappingConfig.run_mode.value: "test" → "live"').edits;
+  expect(editDoor(edit!, nodes).door).toBe("one-way");
+  // Every other edit that feeds a write is too, such as the pin of the domain it searches for.
+  const [query] = parseGoLive('- node "Find accounts" tools.0.inputMappingConfig.soql_query.expression: "a" → "b"').edits;
+  expect(editDoor(query!, nodes).door).toBe("one-way");
 });
 
 test("each lookup answers from the simulated records, and null when nothing matches", () => {

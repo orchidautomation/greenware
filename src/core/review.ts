@@ -18,6 +18,7 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings } from "./rulings.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
+import { neverRunForReal } from "./first-live-check.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
@@ -314,6 +315,8 @@ export interface GateBReport {
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
   planGraph?: { source: "table"; differences: string[] };
+  /** Steps that can send or write outside Clay, which no test ran for real (ORCHID-752). */
+  neverRun?: { name: string; why: string }[];
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
@@ -386,6 +389,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const auditValue = audit.value;
+  const neverRun = play ? neverRunForReal(f, play).map(({ name, why }) => ({ name, why })) : [];
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
@@ -407,6 +411,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ],
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),
+    ...(neverRun.length ? { neverRun } : {}),
     ...(play?.deliverable === "workflow" ? { standards: gateBStandards(f, ref) } : {}),
     ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences } } : {}),
   };
@@ -426,6 +431,10 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
+  if (r.neverRun) {
+    lines.push({ text: `Never run for real: ${r.neverRun.length} step${r.neverRun.length === 1 ? "" : "s"} that can send or write outside Clay. Tests stop before ${r.neverRun.length === 1 ? "it" : "them"}; after publishing, ops.md says how to try ${r.neverRun.length === 1 ? "it" : "them"} on a few records first`, tone: "warn" });
+    for (const s of r.neverRun) lines.push({ text: `  "${cut(s.name, 60)}": ${cut(s.why)}`, tone: "warn" });
+  }
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
