@@ -21,7 +21,9 @@ import { App } from "../src/tui/App.tsx";
 import { DETAIL_TABS, detailLines, inboxItems, initialSelection, loadBoard, runningRefs, tabWindow } from "../src/tui/model.ts";
 import { clientLines, nowLines } from "../src/tui/now.ts";
 import { localClock, localDay, zoneName } from "../src/tui/time.ts";
+import { hostName } from "../src/core/lease.ts";
 import { type TempFactory, tempFactory, metered } from "./helpers.ts";
+import { until } from "./run-helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -631,4 +633,20 @@ describe("a client's Herdr workspace opens on its board", () => {
     ensureClientWorkspace(t.f, herdr, "acme");
     expect(calls().filter((x) => x[0] === "tab" && x[1] === "rename").length).toBe(1);
   });
+});
+
+test("an open board starts a dead run and a wait that is over again, each once; a wait still on is left alone (ORCHID-761)", async () => {
+  t = tempFactory();
+  const idea = (id: string) => createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id });
+  const wait = (until: number) => ({ kind: "network" as const, source: "clay" as const, stage: "decompose" as const, since: new Date().toISOString(), until: new Date(until).toISOString(), tries: 1, waitedMs: 60_000, resets: 0, paid: 0 });
+  idea("plain");
+  savePlay(t.f, { ...idea("due"), wait: wait(Date.now() - 1000) });
+  savePlay(t.f, { ...idea("later"), wait: wait(Date.now() + 3_600_000) });
+  const gone = Bun.spawnSync(["true"]).pid;
+  savePlay(t.f, { ...idea("dead"), status: "running", attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date(Date.now() - 1000).toISOString(), errors: [], runner: "scripted", runId: "r-old", owner: { pid: gone, host: hostName() } }], attemptSeq: 1 });
+  const kicked: string[] = [];
+  setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: (r) => kicked.push(r.id), retry: () => {}, quit: () => {} }} />, { width: 120, height: 34 });
+  await until(() => kicked.length >= 2);
+  await Bun.sleep(150); // several more refreshes
+  expect(kicked.sort()).toEqual(["dead", "due"]);
 });

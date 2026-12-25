@@ -5,6 +5,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { appendJsonl, FactoryError, readFile } from "./fsutil.ts";
 import { mayStillRun, onThisHost, readIdentity } from "./lease.ts";
 import { readMeter } from "./meter.ts";
+import type { Passing } from "./passing.ts";
 import { parseRef, playDir } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 
@@ -56,6 +57,9 @@ export interface LedgerCall {
   class: string;
   exitCode: number;
   denied?: string | null;
+  /** On a failed call: Clay's (or clayx's) error code, and what about it passes with time (passing.ts). */
+  code?: string;
+  passing?: Passing;
   callId?: string;
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];

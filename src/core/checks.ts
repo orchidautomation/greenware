@@ -32,11 +32,12 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, toldRows, verifyCalls } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
-import { runSearch } from "./searches.ts";
+import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
+import { clayPassing, type Passing } from "./passing.ts";
 import { capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, earlierPublishes, NO_ACCESS, NO_ANSWER, notLiveCommand, type Refused, reopenForDraft, settleSeenLive, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { liveWaysOn, WENT_LIVE } from "./live-version.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
@@ -607,9 +608,11 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
 /**
  * `draft`: Clay refused the draft itself and shows nothing live, so the play goes back to Build instead of waiting for a
  * retry. `unclear`: Clay's reasons, when they don't show whether the draft is at fault; a person decides. `waits`: the
- * refusal, while an earlier publish may still put the draft live; the next Publish goes on from it.
+ * refusal, while an earlier publish may still put the draft live; the next Publish goes on from it. `final`: running
+ * Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). `passing`:
+ * what the publish itself failed on, when that passes with time, whatever Clay answered since.
  */
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]> };
+type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -815,7 +818,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
-      return error ? { ok: false, error } : { ok: true, versionNumber: null };
+      return error ? { ok: false, error, ...(searchGoesOn(f, play) ? {} : { final: true as const }) } : { ok: true, versionNumber: null };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
@@ -895,7 +898,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   let goingLive: AppliedEdit[] = [];
   const readsFirst = "gw retry reads the workflow before publishing again, so it never publishes a second version of this draft";
   /** A publish Clay didn't accept: what is live is read from Clay, never worked out from the failure. */
-  const notPublished = (failure: string, refusal: Refused | null): PublishResult => {
+  const notPublished = (failure: string, refusal: Refused | null, passing: Passing | null = null): PublishResult => {
     /** What a read of the workflow settles by itself: null when Clay shows nothing live. */
     const settled = (applied: () => AppliedEdit[] | Parameters<typeof wentLiveWrong>[2]): PublishResult | null => {
       const now = readWorkflow();
@@ -913,7 +916,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     };
     const first = settled(readBack);
     if (first) return first;
-    if (!refusal) return { ok: false, error: `${failure}. Clay shows no published version; ${readsFirst}.` };
+    if (!refusal) return { ok: false, error: `${failure}. Clay shows no published version; ${readsFirst}.`, passing };
     // Until every publish of this draft has a known answer, the draft stays as it was sent: what goes live is the draft
     // as it is when Clay gets to it, so nobody may change it, neither gw nor Build.
     const unsure = mayGoLive(f, play);
@@ -969,14 +972,16 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
     const refused = r.exitCode !== 0 ? r : refusedOnApproval(result);
     if (refused) {
+      // Publishing again would ask Clay for a second approval while this one is still open.
+      const stops = (r: PublishResult): PublishResult => (r.ok ? r : { ...r, final: true });
       const refusal = draftRefusal(refused, names);
       // Clay can answer with a request it already had, and that one runs nothing any more.
       const decided = refusal || mayStillLand(refused) ? null : approvalDecision(f, play, pending);
-      if (decided && decided !== "unread") return notPublished(`Clay holds this publish on approval ${pending}, which is already ${decided}, so approving it does nothing. If gw retry ends here again, publish ${snap.workflowId} in Clay yourself, as it is: the next gw retry sees that and records it`, null);
-      return notPublished(`publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(refused.stderr)}`, refusal);
+      if (decided && decided !== "unread") return stops(notPublished(`Clay holds this publish on approval ${pending}, which is already ${decided}, so approving it does nothing. If gw retry ends here again, publish ${snap.workflowId} in Clay yourself, as it is: the next gw retry sees that and records it`, null));
+      return stops(notPublished(`publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(refused.stderr)}`, refusal));
     }
     out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
-  } else if (r.exitCode !== 0) return notPublished(`publish failed: ${errorMessage(r.stderr)}`, draftRefusal(r, names));
+  } else if (r.exitCode !== 0) return notPublished(`publish failed: ${errorMessage(r.stderr)}`, draftRefusal(r, names), clayPassing(r));
   // Clay's answer is a claim; only a read of the workflow shows what is live.
   const after = readWorkflow();
   if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${readsFirst}.` };

@@ -15,6 +15,7 @@ import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { oneLine } from "../core/reasons.ts";
+import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -166,21 +167,39 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
+  /** Each play state the board started again by itself, so it starts one only once. */
+  const carriedOn = new Set<string>();
+  /** Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died (wait-out.ts). */
+  const carryOn = () => {
+    for (const { ref, play } of model().rows) {
+      const key = `${ref} ${play.updatedAt}`;
+      if (carriedOn.has(key) || !goesOnByItself(f, play)) continue;
+      carriedOn.add(key);
+      try {
+        props.actions.kick(play);
+      } catch (e) {
+        say(`✗ ${(e as Error).message}`);
+      }
+    }
+  };
   const refresh = () => {
     setModel((was) => keepModel(was, loadBoard(f, Date.now(), props.client)));
     setTick((n) => n + 1);
     startCursors();
+    carryOn();
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
   // The client panel names runs whose process died, which moves no file.
   const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
+  // Neither does the end of a wait, nor the death of a run the board carries on (carryOn).
+  const due = () => rows().filter(({ play }) => (play.status === "running" || pendingWait(play)) && goesOnByItself(f, play, inspectRun(f, play, { ps: false }))).map((r) => r.ref).join();
   // All of a damaged play too, so that it comes back once its file reads again.
   const seeAll = (see: See) => {
     seeBoard(see, f, props.client, inPanel());
     for (const d of model().damaged) seePlay(see, f, d);
   };
-  const changes = new Changes(seeAll, () => `${view() === "client" ? runs() : inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
+  const changes = new Changes(seeAll, () => `${view() === "client" ? runs() : inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()} ${due()}`);
   const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 

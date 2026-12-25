@@ -48,7 +48,8 @@ import { gateMissing, refuseSplitRef } from "./slips.ts";
 import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
-import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
+import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
+import { awaitsClayLogin, goesOnByItself, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -1115,23 +1116,31 @@ async function main(argv: string[], io: Io): Promise<number> {
         const before = loadPlay(f, ref);
         assertNotRetired(before, "run");
         releaseHold(f, ref);
+        if (process.env[KEEP_WAITING]) return emit(io, landing(f, { command: "run", ref, from: playState(before), t0: nowIso(), play: await runHere(f, ref, { keep: true }) }));
+        if (loginWait(before)) resetForRetry(f, ref);
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
-      const ready = listPlays(f).filter((x) => x.status === "ready" && sound(x));
+      // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
+      const ready = listPlays(f).filter((x) => sound(x) && (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
       if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
       for (const x of ready) {
         const t0 = nowIso();
+        // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
+        const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
-          const play = await runHere(f, x);
+          // The other plays don't sit its waits out: one is left to the background below.
+          const play = await runHere(f, x, { onWait: "return", ...(unasked ? { mayGoOn: stillGoesOn(f) } : {}) });
           const r = landing(f, { command: "run", ref: x, play, from: playState(x), t0 });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         } catch (e) {
+          // Another process took it up first: nothing is wrong.
+          if (e instanceof PlayBusyError && unasked) continue;
           const c = classify(e);
           console.error(`gw: ${refString(x)}: ${c.message}`);
           if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
@@ -1139,6 +1148,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, c.exit);
         }
       }
+      for (const x of listPlays(f)) leaveWaiting(f, x);
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;
@@ -1681,7 +1691,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
-      const interrupted = before.status === "ready" && (before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
+      const interrupted = before.status === "ready" && (pendingWait(before) !== undefined || before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? ""));
       try {
         if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       } catch (e) {
@@ -1999,6 +2009,18 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     } finally {
       asker?.close();
     }
+    // The plays that stopped on the lost login go on from where they were: nobody has to start each one.
+    const waiting = listPlays(f, cid).filter((x) => awaitsClayLogin(x, cid));
+    for (const x of waiting) {
+      try {
+        resetForRetry(f, x);
+        if (!usingHerdr(f)) await detachRun(f, x);
+        console.log(`${green("✓")} ${refString(x)} goes on with ${stageDef(x.stage, x.deliverable).title} · gw wait ${refString(x)}`);
+      } catch (e) {
+        console.error(`gw: ${refString(x)}: ${(e as Error).message}`);
+      }
+    }
+    if (waiting.length) return 0;
     console.log(nextCommand(`gw client research ${cid}`));
     return 0;
   }

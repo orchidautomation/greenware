@@ -453,17 +453,17 @@ The client's Clay login now resolves to a different workspace than the one pinne
 
 ### "Clay session expired" / `clay_session_expired` (exit 78)
 
-The client's Clay login was rejected or has expired, so the `whoami` that precedes every call with a pinned workspace could not confirm it. This is not a workspace mismatch: sign the client in once with `gw client login <id>` in your own terminal, then run `gw retry <play>`. The retry resumes the same attempt and runs only the engine's checks again, not the stage agent.
+The client's Clay login was rejected or has expired, so the `whoami` that precedes every call with a pinned workspace could not confirm it. This is not a workspace mismatch: sign the client in once with `gw client login <id>` in your own terminal. The plays that stopped on it ("needs you to sign in") then go on by themselves. If the stage's agent had finished, only the engine's checks run again.
 
 You don't have to run into it at a gate: when the client's last call to Clay was refused this way, `gw status`, `gw inbox` and `gw show` give `gw client login <id>` as the next step of each of its plays that is ready to run or waiting at a gate, and the approval comes after it. They read that from the client's ledger and don't call Clay, so a login that expired since the last call shows up on the next one. Signing in clears it.
 
 ### `workspace_check_unavailable` (exit 82)
 
-Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. If it keeps failing, check the network and Clay's status, then `gw retry` the play.
+Clay didn't answer the `whoami` that precedes every non-read call (a rate limit, a network error or a timeout), so clayx could not tell which workspace the login resolves to. Nothing was sent to Clay, and this is not a wrong workspace. Wait a moment and run the same command again. A stage it stops [waits and tries again by itself](#a-play-says-waiting-until-and-a-time).
 
 ### A stage is `blocked` with "Clay unavailable"
 
-After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails with a rate limit, a network error, a timeout, a workspace mismatch or an expired login, the output is not judged wrong. The attempt is recorded as `blocked` (it doesn't use the stage's one validation retry) and `gw show` suggests `gw retry <play>` (for an expired login it names `gw client login <id>` first). The retry runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
+After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails, the output is not judged wrong, and the stage's one validation retry isn't used. After a rate limit, a server error, a network error or a timeout the play [waits and tries again by itself](#a-play-says-waiting-until-and-a-time); after an expired login it [asks you to sign in](#needs-you-to-sign-in). Anything else, such as a workspace mismatch, stops as `blocked` with this message, and `gw show` suggests `gw retry <play>`. The next try runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
 
 ### `workspace_shared` (exit 78), or "is already pinned to client …"
 
@@ -1629,9 +1629,40 @@ One of that play's files, or one of its client's, can't be read. The line stays 
 
 `Not opened. Can't read …` names a file only the review needs: the play stays listed, but there is no whole review to approve. `Not opened. acme/p-01 changed just now: press a again.` means a file of that play was rewritten while its prompt opened. The panel already shows the new version: read it, then press `a` again.
 
+### A play says "Waiting until" and a time
+
+```txt
+Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 try so far), and stops for you after 4 h of waiting (1 min so far)
+```
+
+Nothing is wrong with the play. The network, Clay or Claude failed in a way that passes with time, and the stage starts again at the time shown. You don't need to do anything; `gw run <client>/<play>` tries at once. [When a play waits by itself](/guides/running-plays#when-a-play-waits-by-itself) lists the failures and how long each is waited for.
+
+If `gw show` says "Nothing sits this wait out now", the process that waited is gone (a reboot, a closed terminal). The open board or the next `gw run` starts the stage once the wait is over.
+
+### "stopped waiting: …"
+
+The play waited as long as it may (4 hours in one stage, or 6 usage limits in a row) and the same kind of failure was still there. The message gives the reason and the error itself. Check the network, or Clay's or Claude's status page, then `gw retry <client>/<play>`: it starts the count again.
+
+### "needs you to sign in"
+
+The Clay or Claude login is missing or has expired. Run the command in the message in your own terminal:
+
+- `gw client login <client>` starts the client's waiting plays itself.
+- After `claude auth login`, the play goes on at its next try, or at once with `gw retry <client>/<play>`. On a machine with cron, sign in as the user cron runs as.
+
+### "was cut off 2 times without finishing"
+
+The process that ran the stage died, Greenware started the stage again once, and that run died too. It doesn't try a third time, because something ends it each time: a job's time limit, too little memory, a computer that restarts. `gw logs <client>/<play>` shows what the stage was doing. Fix the cause, then `gw retry <client>/<play>`.
+
+### "may or may not have reached Clay"
+
+A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`.
+
+Creates that Greenware can find again by name, test runs and Publish don't stop here: Greenware reads Clay before it sends them again.
+
 ### A play says `interrupted` or "stopped partway"
 
-The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. After a reboot, [`gw resume`](/reference/cli#gw-resume) does this for every play whose run died. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage; `gw retry <client>/<play>` does it now, and [`gw resume`](/reference/cli#gw-resume) does it for every play whose run died. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
 ### `gw resume` left a play
 
@@ -1640,6 +1671,7 @@ It goes on only with runs that died, and prints why it left each other play:
 - "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown.
 - "waits for your decision at Gate …" or "waits for you": it needs an answer, not a run. `gw show <client>/<play>` has the command.
 - "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back.
+- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now.
 - "ready, and no run of it died": nobody started it, or it was left for you to start. `gw run <client>/<play>`.
 - "damaged …": its `state.json` can't be read, or its signature doesn't verify. Restore the file from git, or move the play's folder aside; the command exits `1` until then.
 - "stopped at … (blocked)" or "(manual)": the run ended by itself with something to fix. `gw show <client>/<play>`.

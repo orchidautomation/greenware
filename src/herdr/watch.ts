@@ -25,6 +25,7 @@ import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
+import { goesOnByItself, pendingWait, stillGoesOn } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
 import { onThisHost } from "../core/lease.ts";
 
@@ -46,7 +47,7 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
     case "running":
       return { state: "working", message: stageDef(play.stage).title };
     case "ready":
-      return { state: "working", message: `${stageDef(play.stage).title} next` };
+      return { state: "working", message: pendingWait(play) ? play.statusMessage : `${stageDef(play.stage).title} next` };
     case "waiting_human":
       if (isHeld(play)) return { state: "blocked", message: play.statusMessage ?? "Which client is it for?" };
       // Plan waits only for suppression lists a person must save (its message names each command).
@@ -144,7 +145,7 @@ function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
     case "running":
       return [`${title} is running. Nothing needed from you.`];
     case "ready":
-      return [`${title} is next. Nothing needed from you.`];
+      return [pendingWait(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -413,8 +414,10 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
   const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
+  // The end of a wait moves no file either (wait-out.ts).
+  const over = () => (driving && !advancing && shown && shown.status !== "running" && pendingWait(shown) && goesOnByItself(f, shown) ? "over" : "");
   // The pane's size too: the view is fitted to it.
-  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()}`);
+  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()} ${over()}`);
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
@@ -440,8 +443,9 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         /* Herdr unreachable: the pane stays until the next tick or the next stage */
       }
     }
-    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
-      advancing = (o.advance ?? advance)(f, ref)
+    const goesOn = play.status !== "running" && pendingWait(play) !== undefined && goesOnByItself(f, play); // a wait that is over, or a login that works again
+    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || goesOn) && !advancing && !reloadFailed && !reloadWaits) {
+      advancing = (o.advance ?? advance)(f, ref, goesOn ? { mayGoOn: stillGoesOn(f) } : {})
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
           if (e instanceof PlayBusyError || e instanceof RunSupersededError) return;
