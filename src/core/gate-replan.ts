@@ -102,7 +102,7 @@ export function damageFrom(f: Factory, ref: PlayRef, e: unknown, path?: string):
   const file = known ? local(known) : (/(?:^|[\s"'(])((?:plays|clients)\/[^\s:"',)]*[^\s:"',).])/.exec(message)?.[1] ?? null);
   const said = err.code === "EACCES" || err.code === "EPERM" || /^(EACCES|EPERM|no permission to use)\b/.test(message)
     ? "your user has no permission to read it"
-    : message.replace(/\s*(Restore it from git, or move (the play|it) aside|Fix it by hand, or restore it from git)\.?$/, "").replace(/\.$/, "");
+    : message.replace(/\s*(Restore (it|the file) from git(, or move (the play|it) aside)?|Fix it by hand, or restore it from git)\.?$/, "").replace(/\.$/, "");
   return { ref: refString(ref), client: ref.client, id: ref.id, file, problem: file && !said.includes(file) ? `${file}: ${said}` : said };
 }
 

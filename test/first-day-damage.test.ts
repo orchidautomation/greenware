@@ -176,7 +176,10 @@ describe("a file that is gone, a folder or a dead link (ORCHID-757)", () => {
       expect(listInbox(t.f)).toMatchObject([{ play: "acme/bad", next: "gw doctor", damaged: true, title: expect.stringContaining(`plays/acme/bad/state.json ${says}`) }]);
       expect(status()).toMatch(/acme\/bad\s+damaged[^]*acme\/good/);
       expect(doctor().filter((c) => !c.ok && c.name === "play acme/bad")).toHaveLength(1);
-      expect(said(() => loadPlay(t.f, bad))).toContain(`${state(bad)} ${says}`);
+      const error = said(() => loadPlay(t.f, bad));
+      expect(error).toContain(`${state(bad)} ${says}`);
+      // git takes a folder's contents with it: the error and every view of the play say so.
+      if (what === "a folder") for (const text of [error, damagedPlays(t.f)[0]!.problem]) expect(text).toContain("also deletes everything in that folder");
       expect(loadBoard(t.f)).toMatchObject({ rows: [{ ref: "acme/good" }], damaged: [{ ref: "acme/bad" }] });
     });
 
@@ -191,7 +194,7 @@ describe("a file that is gone, a folder or a dead link (ORCHID-757)", () => {
       const idea = gw("idea", "acme", "lookalikes", "--no-run");
       expect([idea.code, idea.err]).toEqual([1, expect.stringContaining(`clients/acme/client.yaml ${says}`)]);
       expect(idea.err).not.toMatch(/client add|Unknown client|internal/i);
-      expect(idea.err).toContain("troubleshooting#a-play-or-a-client-is-damaged");
+      expect(idea.err).toMatch(/\nnext: gw doctor\ndocs: \S+troubleshooting#a-play-or-a-client-is-damaged\n/);
       expect(doctor().filter((c) => !c.ok && c.detail.includes("clients/acme/client.yaml"))).not.toHaveLength(0);
       expect(gw("idea", "bravo", "lookalikes", "--no-run").code).toBe(0);
     });
@@ -209,6 +212,7 @@ describe("a file that is gone, a folder or a dead link (ORCHID-757)", () => {
       const run = gw("run", "acme/bad");
       expect([what, run.code, run.err]).toEqual([what, 1, expect.stringContaining(`plays/acme/bad/events.jsonl ${says}`)]);
       expect(run.err).not.toMatch(/internal|EISDIR|ENOENT/);
+      expect(run.err).toMatch(/\nnext: gw doctor\ndocs: /);
     }
   });
 

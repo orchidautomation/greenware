@@ -56,7 +56,7 @@ export function playDirs(f: Factory, client?: string): PlayRef[] {
   return out;
 }
 
-const LOST = "is missing, though the rest of the play is there. Restore it from git, or move the play aside.";
+const LOST = "is missing, though the rest of the play is there. Restore it from git.";
 
 /** Play folders whose state.json is gone while the idea or the history written with it is still there, so they are damaged, not empty. */
 function lostPlays(f: Factory, client?: string): PlayRef[] {

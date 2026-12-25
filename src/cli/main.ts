@@ -2451,6 +2451,8 @@ interface ClientRow {
   damaged?: { problem: string };
 }
 
+/** A play's or a client's file that is gone, or has a folder or a dead link in its place. */
+const LOST_FILE = /is missing, though the rest of the|is a folder where a file should be|is a link to a file that isn't there/;
 const NOT_FOUND = /^(No play|Unknown client|No factory|no client|No questions)/i;
 
 /**
@@ -2480,6 +2482,8 @@ function reportError(e: unknown, io: Io): number {
   const c = classify(e);
   c.message = withoutTypedSecrets(c.message, argv);
   const docs = docsFor(c.message, c.code);
+  // Added here, not in the message, which other lines quote mid-sentence.
+  if (c.exit === 1 && LOST_FILE.test(c.message) && !c.message.includes("\nnext: ")) c.message += "\nnext: gw doctor";
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));

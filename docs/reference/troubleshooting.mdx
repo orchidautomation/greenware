@@ -178,7 +178,15 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
 
-No `gw` command removes a client. Asked to `delete client acme`, `gw` says how to take one out instead: move `clients/acme` and `plays/acme` out of the factory yourself. Its workflows in Clay stay as they are.
+### "No gw command removes a client"
+
+You asked `gw` to delete a client. Taking one out of the factory is for a person to do, not an agent: its folders hold the client's plays, history and Clay login.
+
+1. Run `gw status acme`. Stop what still runs with `gw stop <client>/<play> --comment "<why>"`.
+2. Move `clients/acme` and `plays/acme` out of the factory, both of them, to a place you keep. `clients/acme/.clay` is the login and isn't in git.
+3. Run `gw doctor`.
+
+Its workflows in Clay stay as they are. Turn them off in Clay if they should stop.
 
 ### "Everything after the # would be lost, so nothing was done"
 
@@ -1198,8 +1206,10 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
+- A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
+- The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
 - For a renamed client folder, rename it back: the folder's name is the client's id.
-- Not worth saving: move the play's folder out of `plays/`.
+- Not worth saving: move the play's folder out of `plays/`. For a whole client, see ["No gw command removes a client"](#no-gw-command-removes-a-client).
 
 A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way, and the full-screen board names damaged plays in a red line above the list. `gw run` with no play named starts the others and says which one it left:
 
