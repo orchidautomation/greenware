@@ -199,6 +199,21 @@ export const PlayState = z.object({
    * it: the stage it came from stops on it again even when a later run doesn't raise it, and Gate B refuses approval.
    */
   unruled: z.array(Unruled).optional(),
+  /**
+   * The last draft Clay refused to publish (ORCHID-770), kept until a version is published: Gate B says why it asks
+   * again and what changed, a version that lands late is looked for, and the same refusal twice stops for a person.
+   */
+  publishRefused: z.object({
+    at: z.string(),
+    workflowId: z.string(),
+    snapshotId: z.string(),
+    reasons: z.array(z.string()),
+    /** Clay gave the same reason for the draft before this one. */
+    repeated: z.boolean().optional(),
+    /** The refused draft as Build recorded it. */
+    draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+    triggers: z.record(z.string(), z.string()).optional(),
+  }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

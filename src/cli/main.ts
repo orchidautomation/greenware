@@ -90,7 +90,8 @@ Run and watch
       after a reboot: go on with every play whose run died
       (the machine went down, gw was killed, a terminal closed). Leaves, with
       the reason, plays that are running, that wait for you, that you stopped
-      and that nobody started. --detach runs them all in the background
+      and that nobody started. One at a time, --detach in the background;
+      a damaged play is named and never run
   gw status [<client>] [--json [--full]] [--watch]
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's

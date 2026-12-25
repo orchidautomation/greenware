@@ -1005,8 +1005,12 @@ What happens depends on why:
 | The draft itself, and Clay shows nothing live | Goes back to Build with Clay's reason, as one of the `maxBuildLoops` fix rounds. The engine first puts `golive.md`'s values back to the tested ones. Verify, Audit and Gate B run again, and you approve the new draft: Gate B says why you are asked again |
 | The draft, with no build loop left | Stops `manual` at Build with the reason. `gw retry <client>/<play> --from build` starts a fresh loop budget |
 | Only `golive.md`'s edits (Clay passes the tested draft) | Stops `manual`: Build has nothing to fix. `gw reopen <client>/<play> --gate A --comment "<what golive.md should change instead>"` |
-| Anything else: the network, a login, a plan limit, a lock | Stays `blocked` at Publish. `gw retry` reads the workflow in Clay before it publishes, so it never publishes twice |
-| It can't tell, or a version is or may still go live | Stays `blocked` at Publish and says what to look at in Clay. It never goes back to Build |
+| The rebuilt draft, for the same reason as before | Stops `blocked` at Publish instead of using up the rebuilds. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` gives Build your words with Clay's reason |
+| It isn't clear whether the draft is at fault (your Clay plan, a permission, an answer that names no step) | Stops `blocked` at Publish and asks you. If it is the draft, the same `gw reopen … --gate B`; if not, fix that and `gw retry` |
+| Something else: the network, a login, a lock | Stays `blocked` at Publish. `gw retry` reads the workflow in Clay before it publishes, so it never publishes twice |
+| A version is live, or an earlier publish without an answer may still land | Stays where it is and says what to do in Clay. Build doesn't get the draft until five minutes after a publish that Clay never answered |
+
+A publish can land late, after Clay refused the next one. So Greenware reads the workflow again before Build gets the draft, before Gate B asks you, when you approve, and when you stop the play. If a version turns out to be live, it stops and says so: unpublish it in Clay and `gw retry`, or keep it and end the play with `gw stop`.
 
 For a refused draft, `gw approve` runs on to the next question instead of stopping:
 
@@ -1045,6 +1049,8 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `manual`: "failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass" | The retry was shown the errors and changed nothing they check, so the engine stopped instead of spending another attempt (even when `maxStageAttempts` allows more). The cause is usually outside the agent's output: read every error with `gw logs <client>/<play> --errors`, fix it (the client's files or settings, a decision in the plan), then `gw retry` |
 | `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): `gw retry` recovers it, and [`gw resume`](#after-a-reboot) every such play at once |
 | `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's reason in the message, then the command it ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
+| `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
+| `blocked`: "A version of this workflow is live in Clay, although Clay had refused to publish it" | Unpublish it in Clay, then `gw retry <client>/<play>`; or keep it and `gw stop` the play |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
 | `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
@@ -1153,10 +1159,10 @@ A plain retry keeps the build loop count: a crash or a Clay error in the middle 
 
 ```bash
 gw resume            # go on with every play whose run died, one after another
-gw resume --detach   # the same, all in the background
+gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It leaves the others alone and says why:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume

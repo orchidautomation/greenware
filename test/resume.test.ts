@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { stopPlay } from "../src/core/engine.ts";
 import { bootId, hostName, inspectRun, leasePath, STALE_MS } from "../src/core/lease.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { deadRuns } from "../src/core/resume.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { spawnDriver, until } from "./run-helpers.ts";
@@ -96,14 +96,36 @@ test("two at once run a dead play once", async () => {
   expect(after.attempts.filter((x) => x.outcome !== "interrupted").map((x) => x.stage)).toEqual(["decompose", "clarify"]);
 });
 
-test("--detach starts them in the background", async () => {
+test("--detach runs them in the background, one at a time however many died", async () => {
   t = tempFactory();
-  const refs = ["one", "two"].map((id) => play(id, { status: "running" }));
+  const refs = ["one", "two", "three"].map((id) => play(id, { status: "running" }));
   const r = await resume("--detach", "--json");
-  const said = JSON.parse(r.out) as { resumed: { ref: string; ok: boolean }[] };
-  expect(said.resumed.map((x) => [x.ref, x.ok]).sort()).toEqual([["acme/one", true], ["acme/two", true]]);
+  expect(r.code).toBe(0);
+  const said = JSON.parse(r.out) as { resumed: { ref: string; ok: boolean; queued: boolean }[]; background: { pid: number; log: string } };
+  expect(said.resumed.map((x) => [x.ref, x.ok, x.queued])).toEqual([["acme/one", true, false], ["acme/two", true, true], ["acme/three", true, true]]);
   await until(() => refs.every((x) => loadPlay(t.f, x).status === "waiting_human" && !existsSync(leasePath(t.f, x))));
-  expect(readFileSync(join(t.f.root, ".greenware", "logs", "acme--one.log"), "utf8")).toContain("gw run acme/one");
+  expect(readFileSync(said.background.log, "utf8")).toContain("resuming acme/three");
+  // No two of them ran at the same time.
+  const spans = refs.map((x) => {
+    const mine = loadPlay(t.f, x).attempts.filter((a) => a.outcome !== "interrupted");
+    return [mine[0]!.startedAt, mine.at(-1)!.endedAt!] as const;
+  }).sort((a, b) => a[0].localeCompare(b[0]));
+  for (let i = 1; i < spans.length; i++) expect(spans[i]![0] >= spans[i - 1]![1]).toBe(true);
+});
+
+test("a damaged play is named, isn't run, and the exit code says so", async () => {
+  t = tempFactory();
+  play("fine", { status: "running" });
+  writeFileSync(join(playDir(t.f, play("broken", { status: "running" })), "state.json"), "{ half a fi");
+  const edited = join(playDir(t.f, play("edited", { status: "running" })), "state.json");
+  writeFileSync(edited, readFileSync(edited, "utf8").replace("closed-won", "closed-lost"));
+  const r = await resume();
+  expect(r.code).toBe(1);
+  expect(r.out).toMatch(/^damaged acme\/broken: /m);
+  expect(r.out).toMatch(/^damaged acme\/edited: its signature doesn't verify/m);
+  expect(r.out).toContain("resuming acme/fine");
+  expect(r.out).not.toMatch(/resuming acme\/(broken|edited)/);
+  expect((JSON.parse((await resume("--json")).out) as { damaged: { ref: string }[] }).damaged.map((x) => x.ref).sort()).toEqual(["acme/broken", "acme/edited"]);
 });
 
 test("which runs count as dead: another host's once its heartbeat is old, a signal nobody typed, and one killed between stages", () => {

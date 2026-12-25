@@ -149,28 +149,29 @@ export function bunProcess(f: Factory, args: string[], ref?: PlayRef): { argv: s
 /** bunProcess for another gw: `args` are the command and its arguments. */
 export const gwProcess = (f: Factory, args: string[], ref?: PlayRef) => bunProcess(f, [MAIN, ...args], ref);
 
+/** Another gw in the background: its own process group, its output appended to `log`. */
+export function startGw(f: Factory, args: string[], log: string, ref?: PlayRef): ReturnType<typeof spawn> {
+  const { argv, cwd, env } = gwProcess(f, args, ref);
+  mkdirSync(join(f.root, ".greenware", "logs"), { recursive: true });
+  const fd = openSync(log, "a");
+  try {
+    writeSync(fd, `\n== ${new Date().toISOString()} gw ${args.join(" ")} (detached by pid ${process.pid})\n`);
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, detached: true, stdio: ["ignore", fd, fd], env: { ...env, GW_NO_UPDATE_CHECK: "1" } });
+    child.unref();
+    return child;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /**
  * Start `gw run <ref>` in the background (its own process group, output appended to the play's log) and
  * wait up to `ms` for it to take the play's run lease. If the run already finished in that window, the
  * play it left is returned with `started: false`.
  */
 export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{ pid: number; log: string; play: PlayState; started: boolean }> {
-  const { argv, cwd, env } = gwProcess(f, ["run", refString(ref)], ref);
   const log = logPath(f, ref);
-  mkdirSync(join(f.root, ".greenware", "logs"), { recursive: true });
-  const fd = openSync(log, "a");
-  let child: ReturnType<typeof spawn>;
-  try {
-    writeSync(fd, `\n== ${new Date().toISOString()} gw run ${refString(ref)} (detached by pid ${process.pid})\n`);
-    child = spawn(argv[0]!, argv.slice(1), {
-      cwd,
-      detached: true,
-      stdio: ["ignore", fd, fd],
-      env: { ...env, GW_NO_UPDATE_CHECK: "1" },
-    });
-  } finally {
-    closeSync(fd);
-  }
+  const child = startGw(f, ["run", refString(ref)], log, ref);
   let exited: number | null = null;
   child.on("exit", (code, sig) => {
     exited = code ?? (sig ? 128 + (SIGNUM[sig as keyof typeof SIGNUM] ?? 9) : 1);
@@ -178,7 +179,6 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
   child.on("error", () => {
     exited ??= 1;
   });
-  child.unref();
   const pid = child.pid ?? 0;
   const until = Date.now() + ms;
   for (;;) {

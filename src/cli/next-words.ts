@@ -48,6 +48,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user adds them, from events/, ". Only you can add them, from events"],
   [/\. Retry once the user has done what it says/, ". Retry once you have done what it says"],
   [/: the user undoes the edit \(restores the values that were changed\), then retries;/, ": undo the edit (restore the values that were changed), then retry;"],
+  [/\. Only the user can unpublish it, in Clay: once they have, retry goes on/, ". Only you can unpublish it, in Clay: once you have, retry goes on"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
   [/: ask which client it is for before running it$/, ": settle which client it is for"],

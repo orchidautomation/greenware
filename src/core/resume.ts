@@ -2,7 +2,7 @@ import type { Factory } from "./factory.ts";
 import { hostName, inspectRun } from "./lease.ts";
 import { isHeld } from "./hold.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlays } from "./play.ts";
+import { listPlaysWithProblems, type PlayRef } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 
 /** One play as `gw resume` sees it: whether its run died, and why it is resumed or left. */
@@ -18,7 +18,15 @@ export interface ResumeItem {
  * waits for a person, one a person stopped and one nobody started are left. Reads only.
  */
 export function deadRuns(f: Factory): ResumeItem[] {
-  return listPlays(f).filter((p) => p.status !== "done" && p.status !== "retired").map((play) => ({ play, ...judge(f, play) }));
+  return survey(f).items;
+}
+
+/** The same, with the plays whose state.json can't be read or trusted: whether their run died can't be told, so nothing runs them. */
+export function survey(f: Factory): { items: ResumeItem[]; damaged: { ref: PlayRef; why: string }[] } {
+  const { plays, problems, unverified } = listPlaysWithProblems(f);
+  const damaged = [...problems, ...unverified].map(({ ref, message }) => ({ ref, why: message }));
+  const bad = (p: PlayState) => unverified.some((x) => x.ref.client === p.client && x.ref.id === p.id);
+  return { items: plays.filter((p) => p.status !== "done" && p.status !== "retired" && !bad(p)).map((play) => ({ play, ...judge(f, play) })), damaged };
 }
 
 function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {

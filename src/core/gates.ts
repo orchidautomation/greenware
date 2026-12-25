@@ -34,6 +34,7 @@ import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { type DraftSteps, draftStepLines, openSteps, refusedSteps } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
+import { liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
@@ -1468,6 +1469,15 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
   }
+  if (d.gate === "B" && d.decision === "approved") {
+    // The play may have waited here for days since Clay refused the last draft.
+    const live = liveAfterRefusal(f, state);
+    if (live) {
+      throw new FactoryError("live" in live
+        ? `Gate B: nothing was approved. ${live.live}. ${liveWaysOn(state, "approve again")}`
+        : `Gate B: nothing was approved, because Clay didn't confirm whether a version is live since it refused the last draft (${live.unread}). Approve again once Clay answers.`);
+    }
+  }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const drift = draftDrift(f, ref, "human");
     if (drift.length) {
@@ -1707,6 +1717,9 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
   const ledger = readLedger(f, state.client);
   const mine = (c: { ts: string; play?: string | null; stage: string; mode?: string; args: string[] }) =>
     c.play === refString(state) && c.stage === "publish" && (c.mode ?? f.config.clay) === f.config.clay && c.ts >= approvedAt && (/^workflows publish( |$)/.test(c.args.join(" ")) || /^approvals approve( |$)/.test(c.args.join(" ")));
+  // Publish read Clay after every one of these: they had their time to land, and nothing was live.
+  const sentLast = [...ledger.calls, ...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved].filter(mine).map((c) => c.ts).sort().at(-1);
+  if (state.publishRefused && !ledger.inFlight.some(mine) && (!sentLast || sentLast <= state.publishRefused.at)) return null;
   const answered = ledger.calls.some((c) => mine(c) && !definitelyNotAccepted({ exitCode: c.exitCode, denied: c.denied ?? undefined }));
   const unanswered = [...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved.filter((c) => c.resolution.outcome === "happened")].some(mine);
   return answered || unanswered ? "maybe" : null;
