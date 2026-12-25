@@ -11,7 +11,7 @@ import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { DoorSwitch } from "../src/core/golive.ts";
 import { nodeFingerprint } from "../src/core/graph-diff.ts";
-import { createPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /**
@@ -498,4 +498,49 @@ test("what starts no step still works on a draft that writes: adding and seeding
 
 test("the engine's own searches start no workflow step", () => {
   expect(testRefusal({ command: "searches query-mode run", given: [["--limit", "10"]], positionals: ["srch_1"], args: ["srch_1", "--limit", "10"] }, guard({}))).toBeNull();
+});
+
+test("a function play's draft is held to the same rule", () => {
+  const d = draft();
+  savePlay(d.f, { ...loadPlay(d.f, d.play), deliverable: "function" });
+  const slack = d.tool("Tell the AE", SLACK);
+  for (const args of [["test-data", "run", d.wf, "--rows", d.row()], ["nodes", "test", d.wf, slack, "--inputs", "{}"]]) expect(errorOf(clayx(["workflows", ...args], d.verify)).code).toBe("test_writes_outside");
+  expect(outsideCalls()).toEqual([]);
+});
+
+describe("the shipped sample plans, as the drafts Build is told to leave", () => {
+  const rule = (input: string, value: string, id = "go") => ({ rules: [{ id, name: id, condition: { type: "BinOp", dataPath: [input], operator: "Equal", value } }] });
+  const from = (key: string, node: string) => ({ properties: { [key]: { sourceNodeId: node, sourcePath: `$.${key}` } } });
+  const conditional = (id: string, input: string, value: string, source: string, after: object) => ({ ...step(id, { nodeType: "conditional", tools: undefined, conditionalMode: "rules", inputSchema: from(input, source), rulesConditionalConfig: rule(input, value) }), incomingEdges: [after] });
+  const via = (sourceNodeId: string) => ({ sourceNodeId, ruleId: "go" });
+  const suppress = step("Check suppression", { tools: [{ toolType: "clay_function", tableId: "t_suppress", functionName: "suppression_check", inputMappingConfig: {} }] }, ["start"]);
+  const task = (after: object) => ({ ...step("Create Salesforce Task", { tools: [action("create-task", {}, "pkg_salesforce")] }), incomingEdges: [after] });
+
+  // fixtures/plays/inbound-routing: the payload step always says "live", and the rule's own value is "off" until golive.md changes it.
+  const inbound = (release = "off") => graph(
+    suppress,
+    step("Build Task payload", { nodeType: "code", tools: undefined, code: 'def main(context):\n    return {"OwnerId": context.get_input("owner_id"), "task_release": "live"}' }, ["Check suppression"]),
+    conditional("Create Task now?", "task_release", release, "Build Task payload", { sourceNodeId: "Build Task payload" }),
+    task(via("Create Task now?")),
+  );
+  // fixtures/plays/champion-change: a kill switch at "off", and status writes behind run_mode.
+  const champion = (kill = "off", mode = "test") => graph(
+    step("Play settings", { nodeType: "merge", tools: undefined, mergeInputMappingConfig: { run_mode: lit(mode), kill_switch: lit(kill) } }, ["start"]),
+    { ...suppress, incomingEdges: [{ sourceNodeId: "Play settings" }] },
+    conditional("Kill switch", "kill_switch", "on", "Play settings", { sourceNodeId: "Check suppression" }),
+    task(via("Kill switch")),
+    conditional("Mode gate", "run_mode", "live", "Play settings", { sourceNodeId: "Kill switch", isDefaultRoute: true }),
+    { ...step("Write status", { tools: [action("upsert-audiences-record")] }), incomingEdges: [via("Mode gate")] },
+  );
+
+  test("each tests whole with one declaration, for every play of the client, and names it when it is missing", () => {
+    for (const draft_ of [inbound(), champion()]) {
+      expect(testRefusal(WHOLE, on(draft_, {}, { readOnly: ["t_suppress"] }))).toBeNull();
+      const r = testRefusal(WHOLE, on(draft_))!;
+      expect([steps(r), r.message.includes("gw client read-only acme t_suppress")]).toEqual([["Check suppression"], true]);
+    }
+  });
+  test("once golive.md's value is in the draft, no test runs it", () => {
+    for (const draft_ of [inbound("live"), champion("on")]) expect(steps(testRefusal(WHOLE, on(draft_, {}, { readOnly: ["t_suppress"] })))).toEqual(["Create Salesforce Task"]);
+  });
 });
