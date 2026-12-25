@@ -2,23 +2,25 @@
  * No invented fact on a real record (ORCHID-739): Greenware reads the draft itself before it makes a signal event and
  * again before Clay runs one, and a write it can't rule out keeps real people out of the test.
  */
-import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, mock, setDefaultTimeout, spyOn, test } from "bun:test";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
-import { ClayTwin } from "../src/clay/twin.ts";
+import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import { clearFaults, injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, openGateReview } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
-import { addMadeEvents, draftStepLines, type DraftSteps, testableCommand } from "../src/core/made-events.ts";
+import { type DraftSteps, draftStepLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
+import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, stricter, ungatedWrites, unjudged, withGoLive } from "../src/core/made-guard.ts";
+import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
+import * as testGuard from "../src/core/test-guard.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { readToDeclare } from "../src/core/declarations.ts";
@@ -29,7 +31,11 @@ import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
-afterEach(() => t?.cleanup());
+afterEach(() => {
+  delete process.env.BUN_OPTIONS;
+  mock.restore();
+  t?.cleanup();
+});
 
 const lit = (value: unknown) => ({ type: "static", value });
 const ref = (expression: string) => ({ type: "reference", expression });
@@ -48,9 +54,20 @@ const draft = (steps: Record<string, Body>, id = "wf_1", triggers: object[] = [{
 const functions = (byId: Record<string, { graph: unknown; published?: string }>) => (args: string[]): unknown => {
   const fn = byId[args.includes("get") && args[1] === "graph" ? args[3]! : args[1] === "snapshots" ? args[3]! : args[2]!];
   if (!fn) return undefined;
-  return args[1] === "graph" ? fn.graph : args[1] === "snapshots" ? { data: [{ id: "s2" }] } : { publishedSnapshotId: fn.published ?? "s2" };
+  const nodes = (fn.graph as { nodes: Record<string, any>[] }).nodes;
+  const edges = nodes.flatMap((n) => ((n.incomingEdges ?? []) as Record<string, any>[]).map((e) => ({ sourceNodeId: e.sourceNode ?? e.sourceNodeId, targetNodeId: n.id, metadata: e.ruleId ? { conditionalSourceHandle: e.ruleId } : null })));
+  const version = fn.published ?? "s2";
+  // A caller runs the published version: a graph of any other one is never an answer about it.
+  return args[1] === "snapshots" ? (args[4] === "s2" ? { id: "s2", workflow: { id: args[3] }, nodes, edges } : undefined) : args[1] === "graph" ? fn.graph : { publishedSnapshotId: version };
 };
 const none = () => undefined;
+/** Clay's answers in a workspace where nothing live starts from Audiences, so a write there sets nothing off. */
+const quiet = (args: string[]) => (args.includes("list") ? { scope: "live", data: [] } : undefined);
+/** The same as cases of `fakeClayBin`, with the draft's own trigger. */
+const QUIET_BIN = [
+  `"workflows triggers") if [ "$3" = "list" ]; then echo '{"scope":"live","data":[]}'; else echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}'; fi;;`,
+  `"signals list"|"sequences list"|"ad-syncs list"|"tables list") echo '{"data":[]}';;`,
+];
 /** Clay names a table function and shows none of its columns. */
 const hidden = (args: string[]) => (args[0] === "functions" ? { id: args[2] } : null);
 const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, read).seen, showed: "none of its columns" })), client: "acme", play: "p" });
@@ -80,13 +97,18 @@ describe("what a signal event may be made from", () => {
       expect(rule(g)).toMatchObject({ use: "none", why: expect.stringContaining("writes or sends outside Clay") });
       expect(ungatedWrites(g, factsOf(), false)).toHaveLength(1);
     }
-    expect(rule(act("update-audiences-record", CLAY))).toMatchObject({ use: "sample", why: expect.stringContaining('"add" writes to Audiences') });
+    expect(rule(act("update-audiences-record", CLAY), [], quiet)).toMatchObject({ use: "sample", why: expect.stringContaining('"add" writes to Audiences') });
     expect(rule(act("upsert-audiences-record", CLAY))).toMatchObject({ use: "none", why: expect.stringContaining('"add" writes to Audiences') });
     expect(ungatedWrites(act("update-audiences-record", CLAY), factsOf(), false)).toEqual([]);
   });
 
   test("an update can't add the made-up record, so the sample may run and no real record may", () => {
-    expect(rule(draft({ set: action("update-audiences-record") }))).toMatchObject({ use: "sample", why: expect.stringContaining('"set" writes to Audiences') });
+    const set = draft({ set: action("update-audiences-record") });
+    expect(rule(set, [], quiet)).toMatchObject({ use: "sample", why: expect.stringContaining('"set" writes to Audiences') });
+    // Something live could take the update on to a real person, so it leaves Clay like any other write (ORCHID-752).
+    const live = { id: "trg_9", triggerType: "audience_segment", status: "live", reactionSettings: { workflowId: "wf_other" } };
+    expect(rule(set, [], (args) => (args.includes("triggers") ? { scope: "live", data: [live] } : quiet(args)))).toMatchObject({ use: "none", why: expect.stringContaining("the live workflow wf_other starts from Audiences") });
+    expect(rule(set)).toMatchObject({ use: "none", why: expect.stringContaining("Clay didn't show every published trigger") });
   });
 
   test("a write inside a Repeat, on a branch, and after either", () => {
@@ -127,7 +149,7 @@ describe("what a signal event may be made from", () => {
     const call = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: {} } });
     const shown = functions({ wf_fn: { graph: draft({ look: READ }, "wf_fn") } });
     expect(rule(call, [], shown)).toEqual({ use: "records" });
-    for (const down of ["workflows get", "workflows snapshots", "workflows graph"]) expect(rule(call, [], (a) => (a.slice(0, 2).join(" ") === down ? undefined : shown(a)))).toMatchObject({ use: "none", failed: true });
+    for (const down of ["workflows get", "workflows snapshots"]) expect(rule(call, [], (a) => (a.slice(0, 2).join(" ") === down ? undefined : shown(a)))).toMatchObject({ use: "none", failed: true });
     expect(rule(call, [], () => null).failed).toBeUndefined();
     // Of two triggers, the reason that asking again won't change is the one that is told.
     const sends = { use: "none", why: "it sends" } as const;
@@ -151,7 +173,8 @@ describe("what a signal event may be made from", () => {
     for (const body of [useAi, { nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) {
       expect(rule(draft({ odd: body as Body })).use).toBe("none");
       for (const signal of [true, false]) expect(ungatedWrites(draft({ odd: body as Body }), factsOf(), signal)).toEqual([]);
-      expect(unjudged(draft({ odd: body as Body }), factsOf())).toEqual({ open: [{ id: "odd", name: "odd", why: expect.any(String) }], gated: [] });
+      const [odd, ...more] = liveSteps(draft({ odd: body as Body }), factsOf(), [])!;
+      expect([odd!.name, odd!.writes, odd!.live, more]).toEqual(["odd", undefined, true, []]);
     }
   });
 
@@ -375,21 +398,43 @@ describe("what Build must hold off", () => {
 
     test("a step Greenware can't judge behind the live-run gate goes live untested, and Gate B says so", () => {
       const ask = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
-      const step = { id: "Step", name: "Step", why: expect.any(String) };
-      expect(unjudged(behindGate(ask), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [step] });
+      const now = (body: object, key?: string, value?: string, edits: GoLiveEdit[] | null = RUN_MODE) => liveSteps(behindGate(body, key, value), factsOf(), edits)!.map(({ name, writes, audiences, live, off }) => ({ name, writes, audiences, live, off }));
+      const step = { name: "Step", writes: undefined, audiences: undefined, live: true, off: undefined };
+      expect(now(ask)).toEqual([step]);
       // Nothing turns it on, so it isn't going live.
-      expect(unjudged(behindGate(ask, "kill_switch", "on"), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
-      // A known write behind the gate is what the gate is for.
-      expect(unjudged(behindGate(TASK), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
-      const lines = draftStepLines({ unjudged: [], gated: [{ id: "Step", name: "Step", why: "may write" }], off: [], before: [], maybe: [], unknownRuns: 0 }).map((l) => l.text);
-      expect(lines).toEqual(["Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:", '  "Step" may write']);
+      expect(now(ask, "kill_switch", "on")).toEqual([{ ...step, live: false }]);
+      expect(now(TASK, "kill_switch", "on")).toEqual([{ ...step, writes: true, live: false, off: 'kill_switch is "off" and "Gate" asks for "on"' }]);
+      // A known write behind the gate is held in every test, so it is listed too: one that sends, and one that saves to Audiences.
+      expect(now(TASK)).toEqual([{ ...step, writes: true }]);
+      expect(now(UPSERT)).toEqual([{ ...step, writes: true, audiences: true }]);
+      // golive.md can't be read: nobody says that it stays off.
+      expect(now(TASK, undefined, undefined, null)).toEqual([{ ...step, writes: true, live: null }]);
+      expect(liveSteps({ nodes: "?" }, factsOf(), RUN_MODE)).toBeNull();
+    });
+
+    const shown = (d: Partial<DraftSteps>) => draftStepLines({ ...NO_STEPS, ...d }).map((l) => l.text);
+    test("Gate B says of each step what it does, what tests did with it, and what it does once live", () => {
+      const step = (name: string, why: string, more: Partial<GateStep> = {}): GateStep => ({ id: name, name, why, live: true, ...more });
+      expect(shown({ steps: [
+        step("Create task", "creates a rep task", { writes: true }),
+        step("Post", "posts to Slack", { writes: true, live: false, off: 'kill_switch is "off"' }),
+        step("Old path", "enrolls a contact", { writes: true, live: false }),
+        step("Look up", "may write or send"),
+        step("Hidden", "may write or send", { live: null }),
+      ] })).toEqual([
+        "Not proven by a test: 5 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:",
+        '  "Create task": creates a rep task. Once live, it acts on real people',
+        '  "Post": posts to Slack. Stays off after go-live: kill_switch is "off", and golive.md doesn\'t change that',
+        '  "Old path": enrolls a contact. Nothing turns it on at go-live, so it won\'t act on real people',
+        '  "Look up": may write or send. Once live, it runs for real people, whatever it does',
+        '  "Hidden": may write or send. Greenware couldn\'t read whether it runs once live, so count on it acting on real people',
+      ]);
     });
 
     test("Gate B never calls a draft tested that it couldn't read, or a run harmless that it couldn't see", () => {
-      const text = (d: Partial<DraftSteps>) => draftStepLines({ unjudged: [], gated: [], off: [], before: [], maybe: [], unknownRuns: 0, ...d }).map((l) => l.text).join("\n");
-      expect(text({ unjudged: [{ name: "the draft", why: "can't be read" }] })).toContain("couldn't read all of the draft in Clay, so it can't say which steps went untested");
-      expect(text({ unjudged: [{ id: "n1", name: "Ask", why: "may write" }], unknownRuns: 2 })).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
-      expect(text({})).toBe("");
+      expect(shown({ unread: true })[0]).toContain("couldn't read all of the draft in Clay, so this list may leave out steps");
+      expect(shown({ steps: [{ id: "n1", name: "Ask", why: "may write", live: true }], unknownRuns: 2 }).join("\n")).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
+      expect(shown({})).toEqual([]);
     });
   });
 
@@ -399,6 +444,8 @@ describe("what Build must hold off", () => {
     expect(errors(d, false)).toEqual([]);
     const unread = draft({ agent: { nodeType: "agent" }, fn: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "t_1" }] } });
     for (const signal of [true, false]) expect(errors(unread, signal)).toEqual([]);
+    // Nor is a lookup Greenware can't judge: no gate is asked for, though no test runs through it (ORCHID-752).
+    for (const signal of [true, false]) expect(errors(draft({ get: action("http-api", { method: lit("GET") }) }), signal)).toEqual([]);
   });
 });
 
@@ -420,8 +467,10 @@ const ASK = (from: string) => JSON.stringify({ nodeType: "tool", name: "Ask the 
 const CRM = (from: string) => JSON.stringify({ nodeType: "tool", name: "Create AE task", repTask: { title: "Call the champion" }, incomingEdges: [{ sourceNode: from }] });
 
 /** The signal play, built; `extra` is a step Build adds to it. A Build the engine refuses runs again, without `extra` when `fixes`. */
-async function built(id: string, extra?: { name: string; body: (from: string) => string; fixes?: boolean }) {
+async function built(id: string, extra?: { name: string; body: (from: string) => string; fixes?: boolean; unread?: true }) {
   t = tempFactory();
+  // Clay never shows this table's columns, as with a table the login can't open.
+  if (extra?.unread) injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 3, code: "auth_forbidden", message: "no access", times: 1000 });
   const scripted = new ScriptedRunner("signal");
   const prompts: Record<string, string> = {};
   let builds = 0;
@@ -475,13 +524,17 @@ describe("on simulated Clay", () => {
     expect(b.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
     expect(loadMadeEvents(t.f, b)!.source).toBe("none");
     const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
-    expect(lines).toContain("Not tested: 1 step Greenware can't judge. No test ran it, so what it does, and what comes after, isn't proven:");
+    // After the two saves to Audiences that the live-run gate holds.
+    expect(lines).toContain("Not proven by a test: 3 steps that send or write, or that Greenware can't judge. Check each before you approve");
     expect(lines).not.toContain("Already ran in tests");
-    expect(lines).toContain('  "Ask the wiki" may write or send: Greenware can\'t prove it only reads');
+    expect(lines).toContain('  "Ask the wiki": may write or send: Greenware can\'t prove it only reads. Once live, it runs for real people, whatever it does');
   });
 
   test("a real row that ran through a step Greenware can't judge: Gate B says so for each step, on a play an older gw brought there too, and again after another test", async () => {
     t = tempFactory();
+    // As a gw from before the test guard (ORCHID-752) ran them, here and in the stage's own `gw`: only the rule about invented events was asked.
+    const old = spyOn(testGuard, "testRefusal").mockImplementation((_, guard) => guard.also?.(guard.read) ?? null);
+    process.env.BUN_OPTIONS = `--preload ${join(import.meta.dir, "helpers-before-guard.ts")}`;
     const scripted = new ScriptedRunner("lookalikes");
     const NAME = "DM the account's contact";
     const dm = (from: string) => JSON.stringify({ nodeType: "tool", name: NAME, tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { useCase: lit("decision"), decisionConfig: lit('{"categories":[{"id":"sent"},{"id":"not_sent"}]}'), prompt: lit("Send this account's contact a Slack message"), mcpServers: lit(["slack"]) } }], incomingEdges: [{ sourceNode: from }] });
@@ -510,41 +563,38 @@ describe("on simulated Clay", () => {
     expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
     const shown = () => gateReviewLines(t.f, loadPlay(t.f, play), "B").map((l) => l.text);
     const tested = new Set((JSON.parse(readFileSync(join(playDir(t.f, play), "verification.json"), "utf8")) as { runs: { rowId: string }[] }).runs.map((r) => r.rowId));
-    const said = (n: number) => ids.slice(0, 2).map((id) => `  "${NAME}" (${id}) ran for ${n} test rows. It may write or send: Greenware can't prove it only reads`);
+    const RUNS_LIVE = "Once live, it runs for real people, whatever it does";
+    const WHY = "may write or send: Greenware can't prove it only reads";
+    const said = (rows: string) => `  "${NAME}" (${ids[0]}): ${WHY}. Already ran in tests, for ${rows}: if it sends or changes anything, that has already happened. ${RUNS_LIVE}`;
     expect(tested.size).toBeGreaterThan(1);
-    expect(shown()).toEqual(expect.arrayContaining(["Already ran in tests: 3 steps Greenware can't judge. A test runs a step for real, so if one of them sends or changes anything, that has already happened. Check before you approve:", ...said(tested.size)]));
-    expect(shown().join("\n")).not.toContain("Not tested:");
-    // Clay's record of each run lists it as skipped, so nobody says that it ran.
-    expect(shown().join("\n")).toContain(`Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:\n  "${NAME}" (${ids[2]}) may write or send`);
+    expect(shown()).toEqual(expect.arrayContaining([expect.stringMatching(/^Not proven by a test: \d steps that send or write, or that Greenware can't judge\. Check each before you approve/), said(`${tested.size} test rows`), said(`${tested.size} test rows`).replace(ids[0]!, ids[1]!)]));
+    // Clay's record of each run lists the gated one as skipped, so nobody says that it ran.
+    expect(shown()).toContain(`  "${NAME}" (${ids[2]}): ${WHY}. ${RUNS_LIVE}`);
 
-    // Brought here by a gw that kept no such list: it is read when the gate is shown, once.
-    const events = join(playDir(t.f, play), "events.jsonl");
-    const notes = () => readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"draftSteps"')).length;
-    writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
-    expect(notes()).toBe(0);
-    expect(shown()).toEqual(expect.arrayContaining(said(tested.size)));
-    shown();
-    expect(notes()).toBe(1);
+    // Brought here by a gw that kept no such list: it is read when a person opens the review.
+    const forget = () => rmSync(join(playDir(t.f, play), ".greenware", "gate-review.json"));
+    const opened = () => (openGateReview(t.f, play, "B"), shown());
+    forget();
+    expect(shown().join("\n")).toContain("Greenware hasn't read this draft's steps for Gate B yet");
+    expect(opened()).toContain(said(`${tested.size} test rows`));
 
-    // One of them is tested on its own while the play waits: the list is read again.
+    // One of them is tested on its own while the play waits: the next review counts it.
     const wf = snapshotOf(t.f, b)!.workflowId;
     const run = twin(["workflows", "runs", "list", wf]).data[0].runId;
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, ids[0]!, "--source-run", run]).exitCode).toBe(0);
-    expect(shown()).toEqual(expect.arrayContaining([said(tested.size)[0]!.replace("test rows.", "test rows and 1 test without a row."), said(tested.size)[1]!]));
-    expect(notes()).toBe(2);
+    expect(opened()).toContain(said(`${tested.size} test rows and 1 test without a row`));
 
     // What ran stays said when it is no longer in the draft: a step that sends, and one Greenware couldn't judge.
     const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(ids[0]!)]).nodeId;
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, task, "--source-run", run]).exitCode).toBe(0);
     for (const id of [task, ids[1]!]) twin(["workflows", "nodes", "delete", wf, id]);
-    const forget = () => writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
     forget();
     const gone = "It isn't in the draft any more";
-    expect(shown()).toEqual(expect.arrayContaining([
-      "Already ran in tests: 4 steps that send or write outside Clay, or that Greenware can't judge. A test runs a step for real, so whatever they sent has already gone out. Check before you approve:",
-      `  "Create AE task" ran for 1 test without a row. As it was then, it creates a rep task. ${gone}`,
-      `  "${NAME}" (${ids[1]}) ran for ${tested.size} test rows. As it was then, it may write or send: Greenware can't prove it only reads. ${gone}`,
-    ]));
+    const listed = opened();
+    const TASK_RAN = `  "Create AE task": Already ran in tests, for 1 test without a row: whatever it sent has already gone out. As it was then, it creates a rep task. ${gone}`;
+    expect(listed).toContain(TASK_RAN);
+    // It is known to send, so it comes before the ones Greenware can't judge.
+    expect(listed.indexOf(TASK_RAN)).toBeLessThan(listed.findIndex((l) => l.includes(ids[0]!)));
 
     // Clay no longer shows that one run: Gate B still names the step.
     const state = join(t.f.root, ".greenware", "twin", "state.json");
@@ -553,17 +603,18 @@ describe("on simulated Clay", () => {
     expect(lost.leaves).toEqual([{ id: task, name: "Create AE task", why: "creates a rep task", sends: true }]);
     writeFileSync(state, readFileSync(state, "utf8").replaceAll(lost.started![0]!, "wfr_gone"));
     forget();
-    expect(shown().join("\n")).toContain(`Greenware can't see all of 1 test run (not finished, or Clay didn't show it), so these steps may have run there too:\n  "Create AE task" may have run. As it was then, it creates a rep task. ${gone}`);
-
-    // Tests of a gw that kept no such list: only that a step ran and is gone.
-    const ledger = join(t.f.root, "clients", "acme", "ledger.jsonl");
-    writeFileSync(ledger, readFileSync(ledger, "utf8").split("\n").filter((l) => !l.includes('"wfr_gone"') && !l.includes(lost.started![0]!)).map((l) => (l.includes('"leaves"') ? JSON.stringify({ ...JSON.parse(l), leaves: undefined }) : l)).join("\n"));
-    forget();
-    expect(shown()).toEqual(expect.arrayContaining([`  "${NAME}" (${ids[1]}) ran for ${tested.size} test rows. ${gone}, and Greenware kept no record of what it did`]));
+    expect(opened()).toEqual(expect.arrayContaining([
+      `  "Create AE task": May have run in a test Greenware can't see. As it was then, it creates a rep task. ${gone}`,
+      "  Greenware can't see all of 1 test run (not finished, or Clay didn't show it), so these steps may have run there too",
+    ]));
+    // This gw starts none of them again.
+    old.mockRestore();
+    delete process.env.BUN_OPTIONS;
+    expect(refused(verifyCall(play, ["workflows", "nodes", "test", wf, ids[0]!, "--source-run", run])).code).toBe("test_writes_outside");
   });
 
   test("a function nobody can read: no event is sent, the play goes on, and one command from a person gets it tested", async () => {
-    const { play, runner, prompts, wf } = await built("open", { name: "Partner check", body: TABLE });
+    const { play, runner, prompts, wf } = await built("open", { name: "Partner check", body: TABLE, unread: true });
     const b = await advance(t.f, play, { runner });
     expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(twin(["workflows", "test-data", "list", wf]).data).toEqual([]);
@@ -656,10 +707,17 @@ describe("on simulated Clay", () => {
     const save = twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]).nodeId;
     const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(first())]).nodeId;
     const table = twin(["workflows", "nodes", "create", wf, "--input", TABLE(first())]).nodeId;
+    // Its columns can be read and only look something up, so nothing holds it back. Unread, it counts as a write.
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, table, "--inputs", '{"domain":"northwind.example"}']).exitCode).toBe(0);
+    injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 3, code: "auth_forbidden", message: "no access", times: 1000 });
+    // The CRM task and the unread table could write outside Clay, and that rule answers first. The save stays in
+    // Audiences, so only the rule about invented events refuses it.
     for (const stage of ["build", "verify"] as const) {
       for (const node of [save, task, table]) {
         const r = clayx(["workflows", "nodes", "test", wf, node, "--inputs", '{"domain":"northwind.example","employer":"Invented Co"}'], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" });
-        expect(refused(r)).toMatchObject({ code: "made_event_write", message: expect.stringContaining("The inputs were typed for this test") });
+        const e = refused(r);
+        if (node === save) expect(e).toMatchObject({ code: "made_event_write", message: expect.stringContaining("The inputs were typed for this test") });
+        else expect(e.code).toBe("test_writes_outside");
       }
       expect(clayx(["workflows", "nodes", "test", wf, first(), "--inputs", '{"domain":"northwind.example"}'], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" }).exitCode).toBe(0);
     }
@@ -678,6 +736,34 @@ describe("on simulated Clay", () => {
     expect(refused(verifyCall(play, ["workflows", "nodes", "test", wf, node, "--source-run", run, "--inputs", '{"employer":"Invented Co"}'])).code).toBe("made_event_write");
     // The run's own results are the person's event, which did happen.
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, node, "--source-run", run]).stderr).not.toContain("made_event_write");
+  });
+
+  // The security review of #340: nothing here is invented, so only the test guard can refuse it (ORCHID-752).
+  test("a person's own event doesn't clear a write that nothing holds off: its run is no source for the step's own test, nor for a path to it", async () => {
+    const { play, wf, first } = await built("theirs");
+    expect(manageTestData(t.f, play, { operation: "add", rows: signalEventRows(JSON.stringify([{ fields: { recordId: 101, domain: "northwind.example" }, signal: { type: "News" } }])), confirmed: false, signalEvents: true }).exitCode).toBe(0);
+    const row = twin(["workflows", "test-data", "list", wf]).data[0].id;
+    expect(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row]).exitCode).toBe(0);
+    const run = twin(["workflows", "runs", "list", wf]).data[0].runId;
+    verifyCall(play, ["workflows", "runs", "get", run, "--wait", "5"]);
+    const before = first();
+    const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(before)]).nodeId;
+    const calls = () => (existsSync(outsideCallsPath(t.f.root)) ? readFileSync(outsideCallsPath(t.f.root), "utf8").trim().split("\n").filter(Boolean) : []);
+    for (const stage of ["build", "verify"] as const) {
+      for (const how of [[task], [task, "--from-here"], [before, "--from-here"]]) {
+        const [node, ...rest] = how as [string, ...string[]];
+        const e = refused(clayx(["workflows", "nodes", "test", wf, node, "--source-run", run, ...rest], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" }));
+        expect({ stage, how, code: e.code, message: e.message }).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining('the step "Create AE task"') });
+      }
+    }
+    expect(refused(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row])).code).toBe("test_writes_outside");
+    expect(calls()).toEqual([]);
+    expect(twin(["workflows", "runs", "list", wf]).data).toHaveLength(1);
+    // The step before it still tests on that same run.
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, before, "--source-run", run]).exitCode).toBe(0);
+    // Without the guard the step would really write, and the simulator's record of it would show that.
+    twin(["workflows", "nodes", "test", wf, task, "--source-run", run]);
+    expect(calls()).toHaveLength(1);
   });
 
   // Review scene 4: only the signal trigger was checked.
@@ -707,7 +793,7 @@ describe("on simulated Clay", () => {
     expect(addMadeEvents(t.f, loadPlay(t.f, play))).toBeNull();
     const row = loadMadeEvents(t.f, play)!.events[0]!.rowId!;
     injectFault(t.f.root, { command: "workflows graph get", kind: "error", exitCode: 2, code: "bad", message: "no", times: 5 });
-    expect(refused(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row])).code).toBe("made_event_unverifiable");
+    expect(refused(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row])).code).toBe("test_unverifiable");
     clearFaults(t.f.root);
     injectFault(t.f.root, { command: "workflows test-data list", kind: "error", exitCode: 2, code: "bad", message: "no", times: 5 });
     expect(refused(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row])).message).toContain("the draft's test rows can't be read");
@@ -733,7 +819,7 @@ describe("on simulated Clay", () => {
     const before = process.env.GW_CLAY_BIN;
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
       `"workflows graph") if [ -e "${seen}" ]; then echo '${JSON.stringify(changed)}'; else touch "${seen}"; echo '${JSON.stringify(clean)}'; fi;;`,
-      `"workflows triggers") echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}';;`,
+      ...QUIET_BIN,
       `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
       `"audiences get") echo '{"id":"aud","entityType":"companies"}';;`,
       `"audiences records") if [ "$3" = "get" ]; then echo '{"data":[{"recordId":555,"fields":{"domain":"real-client.example","org_name":"Real Client"}}]}'; else echo '{"data":[555]}'; fi;;`,
@@ -783,7 +869,7 @@ describe("on simulated Clay", () => {
     const before = process.env.GW_CLAY_BIN;
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
       `"workflows graph") echo '${JSON.stringify(draft({ set: UPSERT }, wf))}';;`,
-      `"workflows triggers") echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}';;`,
+      ...QUIET_BIN,
       `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
       `"workflows test-data"|"workflows runs") echo '{"data":[]}';;`,
       `"approvals get") echo '{"id":"aar_1","action":"workflows.runs.test","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":[{"domain":"northwind.example"}]}}}';;`,
@@ -851,7 +937,7 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
 
   test("what Clay says it doesn't show may be tested on a person's word, again and again; while a read fails it may not, and asking again is all it takes", async () => {
     const { clay, vouch, run } = await scored();
-    expect(errorOf(run())).toMatchObject({ code: "made_event_write", retryable: false });
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", retryable: false });
     vouch();
     for (let i = 0; i < 2; i++) expect(run().stderr).toBe("");
     expect(tests()).toHaveLength(2);
@@ -859,7 +945,7 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
     for (const [part, fails] of [...Object.values(FAILS).map((x) => ["columns", x] as const), ["function", FAILS["an answer that isn't one"]] as const]) {
       clay({ ...shown, [part]: fails });
       const no = errorOf(run());
-      expect(no).toMatchObject({ code: "made_event_unverifiable", retryable: true, hint: expect.stringContaining("retry in a moment") });
+      expect(no).toMatchObject({ code: "test_writes_outside", retryable: true, hint: expect.stringContaining("Clay didn't answer one of the reads: retry once") });
       expect(no.message).toContain("Clay gave no answer about it just now");
       expect(no.message).not.toContain("gw client read-only");
       expect(vouch).toThrow("Clay gave no answer about t_score");
@@ -870,7 +956,7 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
     expect(run().stderr).toBe("");
     // Another no isn't that answer.
     clay({ columns: `echo '{"error":{"code":"not_found"}}' >&2; exit 6` });
-    expect(errorOf(run())).toMatchObject({ code: "made_event_write", retryable: false });
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", retryable: false });
   }, 40_000);
 
   test("once Clay has shown a Slack column, the word given before is over: when the read fails, and when Clay hides it again", async () => {
@@ -878,13 +964,13 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
     vouch();
     expect(run().stderr).toBe("");
     clay({ columns: shows('Post to "Slack"') });
-    expect(errorOf(run())).toMatchObject({ code: "made_event_write", message: expect.stringContaining("writes or sends outside Clay (slack-send-message)") });
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("writes or sends outside Clay (slack-send-message)") });
     clay({ columns: FAILS["a timeout"] });
-    expect(errorOf(run())).toMatchObject({ code: "made_event_unverifiable", retryable: true });
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", retryable: true });
     clay({ columns: NO });
     const today = new Date().toISOString().slice(0, 10);
     const over = `A person said on ${today} that it only reads, when Clay showed none of its columns. Clay has since shown the column "Post to 'Slack'" (slack-send-message), so that answer is over`;
-    expect(errorOf(run())).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`${over}. If it only reads, say so with gw client read-only acme t_score --play ${play.id}`) });
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining(`${over}. If it only reads, say so with gw client read-only acme t_score --play ${play.id}`) });
     expect(tests()).toHaveLength(1);
     // Said again, knowing that, it counts again, until the next change.
     expect(vouch().changed).toBe(true);
@@ -892,7 +978,7 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
     clay({ function: `echo '{"id":"t_score","name":"Score","updatedAt":"2026-12-25"}'` });
     expect(errorOf(run()).message).toContain("Clay has since shown an edit to the function itself");
     clay({ function: `echo '{"id":"t_score","name":"Score"}'` });
-    expect(errorOf(run()).code).toBe("made_event_write");
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", retryable: false });
     expect(tests()).toHaveLength(2);
   }, 20_000);
 
@@ -900,9 +986,9 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
     const { play, clay, vouch, run } = await scored();
     vouch();
     clay({ columns: FAILS["a timeout"], function: `echo '{"id":"t_score","name":"Score and post"}'` });
-    expect(errorOf(run()).code).toBe("made_event_unverifiable");
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", retryable: true });
     clay({ columns: NO, function: `echo '{"id":"t_score","name":"Score"}'` });
-    expect(errorOf(run()).code).toBe("made_event_write");
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", retryable: false });
     expect(loadReadOnly(t.f, "acme").functions).toMatchObject([{ id: "t_score", play: play.id, ended: { shown: "an edit to the function itself" } }]);
   }, 20_000);
 
@@ -918,13 +1004,13 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
     // Each read of a function takes three seconds.
     spy = spyOn(Date, "now").mockImplementation(() => real() + 3_000 * calls().slice(from).filter((l) => /^(?:tables columns|functions) get/.test(l)).length);
     const no = errorOf(run());
-    expect(no).toMatchObject({ code: "made_event_unverifiable", retryable: true });
+    expect(no).toMatchObject({ code: "test_writes_outside", retryable: true });
     expect(no.message).toContain("Clay gave no answer about it just now");
     expect(calls().slice(from).some((l) => l.includes("t_score"))).toBe(false);
     expect(tests()).toHaveLength(1);
     // Read in time, it is refused for what it is.
     spy.mockRestore();
-    expect(errorOf(run())).toMatchObject({ code: "made_event_write", message: expect.stringContaining("Tell sales") });
+    expect(errorOf(run())).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("Tell sales") });
   }, 20_000);
 
   test("Verify's own events: a moment's trouble costs nothing, and a longer one leaves them out with the reason instead of stopping the play", async () => {
@@ -945,6 +1031,8 @@ describe("a declaration while Clay changes its answer, or gives none", () => {
 
 // Review scene 4, on a play without a signal: its tests run on real records, and a row an agent types isn't one.
 describe("a play that listens to no signal", () => {
+  /** From now on Clay doesn't say what any table function does. */
+  const hideColumns = () => injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 3, code: "auth_forbidden", message: "no access", times: 1000 });
   async function lookalikes(id: string) {
     t?.cleanup();
     t = tempFactory();
@@ -961,12 +1049,15 @@ describe("a play that listens to no signal", () => {
   }
 
   test("a gated draft tests as before: seeded rows, any typed row, and the report says what they were", async () => {
-    // Its table function is undeclared, and its gate reads the run_mode a merge step fixes at test.
+    // Its table function is declared by nobody, and its gate reads the run_mode a merge step fixes at test.
     const { play, runner } = await lookalikes("gated");
     expect(await advance(t.f, play, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(readFileSync(join(playDir(t.f, play), "verification.md"), "utf8")).toContain("3 test rows were run: 3 real records. Greenware counted this itself");
     const other = await lookalikes("typed-test");
-    // A typed row follows the rule made events do: what its table function does, nobody can tell yet.
+    // Clay shows the table's columns: inputs, plain ones and a record lookup. That proves it only reads, so a typed row may run.
+    expect(other.run(other.type({ domain: "bare.example" })).stderr).toBe("");
+    // The same draft while Clay doesn't show them: what the function does, nobody can tell, until a person says so.
+    hideColumns();
     expect(refused(other.run(other.type({ domain: "bare.example" }))).message).toContain("--play typed-test");
     declareReadOnly(t.f, "acme", "t_suppress", { play: "typed-test", read: asPerson });
     // What the row says about the mode changes nothing: the draft fixes it.
@@ -981,13 +1072,15 @@ describe("a play that listens to no signal", () => {
     expect(run(seeded).stderr).toBe("");
   });
 
-  test("typed inputs never reach a step that writes or may, and test one a person says only looks something up", async () => {
+  test("typed inputs never reach a step that writes or may, and test one that Clay or a person says only looks something up", async () => {
     const { play, wf, first } = await lookalikes("step");
     const node = twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]).nodeId;
     const table = twin(["workflows", "nodes", "create", wf, "--input", TABLE(first())]).nodeId;
     const step = (id: string) => verifyCall(play, ["workflows", "nodes", "test", wf, id, "--inputs", '{"domain":"typed.example"}']);
     expect(refused(step(node)).code).toBe("made_event_write");
-    expect(refused(step(table)).code).toBe("made_event_write");
+    expect(step(table).stderr).toBe("");
+    hideColumns();
+    expect(refused(step(table))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("--play step") });
     declareReadOnly(t.f, "acme", "t_suppress", { play: "step", read: asPerson });
     expect(step(table).exitCode).toBe(0);
   });
@@ -1012,16 +1105,14 @@ describe("a play that listens to no signal", () => {
       const x = await reused("reused");
       const row = x.type({ domain: "typed.example" });
       const run = x.ran(row);
-      const task = x.add(CRM);
       const save = x.add(WRITE);
       expect(refused(x.run(row)).code).toBe("made_event_write");
-      for (const node of [task, save]) {
-        expect(refused(x.step(node, "--inputs", '{"domain":"typed.example"}')).message).toContain("The inputs were typed for this test");
-        for (const more of [[], ["--from-here"]]) {
-          const r = refused(x.step(node, "--source-run", run, ...more));
-          if (!more.length || r.code !== "downstream_writes_outside") expect(r).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a row that an agent typed`) });
-        }
-      }
+      // Nothing live starts from Audiences here, so only whose data it is keeps the save out.
+      expect(refused(x.step(save, "--inputs", '{"domain":"typed.example"}')).message).toContain("The inputs were typed for this test");
+      for (const more of [[], ["--from-here"]]) expect(refused(x.step(save, "--source-run", run, ...more))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a row that an agent typed`) });
+      // A step that acts outside Clay is never tested alone, whatever it would run on.
+      const task = x.add(CRM);
+      expect(refused(x.step(task, "--source-run", run)).code).toBe("test_writes_outside");
       // A step that only reads goes on testing on it.
       expect(x.step(x.first(), "--source-run", run).stderr).toBe("");
     });

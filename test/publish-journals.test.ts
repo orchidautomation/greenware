@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -63,6 +63,8 @@ for (const kind of ["function", "routine"] as const) {
     expect(again.statusMessage).toContain("may have been accepted");
     expect(submissions()).toEqual([5]);
     expect(nextStep(t.f, again)).toMatchObject({ action: "reopen", command: `gw reopen acme/${kind}-01 --gate B --comment "<what Clay shows>"`, needsHuman: true });
+    // Checking Clay takes a person longer than the 30 seconds an unclear answer holds the drafts.
+    rmSync(join(t.f.root, ".greenware", "locks", "drafts", "acme"), { recursive: true, force: true });
     reopenGate(t.f, ref, { gate: "B", comment: "Checked Clay: the group is still a group" });
     expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "gate_b", status: "gate" });
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });

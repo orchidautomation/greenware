@@ -1,0 +1,518 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { answerOf, clayx } from "../clay/clayx.ts";
+import { writeSignedRecord } from "./artifacts.ts";
+import { audiencesStart, draftFacts, type ReadJson } from "./draft-reach.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { nowIso, sha256 } from "./fsutil.ts";
+import { goLiveEdits, nodeReach } from "./golive.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
+import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
+import { type LiveStep, liveSteps } from "./made-guard.ts";
+import { oneLineOf } from "./open-settings.ts";
+import { buildsFunction } from "./pipeline.ts";
+import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { answered } from "./read-only-functions.ts";
+import type { PlayState } from "./schemas.ts";
+import { snapshotOf } from "./snapshot.ts";
+
+/**
+ * The steps a person has to look at before they approve Gate B, and try first after publishing (ORCHID-752): one list,
+ * for Gate B and for ops.md's "First live check".
+ *
+ * It starts from what is true now: every step of the draft that may write or send, with golive.md's edits in, read from
+ * Clay when the list is made (liveSteps). The play's tests only add to it: what already ran, and what has changed since.
+ * They take one kind of step off it: a write to Clay's own Audiences that a test ran as it is now, while nothing live
+ * starts from Audiences. A step that may act outside Clay is never taken off, whatever was tested.
+ *
+ * Clay is read when a play reaches Gate B, when a person opens a review of it, and when it is approved. Each reading has
+ * a fingerprint of what matters for the decision (fingerprintOf). It is part of the hash a review shows, so an approval
+ * covers what that person saw and nothing else. A pane that only watches never reads Clay, and changes nothing here.
+ */
+
+type Raw = Record<string, unknown>;
+const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
+const text = (v: unknown): string => (typeof v === "string" ? v : "");
+
+/** How often a step ran in tests. */
+interface Ran {
+  /** Test rows whose run got to it. */
+  rows: number;
+  /** Tests that ran it without a test row: a test of one step, or a run on typed inputs. */
+  alone: number;
+}
+
+export interface GateStep {
+  id: string;
+  name: string;
+  /** What it does now, after its name. None when it is no longer in the draft, or writes nothing now. */
+  why?: string;
+  writes?: true;
+  audiences?: true;
+  /** What it saves there can start something else that is live, and that may act outside Clay. */
+  starts?: true;
+  /** Whether it runs once live; null when that couldn't be read. */
+  live?: boolean | null;
+  off?: string;
+  /** Tests that may have run it for real: nothing was known to hold it off. */
+  ran?: Ran;
+  /** Tests the guard let run because it stayed inside Clay then. */
+  tested?: Ran;
+  /** What has changed since those, as the start of a sentence: `the function behind it (t_1) has changed since`. */
+  changed?: string;
+  /** What is behind it changed since it was last checked for a test, or since the play reached Gate B, as a sentence. */
+  moved?: string;
+  /** Those tests were run by a gw that didn't keep what the step was. */
+  unrecorded?: true;
+  /** It is known to send or write outside Clay now, and wasn't when a test was last checked. */
+  began?: true;
+  /** What it was when it ran, when that is worth saying: it sent then, or it isn't listed now. */
+  past?: { why: string; sends?: true };
+  /** It may have run in a test Greenware can't see. */
+  maybe?: true;
+  gone?: true;
+}
+
+export interface DraftSteps {
+  steps: GateStep[];
+  /** The play builds a function, so its steps run when something live calls it. */
+  function?: true;
+  /** Clay didn't show the draft, so the steps are the last ones known. */
+  unread?: true;
+  /** What Clay gave no answer about, asked twice, in words. */
+  missing?: string[];
+  /** Nothing has read the draft for this gate yet: a gw from before this brought the play here. */
+  notRead?: true;
+  /** Test runs that hadn't finished, that couldn't be read, or that Clay never named, and that may have run a step for real. */
+  unknownRuns: number;
+}
+export const NO_STEPS: DraftSteps = { steps: [], unknownRuns: 0 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The play's tests
+
+interface TestRun { rowId: string | null; leaves?: LeavingStep[]; judged?: JudgedStep[] }
+
+/** Every test run this play started, whoever asked for it; `unnamed` holds the calls that never said which runs they started, and `last` what each step was when a test was last asked for. */
+function testsOf(f: Factory, play: PlayState): { runs: Map<string, TestRun>; unnamed: { leaves?: LeavingStep[] }[]; last: Map<string, JudgedStep> } {
+  const ledger = readLedger(f, play.client);
+  const mine = (c: { play: string | null; mode: string }) => c.play === refString(play) && c.mode === f.config.clay;
+  const runs = new Map<string, TestRun>();
+  const unnamed: { leaves?: LeavingStep[] }[] = [];
+  const last = new Map<string, JudgedStep>();
+  for (const c of ledger.calls.filter(mine)) {
+    for (const x of c.judged ?? []) last.set(x.id, x);
+    // Seeding rows spends and starts no run of the draft.
+    if (c.started === null && !/^workflows test-data seed /.test(c.args.join(" "))) unnamed.push({ leaves: c.leaves });
+    const said = { ...(c.leaves ? { leaves: c.leaves } : {}), ...(c.judged ? { judged: c.judged } : {}) };
+    for (const id of c.started ?? []) if (!runs.has(id)) runs.set(id, { rowId: null, ...said });
+    for (const r of c.testRuns ?? []) runs.set(r.runId, { ...runs.get(r.runId), rowId: r.rowId, ...said });
+  }
+  for (const c of ledger.interrupted) if (mine(c) && /^workflows (?:test-data run|runs test|nodes test) /.test(c.args.join(" "))) unnamed.push({ leaves: c.starts?.leaves });
+  return { runs, unnamed, last };
+}
+
+/** What Clay said of one finished run, kept in the play's events: it doesn't change. */
+interface SeenRun { workflowId: string; /** Each step it got to, true when the step completed. */ nodes: Record<string, boolean>; names?: Record<string, string> }
+const SETTLED: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
+
+/** What a run did, and whether it is over. Undefined when it can't be read. */
+function runSeen(read: ReadJson, runId: string, names: boolean): (SeenRun & { over: boolean }) | undefined {
+  const run = read(["workflows", "runs", "get", runId, "--nodes"]);
+  if (!isRecord(run) || !Array.isArray(run.nodes)) return undefined;
+  // A failed step may have sent before it failed, and one that is still going may yet.
+  const got = run.nodes.filter(isRecord).filter((n) => text(n.nodeId) && n.status !== "skipped" && n.status !== "pending");
+  return {
+    workflowId: isRecord(run.workflow) ? text(run.workflow.id) : "", over: SETTLED.has(text(run.status)),
+    nodes: Object.fromEntries(got.map((n) => [text(n.nodeId), n.status === "completed"])),
+    // An older gw kept nothing of what its tests could run, so a step that isn't in the draft any more is told by this.
+    ...(names ? { names: Object.fromEntries(got.filter((n) => !nodeReach(text(n.nodeType), []).inside).map((n) => [text(n.nodeId), text(n.nodeName) || text(n.nodeId)])) } : {}),
+  };
+}
+
+const PARTS: Record<string, string> = { "claygents get": "agent" };
+/** What is different about a step since it was tested; null when nothing is, `why` undefined when only Clay's answer failed. */
+function changedSince(then: Pick<JudgedStep, "step" | "behind">, now: Pick<LiveStep, "step" | "behind">): { why?: string } | null {
+  if (then.step !== now.step) return { why: "the step itself has changed since" };
+  let hidden: { why?: string } | null = null;
+  for (const [read, was] of Object.entries(then.behind ?? {})) {
+    const is = now.behind[read];
+    if (is === was) continue;
+    const words = read.split(" ");
+    const what = `the ${PARTS[words.slice(0, 2).join(" ")] ?? "function"} behind it (${words.at(-1)})`;
+    if (is === undefined) hidden ??= {};
+    else if (is.startsWith("not shown")) hidden = { why: `Clay no longer shows what ${what} does` };
+    // What Clay hid then may be what it shows now.
+    else if (was.startsWith("not shown")) hidden ??= { why: `Clay didn't show then what ${what} does` };
+    else return { why: `${what} has changed since` };
+  }
+  return hidden;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The list
+
+/** How many failed reads one reading of the draft asks for again: enough for a hiccup, and no endless wait when Clay is down. */
+const RETRIES = 5;
+/** Reads as a person, each thing once, and once more when Clay gave no answer. */
+const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
+  const client = loadClient(f, play.client);
+  const answers = new Map<string, unknown>();
+  let retries = RETRIES;
+  const ask = (args: string[]): unknown => {
+    try {
+      return answered(args, answerOf(clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay })));
+    } catch {
+      return undefined; // unread: the list then says so itself
+    }
+  };
+  return (args) => {
+    const key = args.join(" ");
+    if (!answers.has(key)) {
+      const first = ask(args);
+      answers.set(key, first === undefined && retries-- > 0 ? ask(args) : first);
+    }
+    return answers.get(key);
+  };
+};
+
+/** What one read asks about, for a person. */
+function inWords(read: string): string {
+  const [a, b, c, d] = read.split(" ");
+  if (a === "workflows" && b === "graph") return "the draft itself";
+  if (a === "workflows" && b === "triggers") return "which triggers are live";
+  if (a === "workflows" && b === "snapshots") return `the published steps of the function ${d}`;
+  if (a === "workflows" && b === "get") return `the function ${c}`;
+  if (a === "claygents") return `the agent ${c}`;
+  if ((a === "tables" && b !== "list") || a === "functions") return `the table function ${read.split(" ").at(-1)}`;
+  return `the workspace's ${a === "ad-syncs" ? "ad syncs" : a}`;
+}
+
+/** The steps Build recorded that aren't known to stay inside Clay, for when Clay shows no draft. */
+const recordedSteps = (f: Factory, play: PlayState): GateStep[] =>
+  Object.entries(snapshotOf(f, play)?.draftNodes ?? {}).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger").flatMap(([id, n]): GateStep[] => {
+    const reach = n.nodeType ? nodeReach(n.nodeType, n.tools) : { inside: false, why: "a step whose type Build didn't record" };
+    return reach.inside ? [] : [{ id, name: n.name || id, why: reach.why, live: null }];
+  });
+
+/** What decides about one step, as one reading found it: the fingerprint is made of these, and a refusal says which differ. */
+const Part = z.object({
+  id: z.string(), name: z.string(), why: z.string(), live: z.boolean().nullable(), off: z.string().optional(),
+  writes: z.literal(true).optional(), audiences: z.literal(true).optional(), starts: z.string().optional(),
+  /** Its settings, and what Clay showed behind it, as hashes: every address and method in full, and no secret. */
+  step: z.string(), behind: z.record(z.string(), z.string()), unread: z.array(z.string()),
+});
+type Part = z.infer<typeof Part>;
+/** One reading of the draft: the list to show, and what decides. */
+export interface Reading { list: DraftSteps; parts: Part[]; unread: string[]; fingerprint: string; runs: Record<string, SeenRun> }
+
+/** The same whenever nothing that matters has changed: no order, no time, no count of tests. */
+const fingerprintOf = (parts: readonly Part[], unread: readonly string[]): string =>
+  sha256([canonical({ steps: [...parts].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)), unread: [...new Set(unread)].sort() })]);
+
+/** Read the draft and its tests now. `before` is the list this one follows, `arrival` what the play reached Gate B with, `seen` the runs already read. */
+function readSteps(f: Factory, play: PlayState, workflowId: string, before: DraftSteps | null, arrival: readonly Part[] | null, seen: Record<string, SeenRun>): Omit<Reading, "fingerprint"> {
+  const read = readAsPerson(f, play);
+  const draft = ["workflows", "graph", "get", workflowId, "--mode", "full"];
+  const graph = read(draft);
+  const golive = goLiveEdits(f, play);
+  const now = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
+  if (!now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };
+  const inDraft = new Set((graph as { nodes: Raw[] }).nodes.map((n) => text(n.id) || text(n.nodeId)));
+
+  const { runs, unnamed, last } = testsOf(f, play);
+  const listed = new Map(now.map((x) => [x.id, x]));
+  const fresh: Record<string, SeenRun> = {};
+  const past = new Map<string, { name: string; why: string; sends?: true }>();
+  const maybe = new Map<string, LeavingStep>();
+  const count = () => new Map<string, { rows: Set<string>; alone: number }>();
+  const [ran, tested] = [count(), count()];
+  const add = (to: ReturnType<typeof count>, id: string, rowId: string | null) => {
+    const c = to.get(id) ?? { rows: new Set<string>(), alone: 0 };
+    if (rowId === null) c.alone++;
+    else c.rows.add(rowId);
+    to.set(id, c);
+  };
+  /** Of each step a test ran inside Clay: whether one ran it as it is now, else what has changed since the last. */
+  const compared = new Map<string, { same?: true; why?: string; unrecorded?: true }>();
+  // What was known to send when it ran is told as that, whatever it is now. So is what couldn't be judged then, of a step known to send now.
+  const isPast = (x: LeavingStep) => !listed.has(x.id) || !!x.sends;
+  const unseen = (leaves: readonly LeavingStep[] | undefined, reached?: Readonly<Record<string, boolean>>) => {
+    for (const x of leaves ?? []) if (isPast(x) && !(reached && x.id in reached)) maybe.set(x.id, x);
+  };
+  const mayLeave = (leaves: readonly LeavingStep[] | undefined) => (leaves ? leaves.length > 0 : listed.size > 0);
+  let unknownRuns = 0;
+  for (const c of unnamed) if (mayLeave(c.leaves)) unknownRuns++, unseen(c.leaves);
+  for (const [runId, { rowId, leaves, judged }] of runs) {
+    if (leaves && !leaves.length && !listed.size) continue; // nothing to add to
+    const got = Object.hasOwn(seen, runId) ? { ...seen[runId]!, over: true } : runSeen(read, runId, !leaves);
+    if (!got) {
+      if (mayLeave(leaves)) unknownRuns++, unseen(leaves);
+      continue;
+    }
+    if (got.over && !Object.hasOwn(seen, runId)) fresh[runId] = { workflowId: got.workflowId, nodes: got.nodes, ...(got.names ? { names: got.names } : {}) };
+    // A test of an earlier draft counts for what was recorded of it then.
+    if (got.workflowId && got.workflowId !== workflowId && !leaves) continue;
+    const could = leaves ? leaves.map((x) => x.id) : [...listed.keys()];
+    if (!got.over && could.some((id) => !(id in got.nodes))) unknownRuns++, unseen(leaves, got.nodes);
+    for (const x of leaves ?? []) if (x.id in got.nodes && (isPast(x) || listed.get(x.id)?.writes) && !past.get(x.id)?.sends) past.set(x.id, { name: x.name, why: x.why, ...(x.sends ? { sends: true } : {}) });
+    for (const [id, name] of Object.entries(leaves ? {} : got.names ?? {})) if (!inDraft.has(id) && !past.has(id)) past.set(id, { name, why: "" });
+    for (const [id, completed] of Object.entries(got.nodes)) {
+      const step = listed.get(id);
+      if (!step && !past.has(id)) continue;
+      if (!leaves || leaves.some((x) => x.id === id)) {
+        add(ran, id, rowId);
+        continue;
+      }
+      add(tested, id, rowId);
+      const then = judged?.find((x) => x.id === id);
+      const differs = then && step ? changedSince(then, step) : null;
+      if (then && !differs && completed) compared.set(id, { same: true });
+      else if (!compared.get(id)?.same) compared.set(id, then ? { ...differs } : { unrecorded: true });
+    }
+  }
+
+  const counted = (from: ReturnType<typeof count>, id: string): Ran | undefined => {
+    const c = from.get(id);
+    return c && { rows: c.rows.size, alone: c.alone };
+  };
+  const history = (id: string): Partial<GateStep> => {
+    const [did, held, p] = [counted(ran, id), counted(tested, id), past.get(id) ?? maybe.get(id)];
+    return { ...(did ? { ran: did } : {}), ...(held ? { tested: held } : {}), ...(p ? { past: { why: oneLineOf(p.why), ...(p.sends ? { sends: true as const } : {}) } } : {}), ...(!past.has(id) && maybe.has(id) ? { maybe: true as const } : {}) };
+  };
+  const line = (name: string) => oneLineOf(name).slice(0, 100);
+  // Something live may have begun to watch Audiences since a test saved there.
+  const starts = now.some((x) => x.audiences) ? audiencesStart(read, workflowId) : null;
+  const steps = now.flatMap((x): GateStep[] => {
+    const since = compared.get(x.id);
+    const then = last.get(x.id);
+    // The one thing a test settles: a write that stays in Clay, and that ran as it is now.
+    if (x.audiences && since?.same && !starts) return [];
+    const began = x.writes && !x.audiences && then && then.was !== "leaves";
+    const met = arrival?.find((p) => p.id === x.id);
+    const [last_, here] = [then ? changedSince(then, x)?.why : undefined, met ? changedSince(met, x)?.why : undefined];
+    const moved = since?.why ? undefined : last_ ? sinceWhen(last_, "it was last checked for a test") : here ? sinceWhen(here, "the play reached Gate B") : undefined;
+    return [{
+      id: x.id, name: line(x.name), why: oneLineOf(x.audiences && starts ? `${x.why}, and ${starts.why}` : x.why), live: x.live, ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}), ...(x.audiences && starts && !starts.failed ? { starts: true } : {}), ...(x.off ? { off: oneLineOf(x.off) } : {}),
+      ...history(x.id), ...(since?.why ? { changed: since.why } : {}), ...(moved ? { moved } : {}), ...(since?.unrecorded ? { unrecorded: true } : {}), ...(began ? { began: true } : {}),
+    }];
+  });
+  // What ran and is no longer there, or sent then and writes nothing now: what it sent is still sent. One that only an older gw couldn't judge, and that reads as harmless now, is no news.
+  for (const [id, x] of [...past, ...maybe]) {
+    if (!listed.has(id) && (x.sends || !inDraft.has(id)) && !steps.some((s) => s.id === id)) steps.push({ id, name: line(x.name), ...history(id), ...(inDraft.has(id) ? {} : { gone: true }) });
+  }
+  // First what became a sender behind the tests' back, then what is known to act outside Clay or did, what only writes to Audiences, and what Greenware can't judge.
+  const rank = (s: GateStep) => (s.began ? 0 : (s.writes && !s.audiences) || s.past?.sends ? 1 : s.audiences ? 2 : 3);
+  const parts = now.map((x): Part => ({
+    id: x.id, name: x.name, why: x.why, live: x.live, step: x.step, behind: x.behind, unread: x.unread, ...(x.off ? { off: x.off } : {}), ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}),
+    // How many tables a workspace has says nothing new about this play.
+    ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,") } : {}),
+  }));
+  const unread = [...new Set([...now.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
+  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
+}
+/** "the function behind it (t_1) has changed since" as a sentence that says since when. */
+const sinceWhen = (why: string, when: string) => `${why[0]!.toUpperCase()}${why.slice(1)}${why.endsWith(" since") ? ` ${when}` : ""}`;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reviews: what each person was shown
+
+const KEEP = 8;
+const REVIEW_FILE = join(".greenware", "gate-review.json");
+const Review = z.object({
+  at: z.string(),
+  /** The hash that review showed. None for the reading made when the play reached the gate. */
+  hash: z.string().optional(),
+  fingerprint: z.string(), parts: z.array(Part), unread: z.array(z.string()),
+  /** Nothing in it is news a person has to be shown first: every part was read, and nothing began to send since it was tested. */
+  plain: z.boolean().optional(),
+});
+type Review = z.infer<typeof Review>;
+/** The play's last reading and the reviews made of it, newest first. Signed: no stage can say that a person saw something. */
+export const GateReview = z.object({ play: z.string(), mode: z.string(), draft: z.string(), list: z.looseObject({ steps: z.array(z.unknown()), unknownRuns: z.number() }), runs: z.record(z.string(), z.unknown()), arrival: Review.optional(), reviews: z.array(Review), mac: z.string().optional() });
+interface Kept { list: DraftSteps; runs: Record<string, SeenRun>; arrival?: Review; reviews: Review[] }
+
+const listsSteps = (play: PlayState): boolean => play.deliverable === "workflow" || buildsFunction(play.deliverable);
+const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? snapshotOf(f, play) : null);
+
+/** What was kept for the draft Build left. Anything unreadable, unsigned or of another draft is nothing. */
+function kept(f: Factory, play: PlayState): Kept | null {
+  const path = join(playDir(f, play), REVIEW_FILE);
+  try {
+    if (!existsSync(path)) return null;
+    const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const { data } = GateReview.safeParse(raw);
+    return data && verifyRecord(f.root, raw) && data.play === refString(play) && data.mode === f.config.clay && data.draft === draftOf(f, play)?.snapshotId ? (data as unknown as Kept) : null;
+  } catch {
+    return null;
+  }
+}
+
+function keep(f: Factory, play: PlayState, r: Reading, change: Pick<Partial<Kept>, "arrival" | "reviews">): void {
+  const before = kept(f, play);
+  const draft = draftOf(f, play)!.snapshotId;
+  writeSignedRecord(f, join(playDir(f, play), REVIEW_FILE), "gate review", { play: refString(play), mode: f.config.clay, draft, list: { ...r.list }, runs: { ...before?.runs, ...r.runs }, ...(before?.arrival ? { arrival: before.arrival } : {}), reviews: before?.reviews ?? [], ...change });
+}
+
+/** Reads the finished draft in Clay now. Null when the play has none. */
+function readNow(f: Factory, play: PlayState): Reading | null {
+  const snap = draftOf(f, play);
+  if (!snap?.workflowId) return null;
+  const before = kept(f, play);
+  const r = readSteps(f, play, snap.workflowId, before?.list ?? null, before?.arrival?.parts ?? null, before?.runs ?? {});
+  return { ...r, list: { ...r.list, ...(buildsFunction(play.deliverable) ? { function: true } : {}) }, fingerprint: fingerprintOf(r.parts, r.unread) };
+}
+const reviewOf = (r: Reading, hash?: string): Review => ({ at: nowIso(), ...(hash ? { hash } : {}), fingerprint: r.fingerprint, parts: r.parts, unread: r.unread, ...(r.unread.length || r.list.unread || r.list.steps.some((s) => s.began) ? {} : { plain: true }) });
+
+/** Reads the finished draft when the play reaches Gate B, for every pane that shows it until a person opens a review. */
+export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
+  const r = readNow(f, play);
+  if (!r) return NO_STEPS;
+  keep(f, play, r, { arrival: reviewOf(r), reviews: [] });
+  return r.list;
+}
+
+/** The list as it was last read, for a pane that only shows it. It never reads Clay. */
+export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, play)?.list ?? (play.stage === "gate_b" && play.status === "gate" && draftOf(f, play)?.workflowId ? { ...NO_STEPS, notRead: true } : NO_STEPS);
+
+/** The hash of a review: what Gate B binds in files, and what Clay showed of the steps. */
+const reviewHash = (files: string, r: Reading) => sha256([files, "draft steps", r.fingerprint]);
+
+/** A person opens a review of Gate B: Clay is read now, and the hash covers exactly the list to show with it. Null when the play has no steps to list, and then `files` is the hash. */
+export function openSteps(f: Factory, play: PlayState, files: string): { hash: string; list: DraftSteps } | null {
+  const r = readNow(f, play);
+  if (!r) return null;
+  const hash = reviewHash(files, r);
+  shown(f, play, r, hash);
+  return { hash, list: r.list };
+}
+function shown(f: Factory, play: PlayState, r: Reading, hash: string): void {
+  keep(f, play, r, { reviews: [reviewOf(r, hash), ...(kept(f, play)?.reviews ?? []).filter((x) => x.hash !== hash)].slice(0, KEEP) });
+}
+
+/** What is different about the steps between two readings, one line for each. */
+function differences(then: Review, now: Reading): string[] {
+  const was = new Map(then.parts.map((p) => [p.id, p]));
+  const out = now.parts.flatMap((p): string[] => {
+    const old = was.get(p.id);
+    was.delete(p.id);
+    const line = now.list.steps.find((s) => s.id === p.id);
+    const does = p.why + (p.starts ? `, and ${p.starts}` : "");
+    if (!old) return [`"${oneLineOf(p.name)}" wasn't there: ${line ? saidOf(line, now.list.function) : oneLineOf(does)}`];
+    if (canonical(old) === canonical(p)) return [];
+    const before = old.why + (old.starts ? `, and ${old.starts}` : "");
+    const moved = changedSince(old, p)?.why;
+    return [`"${oneLineOf(p.name)}": ${[
+      ...(before === does ? [] : [`now ${oneLineOf(does)}. Before: ${oneLineOf(before)}`]),
+      ...(moved ? [`${moved}${moved.endsWith(" since") ? " then" : ""}`] : []),
+      ...(p.unread.length && canonical(old.unread) !== canonical(p.unread) ? [`Clay gave no answer about ${p.unread.map(inWords).join(", ")}`] : []),
+      ...(old.name === p.name ? [] : [`its name was "${oneLineOf(old.name)}"`]),
+      ...(old.live === p.live && old.off === p.off ? [] : ["whether it runs once live has changed"]),
+    ].join("; ") || "something about it has changed"}`];
+  });
+  const unread = now.unread.filter((x) => !then.unread.includes(x) && !now.parts.some((p) => p.unread.includes(x)));
+  return [
+    ...out,
+    // A draft that can't be read says nothing of its steps.
+    ...(now.list.unread ? [] : [...was.values()].map((p) => `"${oneLineOf(p.name)}" isn't there any more, or sends and writes nothing now`)),
+    ...(unread.length ? [`Clay gave no answer about ${[...new Set(unread.map(inWords))].join(", ")}`] : []),
+    ...(then.unread.length && !now.unread.length ? ["Clay showed all of it this time"] : []),
+  ];
+}
+
+/**
+ * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
+ * that review counts. Without one it is the last review a person opened, or, when nobody opened one, the reading the
+ * play reached the gate with, unless that one held something a person has to be shown first. A refusal is itself a new
+ * review: what changed, the whole list, and the hash that approves it.
+ */
+export function refusedSteps(f: Factory, play: PlayState, files: string, expected?: string): { changed: string[]; list: DraftSteps; hash: string } | null {
+  const now = readNow(f, play);
+  if (!now) return null;
+  const before = kept(f, play);
+  const hash = reviewHash(files, now);
+  const met = before?.arrival?.plain ? before.arrival : undefined;
+  const saw = expected === undefined ? before?.reviews[0] ?? met : before?.reviews.find((x) => x.hash === expected);
+  if (expected === undefined ? saw?.fingerprint === now.fingerprint || (!saw && !before?.arrival && !now.parts.length && !now.unread.length) : hash === expected) {
+    keep(f, play, now, {});
+    return null;
+  }
+  shown(f, play, now, hash);
+  const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
+  const changed = basis ? differences(basis, now) : [];
+  return { changed: changed.length ? changed : [expected === undefined ? "nobody has been shown these steps yet" : "Greenware has no record of a review with that hash"], list: now.list, hash };
+}
+
+const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const times = (r: Ran) => [...(r.rows ? [some(r.rows, "test row")] : []), ...(r.alone ? [`${some(r.alone, "test")} without a row`] : [])].join(" and ");
+
+/** All there is to say of one step, after its name. `published`: it is live already. */
+function saidOf(s: GateStep, isFunction = false, published = false): string {
+  const sent = s.past ? !!s.past.sends : !!s.writes && !s.audiences;
+  const fate = !s.why
+    ? s.gone ? `It isn't in the draft any more${s.past?.why ? "" : ", and Greenware kept no record of what it did"}` : "As it is now, it sends and writes nothing"
+    : s.off ? `Stays off after go-live: ${s.off}, and golive.md doesn't change that`
+    : isFunction ? "It runs for real people whenever something live calls this function"
+    : s.live === false ? "Nothing turns it on at go-live, so it won't act on real people"
+    : published ? null
+    : s.live === null || s.live === undefined ? "Greenware couldn't read whether it runs once live, so count on it acting on real people"
+    : s.audiences ? "Once live, it writes to real records in Audiences" : s.writes ? "Once live, it acts on real people" : "Once live, it runs for real people, whatever it does";
+  return [
+    ...(s.why ? [s.why] : []),
+    ...(s.began ? ["It didn't send or write outside Clay when it was last tested, and now it does"] : []),
+    ...(s.ran ? [`Already ran in tests, for ${times(s.ran)}: ${sent ? "whatever it sent has already gone out" : "if it sends or changes anything, that has already happened"}`] : s.maybe ? ["May have run in a test Greenware can't see"] : []),
+    ...(s.past?.why && s.past.why !== s.why ? [`As it was then, it ${s.past.why}`] : []),
+    ...(s.tested && s.why ? [`Tests ran it for ${times(s.tested)}${s.changed ? `, but ${s.changed}` : s.unrecorded ? ", but Greenware kept no record of what it was then" : s.audiences ? "" : ", when the draft or Clay showed that it sent nothing"}`] : []),
+    ...(s.moved && s.why ? [s.moved] : []),
+    ...(fate ? [fate] : []),
+  ].join(". ");
+}
+
+/** Two steps with one name are told apart by the id Clay shows for each. */
+const nameIn = (steps: readonly GateStep[], s: GateStep) => `"${s.name}"${steps.filter((x) => x.name === s.name).length > 1 ? ` (${s.id})` : ""}`;
+
+/** Gate B's lines about those steps: each once, those known to send or write first. */
+export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; heading?: boolean }[] {
+  const lines: { text: string; warn: boolean; heading?: boolean }[] = [];
+  const began = d.steps.filter((s) => s.began);
+  if (began.length) lines.push({ text: `Changed since it was tested: ${began.map((s) => nameIn(d.steps, s)).join(", ")} now ${began.length === 1 ? "sends or writes" : "send or write"} outside Clay. Find out in Clay who changed ${began.length === 1 ? "it" : "them"} and why before you approve`, warn: true });
+  if (d.notRead) lines.push({ text: "Greenware hasn't read this draft's steps for Gate B yet. Open the review with gw show: it reads them from Clay and lists what sends or writes", warn: true });
+  if (d.missing?.length) lines.push({ text: `Greenware asked Clay twice and got no answer about ${d.missing.join(", ")}. If you approve now, you approve without knowing what that does`, warn: true });
+  if (d.unread) lines.push({ text: "Greenware couldn't read all of the draft in Clay, so this list may leave out steps, or tests that already ran one. Look at the draft in Clay before you approve", warn: true });
+  if (d.steps.length) {
+    const n = d.steps.length;
+    const live = d.steps.some((s) => s.why);
+    lines.push({ text: `Not proven by a test: ${some(n, "step")} that ${n === 1 ? "sends or writes" : "send or write"}, or that Greenware can't judge. Check ${n === 1 ? "it" : "each"} before you approve${live ? "; after publishing, ops.md says how to try them on a few records first" : ""}:`, warn: true, heading: true });
+  }
+  for (const s of d.steps) lines.push({ text: `  ${nameIn(d.steps, s)}: ${saidOf(s, d.function)}`, warn: true });
+  if (d.unknownRuns) lines.push({ text: `  Greenware can't see all of ${some(d.unknownRuns, "test run")} (not finished, or Clay didn't show it), so ${d.steps.length === 1 ? "this step" : "these steps"} may have run there too`, warn: true });
+  return lines;
+}
+
+/**
+ * ops.md's section on trying those steps by hand, or "" when there are none. A published workflow is read again: what it
+ * calls may have changed since Gate B. Publishing a function rewrites its draft, so there Gate B's own list stands.
+ * `where` opens the workflow; `runs` lists its runs.
+ */
+export function firstLiveCheck(f: Factory, ref: PlayRef, where: string, runs: string): string {
+  const play = loadPlay(f, ref);
+  const list = buildsFunction(play.deliverable) ? draftSteps(f, play) : readNow(f, play)?.list ?? NO_STEPS;
+  const steps = list.steps.filter((s) => s.why);
+  if (!steps.length) return "";
+  const began = steps.filter((s) => s.began);
+  return `
+## First live check
+${began.length ? `\n**Changed since it was tested:** ${began.map((s) => nameIn(steps, s)).join(", ")} now ${began.length === 1 ? "sends or writes" : "send or write"} outside Clay. Look at ${began.length === 1 ? "it" : "them"} in Clay before anything else.\n` : ""}${list.unread ? "\nClay didn't show the workflow when this was written, so these are the steps Gate B listed.\n" : ""}
+Greenware's tests don't prove ${steps.length === 1 ? "this step" : `these ${steps.length} steps`}, because a test can't take back a message or a record:
+
+${steps.map((s) => `- ${nameIn(steps, s)}: ${saidOf(s, list.function, true)}`).join("\n")}
+
+A person starts the first real run, on two or three records they choose by name:
+
+1. Pick records where a wrong message or record does no harm, such as your own company or a colleague.
+2. If the trigger is live, records can arrive on their own at any time. Pause it in Clay first when you want this check to come before them.
+3. Open ${where} and run it on those records only.
+4. Look at what arrived, in Clay and outside it, then at the runs: \`${runs}\`. Resume the trigger when both are right.
+`;
+}

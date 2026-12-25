@@ -4,7 +4,8 @@ import { join } from "node:path";
 import catalog from "../src/clay/action-catalog.json" with { type: "json" };
 import { actionReach, REVIEWED_INSIDE, REVIEWED_OUTSIDE, WRITE_WORDS } from "../src/clay/action-reach.ts";
 import { sha256 } from "../src/core/fsutil.ts";
-import { type DoorSwitch, nodeFacts, nodeReach, outsideSteps } from "../src/core/golive.ts";
+import { draftWrites, stepWrites, type WriteStep, leavesClay } from "../src/core/draft-reach.ts";
+import { type DoorSwitch, nodeFacts, nodeReach } from "../src/core/golive.ts";
 import { catalogChanges, catalogText, recordActions, type RecordedAction } from "../scripts/record-clay-actions.ts";
 
 /** What a test run can reach outside Clay (ORCHID-752): a step runs for real, so only a proven read is "inside". */
@@ -167,7 +168,13 @@ describe("a step whose own contents decide", () => {
   });
 });
 
-describe("outsideSteps: what a test run would reach, for the guard", () => {
+describe("what a test run would reach outside Clay, for the guard", () => {
+  /** Every step that may leave Clay: in a run of the whole graph, or in a test from `start` on. */
+  const outsideSteps = (nodes: unknown, edges: unknown, switches: DoorSwitch[] = [], start?: string): WriteStep[] | null => {
+    const graph = { nodes, summary: { edges } };
+    const facts = { switches, readOnly: [], client: "acme", play: "p", read: () => undefined };
+    return (start === undefined ? draftWrites(graph, null, facts) : stepWrites(graph, start, true, facts))?.filter(leavesClay) ?? null;
+  };
   const node = (id: string, name: string, after: string[], extra: Record<string, unknown>) => ({ id, name, incomingEdges: after.map((sourceNode) => ({ sourceNode })), ...extra });
   const tool = (key: string) => ({ nodeType: "tool", tools: [action(key)] });
   // Listed out of order on purpose: start → find → (route → slack → crm, score)
@@ -178,17 +185,17 @@ describe("outsideSteps: what a test run would reach, for the guard", () => {
     node("n_find", "Find email", ["n_start"], tool("find-email-v2")),
     node("n_route", "Good fit?", ["n_find"], { nodeType: "conditional" }),
   ];
-  const ids = (steps: ReturnType<typeof outsideSteps>) => steps.map((s) => s.id);
+  const ids = (steps: WriteStep[] | null) => steps?.map((s) => s.id).sort();
 
-  test("the whole graph: every step that can send or write, in run order, by the name a person gave it", () => {
+  test("the whole graph: every step that can send or write, by the name a person gave it", () => {
     expect(outsideSteps(nodes, [])).toEqual([
-      { id: "n_slack", name: "Tell the AE", why: "calls send-message-to-channel-botname, which can reach outside Clay" },
-      { id: "n_crm", name: "Update the deal", why: "calls hubspot-update-object, which can reach outside Clay" },
+      { id: "n_crm", name: "Update the deal", kind: "sends", why: "writes or sends outside Clay (hubspot-update-object)" },
+      { id: "n_slack", name: "Tell the AE", kind: "sends", why: "writes or sends outside Clay (send-message-to-channel-botname)" },
     ]);
   });
 
   test("from a start node: only it and what runs after it", () => {
-    expect(ids(outsideSteps(nodes, [], [], "n_find"))).toEqual(["n_slack", "n_crm"]);
+    expect(ids(outsideSteps(nodes, [], [], "n_find"))).toEqual(["n_crm", "n_slack"]);
     expect(ids(outsideSteps(nodes, [], [], "n_crm"))).toEqual(["n_crm"]);
     expect(outsideSteps(nodes, [], [], "n_score")).toEqual([]);
     // Wiring is read from the summary edges and outgoingEdges too, in either spelling.
@@ -205,12 +212,15 @@ describe("outsideSteps: what a test run would reach, for the guard", () => {
 
   test("what can't be read is never empty", () => {
     expect(outsideSteps(undefined, [])).toHaveLength(1);
-    expect(outsideSteps(nodes, undefined)).toHaveLength(1);
+    const [unread] = outsideSteps(nodes, undefined)!;
+    expect(unread).toMatchObject({ kind: "unread" });
+    expect(unread!.id).toBeUndefined();
     expect(outsideSteps([null], [])).toHaveLength(1);
-    expect(outsideSteps(nodes, [{ sourceNodeId: "n_score" }], [], "n_score")[0]!.why).toContain("ends can't be read");
-    expect(outsideSteps(nodes, [], [], "n_gone")).toEqual([{ id: "n_gone", name: "n_gone", why: "it is not in the draft's graph" }]);
-    expect(ids(outsideSteps(nodes, [{ sourceNodeId: "n_score", targetNodeId: "n_gone" }], [], "n_score"))).toEqual(["n_gone"]);
-    expect(outsideSteps([{ id: "x" }], [])).toEqual([{ id: "x", name: "x", why: "its type is unknown" }]);
+    // From a step on, a graph that can't be read in full has no answer at all.
+    expect(outsideSteps(nodes, [{ sourceNodeId: "n_score" }], [], "n_score")).toBeNull();
+    expect(outsideSteps(nodes, [], [], "n_gone")).toBeNull();
+    expect(outsideSteps(nodes, [{ sourceNodeId: "n_score", targetNodeId: "n_gone" }], [], "n_score")).toBeNull();
+    expect(outsideSteps([{ id: "x" }], [])).toEqual([{ id: "x", name: "x", kind: "unsure", why: "is of a type Greenware doesn't know" }]);
   });
 
   test("a loop still lists each step once", () => {

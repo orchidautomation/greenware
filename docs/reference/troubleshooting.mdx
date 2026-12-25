@@ -763,7 +763,7 @@ A test runs every step for real, and this one held something nobody observed. Ju
 - an agent's test that Clay held, when you approve it: Clay's request needn't show you which rows it holds. A run you started yourself with `gw test-data … run` is your call
 
 ```txt
-The step "Create AE task" creates a rep task, and nothing that holds it off in the draft holds in a test of one step. The run it reuses (wfr_12) holds a row that an agent typed, so the test could save or send something that never happened
+The step "Save the new employer" writes to Audiences, and nothing that holds it off in the draft holds in a test of one step. The run it reuses (wfr_12) holds a row that an agent typed, so the test could save or send something that never happened
 ```
 
 These rows are never refused: a record from Audiences, a hit from a Find leads trigger's own search (`test-data seed`), and any row you add yourself with `gw test-data`. So when the message names a CSV file and you know the people or companies in it, add the ones to test as your own:
@@ -838,7 +838,7 @@ Before Verify starts, Greenware asks Clay whether the draft is valid. A draft an
 
 An older `gw` kept when an agent added test rows, and not which ones, so a real row made in the same moment can't be told from a typed one. As Verify starts, Greenware compares Clay's times with its own, and that settles most of them. For a CSV trigger, Clay then draws fresh rows in place of the others. A row that stays in doubt is never saved by a test and never counts as real, and what needed it reaches Gate B as `unverified`. The play goes on either way. To have it tested, add rows you know with `gw test-data <client>/<play> add`.
 
-A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. Gate B lists it under `Not tested`, `Goes live untested` or, when a real record ran through it in a test, `Already ran in tests`: if that step sends something, it was sent.
+A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. It needs no gate when it only looks something up. No test runs through it, and Gate B lists it [with the steps no test proves](/guides/running-plays#steps-no-test-proves).
 
 ### Build fails: "would never run live"
 
@@ -1042,15 +1042,106 @@ A stage tried to pause, bulk pause or resume a run that no test call of its play
 
 The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
 
-### `downstream_writes_outside` (exit 77)
+### `test_writes_outside` (exit 77)
 
-`gw clay workflows nodes test <wf> <node> --source-run <run> --from-here` re-runs a node and everything after it, so a stage can re-test a fix without paying again for the nodes above it. Greenware reads the draft first, and refuses the call when a node on that path can write outside Clay (a CRM, sequencer, Slack or HTTP action) or is one it can't prove stays inside Clay (any agent, a Use AI step other than Classify, a function call, an action that isn't on Greenware's reviewed list of Clay actions, an unknown node type), because the test would run writes nobody named:
+A test runs every step for real, so before each one Greenware reads the draft and works out which steps the test would run. It refuses the test when one of them can send a message, enroll a contact or write to a system outside Clay, or when it can't prove that a step stays inside Clay:
 
 ```txt
-nodes test --from-here would also run "Notify AE" (wfn_…): calls send-slack-message, which can reach outside Clay
+this test would run the step "Tell the AE" (wfn_…), which writes or sends outside Clay
+(send-message-to-channel-botname). Greenware never runs a step from a test unless it is proven to stay inside Clay
 ```
 
-Nothing ran. Test the path's nodes one at a time with `--source-run` and no `--from-here`, and check the payload the write node would receive; Verify's full runs still cover the path on real rows.
+Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
+
+To test the whole draft in one run, every step that sends or writes needs a live-run check right before it: a rules route that needs `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step. The run ends at the check, so it proves everything before the write. The check is off only when the draft itself fixes the value; a `run_mode` that the row or a workflow input decides holds nothing off. Build is told to do this; for a draft that lacks it, send the play back with `gw reject <client>/<play> --gate B --to build --comment "put every write behind a live-run check"`.
+
+What else is refused, and why:
+
+- **An agent** whose Claygent has an MCP server, an integration or a function, has account context, or uses a version Clay doesn't show. Searching the web and reading documents are fine.
+- **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
+- **A write to Audiences**, while something live in the workspace may start from Audiences ([below](#a-write-to-audiences)).
+- **A web address** (an HTTP step), even with the method fixed at `GET`: Greenware can't prove that the address only reads. A lookup like that needs no live-run check: leave it as it is, and Gate B lists it, with its method and address, as not proven by a test. Any other method needs the check. So does a step whose method isn't fixed (none at all, or one the row brings), and a `GET` beside a header or parameter such as `X-HTTP-Method-Override`. When a fixed `GET` may still turn into something else (a method named in a text Greenware can't read as settings, headers or a query taken from the row), Greenware says that it can't tell for sure. It asks for no check then, but no test runs through it.
+- **A step that sends or writes outside Clay, tested on its own,** with or without `--from-here`. A test of one step skips the live-run check before it, and `--inputs` and `--source-run` bring other values than the draft's. Test the steps before it, or run the whole draft.
+- **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
+
+When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress --play lookalikes-01`. If you know it only reads, run it. You vouch for it as it is now: when Clay shows a change, your word ends and you're asked again. Without `--play` in the printed command it holds for every play of the client; with it, for that play, because Clay doesn't show everything it does. Gate A asks about the ones the plan reuses. One that first shows up in Build is listed at Gate B under "Not proven by a test", with the same command; run it, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
+
+#### A write to Audiences
+
+A test row can be a real person, and saving them could make another workflow message them. So before a test that would write to Audiences, Greenware asks Clay what is live in the workspace. It refuses the write, and names what it found, when there is:
+
+- a published workflow with an `audience_segment`, `audience_scheduled` or `audience_signal` trigger that isn't paused, or a trigger type Greenware doesn't know
+- a running signal that watches Audiences records or field changes
+- an active sequence whose leads come from an audience
+- an ad sync that isn't a draft, paused or a finished one-time export
+- a table whose rows come from an audience
+
+```txt
+this test would run the step "Save fit" (wfn_…), which writes to Audiences, and the live workflow wf_…
+starts from Audiences (audience_segment trigger)
+```
+
+The play's own draft never counts, because it isn't live. "Clay didn't show every … in this workspace" means one of those lists couldn't be read to its end, so nothing proves the write safe. For tables that is the usual answer outside Clay's Enterprise plans, whose logins alone can list tables.
+
+"Greenware reads the source of at most 20 tables before a test and this workspace has …" is Greenware's own limit, not Clay's. Each table takes a call of its own, one after the other, before every test that may save to Audiences. Delete tables nobody uses to get under it, or leave the write to its first live check.
+
+A paused workflow or trigger, a paused or errored signal and a paused ad sync don't count, because nothing starts from them now. When someone resumes one later, it may act on the records a test saved in the meantime. Before you resume one that reads Audiences, look at what its audience holds.
+
+You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as not proven by a test. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
+
+### `test_unverifiable` (exit 77)
+
+The draft couldn't be read, or it changed between the check and the test. Nothing started. Retry in a moment, once nobody is editing the draft in Clay. For `runs resume` it means the version that run started on couldn't be read: leave the run paused and start a new test.
+
+### `draft_busy` (exit 77)
+
+A test and an edit met. While a test is checked and started, no `gw` command changes a draft it runs, or a function that draft calls, in any play of this client; while an edit is being sent, no test starts. Nothing was changed or started, and it isn't a failed attempt: the stage runs the same command again.
+
+```txt
+a test is being checked or started on a draft this would change (or was cut off a moment ago), and it must
+run the draft that was checked; nothing was changed
+```
+
+A command waits 35 seconds by itself before it says this. While a test is only being checked, every draft of the client waits, usually for a few seconds. From then on it is the drafts, functions, tables and Claygents that test read, until its command returns: at most 2 minutes, or as long as its `--wait` says (10 minutes at most). Reads never wait. Whoever waits goes before a newcomer, for up to 10 seconds, so tests that follow each other closely don't keep an edit out. After half a minute it goes before every newcomer. A command that gave up keeps its place for 30 seconds, so run the same command again and it goes on from where it was. After three minutes it waits like a newcomer again, because what it waits for can take ten.
+
+Two kinds of change wait for more than the draft they name. An edit of an agent step can change the saved Claygent that other drafts use, so it waits for every test of the client. What could make something live on Audiences (publishing, also by approving a publish Clay held, resuming or changing a signal, changing a trigger or an ad sync) waits for each test that is being checked or that may save to Audiences. Pausing or deleting a signal never waits. The engine's own edits, such as the go-live edits at Publish, wait until the test is over.
+
+A command that ended without a clear answer may still reach Clay: it timed out, the network failed (exit 5), Clay gave an error that doesn't say it was refused (exit 1; `conflict`, `quota_exceeded` and `approval_required` do say so), or its `gw` was killed. What it held stays held for 30 seconds more, so an edit that lands late is in the draft before the next test reads it. Then it is free. A factory folder shared with another machine is the exception: there it takes up to 17 minutes. On one machine, a computer that sleeps or a clock that is set changes none of this. Between machines Greenware has only the time of day to go by, so there a clock that is far off can end a hold early or late.
+
+An edit that lands later than those 30 seconds, while the next test starts, is only seen if it lands before that test's last read of the draft.
+
+### Gate B: nothing was approved, because Clay shows something other than the review
+
+Approving Gate B reads the draft, its functions and its Claygents once more, and compares them with the review you read (`… than the review you read`, with `--expect`, the popup or the board) or the last one somebody opened (`… than the review last shown`, without a hash):
+
+```txt
+Gate B: nothing was approved, because Clay shows something other than the review you read:
+- "Suppression check" wasn't there: calls the table function t_suppress, whose column "Post it" writes or sends outside Clay (slack-send-message). …
+The review now:
+…
+If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 57d674e0…
+```
+
+Each `-` line is one difference. Somebody changed that step, function or agent in Clay, or something live now starts from Audiences. Find out who did it and why. If you want it live, run the command it prints: it approves the review you just read. If not, change it back in Clay, or send the play back with `gw reject <client>/<play> --gate B --to build --comment "…"`.
+
+- **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
+- **`nobody has been shown these steps yet`**: an older `gw` brought the play here, or the record of the reviews is gone. Read the list and approve with the command it prints.
+
+### "Greenware asked Clay twice and got no answer about …"
+
+A read failed when the review was made, and failed again right after. The line names what couldn't be read: a function, an agent, which triggers are live, or the draft itself. Open the review again in a minute. If Clay stays silent, look at that part in Clay yourself. You can still approve that review with its hash, and then you approve without knowing what that part does. When the draft itself can't be read at all, the check that it is still the one Build recorded refuses the approval first; that one has no way round.
+
+### `file_unreadable` (exit 77)
+
+A file a command names is missing, isn't a regular file, or doesn't hold a JSON object or list where Clay takes JSON. Nothing was sent. Greenware reads each file once and sends Clay what it read, so changing the file while the command runs changes nothing. Fix the path or the file, or pass the JSON inline. "more than one value of this call is too large" means two values over 100 KB in one command: make one of them smaller.
+
+### `test_call_unclear` (exit 77)
+
+A test named a flag twice, used a flag Greenware hasn't reviewed, or named more than one step, so what Clay would run isn't clear. The message shows how to write it. For a held request it means the request names an older version of the draft or a single action, or has a field Greenware doesn't know: deny it in Clay and start the test again.
+
+### `downstream_writes_outside` (exit 77)
+
+What `nodes test --from-here` said before every test was checked. It is now [`test_writes_outside`](#test_writes_outside-exit-77).
 
 ### `approval_requires_person` (exit 77)
 

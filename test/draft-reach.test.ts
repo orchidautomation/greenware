@@ -3,7 +3,9 @@
  * and what a table function's columns and an agent's tools say. What the answers allow is tested in made-guard.test.ts.
  */
 import { describe, expect, test } from "bun:test";
-import { type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
+import catalog from "../src/clay/action-catalog.json" with { type: "json" };
+import { type DraftFacts, draftWrites, leavesClay, neverLive, stepWrites } from "../src/core/draft-reach.ts";
+import { nodeFacts, nodeReach } from "../src/core/golive.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
 
 const lit = (value: unknown) => ({ type: "static", value });
@@ -14,6 +16,12 @@ type Body = Record<string, unknown> & { from?: string | object };
 const draft = (steps: Record<string, Body>, id = "wf_1") => ({
   summary: { workflowId: id, triggers: [{ id: "trg_1", nodeId: "tn" }], edges: [] as object[] },
   nodes: Object.entries(steps).map(([name, { from = "tn", ...body }]) => ({ id: name, name, ...body, incomingEdges: [typeof from === "string" ? { sourceNode: from } : from] })),
+});
+/** `workflows snapshots get` of a version with this graph: a step's settings in nodeConfig, a route as the connection's handle. */
+const published = (wf: string, id: string, graph: ReturnType<typeof draft>) => ({
+  id, workflow: { id: wf },
+  nodes: graph.nodes.map(({ id: n, name, incomingEdges: _, ...nodeConfig }) => ({ id: n, name, nodeType: (nodeConfig as Record<string, unknown>).nodeType, tools: (nodeConfig as Record<string, unknown>).tools ?? [], nodeConfig })),
+  edges: graph.nodes.flatMap((n) => (n.incomingEdges as Record<string, unknown>[]).map((e) => ({ sourceNodeId: e.sourceNode, targetNodeId: n.id, metadata: e.isDefaultRoute ? { conditionalSourceHandle: "default" } : e.ruleId ? { conditionalSourceHandle: e.ruleId } : null }))),
 });
 const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined, ...over });
 /** What a person's word about `id` looks like, given while Clay answered as `read` does: for this play when Clay doesn't show it in full. */
@@ -107,7 +115,7 @@ describe("a value the draft seems to fix", () => {
       gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: pin("run_mode", "tn"), rulesConditionalConfig: when("run_mode", "live") },
       task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
     }, "wf_fn");
-    const facts = factsOf({ read: (args) => (args[1] === "graph" ? inside : args[1] === "snapshots" ? { data: [{ id: "s2" }] } : { publishedSnapshotId: "s2" }) });
+    const facts = factsOf({ read: (args) => (args[1] === "snapshots" ? published("wf_fn", "s2", inside) : args[1] === "get" ? { publishedSnapshotId: "s2" } : undefined) });
     const call = (over: object) => whole(draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", ...over } }), facts).length;
     const mode = (value: string) => ({ inputMappingConfig: { run_mode: lit(value) } });
     expect(call(mode("test"))).toBe(0);
@@ -122,6 +130,31 @@ describe("a value the draft seems to fix", () => {
     expect(call({})).toBe(0);
     expect(call({ nodeConfig: { inputMappingConfig: { "Dry Run": lit(false) } } })).toBe(1);
     expect(call({ nodeConfig: { inputs: { dryRun: false } } })).toBe(1);
+  });
+
+  test("what an agent step holds says nothing about the functions it can use: the agent picks their inputs", () => {
+    const inside = draft({
+      gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: pin("run_mode", "tn"), rulesConditionalConfig: when("run_mode", "live") },
+      task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
+    }, "wf_fn");
+    const facts = factsOf({ read: (args) => (args[1] === "snapshots" ? published("wf_fn", "s2", inside) : args[1] === "get" ? { publishedSnapshotId: "s2" } : undefined) });
+    const mode = { inputMappingConfig: { run_mode: lit("test") } };
+    const calls = (nodeType: string, onTool: boolean) => draft({ call: { nodeType, agentPrompt: "Research it", ...(onTool ? {} : mode), tools: [{ toolType: "clay_function", tableId: "wf_fn", ...(onTool ? mode : {}) }] } });
+    for (const onTool of [false, true]) {
+      // A tool step runs its function with these inputs, so there they count.
+      expect([onTool, whole(calls("tool", onTool), facts)]).toEqual([onTool, []]);
+      expect([onTool, whole(calls("agent", onTool), facts)]).toEqual([onTool, [expect.objectContaining({ name: "call", kind: "sends", why: expect.stringContaining('runs "task"') })]]);
+      // Nor is a send that the agent can still set off told as one that stays off after go-live.
+      expect(neverLive(calls("tool", onTool), calls("tool", onTool), facts, () => true)).toHaveLength(1);
+      expect(neverLive(calls("agent", onTool), calls("agent", onTool), facts, () => true)).toEqual([]);
+    }
+  });
+
+  test("nor does a declared write switch that an agent step holds at its dry-run value", () => {
+    const facts = factsOf({ switches: [{ function: "t_crm", writesWhen: { Production: true }, label: "x" }] });
+    const crm = (nodeType: string) => whole(draft({ crm: { nodeType, agentPrompt: "Research it", tools: [{ toolType: "clay_function", tableId: "t_crm", inputMappingConfig: { Production: lit(false) } }] } }), facts);
+    expect(crm("tool")).toEqual([]);
+    expect(crm("agent")).toEqual([expect.objectContaining({ kind: "unproven", declare: "t_crm" })]);
   });
 
   test("a route that only the draft's summary lists counts", () => {
@@ -141,7 +174,7 @@ describe("a test of one step", () => {
     gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: pin("run_mode", "tn"), rulesConditionalConfig: when("run_mode", "live") },
     task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
   }, "wf_fn") };
-  const read = (args: string[]): unknown => (args[1] === "graph" ? inside.graph : args[1] === "snapshots" ? { data: [{ id: "s2" }] } : { publishedSnapshotId: "s2" });
+  const read = (args: string[]): unknown => (args[1] === "snapshots" ? published("wf_fn", "s2", inside.graph) : { publishedSnapshotId: "s2" });
 
   test("a published function whose versions come back empty wasn't read: it counts as a write only until it is", () => {
     const g = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { run_mode: lit("test") } } });
@@ -198,6 +231,21 @@ describe("inside a table function", () => {
       expect(whole(g, facts({ data: [column("Domain", "basic"), column("Make task", "action", "salesforce-create-task")] }, declared))).toEqual([{ id: "check", name: "check", kind: "sends", why: 'calls the table function t_1, whose column "Make task" writes or sends outside Clay (salesforce-create-task)' }]);
       expect(whole(g, facts({ data: [column("Save", "action", "upsert-audiences-record")] }, declared))[0]!.kind).toBe("saves");
     }
+  });
+
+  test("a second action anywhere in a column counts, as it does in a step", () => {
+    const find = column("Find", "action", "lookup-audiences-record");
+    const inner = (actionKey: string, more: object = {}) => ({ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey, ...more });
+    const kindsOf = (...columns: object[]) => whole(g, facts({ data: columns })).map((w) => w.kind);
+    const beside = (at: object) => ({ ...find, settings: { ...find.settings, ...at } });
+    expect(kindsOf(beside({ then: inner("salesforce-create-task") }))).toEqual(["sends"]);
+    expect(kindsOf(beside({ steps: [{ providers: [inner("salesforce-create-task")] }] }))).toEqual(["sends"]);
+    expect(kindsOf({ ...find, onDone: inner("salesforce-create-task") })).toEqual(["sends"]);
+    expect(kindsOf({ ...column("Domain", "basic"), settings: { then: inner("salesforce-create-task") } })).toEqual(["sends"]);
+    expect(kindsOf(beside({ then: { toolType: "clay_function", tableId: "t_2" } }))).toEqual(["unproven"]);
+    expect(kindsOf(beside({ then: inner("some-new-thing") }))).toEqual(["unproven"]);
+    // One that only reads is fine, as in a step.
+    expect(kindsOf(beside({ then: inner("enrich-company") }))).toEqual([]);
   });
 
   test("what the columns leave open, or columns that can't be read, a person may settle", () => {
@@ -327,6 +375,15 @@ describe("an agent", () => {
     expect(kinds(bare({ tools: [{ type: "mcp_server", key: "slack" }] }), factsOf())).not.toEqual([]);
   });
 
+  test("a browser or an MCP server turned on, on the step or on its saved Claygent, counts as a write", () => {
+    const answer = (over: object) => ({ id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], prompt: "x", ...over });
+    const judged = (step: object, saved: object) => kinds(agent(step), factsOf({ read: () => answer(saved) }));
+    for (const on of [{ browserEnabled: true }, { browser: { mode: "full" } }, { mcpServers: ["slack"] }]) {
+      expect([on, judged(on, {}), judged({ nodeConfig: on }, {}), judged({}, on), judged({}, { settings: on })]).toEqual([on, ["unproven"], ["unproven"], ["unproven"], ["unproven"]]);
+    }
+    for (const off of [{ browserEnabled: false }, { mcpServers: [] }, { browser: null }, { inputSchema: { properties: { browser: { type: "string" } } } }]) expect([off, judged(off, {}), judged({}, off)]).toEqual([off, [], []]);
+  });
+
   test("one with no Claygent is judged by what the draft holds", () => {
     expect(kinds(agent({ agentClaygentId: undefined }), factsOf())).toEqual([]);
     expect(kinds(agent({ agentClaygentId: undefined, tools: [{ toolType: "document_source" }] }), factsOf())).toEqual([]);
@@ -334,6 +391,8 @@ describe("an agent", () => {
     expect(kinds(agent({ agentClaygentId: undefined, tools: TASK.tools }), factsOf())).toEqual(["sends"]);
     expect(kinds(agent({ agentClaygentId: undefined, tools: undefined }), factsOf())).toEqual(["unproven"]);
     expect(kinds(agent({ agentClaygentId: undefined, mcpServers: ["x"] }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(agent({ agentClaygentId: undefined, browserEnabled: true }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(agent({ agentClaygentId: undefined, browserEnabled: false }), factsOf())).toEqual([]);
   });
 });
 
@@ -341,4 +400,44 @@ test("only a write to Audiences is known to stay in Clay; what Greenware can't t
   const g = draft({ Save: action("upsert-audiences-record"), set: action("update-audiences-record"), task: TASK, odd: { nodeType: "teleport" }, fn: { nodeType: "subworkflow_call", subworkflowId: "wf_x" }, get: action("http-api", { method: ref("{{m}}") }) });
   expect(whole(g).filter((w) => !leavesClay(w)).map((w) => w.name)).toEqual(["Save", "set"]);
   expect(whole(g)).toHaveLength(6);
+});
+
+/**
+ * Before ORCHID-752 a test of a step and what follows it ran only when the go-live rule (nodeReach) said that each step
+ * stays inside Clay. Whatever passes here beyond that is a decision, so each is named: a function read in Clay, and an
+ * agent that can only search the web and read documents.
+ */
+test("a step the go-live rule keeps from a test still leaves Clay here, but for functions and agents that were read", () => {
+  const act = (actionPackageId: string, actionKey: string) => ({ toolType: "clay_action", actionPackageId, actionKey });
+  const passes = (body: Body) => stepWrites(draft({ n: body }), "n", true, factsOf())?.every((w) => !leavesClay(w)) === true;
+  const inside = (nodeType: unknown, tools: string[]) => nodeReach(nodeType as string, tools).inside;
+  const before = (body: Body) => inside(body.nodeType, nodeFacts(body).tools ?? []);
+  /** An agent that has only its own tools, each of which the same rule keeps in Clay as a step. */
+  const readAgent = (body: Body) => body.nodeType === "agent" && Array.isArray(body.tools) && (nodeFacts(body).tools ?? []).every((x) => x.startsWith("document_source:") || inside("tool", [x]));
+  // One an ad platform could add tomorrow: "audience" in a name doesn't make it Clay's own Audiences.
+  const unlisted = ["add-to-custom-audience", "linkedin-upload-audience", "upsert-audiences-record", "update-audience", "use-ai", "http-api"].map((key) => act("pkg_new", key));
+  const tools = [...(catalog.actions as { package: string; key: string }[]).map((a) => act(a.package, a.key)), ...unlisted, { toolType: "mcp_server" }, { toolType: "document_source" }];
+  const types = ["tool", "waterfall", "code", "map", "subworkflow_call", "teleport"];
+  const bodies: Body[] = [...types, "agent"].flatMap((nodeType) => [
+    ...tools.map((x) => ({ nodeType, agentPrompt: "x", tools: [x] })), { nodeType }, { nodeType, tools: [] }, { nodeType, message: { text: "Hi" } }, { nodeType, repTask: { title: "Call" } },
+  ]);
+  expect(bodies.length).toBeGreaterThan(5_000);
+  expect(bodies.filter((b) => passes(b) && !before(b) && !readAgent(b))).toEqual([]);
+  expect(bodies.filter((b) => !passes(b) && before(b))).toEqual([]);
+});
+
+test("a function that only reads doesn't clear a step of a type Greenware doesn't know", () => {
+  const read: DraftFacts["read"] = () => ({ data: [{ type: "basic", id: "f_1", name: "Domain" }] });
+  const kinds = (nodeType: string) => whole(draft({ n: { nodeType, tools: [{ toolType: "clay_function", tableId: "t_1", functionName: "f" }] } }), factsOf({ read })).map((w) => w.kind);
+  expect([kinds("tool"), kinds("teleport")]).toEqual([[], ["unsure"]]);
+});
+
+test("an agent in a published function is read wherever the version keeps its settings; two that differ settle nothing", () => {
+  const inside = draft({ ask: { nodeType: "agent", tools: [], agentClaygentId: "c_1", agentClaygentVersionId: "v2" } }, "wf_fn");
+  const shown = published("wf_fn", "s2", inside);
+  const count = (version: unknown) => whole(draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn" } }), factsOf({ read: (args) =>
+    args[0] === "claygents" ? { id: args[2], version: { id: "v2", number: 2 }, tools: [], prompt: "Look it up" } : args[1] === "snapshots" ? version : { publishedSnapshotId: "s2" } })).length;
+  expect(count(shown)).toBe(0);
+  expect(count({ ...shown, nodes: shown.nodes.map((n) => ({ ...n, agentClaygentId: "c_1" })) })).toBe(0);
+  expect(count({ ...shown, nodes: shown.nodes.map((n) => ({ ...n, agentClaygentId: "c_2" })) })).toBe(1);
 });
