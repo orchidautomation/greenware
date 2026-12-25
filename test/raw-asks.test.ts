@@ -1,9 +1,6 @@
 /**
  * ORCHID-757: whatever a person types or pastes straight after a client call starts the right play for the right client
  * with exactly their words, or gets one useful sentence.
- *
- * Tests named `[entry patch]` run the real command line and need src/cli/main.ts's thin calls into these modules. They
- * skip themselves until those calls are in main.ts; everything they check is also tested here without it.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -38,7 +35,6 @@ setDefaultTimeout(90_000); // some tests here run gw itself, and CI machines are
 
 const SRC = join(import.meta.dir, "..", "src");
 const MAIN = join(SRC, "cli", "main.ts");
-const wired = test.skipIf(!readFileSync(MAIN, "utf8").includes("ideaCommand("));
 
 let dirs: string[] = [];
 const tmp = (name = "gw-raw-"): string => {
@@ -178,7 +174,7 @@ describe("1. the client goes first", () => {
     expect(r.out).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
   });
 
-  wired("[entry patch] gw idea amce, gw status amce and gw status ACME at the command line", () => {
+  test("gw idea amce, gw status amce and gw status ACME at the command line", () => {
     const f = factory("acme");
     const r = gw(f.root, ["idea", "amce", "lookalikes off closed won"]);
     expect(r.code).toBe(1);
@@ -227,7 +223,7 @@ describe("2. the saved idea is the typed idea, and the person sees it", () => {
     expect(listPlays(f)).toEqual([]);
   });
 
-  wired("[entry patch] while read -r c i, over a file with an empty line for one client", () => {
+  test("while read -r c i, over a file with an empty line for one client", () => {
     const f = factory("acme", "globex");
     writeFileSync(join(f.root, "ideas.txt"), "acme\nglobex renewals due in 60 days\nacme route inbound demos\n");
     const loop = `while read -r c i; do bun ${MAIN} idea "$c" "$i" --no-run --json || true; done < ideas.txt`;
@@ -242,7 +238,7 @@ describe("2. the saved idea is the typed idea, and the person sees it", () => {
     expect(listPlays(f)).toEqual([]);
   });
 
-  wired("[entry patch] the skill's quoted heredoc, and the JSON fields added", () => {
+  test("the skill's quoted heredoc, and the JSON fields added", () => {
     const f = factory("acme");
     const text = "companies over $50M ARR, it's \"urgent\"";
     const script = `bun ${MAIN} idea acme - --id p-01 --no-run --json <<'GREENWARE_IDEA'\n${text}\nGREENWARE_IDEA`;
@@ -325,7 +321,7 @@ describe("3. a pasted password or key is refused before anything is written", ()
     expect(performance.now() - t0).toBeLessThan(10_000); // linear in the length; a pattern that backtracks takes minutes
   });
 
-  wired("[entry patch] with a mistyped client the key still isn't printed", () => {
+  test("with a mistyped client the key still isn't printed", () => {
     const f = factory("acme");
     const key = FAKE["an OpenAI API key"]!;
     for (const args of [["idea", "amce", `use ${key}`], ["idea", "acme", `use ${key}`, "--json"]]) {
@@ -460,7 +456,7 @@ describe("5. proposed standards", () => {
     expect(text).not.toContain("\u001b[31m");
   });
 
-  wired("[entry patch] gw client standards acme", () => {
+  test("gw client standards acme", () => {
     const f = factory("acme");
     propose(f, [{ key: "customer.definition", rule: "Closed won in the CRM" }]);
     const r = gw(f.root, ["client", "standards", "acme"]);
@@ -618,7 +614,7 @@ describe("7. slips on the command line", () => {
     expect(parse("reject", "acme/la-01", "--gate", "A", "--comment", "#", "#", "why").str("comment")).toBe("#");
   });
 
-  wired("[entry patch] the same slips through gw itself", () => {
+  test("the same slips through gw itself", () => {
     const f = factory("acme");
     const ref = createPlay(f, "acme", "x", { id: "la-2" });
     setStatus(f, { ...loadPlay(f, ref), stage: "gate_a" }, "gate", "Gate A: review");
@@ -634,9 +630,8 @@ describe("7. slips on the command line", () => {
 
 describe("8. two-letter client ids", () => {
   const client = (id: string, name: string, domain?: string) => ClientConfig.parse({ schema: "greenware.client/v1", id, name, domain });
-  const wiredOnboard = test.skipIf(!readFileSync(join(SRC, "core", "onboard.ts"), "utf8").includes("only a short name"));
 
-  wiredOnboard("[entry patch] gw client login takes an id gw client add takes", () => {
+  test("gw client login takes an id gw client add takes", () => {
     expect(workspaceMismatch(client("ab", "Ab", "ab.com"), "AB Growth")).toBeNull();
     expect(workspaceMismatch(client("3m", "3M"), "3M")).toBeNull();
     // Still a guard: letters inside another name, and a short word next to a real name, prove nothing.
@@ -674,7 +669,7 @@ describe("9. next: speaks to the person reading it", () => {
     expect(forReader(n)).toMatchObject({ command: "gw client login acme", reason: "acme's Clay login expired, and approving needs it: sign in again first", alternatives: [{ command: approve.command, reason: "Gate A is your decision: review spec.md" }] });
   });
 
-  wired("[entry patch] text speaks to the person; --json keeps the agent's words", () => {
+  test("text speaks to the person; --json keeps the agent's words", () => {
     const f = factory("acme");
     const out = gw(f.root, ["idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "la-01"]);
     expect(out.code).toBe(0);
