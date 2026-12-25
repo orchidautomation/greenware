@@ -111,7 +111,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   models: { boolean: ["json"], positionals: [] },
   "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
   "bench list": { boolean: ["json"], positionals: [] },
-  inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all"], positionals: ["<ack|snooze>", "<key>"] },
+  inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
   check: { boolean: ["all", "json"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },

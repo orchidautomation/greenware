@@ -10,6 +10,7 @@ import { assertHeld, moveHeld } from "../core/engine.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
 import { clientInFront, otherClientsNamed, whichClient } from "../core/named-clients.ts";
+import { tellAboutWait } from "../core/notices.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
@@ -109,7 +110,9 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
   // An agent does what `next` says, so there it asks the person first instead of running the play.
   const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: heldStep(f, play) }) };
-  return carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
+  const code = await carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
+  await tellAboutWait(f, play); // nobody was at a terminal to ask
+  return code;
 }
 
 /** `gw idea globex --from acme/p-01`: the words of a held play start for the client a person names, and it stops. */

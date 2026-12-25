@@ -21,11 +21,9 @@ import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
+import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
-
-/** Statuses where the play waits on someone; `waitingSince` is when it got there. */
-const WAITING = ["waiting_human", "gate", "manual", "blocked", "stopped"];
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
@@ -48,18 +46,6 @@ export function playExitCode(f: Factory, play: PlayState, run?: RunInspection): 
   if (play.status === "blocked" || play.status === "manual") return 3;
   if (play.status === "running" && (run ?? inspectRun(f, play)).state === "stale") return 3;
   return 0;
-}
-
-/** When the play reached its current waiting status (the first of the trailing status changes to it). */
-export function waitingSince(f: Factory, play: PlayState): string | undefined {
-  if (!WAITING.includes(play.status)) return undefined;
-  const changes = readEvents(f, play).filter((e) => e.type === "status.changed");
-  let since: string | undefined;
-  for (let i = changes.length - 1; i >= 0; i--) {
-    if (changes[i]!.data.to !== play.status) break;
-    since = changes[i]!.ts;
-  }
-  return since ?? play.updatedAt;
 }
 
 /** The run, as JSON: who runs it and since when (live), or why nobody does (stale). */

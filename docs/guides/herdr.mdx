@@ -133,6 +133,8 @@ Herdr's own sidebar, tab bar, toasts and window title tell you whether anything 
 
 The rows, the counter and toasts live in Herdr's `config.toml`, so `gw herdr setup` asks first. It shows what it would add, saves `config.toml.bak-greenware-<time>` next to it, and writes only if `herdr config check` accepts the result; other plugins' rows (herdr-projects, usagebar) stay as they are. Without a terminal, add `--chrome` (rows and counter) and `--toasts`. `gw herdr setup --undo-chrome` takes the rows and the counter back out. Herdr's toast delivery is `off` by default, which is why toasts are a separate question.
 
+Toasts need Herdr open. Greenware's own [notices](/guides/running-plays#notices-when-a-play-needs-you) don't, and are on by default. If your toasts already reach your system's notifications, set `notices.desktop: false` in `factory.yaml` so you don't get both.
+
 To add them by hand, copy [`examples/herdr/chrome.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/chrome.toml): add each row to the end of the rows you already have, then `herdr server reload-config`. Herdr 0.9.1 accepts per-agent rows only for its built-in agents, so Greenware's rows sit in the shared rows; they stay empty under other agents and workspaces.
 
 ## Keys and actions

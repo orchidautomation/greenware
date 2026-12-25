@@ -8,7 +8,7 @@ import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
 import { holdsOnlyKeys, isPlaceholder } from "./reasons.ts";
-import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
+import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -225,10 +225,19 @@ function uniqueId(f: Factory, client: string, base: string): string {
 const LEAD_IN =
   /^(?:(?:please|pls|hey|ok|okay|so|can you|could you|would you|i want(?: you)? to|i'd like(?: you)? to|we want to|we need to|let'?s|help me|start|create|build|set up|spin up)\s+)*(?:(?:(?:a|an|the)\s+)?(?:new\s+)?(?:play|workflow|campaign)\s+)?(?:(?:where|that|which|to|for|so that|in which)\s+)?(?:(?:we|i|you)\s+)?/i;
 
-/** A play id that reads like the idea: lead-in phrases dropped, cut at a word boundary. */
+/**
+ * Email addresses, and digits written like a phone number (7 or more, with only a phone's punctuation between them).
+ * That also takes a date or a range such as 1000-5000 out of a name, which loses nothing: idea.md has every word.
+ */
+const CONTACT = /[^\s@]{1,100}(?:@|%40)[^\s@]+|[^\s@]{1,100} ?@ ?[^\s@]+\.[^\s@]+|\+?\(?\d(?:[ ().\/-]{0,3}\d){6,}/gi;
+
+/**
+ * A play id that reads like the idea: lead-in phrases dropped, cut at a word boundary. A play's name shows on screens,
+ * in Slack and in folder names, so an email address or a phone number in the idea is left out of it.
+ */
 export function playSlug(idea: string, max = 40): string {
-  const core = idea.trim().replace(LEAD_IN, "");
-  const s = slugify(core || idea, 200);
+  const words = plain(idea).replace(CONTACT, " ").trim();
+  const s = slugify(words.replace(LEAD_IN, "") || words, 200);
   if (s.length <= max) return s;
   const cut = s.slice(0, max + 1);
   const i = cut.lastIndexOf("-");
