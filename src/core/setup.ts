@@ -59,10 +59,17 @@ function listsSavedFor(key: string, lists: { needed: string[]; missing: string[]
   return named.length && named.every((n) => !lists.missing.includes(n)) ? named : null;
 }
 
+const SAVE_WORDS = new Set("save saved the your this all both of for as and a an client client's play play's plan plan's suppression list lists csv file files gw --csv".split(" "));
+/** Whether a to-do asks for nothing but saving the lists: that they are saved proves only that (as readProvesIt, owed.ts). */
+const asksOnlyToSave = (what: string, names: readonly string[]): boolean => {
+  const words = what.toLowerCase().split(/[^\w'’-]+/).filter(Boolean).map((w) => w.replace("’", "'"));
+  return words.includes("save") && words.every((w) => SAVE_WORDS.has(w) || names.includes(w));
+};
+
 /**
  * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
  * for the same key and wording (`gw todo done`; before ORCHID-739, approving Gate A confirmed a gate_a one); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine. The one other
- * way: a to-do about saving the plan's suppression lists is done once the engine finds them saved (`savedLists`).
+ * way: a to-do about saving the plan's suppression lists is done once the engine finds them saved (`savedLists`), when it asks for nothing else.
  */
 export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const prereqs = loadPrereqs(playDir(f, ref));
@@ -73,8 +80,8 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const lists = prereqs.external.some((x) => x.key.startsWith("suppression")) ? planListsMissing(f, ref) : { needed: [], missing: [] };
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
-    const savedLists = listsSavedFor(x.key, lists);
     const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
+    const savedLists = !todo.setting && asksOnlyToSave(x.what, lists.needed) ? listsSavedFor(x.key, lists) : null;
     const due = dueBy(todo, raw);
     const { reason, connection, setting, required } = todo;
     return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };

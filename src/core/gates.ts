@@ -413,6 +413,8 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   alsoBy?: string;
   /** The id of the plan's decision it is, when it is known to be one. */
   decision?: string;
+  /** The recommendation as needs-ruling.md reads, where `recommendation` is the plan's own. */
+  inFile?: string | null;
 }
 
 /**
@@ -433,9 +435,9 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
   const spec = join(playDir(f, ref), "spec.md");
   const inSpec = buildsFunction(play.deliverable) && existsSync(spec) ? openInSpec(readFileSync(spec, "utf8")) : [];
   return [
-    ...[...questions, ...inSpec].map((q) => {
+    ...[...questions, ...(inSpec as typeof questions)].map((q) => {
       const titled = blocked.filter((b) => b.by === q);
-      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, decision: "decision" in q ? (q.decision as string | undefined) : undefined, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, decision: q.decision, inFile: q.inFile, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
     }),
     ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
   ];
@@ -446,15 +448,18 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
  * file is theirs: a question or an option that says "recommend" or "suggest" would else be cut in the wrong place, and
  * shown, or passed on as a ruling, as something nobody wrote. When the two don't match one for one, the file's text stands
  * and no decision is named, so nothing is passed on as a ruling on it (settledItems).
+ *
+ * The title stays the file's: it says which blocked requirement a question answers, and the whole question would claim one
+ * it only mentions.
  */
-function asPlanned(dir: string, questions: Decision[]): (Decision & { decision?: string })[] {
+function asPlanned(dir: string, questions: Decision[]): (Decision & { decision?: string; inFile?: string | null })[] {
   const planned = decisions(rawPrereqs(dir));
   if (!planned.length || planned.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
   return questions.map((q, i) => {
     const d = planned[i]!;
     const what = d.options.find((o) => o.id === d.recommended && o.action === "approve")?.what;
     const said = what === undefined ? null : oneLine(what);
-    return { ...q, decision: d.id, question: short(oneLine(d.question)), title: oneLine(d.question), recommendation: said && short(said), quoted: undefined, follow: q.follow && !!said && followable(said, /\brecommend/i.test(said)) };
+    return { ...q, inFile: q.recommendation, decision: d.id, question: short(oneLine(d.question)), recommendation: said && short(said), quoted: undefined, follow: q.follow && !!said && followable(said, /\brecommend/i.test(said)) };
   });
 }
 
@@ -789,7 +794,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   };
   /** What the words name that is open, and what they say about it; null when they name nothing open. */
   const read = (text: string): { label: string; names: string[]; answer: string } | null => {
-    if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || /^yes\b/i.test(d.recommendation ?? ""))))) return { label: "", names: [], answer: text };
+    if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || [d.recommendation, d.inFile === undefined ? d.recommendation : d.inFile].every((r) => /^yes\b/i.test(r ?? "")))))) return { label: "", names: [], answer: text };
     for (const d of open) {
       const said = !isNumberName(d.name) && text.startsWith(d.name) ? NAMED.exec(text.slice(d.name.length)) : null;
       if (said) return { label: d.name, names: [d.name], answer: said[1] ?? said[2]! };
