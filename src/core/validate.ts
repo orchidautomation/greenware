@@ -845,7 +845,8 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const plan = readFileSync(planPath, "utf8");
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
-  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
+  // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
+  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
     ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")

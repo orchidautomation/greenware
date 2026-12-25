@@ -9,12 +9,25 @@
  * is text, not a flag. Inside free text, a single-dash token that isn't one of the command's short flags
  * (`-n`, `-3`, `-`) is text too.
  *
+ * gw prints `next: gw …   # why`, and an interactive zsh passes the comment on as arguments. Words after a lone `#` are
+ * dropped only when they are exactly a comment gw prints with that command and its flags (src/core/comments.ts), or when
+ * the command only shows things. In free text a `#` is a word like any other; everywhere else the command is refused with
+ * the words in it, so nothing a person typed is lost. A flag's value and anything after `--` are never looked at.
+ *
+ * Long dashes and curly quotes that a chat app or a document put in place of `--` and `"` are named, with the command
+ * as it should be, wherever they would otherwise be saved as text or refused without saying why.
+ *
  * To add a flag: add its name to the command's `boolean`, `value`, `int` or `repeatable` list. To add a
  * command: add a SPECS entry. Reading a flag the spec doesn't declare throws (a programming error), so the
  * spec cannot drift from what main.ts reads.
  */
 import { FactoryError } from "../core/factory.ts";
+import { printable } from "../core/printable.ts";
+import { isOwnComment, onlyShows } from "../core/comments.ts";
+import { holdsSecret, shownBack } from "../core/secrets.ts";
+import { rejectPlaceholder } from "../core/reasons.ts";
 import { closest } from "./help.ts";
+import { gwCommand } from "./shell.ts";
 
 import { UsageError } from "../core/fsutil.ts";
 
@@ -64,7 +77,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client audience forget": { positionals: ["<id>", "<key>"] },
   "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["accept", "branch"], positionals: ["<id>"] },
-  "client decide": { value: ["note", "entity"], boolean: ["branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
+  "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
   "client read-only": { value: ["note", "play"], boolean: ["revoke", "json"], positionals: ["<id>", "<function-or-agent-id>"] },
   "client resolve-call": { value: ["note"], boolean: ["json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
@@ -73,21 +86,21 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
   "client list": { boolean: ["json"], positionals: [] },
 
-  idea: { value: ["id"], boolean: [...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
+  idea: { value: ["id", "from"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   recheck: { boolean: ["json"], positionals: [] },
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
   questions: { value: ["asking"], boolean: ["json"], positionals: ["<client>/<play>"] },
-  answer: { boolean: ["defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
-  approve: { value: ["gate", "comment", "waive-field-budget", "waive-field-map", "waive-gold", "accept-unverified", "accept-failed", "expect"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live", "ack-todo", "update-audience"], boolean: [...ADVANCE, "reuse-waive-gold", "ack-no-standards", "as-is"], positionals: ["<client>/<play>"] },
-  reject: { value: ["gate", "comment", "to", "rows"], boolean: ["approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
-  reopen: { value: ["gate", "comment"], boolean: ["approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
-  accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
+  answer: { boolean: ["not-a-secret", "defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
+  approve: { value: ["gate", "comment", "waive-field-budget", "waive-field-map", "waive-gold", "accept-unverified", "accept-failed", "expect"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live", "ack-todo", "update-audience"], boolean: ["not-a-secret", ...ADVANCE, "reuse-waive-gold", "ack-no-standards", "as-is"], positionals: ["<client>/<play>"] },
+  reject: { value: ["gate", "comment", "to", "rows"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
+  reopen: { value: ["gate", "comment"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
+  accept: { value: ["comment", "fix"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
-  "todo done": { value: ["value"], boolean: ["json"], positionals: ["<client>/<play>", "<key>"] },
+  "todo done": { value: ["value"], boolean: ["not-a-secret", "json"], positionals: ["<client>/<play>", "<key>"] },
   "todo recreate": { boolean: ["json", "detach"], positionals: ["<client>/<play>", "<key>"] },
-  stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
+  stop: { value: ["comment"], boolean: ["not-a-secret", "force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
@@ -126,6 +139,15 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
 export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo", "bench", "skills"];
 
+/** The command a line names and how many of its words that takes (`client login`, 2), or null. `argv` starts at the command. */
+export function commandOf(argv: readonly string[]): { command: string; spec: CommandSpec; words: number } | null {
+  for (let words = 3; words > 0; words--) {
+    const command = argv.slice(0, words).join(" ");
+    if (argv.length >= words && Object.hasOwn(SPECS, command)) return { command, spec: SPECS[command]!, words };
+  }
+  return null;
+}
+
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {
   return Object.keys(SPECS)
@@ -144,6 +166,8 @@ export interface Parsed {
   list(name: string): string[];
   /** The free-text positional and everything after it, joined with spaces ("" when absent). */
   text(): string;
+  /** Refuses a `<…>` or `…` that gw printed for a person to fill in. main.ts calls it for every command, so no command can miss one. */
+  refuseBlanks(): void;
 }
 
 const FLAG_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -160,33 +184,115 @@ function allFlags(spec: CommandSpec): string[] {
   return [...(spec.boolean ?? []), ...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])];
 }
 
-function positiveInt(flag: string, v: string, command: string): number {
+function positiveInt(flag: string, v: string, command: string, shown = shownBack(v)): number {
   if (!/^[0-9]+$/.test(v) || Number(v) < 1 || !Number.isSafeInteger(Number(v))) {
-    throw new UsageError(`${flag} must be a positive whole number, got "${v}" (gw ${command})`);
+    throw new UsageError(`${flag} must be a positive whole number, got "${shown}" (gw ${command})`);
   }
   return Number(v);
+}
+
+const LONG_DASH = /^[\u2010-\u2015\u2212]+-?([A-Za-z][A-Za-z0-9_-]*)(=.*)?$/s;
+const OPENS_CURLY = /^[“”„‟«]/;
+const CLOSES_CURLY = /[“”‟»]$/;
+/** Flags whose value is the person's own sentence: curly quotes there are theirs to use. */
+export const PROSE: ReadonlySet<string> = new Set(["comment", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
+
+/** A command as typed, with the dashes and quotes a shell reads: `—gate “A”` becomes `--gate A`. Only ever printed. */
+function straightened(command: string, spec: CommandSpec, argv: readonly string[]): string {
+  const out: string[] = [];
+  let open: string[] | null = null; // the words since a curly quote the shell split at spaces
+  for (const a of argv) {
+    if (open) open.push(a);
+    else if (OPENS_CURLY.test(a)) open = [a];
+    else {
+      const flag = LONG_DASH.exec(a);
+      out.push(flag && kindOf(spec, flag[1]!) ? `--${flag[1]}${flag[2] ?? ""}`.replace(/=[“”„‟«](.*)[“”‟»]$/s, "=$1") : a.replace(/^(--[a-z-]+=)[“”„‟«](.*)[“”‟»]$/s, "$1$2"));
+    }
+    if (open && CLOSES_CURLY.test(open.at(-1)!) && !(open.length === 1 && open[0]!.length === 1)) {
+      out.push(open.join(" ").slice(1, -1));
+      open = null;
+    }
+  }
+  if (open) out.push(open.join(" ").slice(1));
+  return `next: ${gwCommand([...command.split(" "), ...out])}`;
+}
+
+/** The flags that keep a person's own words, for the ones left after a `#`. */
+const KEEPS_WORDS = ["comment", "note", "reason"] as const;
+
+/** The arguments without a pasted comment of gw's own. Throws when a lone `#` is followed by words that would be lost. */
+export function withoutOwnComment(command: string, spec: CommandSpec, argv: readonly string[]): readonly string[] {
+  const words = [...command.split(" "), ...argv];
+  const text: string[] = []; // the free text so far
+  let n = 0;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") break;
+    if (a === "#") {
+      const after = argv.slice(i + 1).join(" ");
+      // A lone - means "read it from the input" or "take the default", so more words would change what it is.
+      const isText = spec.rest && n >= spec.positionals.length - 1 && !(text.length === 1 && text[0] === "-");
+      if (!isText && (!after || onlyShows(words) || isOwnComment([...command.split(" "), ...argv.slice(0, i)], after))) return argv.slice(0, i);
+      if (!isText) throw lostWords(command, spec, argv, i);
+    }
+    const flag = /^--([A-Za-z0-9][\w-]*)(=)?/.exec(a);
+    const name = flag ? flag[1]! : /^-[A-Za-z]$/.test(a) ? spec.short?.[a[1]!] : undefined;
+    const kind = name && kindOf(spec, name);
+    if (kind) {
+      if (kind !== "boolean" && !flag?.[2]) i++;
+      continue;
+    }
+    if (++n >= spec.positionals.length && spec.rest) text.push(a);
+  }
+  return argv;
+}
+
+function lostWords(command: string, spec: CommandSpec, argv: readonly string[], at: number): UsageError {
+  const before = argv.slice(0, at);
+  const after = argv.slice(at + 1).join(" ");
+  const flag = KEEPS_WORDS.find((x) => spec.value?.includes(x));
+  // Read without the #, which can stand between "password:" and the password.
+  const secret = holdsSecret([...before, after]);
+  const hash = secret ? "" : "# ";
+  const lost = `Everything after the # would be lost, so nothing was done${secret ? "" : `: "${printable(after)}"`}.`;
+  // No command without the words: an agent may run what it is given, and drop the limit in them.
+  if (!flag) return new UsageError(`${lost} ${spec.rest ? "With a - there is no place for it; put it in the text itself." : `gw ${command} has no place for it.`}`);
+  const kept = [...before];
+  // Behind words they already gave, the # stays: it is how they wrote it. So does one that is a number's: "# 1 account".
+  const i = before.findIndex((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
+  if (i < 0) kept.push(`--${flag}`, /^\d/.test(after) ? `${hash}${after}` : after);
+  else kept[before[i] === `--${flag}` ? i + 1 : i] += ` ${hash}${after}`;
+  return new UsageError(`${lost} --${flag} keeps it.\nnext: ${gwCommand([...command.split(" "), ...kept])}`);
 }
 
 /**
  * Parse `argv` (everything after the command word, and after the subcommand for `client`/`herdr`) against
  * `spec`. `command` is used in messages (`gw approve`).
  */
-export function parseArgs(command: string, spec: CommandSpec, argv: readonly string[]): Parsed {
+export function parseArgs(command: string, spec: CommandSpec, typed: readonly string[]): Parsed {
+  const argv = withoutOwnComment(command, spec, typed);
   const positional: string[] = [];
   const values = new Map<string, string[]>();
   const bools = new Set<string>();
   const maxPos = spec.rest ? Infinity : spec.positionals.length;
   const inRest = () => spec.rest === true && positional.length >= spec.positionals.length - 1;
 
+  /** An argument to name in an error. Not when a secret was typed: which words belong to it is a guess. */
+  const show = (typed: string) => (holdsSecret(argv) ? '"…"' : printable(typed));
+
+  const curly = (shown: string) =>
+    new UsageError(`${show(shown)} has curly quotes, which the shell reads as letters; type straight ones (").\n${straightened(command, spec, argv)}`);
+
   const set = (name: string, display: string, value: string | undefined) => {
     const kind = kindOf(spec, name)!;
+    if (value !== undefined && !PROSE.has(name) && (OPENS_CURLY.test(value) || CLOSES_CURLY.test(value))) throw curly(`${display} ${value}`);
     if (kind === "boolean") {
       if (value !== undefined) throw new UsageError(`${display} takes no value (gw ${command})`);
       bools.add(name);
       return;
     }
     if (value === undefined) throw new UsageError(`${display} needs a value (gw ${command})`);
-    if (kind === "int") positiveInt(display, value, command);
+    if (kind === "int") positiveInt(display, value, command, show(shownBack(value)));
     // An empty value is no value: `--workspace-id ""` used to pin the client to workspace "", `--model ""` reached the agent.
     else if (!value.trim()) throw new UsageError(`${display} needs a value, got an empty one (gw ${command})`);
     const had = values.get(name) ?? [];
@@ -198,10 +304,12 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
     const names = allFlags(spec);
     const near = closest(typed, names);
     const hint = near ? ` (did you mean --${near}?)` : names.length ? ` (it takes ${names.map((n) => `--${n}`).join(", ")})` : " (it takes no flags)";
-    return new UsageError(`unknown flag ${display} for gw ${command}${hint}`);
+    return new UsageError(`unknown flag ${show(display)} for gw ${command}${hint}`);
   };
 
   const addPositional = (a: string) => {
+    // “acme/la-01”: an id in curly quotes. Free text keeps the quotes it came with.
+    if (!inRest() && OPENS_CURLY.test(a) && CLOSES_CURLY.test(a) && a.length > 2) throw curly(a);
     positional.push(a);
   };
 
@@ -250,9 +358,15 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
       }
       throw unknown(a, a.replace(/^-+/, ""));
     }
+    const dashed = LONG_DASH.exec(a);
+    if (dashed && kindOf(spec, dashed[1]!)) {
+      throw new UsageError(`${printable(a.split("=")[0]!)} starts with a long dash, which gw reads as text; a flag starts with two hyphens (--${dashed[1]}).\n${straightened(command, spec, argv)}`);
+    }
     addPositional(a);
   }
-  if (positional.length > maxPos) throw extraPositionals(command, spec, positional.slice(maxPos));
+  // --comment “looks good”: the shell split the sentence at its spaces, so its end is left over here.
+  if (positional.length > maxPos && argv.some((a) => OPENS_CURLY.test(a.replace(/^--[a-z-]+=/, "")))) throw curly(positional.slice(maxPos).join(" "));
+  if (positional.length > maxPos) throw extraPositionals(command, spec, holdsSecret(argv) ? [null] : positional.slice(maxPos));
 
   const check = (name: string, kinds: string[]) => {
     const k = kindOf(spec, name);
@@ -261,6 +375,18 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   return {
     command,
     positional,
+    refuseBlanks: () => {
+      for (const [name, given] of values) {
+        const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
+        // Whole, or as one part of it: --comment "Q1: <your answer>".
+        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => part.includes("<"))]) rejectPlaceholder(x, `--${name}`, by);
+      }
+      const free = spec.rest ? spec.positionals.length - 1 : Infinity;
+      for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");
+      // In free text a blank can be one word of several: `lookalikes "<the same words>"`.
+      const text = positional.slice(free);
+      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<"))]) rejectPlaceholder(t, "The text", "your own words");
+    },
     bool: (name) => (check(name, ["boolean"]), bools.has(name)),
     str: (name) => (check(name, ["value"]), values.get(name)?.[0]),
     int: (name) => {
@@ -276,10 +402,10 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   };
 }
 
-function extraPositionals(command: string, spec: CommandSpec, extras: string[]): UsageError {
+function extraPositionals(command: string, spec: CommandSpec, extras: (string | null)[]): UsageError {
   const takes = spec.positionals.length ? `it takes ${spec.positionals.join(" ")}` : "it takes no arguments";
   const comment = spec.value?.includes("comment") ? `; put free text in --comment "…"` : "";
-  return new UsageError(`unexpected argument ${extras.map((e) => JSON.stringify(e)).join(" ")} for gw ${command} (${takes}${comment})`);
+  return new UsageError(`unexpected argument ${extras.map((e) => (e === null ? '"…"' : JSON.stringify(printable(e)))).join(" ")} for gw ${command} (${takes}${comment})`);
 }
 
 /**
@@ -297,7 +423,7 @@ export function parseCommand(cmd: string, argv: readonly string[], unknownSub: (
     const nestedSubs = sub === undefined ? [] : Object.keys(SPECS).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
     if (nestedSubs.length > 0) {
       const msg = sub2
-        ? `unknown subcommand "${sub2}" for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`
+        ? `unknown subcommand "${shownBack(sub2)}" for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`
         : `missing subcommand for gw ${cmd} ${sub} (try: ${nestedSubs.join(", ")})`;
       throw new UsageError(msg);
     }

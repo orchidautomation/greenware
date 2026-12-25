@@ -35,11 +35,14 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 - `--flag value` and `--flag=value` are the same (`gw init --clay=twin`).
 - A flag that takes a value always takes the next argument, even one starting with `--`.
 - `--` ends the options: everything after it is an argument (`gw answer acme/p1 Q1 -- "--no outbound"`).
+- A `next: gw … # why` line pastes whole into zsh, comment included. gw drops words after a `#` on its own only when they are the comment it prints with exactly that command and those flags, or when the command only shows something (`status`, `show`, `logs`). Anything else after it is yours: in an idea, an answer or a client decision the `#` is a word like any other and every word is kept, and every other command is refused, with nothing done and, where it has a place for them, [the command that keeps your words](/reference/troubleshooting#everything-after-the--would-be-lost-so-nothing-was-done).
+- A dash or quote that a chat app or notes app changed (`—gate A`, `--gate “A”`) is refused with the same command in plain characters. Inside an idea, an answer or a comment, curly quotes are your words and stay.
+- A client's id matches in any case (`gw status ACME`). A name no client has gets the closest one and the corrected command; gw never runs it for you.
 - Each command accepts only its own flags. An unknown one exits `2` and suggests the closest (`--commnet` → "did you mean `--comment`?"). Extra positional arguments are refused, except where a command takes free text (`idea`, `answer`, `client decide`).
 
 ## Output for scripts and agents
 
-`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
+`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
 Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours.
 
@@ -77,7 +80,9 @@ A full play on a simulated Clay in `~/.greenware/demo`: no account, no model cal
 gw doctor [--fix]
 ```
 
-Checks Bun (against the oldest version Greenware supports), Claude Code (it starts, and is 2.1.314 or newer, so stage agents get the play-folder blocks, and no user or managed setting that adds working directories a stage would inherit), that no folder the agents' file rules name has `[`, `]` or `\` in its path (`factory folder name`), each client's `workspace.json` (a hand-written or out-of-date one is a problem), each client folder whose `client.yaml` names a different id, each client pinned to a workspace another client also pins (every Clay call for both is refused), the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` collects a bad `workspace.json` again from Clay, installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo), removes the retired `agents.mcpStages` key from `factory.yaml` after a backup of the file, deletes stage settings files a killed run left behind (`✓ Removed 2 leftover stage settings files`; the stage settings carry your Claude Code sign-in keys, and a stage deletes its own when it ends), and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
+Checks Bun (against the oldest version Greenware supports), Claude Code (it starts, and is 2.1.314 or newer, so stage agents get the play-folder blocks, and no user or managed setting that adds working directories a stage would inherit), that no folder the agents' file rules name has `[`, `]` or `\` in its path (`factory folder name`), each client's `workspace.json` (a hand-written or out-of-date one is a problem), each client folder whose `client.yaml` names a different id, each client pinned to a workspace another client also pins (every Clay call for both is refused), the Clay CLI and each client's login, Herdr, the factory and whether Claude Code trusts it. `--fix` collects a bad `workspace.json` again from Clay, installs the Clay CLI if it's missing (with Bun, into `~/.greenware`, no sudo), removes the retired `agents.mcpStages` key from `factory.yaml` after a backup of the file, adds the lines the factory's `.gitignore` lacks (at the end; nothing else in it changes), deletes stage settings files a killed run left behind (`✓ Removed 2 leftover stage settings files`; the stage settings carry your Claude Code sign-in keys, and a stage deletes its own when it ends), and, when stages run in Herdr panes, trusts the factory folder in Claude Code (after a backup of `~/.claude.json`).
+
+It notes the lines a factory made by an older `gw` lacks in its `.gitignore`, which would let git commit files that hold client data or logins ([your factory in git](/guides/factory-in-git)).
 
 It also warns, per client, about play-scoped entries still in the client's precedent (recorded before Gate B limited precedent to client-level facts) and prints the exact `gw client precedent <id> --forget <key>` command for each one; it never forgets precedent itself, since which entries are client defaults is your call. It notes, without failing, each client whose ledger holds Clay calls that started and never answered, with the latest one: Clay may have done that work and spent credits. It also lists, as a warning that never fails the check, each play past Gate A whose approved held, review or output audience filters on a shared ledger field. Other plays overwrite those fields, so records can drop out of the list; the warning gives the `gw reopen <play> --gate A` command that replans it onto the play's own `[GREENWARE] <play-id>: Status` field. And it warns about each play waiting at a gate whose approval would be refused on its artifacts alone, usually one planned under an older `gw` whose checks have since tightened: it names the version, the first failing check and the `gw reject … --to plan` (or `--to spec`) command ([replan needed](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed)).
 
@@ -220,7 +225,7 @@ Without `--accept` it prints the draft and each replacement (with the original v
 gw client add <id> [--name <name>] [--domain <company.com>] [--workspace-id <id>] [--clay-config-home <path>]
 ```
 
-Adds a client. `--workspace-id` pins a Clay workspace up front (in twin mode, `ws_demo` is enough for the first client; `gw client login <id>` pins each later one to its own twin workspace). A workspace another client already pins is refused and nothing is added: one workspace belongs to one client; `--clay-config-home` sets where its isolated Clay login lives (default `clients/<id>/.clay`).
+Adds a client. An id is lowercase letters, digits and single dashes, and starts and ends with a letter or digit (`acme`, `acme-eu`). An id whose folder or plays an earlier client left behind is refused, so a new client never inherits another's standards, login or history. `--workspace-id` pins a Clay workspace up front (in twin mode, `ws_demo` is enough for the first client; `gw client login <id>` pins each later one to its own twin workspace). A workspace another client already pins is refused and nothing is added: one workspace belongs to one client; `--clay-config-home` sets where its isolated Clay login lives (default `clients/<id>/.clay`).
 
 ```bash
 gw client add acme --domain acme.com
@@ -338,7 +343,7 @@ Removes one audience recipe by its key (`audience.source.closed-won-45d`) and re
 
 ```txt
 Forgot acme's audience recipe audience.source.closed-won-45d (Closed-won last 45d, audseg_closedwon45d); audiences.md no longer offers it. The saved audience in Clay is unchanged.
-next: gw client audience list acme   # see what's left
+next: gw client audience list acme   # see what is left
 ```
 
 ### gw client standard
@@ -382,12 +387,12 @@ gw client standard acme persona.buckets --rule "Pass the persona buckets to pers
 gw client standards <id> [--accept [--branch]]
 ```
 
-Lists the standards in force. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
+Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client decide
 
 ```bash
-gw client decide <id> <key> "<value>" [--note "..."] [--writable] [--entity companies|people|deals] [--branch]
+gw client decide <id> <key> "<value>" [--note "..."] [--writable] [--entity companies|people|deals] [--branch] [--not-a-secret]
 ```
 
 Records a client decision. The latest per key wins; every stage reads `decisions.md`.
@@ -562,14 +567,37 @@ next: gw client research initech
 ### gw idea
 
 ```bash
-gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
+gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
+gw idea <client> - [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
+gw idea [<client>] --from <client>/<play> [--id <play-id>] [--no-run | --detach] [--json]
 ```
 
 Starts a play and runs it to its first stop (usually Clarify's questions). On a live factory it first warns when the client isn't onboarded (see `gw client status`): the warning names the missing items and appears under `warnings` in `--json`. Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
 
 ```bash
 gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+pbpaste | gw idea acme -        # the clipboard, exactly (macOS)
+gw idea acme - < call-notes.txt
 ```
+
+The words are saved exactly as gw got them, and the command prints them back as `idea:` (a long one is shortened, with the file that has all of it). A shell changes some characters before gw runs: in double quotes, `"companies over $50M ARR"` arrives as `companies over 0M ARR`. Single quotes keep a `$`; `-` reads the idea from stdin, where nothing is changed, so use it for anything pasted. Only a `-` reads stdin: piped text without one is refused, and an empty idea is an error, so a loop over a file never hands one client's line to another.
+
+One line warns, with the command that undoes the play, when the idea is only the client's name or repeats one of the client's plays word for word. In `--json` the warnings are in `warnings`, and `idea` is the saved text.
+
+When the idea names another client, gw asks at a terminal which one it's for. With nobody there to ask (a pipe, a script, an agent, `--json`), the play is saved and not started, and gw prints both ways on: the command that runs it, and the one that moves the same words to the other client. `--json` has them in `held` (`clients`, `run` and `move`). The play stays `waiting_human` until someone names it with `gw run <client>/<play>`:
+
+```bash
+gw run acme/lookalikes-01
+gw idea globex --from acme/lookalikes-01
+```
+
+Here the first is for acme and the second for globex.
+
+When the idea names several clients, the second one reads `gw idea --from acme/lookalikes-01`: at a terminal it asks which client, and elsewhere it prints one command for each.
+
+`--from` takes only a play that waits for this. It makes a play of the saved words, unchanged, for the client you name, stops the waiting play (its message reads `Moved to globex/…`), and only then lets the new one run. When the new play can't be created, nothing changes and the first one keeps waiting. If the command is cut short, run it again: it finishes the move with the play it had made, and never makes a second one. Until then neither play runs: `gw run`, `gw retry` and a move to another client are refused, and they, `gw show` and `gw inbox` give that one command. `gw stop` on the first play drops the move: it stops both plays and names both (`alsoStopped` in `--json`). Once a move is finished it is over: `gw retry` lets the first play wait again, and moving it again starts another play. `--json` has the old play in `movedFrom`. Like `gw run` on such a play, it is refused inside a play stage.
+
+Nothing is saved when the idea holds a password, API key, token or login ([why](/reference/troubleshooting#this-idea-looks-like-it-holds--so-nothing-was-saved)), or has no letter or number in it. A known key, a private key or a link with a login in it is always refused. When only a word such as "password" and a value beside it gave it away, gw names the line: at a terminal it asks whether to save it anyway (only `y` or `yes` does), and elsewhere `--not-a-secret` does, once you have read that line.
 
 ### gw run
 
@@ -578,6 +606,8 @@ gw run [<client>/<play>] [--detach] [--json]
 ```
 
 Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
+
+With no play named, it leaves a play whose [idea names another client](#gw-idea) and prints one line for each, with the command that starts it and the one that moves it to that client. `--json` lists them in `held` (`ref`, `clients`, `run`, `move`), which is empty when there are none. Naming the play starts it, because then a person has said whose it is; inside a play stage (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set) that is refused.
 
 ### gw inbox
 
@@ -595,7 +625,7 @@ Everything that needs a person, across every client, worst first, each with its 
 | `spend` | recent runs average 1.5× or more of what the tests measured | `gw check` |
 | `quiet` | a scheduled trigger hasn't run for two of its periods | `gw check` |
 | `stopped` | a play is manual or blocked, its run died partway, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
-| `waiting` | questions, a gate or a suppression list wait on you | the play |
+| `waiting` | questions, a gate, a suppression list or which client the idea is for wait on you | the play |
 | `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
 
 `gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
@@ -660,7 +690,7 @@ How the agent read your idea, and every question with its priority, status, defa
 ### gw answer
 
 ```bash
-gw answer <client>/<play> <Qn> "<answer>" [--standing] [--no-run | --detach] [--json]
+gw answer <client>/<play> <Qn> "<answer>" [--standing] [--not-a-secret] [--no-run | --detach] [--json]
 gw answer <client>/<play> <Qn> -              # take the default ("default" and "skip" do too)
 gw answer <client>/<play> --defaults          # every open question takes its default
 gw answer <client>/<play> reading "<what it should be>"
@@ -668,10 +698,14 @@ gw answer <client>/<play> reading "<what it should be>"
 
 Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
+Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value or a client decision holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done` and `client decide`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
+
+The refusal prints the command again with every word of yours left out: each `<the same …>` is a blank to fill in.
+
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is] [--allow-table source:t_ID | destination:t_ID] [--update-audience <audseg_ID>]... [--waive-field-budget <token>] [--waive-field-map <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-no-standards] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--no-run | --detach] [--json]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is] [--allow-table source:t_ID | destination:t_ID] [--update-audience <audseg_ID>]... [--waive-field-budget <token>] [--waive-field-map <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-no-standards] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Approves a gate. A `--comment` passes only when all of it is a plain yes (`yes`, `looks good`, `ship it`, `go ahead`, `no objections`, 👍 and a short list like them), or, at Gate A, when every line is a ruling on something the gate left open. Anything else approves nothing, starts nothing, spends nothing and exits `1`, with two commands to choose from: the same `gw approve` with `--as-is`, and a `gw reject` with your words. `gw` never looks for a yes inside a longer sentence.
@@ -728,7 +762,7 @@ Every flag that records a person's justification goes through one check: a bare 
 ### gw reject
 
 ```bash
-gw reject <client>/<play> --gate A|B --comment "what to change" [--approve [--as-is] | --to <stage>] [--rows <ids>] [--no-run | --detach] [--json]
+gw reject <client>/<play> --gate A|B --comment "what to change" [--approve [--as-is] | --to <stage>] [--rows <ids>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Gate A defaults to Plan. `--to decompose|research|spec|plan` sends it back to that stage, and every stage from there runs again on your feedback: `decompose` when the reading of the idea is wrong (the deliverable and destination are recomputed, and Clarify asks again with your answers kept), `research` when a fact or an answer changed (lines like `Q4: <answer>` in the comment replace the assumed answers they name), `spec` when the spec or contract must change. A segment, function, routine or search goes back to Spec by default, or to `decompose`. A stage that leaves its file as it found it has redone nothing and fails with `<file> was not rewritten`; the run retries once with that error.
@@ -744,7 +778,7 @@ Segment and function plays go back to Spec from Gate A and to Build from Gate B.
 ### gw accept
 
 ```bash
-gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
+gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Rules on what Verify or Audit stopped on (a play in `manual` at either stage). Without `--fix`, accepts every needs-a-human finding as it is and continues; the `✓` line names each one it accepted. `--fix` sends findings back to Build with your comment as the ruling: `all` (every needs-a-human finding), or a comma-separated list of ids from `gw show` (`A3` at Verify, the assertion id; `F1,F2` at Audit, the finding's place in `audit.json`). An id can be a needs-a-human finding or a Build-fixable one (a blocker at Audit, a failed assertion Verify can fix). `--fix` rules only on what it names: a needs-a-human finding it doesn't name is not accepted. It stays unruled (`unruled` in `state.json`), the `✓` line says so, and Verify or Audit stops on it again after Build, even when its next run doesn't raise it. Gate B refuses approval while any is unruled. Build-fixable failures go back to Build whatever you rule, all of them together, so `--fix F1` sends them without ruling on anything a person must decide. A `--fix` round counts against `maxBuildLoops`. It is refused, and nothing is recorded, when: no build loop is left; an id the stage didn't raise as needs-a-human or Build-fixable is named (a suggestion's id included; the error lists the valid ids by kind); or it names a needs-a-human finding already ruled on for this draft. A plain accept is refused too while failures Build could fix remain and no loop is left; the error names `gw retry <play> --from build`. A ruling is a person's: `gw accept` is refused inside a stage session (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set), and stage agents are denied it. A finding accepted on an earlier snapshot and raised again with the same id and words carries its ruling to the new snapshot. Either way the ruling is recorded in your name and tied to the snapshot it was made on. Gate B shows the rulings about its own snapshot: which findings were accepted, which are sent to Build and not yet confirmed, and which a later passing run confirmed fixed; rulings about earlier drafts are counted, not shown. `--json` adds `ruling: {accepted, sent, buildFixable, pending}` (finding ids).
@@ -752,7 +786,7 @@ Rules on what Verify or Audit stopped on (a play in `manual` at either stage). W
 ### gw reopen
 
 ```bash
-gw reopen <client>/<play> --gate A|B --comment "..." [--approve [--as-is]] [--no-run | --detach] [--json]
+gw reopen <client>/<play> --gate A|B --comment "..." [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Voids a passed gate from a `blocked`, `manual` or stopped play (`gw stop` a running one first): back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope, retry limits and `--as-is` as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`. `--json` has the same `answers` as `gw reject`.
@@ -763,12 +797,12 @@ Voids a passed gate from a `blocked`, `manual` or stopped play (`gw stop` a runn
 gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows] [--detach] [--json]
 ```
 
-Re-runs a `blocked` or `manual` play, resumes a stopped one where it was, or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process. A plain retry keeps the build loop count (`maxBuildLoops` counts fix rounds), so retrying after a crash can't hand out a second budget: `--from <stage>` or `--fresh-budget` starts a fresh one, and the result prints `build loops N/max`. A `manual` Verify or Audit that stopped on a needs-a-human finding with no ruling refuses a plain retry and names `gw accept` and `gw accept --fix`; `--from` re-runs it on purpose. A retry keeps the attempt that stopped: a `blocked` attempt stays in the signed `state.json` next to the retry, so `gw show` lists both and the stored attempts still agree with the play's total count (`attemptSeq`). A stage that wrote both a blocked report and a valid artifact is refused as a failed validation, not retried as a stop. `--clear-rows` drops the test rows a Gate B rejection required with `--rows`. `--from verify` is also allowed from a Build that stopped on "No Clay changes" after a Gate B rejection: the tested draft stands, so Verify runs on it.
+Re-runs a `blocked` or `manual` play, resumes a stopped one where it was (one that waited for you to say which client it is for waits again), or recovers an interrupted run (a play still marked `running` whose process is gone: the dead attempt closes as `interrupted` and the stage runs again). `--from` restarts at the current or an earlier agent stage that doesn't undo an approved gate (after Gate A: `--from build`). A play whose run is live is refused, naming the process. A plain retry keeps the build loop count (`maxBuildLoops` counts fix rounds), so retrying after a crash can't hand out a second budget: `--from <stage>` or `--fresh-budget` starts a fresh one, and the result prints `build loops N/max`. A `manual` Verify or Audit that stopped on a needs-a-human finding with no ruling refuses a plain retry and names `gw accept` and `gw accept --fix`; `--from` re-runs it on purpose. A retry keeps the attempt that stopped: a `blocked` attempt stays in the signed `state.json` next to the retry, so `gw show` lists both and the stored attempts still agree with the play's total count (`attemptSeq`). A stage that wrote both a blocked report and a valid artifact is refused as a failed validation, not retried as a stop. `--clear-rows` drops the test rows a Gate B rejection required with `--rows`. `--from verify` is also allowed from a Build that stopped on "No Clay changes" after a Gate B rejection: the tested draft stands, so Verify runs on it.
 
 ### gw todo done
 
 ```bash
-gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+gw todo done <client>/<play> <key> [--value "<value>"] [--not-a-secret] [--json]
 ```
 
 Records a to-do of yours as done: one of the `external` items in the play's `prereqs.json` that only a person can do (create a signal, a table, a Slack channel). The engine writes `status: done`, the value, who and when into the play's `setup.json` and signs it again, so Build reads the value from there (a `sig_` id, a channel name, a URL). `--value` is optional (one line, at most 500 characters); leave it out when the to-do has no value. Recording it again replaces the value, and the play's events keep the old one.
@@ -788,7 +822,7 @@ Has a signal you deleted in Clay created again, paused, from the plan you approv
 ### gw stop
 
 ```bash
-gw stop <client>/<play> --comment "why" [--force] [--json]
+gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
 ```
 
 The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. The comment is also written to `feedback/stop-<timestamp>.md`, so the next stage to run after `gw retry` reads why the play was stopped: the play's status message is replaced by that retry, and the event log alone would not reach its agent. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.

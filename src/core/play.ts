@@ -2,10 +2,13 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isThere } from "./disk.ts";
-import { appendJsonl, badFileError, nowIso, readJson, slugify, writeAtomic } from "./fsutil.ts";
-import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, writeAtomic } from "./fsutil.ts";
+import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
+import { listed, printable } from "./printable.ts";
+import { isPlaceholder } from "./reasons.ts";
+import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -21,7 +24,7 @@ export function playDir(f: Factory, ref: PlayRef): string {
 export function parseRef(text: string): PlayRef {
   const norm = text.trim().replace(/\/+$/, "").toLowerCase();
   const m = /^([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)$/.exec(norm);
-  if (!m) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
+  if (!m) throw new FactoryError(`Expected <client>/<play-id>, got "${shownBack(text)}"`);
   return { client: m[1]!, id: m[2]! };
 }
 
@@ -32,11 +35,15 @@ export function parseRef(text: string): PlayRef {
 export function resolveRef(f: Factory, text: string): PlayRef {
   const norm = text.trim().replace(/\/+$/, "").toLowerCase();
   if (norm.includes("/")) return parseRef(text);
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(norm)) throw new FactoryError(`Expected <client>/<play-id>, got "${text}"`);
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(norm)) throw new FactoryError(`Expected <client>/<play-id>, got "${shownBack(text)}"`);
   const hits = playDirs(f).filter((r) => r.id === norm);
   if (hits.length === 1) return hits[0]!;
-  if (hits.length > 1) throw new FactoryError(`"${text}" names plays of ${hits.length} clients (${hits.map(refString).join(", ")}); use <client>/<play-id>.`);
-  throw new FactoryError(`No play "${text}". Use <client>/<play-id>; gw status lists every play.`);
+  if (!hits.length) {
+    const client = findClient(f, norm);
+    if (client) throw new FactoryError(`No play "${client}": that is a client. ${playsOf(f, client)}`);
+  }
+  if (hits.length > 1) throw new FactoryError(`"${norm}" names plays of ${hits.length} clients (${hits.map(refString).join(", ")}); use <client>/<play-id>.`);
+  throw new FactoryError(`No play "${norm}". Use <client>/<play-id>; gw status lists every play.`);
 }
 
 /** Every play folder (client/id) that has a state.json, without reading it. */
@@ -74,9 +81,14 @@ function noPlayError(f: Factory, ref: PlayRef): FactoryError {
   if (!existsSync(join(f.root, "clients", ref.client, "client.yaml"))) {
     return new FactoryError(`No play ${refString(ref)}: there is no client "${ref.client}" (gw client list shows them).`);
   }
-  const ids = playDirs(f, ref.client).map((r) => r.id);
+  return new FactoryError(`No play ${refString(ref)}. ${playsOf(f, ref.client)}`);
+}
+
+/** "acme has: la-01, la-02 (gw status acme)." */
+function playsOf(f: Factory, client: string): string {
+  const ids = playDirs(f, client).map((r) => r.id);
   const shown = ids.slice(0, 10).join(", ") + (ids.length > 10 ? `, … (${ids.length - 10} more)` : "");
-  return new FactoryError(`No play ${refString(ref)}. ${ids.length ? `${ref.client} has: ${shown}` : `${ref.client} has no plays yet`} (gw status ${ref.client}).`);
+  return `${ids.length ? `${client} has: ${shown}` : `${client} has no plays yet`} (gw status ${client}).`;
 }
 
 export function refString(ref: PlayRef): string {
@@ -184,8 +196,31 @@ export function playSlug(idea: string, max = 40): string {
   return i > 0 ? cut.slice(0, i) : s.slice(0, max);
 }
 
-export function createPlay(f: Factory, client: string, idea: string, opts: { id?: string } = {}): PlayState {
-  const c = loadClient(f, client); // validates the client exists
+/**
+ * Refuse text no play can start from, before anything is written: a stray "?", an emoji, or a pasted password or key.
+ * `notASecret`: a person says that what looks like one isn't; a known key is refused all the same.
+ */
+export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
+  refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}` });
+  if (isPlaceholder(idea)) throw new FactoryError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+  if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
+}
+
+/** The status message of a play whose words are still being moved from another: see movingFrom in hold.ts. */
+export const MOVING_FROM = "Being moved here from ";
+
+/**
+ * Starts a play from the person's own words, which are saved exactly as given. With `namesClients` (other clients the
+ * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts. `movedFrom` is
+ * the held play whose words these are: the new play is held too, until moveHeld lets it go.
+ */
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef } = {}): PlayState {
+  checkIdea(idea, findClient(f, named) ?? undefined, opts);
+  refuseSecrets(opts.id, "The --id");
+  const problem = opts.id === undefined ? null : newIdProblem(opts.id);
+  if (problem) throw new UsageError(`"${printable(opts.id!)}" can't be a play id: ${problem}. Use --id ${slugify(opts.id!)}, or leave --id out and gw names the play from the idea.`);
+  const client = resolveClient(f, named); // validates the client exists
+  const c = loadClient(f, client);
   // Every stage after Gate A writes to the client's workspace; find out now, not after an approval.
   if (!c.clayWorkspaceId) {
     throw new FactoryError(
@@ -202,20 +237,29 @@ export function createPlay(f: Factory, client: string, idea: string, opts: { id?
   const ref = { client, id };
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
   const ts = nowIso();
+  const others = opts.namesClients ?? [];
+  const from = opts.movedFrom;
   const state = PlayState.parse({
     schema: "greenware.play/v1",
     id,
     client,
     idea,
     stage: "decompose",
-    status: "ready",
+    ...(from ? { status: "waiting_human", statusMessage: `${MOVING_FROM}${refString(from)}` } : others.length ? { status: "waiting_human", statusMessage: `The idea names ${listed([...new Set(others.map((o) => o.name))], "and")} too: which client is it for?` } : { status: "ready" }),
     createdAt: ts,
     updatedAt: ts,
   });
-  writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea.trim()}\n`);
+  writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
-  appendEvent(f, ref, "play.created", { idea });
+  recordCreated(f, state, opts);
   return state;
+}
+
+/** The last write of a new play: where its idea came from. */
+export function recordCreated(f: Factory, play: PlayState, opts: Pick<NonNullable<Parameters<typeof createPlay>[3]>, "notASecret" | "namesClients" | "movedFrom">): void {
+  const { idea } = play;
+  const others = opts.namesClients ?? [];
+  appendEvent(f, play, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(opts.movedFrom ? { movedFrom: refString(opts.movedFrom) } : {}) });
 }
 
 /** A play folder listPlays couldn't read: the CLI warns about it on stderr instead of failing the board. */

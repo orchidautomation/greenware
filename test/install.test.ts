@@ -409,7 +409,7 @@ test("a greenware-idea of the person's own is untouched: the others are linked, 
   const out = m.install(m.release());
   expect(out).toContain("· Couldn't link every Greenware skill for Codex and OpenCode.");
   expect(out).toContain("~/.agents/skills/greenware-idea  not Greenware's; left as it is");
-  expect(out).toContain("next: gw skills link   # after you move or rename what's there");
+  expect(out).toContain("next: gw skills link   # after you move or rename what is there");
   expect(m.links()).toEqual({ ...linksInto(m.app), "greenware-idea": "not a link" });
   expect(tree(own)).toEqual([["SKILL.md", Buffer.from("mine\n").toString("base64")]]);
 }, 60_000);

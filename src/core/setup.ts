@@ -11,6 +11,7 @@ import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
@@ -269,8 +270,9 @@ export interface TodoDone {
  * setup.json whose signature fails (a forged file is never re-signed), a key the record doesn't list, and a gate_a
  * to-do (approving Gate A is what confirms those).
  */
-export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by: string }): TodoDone {
+export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by: string; vouched?: Vouched }): TodoDone {
   const where = refString(ref);
+  refuseSecrets(opts.value, "--value", opts.vouched);
   const p = join(playDir(f, ref), "setup.json");
   if (!existsSync(p)) {
     const listed = loadPrereqs(playDir(f, ref))?.external ?? [];
@@ -347,7 +349,7 @@ export const SETUP_REPAIR = (where: string) =>
  * marks a person's to-do done), on a retired play, and while the play's run is live (Build reads and rewrites
  * setup.json).
  */
-export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by?: string }): TodoDone {
+export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by?: string; vouched?: Vouched }): TodoDone {
   if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
     throw new FactoryError("gw todo done is the person's word that they did their to-do: it requires a person at the terminal, outside a play stage.");
   }
@@ -355,7 +357,7 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   assertNotRetired(play, "record a to-do");
   const run = inspectRun(f, play);
   if (run.state === "live") throw new FactoryError(`${refString(ref)} has a live run (${run.reason}); record the to-do once it stops: gw wait ${refString(ref)}.`);
-  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human" });
+  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched });
 }
 
 const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }> = {

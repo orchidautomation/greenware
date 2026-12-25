@@ -153,7 +153,7 @@ clayConfigHome: .clay
 | `clayWorkspaceId` | The pinned Clay workspace. Every non-read Clay call asserts it. One client, one login, one workspace |
 | `clayWorkspaceName` | The workspace's name in Clay as of the last pin; shown in status and checked against the client's name |
 | `clayWorkspaceConfirmed` | Set when a person confirmed a workspace whose name doesn't look like the client's |
-| `clayConfigHome` | `CLAY_CONFIG_HOME` for this client's isolated Clay login (default `.clay`, relative to the client folder) |
+| `clayConfigHome` | `CLAY_CONFIG_HOME` for this client's isolated Clay login (default `.clay`, relative to the client folder). Inside the factory, keep it in a folder git ignores: `.clay`, or `.clay-<something>` |
 
 ## Environment variables
 
