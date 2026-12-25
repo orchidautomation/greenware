@@ -8,6 +8,7 @@ import { addResource } from "../src/clay/resources.ts";
 import { holdDrafts } from "../src/core/draft-lock.ts";
 import { hostName, procStartTime } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
+import { manageTestData } from "../src/core/test-data.ts";
 import { errorOf, HARMLESS, liveDraft, SENDS, TEST_STEP, TO_SLACK, WF } from "./helpers-live-draft.ts";
 
 /**
@@ -184,10 +185,13 @@ test("an edit of an agent step waits for every test of the client: it can change
 test("what could make something live on Audiences waits for a test that counted on nothing being live", () => {
   const save = { toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: {} };
   const list = (rows = "[]") => `echo '{"data":${rows}}'`;
+  const row = list('[{"id":"wfts_1","origin":"csv","inputs":{"domain":"a.example"}}]');
   d = liveDraft({
-    cases: `"workflows test-data run") cat "$root"/.greenware/locks/drafts/acme/*.json > "$root/held.json"; echo '{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_1"}]}';;\n"workflows test-data list") ${list('[{"id":"wfts_1","origin":"csv","inputs":{"domain":"a.example"}}]')};;\n"workflows triggers list") [ "$4" = "--scope" ] && echo '{"scope":"live","data":[]}' || ${list()};;\n"signals list "*|"sequences list "*|"ad-syncs list "*|"tables list "*) ${list()};;`,
+    cases: `"workflows test-data run") cat "$root"/.greenware/locks/drafts/acme/*.json > "$root/held.json"; echo '{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_1"}]}';;\n"workflows test-data list"|"workflows test-data add") ${row};;\n"workflows triggers list") [ "$4" = "--scope" ] && echo '{"scope":"live","data":[]}' || ${list()};;\n"signals list "*|"sequences list "*|"ad-syncs list "*|"tables list "*) ${list()};;`,
   });
   writeFileSync(d.at("draft.json"), JSON.stringify({ ...HARMLESS, nodes: HARMLESS.nodes.map((n) => (n.id === "look" ? { ...n, tools: [save] } : n)) }));
+  // A person's own row, added as `gw test-data add` does: Clay's label alone doesn't make a row real (ORCHID-739).
+  expect(manageTestData(d.t.f, d.play, { operation: "add", rows: '[{"inputs":{"domain":"a.example"},"origin":"csv"}]', confirmed: false }).stderr).toBe("");
   expect(d.run(["workflows", "test-data", "run", WF, "--rows", "wfts_1"], { stage: "verify" }).stderr).toBe("");
   const held = (JSON.parse(d.read("held.json")) as { ids: string[] }).ids;
   const { t, client, run } = d;
