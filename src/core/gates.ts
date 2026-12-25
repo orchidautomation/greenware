@@ -1329,6 +1329,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     requireSubstance(d.comment!, "A rejection comment");
     requireSpecific(d.comment!, `gw reject ${refString(ref)} --gate ${d.gate} --comment "<what is wrong>"`);
   }
+  if (d.gate === "A" && d.decision === "approved") {
+    const left = missingPeople(playDir(f, state));
+    if (left) throw new FactoryError(`Gate A: ${left}`);
+  }
   const flags: ApprovalFlags = { ...d, waiveGold };
   if (d.decision === "approved" && !d.byRuling) {
     // A reused waiver was read when it was first given.
@@ -1354,8 +1358,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const standing = d.approveReplan ? standingApproval(f, state, d.comment!, d.asIs, "reject") : undefined;
   // Approving past open rulings would drop them: the person's rulings must be on record (and reach Build via feedback/).
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow") {
-    const left = missingPeople(playDir(f, state));
-    if (left) throw new FactoryError(`Gate A: ${left}`);
     // An audience that isn't in the workspace stops the approval; an empty cut needs a ruling.
     const missing = missingAudiences(live?.cuts ?? []);
     if (missing.length) throw new FactoryError(`Gate A: plan.md reuses ${missing.map((c) => c.name).join(", ")}, which Clay doesn't have in this workspace. Reject and replan with a saved audience that exists.`);

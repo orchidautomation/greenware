@@ -5,7 +5,7 @@ import { ignoreLinesCheck, ignoreLinesFixed } from "../src/cli/ignore-lines.ts";
 import { FACTORY_GITIGNORE } from "../src/core/factory.ts";
 import { renderAudienceResolution } from "../src/core/audience-resolution.ts";
 import { hideFilter } from "../src/core/kept-filter.ts";
-import { hideClay } from "../src/core/private-data.ts";
+import { hideClay, hideCredentials } from "../src/core/private-data.ts";
 import type { AudienceRole } from "../src/core/schemas.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -82,14 +82,16 @@ test("a key in a file gw signed: doctor says to revoke it, never to edit the fil
 });
 
 describe("what an older gw wrote in a play's files", () => {
-  const PLAIN = "Winter-Zk7Qw9Lm2Xv5"; // a key with no shape of its own: only the setting it stands in says so
+  const PLAIN = "winter-horses"; // a key with no shape of its own: only the setting it stands in says so
+  const SNAPSHOT = { triggerSettings: { trg_1: { inputs: { headers: { "X-Acme-Thing": PLAIN }, source: "website" } } }, mac: "x" };
   const filter = (value: unknown) => ({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "industry", dataPath: ["industry"], operator: "Equal", value: "Software" }, { type: "BinOp", key: "domain", dataPath: ["domain"], operator: "NotContain", value }] });
   const role = (target: unknown) => ({ role: "suppression", entityType: "companies", target, expected: 10, candidates: [{ id: null, name: "new", verdict: "new", rank: 1, missing: [], extra: [], count: null, expected: 10, delta: null, standards: [], usedBy: [], pinnedBy: [] }], chosen: "new" }) as unknown as AudienceRole;
 
   test("a key a snapshot holds under its name fails, with the advice to revoke it", () => {
     t = tempFactory();
     git("init", "-q");
-    write("plays/acme/p-01/snapshot.json", JSON.stringify({ triggerSettings: { trg_1: { inputs: { apiKey: PLAIN, source: "website" } } }, mac: "x" }));
+    expect(hideCredentials(JSON.stringify(SNAPSHOT))).toContain(PLAIN); // reading it as text finds nothing
+    write("plays/acme/p-01/snapshot.json", JSON.stringify(SNAPSHOT));
     git("add", "-A");
     ignoreLinesFixed(t.f.root);
     const check = ignoreLinesCheck(t.f)!;
@@ -97,7 +99,7 @@ describe("what an older gw wrote in a play's files", () => {
     expect(check.detail).toContain("plays/acme/p-01/snapshot.json (a key)");
     expect(check.fix).toStartWith("revoke the key where it was made");
     expect(JSON.stringify(check)).not.toContain(PLAIN);
-    write("plays/acme/p-01/snapshot.json", JSON.stringify(hideClay({ triggerSettings: { trg_1: { inputs: { apiKey: PLAIN, source: "website" } } }, mac: "x" })));
+    write("plays/acme/p-01/snapshot.json", JSON.stringify(hideClay(SNAPSHOT)));
     expect(ignoreLinesCheck(t.f)).toBeNull(); // as gw writes it now
   });
 

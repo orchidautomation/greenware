@@ -13,7 +13,7 @@ import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
-import { missingPeople, readPlan, withPeople } from "./plan-people.ts";
+import { readPlan, withPeople } from "./plan-people.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
@@ -474,8 +474,6 @@ export function applySetup(
   f: Factory, ref: PlayRef, artifactHash: string, waiveFieldBudget?: string, allowTables: string[] = [], consent: AudienceConsent = {},
 ): Setup {
   const dir = playDir(f, ref);
-  const missing = missingPeople(dir);
-  if (missing) throw new FactoryError(`Gate A: ${missing}`);
   const planned = loadPrereqs(dir);
   if (!planned) throw new FactoryError("Gate A needs prereqs.json, even when no prerequisites are needed. Replan and approve again.");
   // A recipe the plan reuses is reviewed like a prereqs.json entry with its id (ORCHID-421): its DSL and AST come from
