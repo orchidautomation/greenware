@@ -9,7 +9,6 @@ import { stageDef } from "../core/pipeline.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
 import { loadRequirements, requirementsDigest } from "../core/requirements.ts";
-import { approvalRemark } from "../core/gates.ts";
 import { currentRulings } from "../core/rulings.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
@@ -189,10 +188,6 @@ export function renderStagePrompt(
     const rulingLines = sources.map((s) => `- ${s.label}: ${feedbackExcerpt(s.text)}`);
     prompt += `\n\n## Rulings in force\n\nThis person's rulings hold for this stage. Do not contradict one; if this stage cannot follow one, stop and say why instead of deciding for them.\n\n${rulingLines.join("\n")}\n`;
     prompt += `\nIf this stage cannot honour one of these rulings — for example, it names an id or key that is no longer in the draft or the client — do not decide for the person: write \`blocked.json\` with \`blocked: true\`, \`kind: "person_todo"\`, the ruling and the id in \`blockedReason\`, and what they must re-rule in \`personAction\`. The play stops as blocked and waits for \`gw retry\`.\n`;
-  }
-  const remark = stage === "build" ? approvalRemark(f, play) : null;
-  if (remark) {
-    prompt += `\n\n## What the person said when approving\n\nA remark, not a ruling: they approved the plan as it stands, and this changes nothing in it. Build the approved plan. If the remark asks for something the plan doesn't do, don't build it and don't stop for it: say so in \`build.md\`. Gate B shows them the remark next to what you built.\n\n${quoteLines(remark)}\n`;
   }
   if (stopped.length) {
     const stopLines = stopped.map((s) => `- ${s.label}: ${feedbackExcerpt(s.text)}`);

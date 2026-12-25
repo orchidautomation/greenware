@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { readJson } from "./fsutil.ts";
 import { costOf, creditsSpent, type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
+import { pipelineFor } from "./pipeline.ts";
 import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { type AuditRecord, Contract } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -152,16 +153,17 @@ export function measuredLine(f: Factory, ref: PlayRef): string {
   return `${m.total} credits (${m.data} data + ${m.action ?? "no"} action), the mean of ${plural(m.runs, "completed test run")}${m.highest > m.total ? `, the costliest ${m.highest}` : ""}; ${month}`;
 }
 
-/** The full cost block for a gate: what is known about a run's cost, and the one limit on what tests may spend. */
+/** The full cost block for a gate: what is known about a run's cost, and, for a deliverable that Verify tests, the one limit on what tests may spend. */
 export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
   const cap = f.config.maxCreditsPerPlay;
   const signals = planSignals(planText(f, ref)).map((type) => signalLine(type, cap));
   const others = gate === "B" && othersLine(f, ref);
   if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, `spent in tests: ${spentLine(f, ref)}`, ...(others ? [`not counted: ${others}`] : []), ...signals];
   const plan = planEstimate(f, ref);
+  const tested = pipelineFor(loadPlay(f, ref).deliverable).some((s) => s.id === "verify");
   return [
     ...(plan ? [`cost: ~${plan.perRun}/run · ${plan.perMonth}/month planned, a guess: nothing is refused on it`] : []),
-    `test limit: ${cap} metered credits for the whole play, one row first. Clay may not report a run's cost until it ends, so tests can go over by one run (more if rows run together cost more than any run before them)`,
+    ...(tested ? [`test limit: ${cap} metered credits for the whole play, one row first. Clay may not report a run's cost until it ends, so tests can go over by one run (more if rows run together cost more than any run before them)`] : []),
     ...signals,
   ];
 }

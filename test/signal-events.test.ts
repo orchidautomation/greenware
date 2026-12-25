@@ -85,7 +85,7 @@ test("Gate A says Greenware makes the events and how to add real ones; with a pe
   expect(draftRows(ref).every((r) => r.lastRun)).toBe(true);
   expect(gateReviewLines(t.f, reviewed, "B").map((l) => l.text)).toContain(`  3 tested rows are signal events a person added (Clay lists them as manual): ${rows.map((r) => r.id).join(", ")}`);
   // A2 (the gold backtest) is unverified on signal events, so ORCHID-244 requires --accept-unverified.
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Signal-event test rows do not overlap closed-won gold" });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Signal-event test rows have no gold labels" });
 }, 120_000);
 
 test("rows typed in by any other path never count as real, and Greenware still makes its events", async () => {

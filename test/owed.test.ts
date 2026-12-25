@@ -51,12 +51,12 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history to hold out" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history" });
   await advance(t.f, ref, { runner, maxSteps: 30 });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   return ref;
 }
-const approveB = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin holds no gold history for A2", ackNoStandards: true, ackTodos });
+const approveB = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
 const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 

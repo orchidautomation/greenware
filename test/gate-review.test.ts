@@ -111,7 +111,7 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
   writeFileSync(contract, saved);
 
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot only", ackNoStandards: true });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
   await advance(t.f, ref, { runner: scripted });
   expect(flat(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8"))).toContain(line);
 }, 60_000);

@@ -54,13 +54,12 @@ gw client gold acme champions --audience "<champions-audience-id>"
 
 ## What Clarify asks, and good answers
 
-With no standards or decisions set, a real Clarify asked four questions and answered nine itself from the workspace (the ICP from the Knowledge Hub, the CRM from its app accounts, the `suppression_check` function, the paying-customer field):
+With no standards or decisions set, a real Clarify asked these questions and answered nine itself from the workspace (the ICP from the Knowledge Hub, the CRM from its app accounts, the `suppression_check` function, the paying-customer field). It also asked for a credit cap, which Clarify no longer does:
 
 ```text
 Q1 [P0, open] Who counts as a champion, and where does that list live today? … Does it include a LinkedIn URL per person?
 Q2 [P0, open] How should the old AE get the champion: a Salesforce Task assigned to them, a Slack DM, or enrollment in a sequence sent as that AE?
-Q3 [P0, open] What is the monthly Clay credit cap for this play, and the test budget?
-Q4 [P1, open] If the old AE has left acme or the old account has no owner, who gets the champion?
+Q3 [P1, open] If the old AE has left acme or the old account has no owner, who gets the champion?
 ```
 
 With the standards and decisions above, Clarify should answer the customer, exclusion, cooldown and handoff questions itself and cite them. What's left is yours (from the blueprint's intake list):
@@ -106,7 +105,7 @@ Check, in this order:
 4. **No release trigger in this publish.** Releasing held rows is a second trigger on the HELD LIST, added as a follow-up change when you turn the switch ON.
 5. **A `golive.md`**, if test runs write differently (test output stays in run outputs; the live ledger is unchanged). Each edit is one line, for example `- node "Run mode" tools.0.inputMappingConfig.run_mode.value: "test" → "production"`. The tested draft keeps the test values; Gate B shows "Will go live as" with each edit, and Publish applies them after approval and reads them back.
 
-**The cost** is stated in data **and** action credits. For an 8-step paid path, the worst case is about 13.9 data and 22 total credits per person. The budget comes from construction, not a counter node: batch size × schedule × worst-case cost. A batch of 25 people a week at 22 credits is at most 550 a week. That fits a 600-a-month decision only if the batch is 6, so expect the planner to propose a batch of 6 or ask you to raise the budget. That ruling is yours, at Gate A.
+**The cost** isn't a figure yet. The plan lists the paid steps, what drives each, and the volume. Spend is bounded by construction, not a counter node: a batch size and a schedule. Verify measures what a person costs, one row first. In one live build an 8-step paid path came to about 22 credits a person (13.9 data, the rest actions), so a batch of 6 a week stays near 600 a month and a batch of 25 doesn't. Because `budget.credits` above sets a cap, the contract carries `cost:600/month`: Gate B compares the measured figure with it and warns you when it's over. It never stops the play.
 
 **The contract** for this play should include:
 
@@ -140,7 +139,7 @@ gw questions acme/champions-01
 gw answer acme/champions-01 Q1 "Contact roles on closed-won opps in the last 24 months plus NPS 9-10; 2 signals minimum; LinkedIn URL required"
 gw answer acme/champions-01 --defaults
 gw show acme/champions-01                        # Gate A: graph, prereqs.json, golive.md, cost
-gw approve acme/champions-01 --gate A --comment "Batch of 6 a week; budget stays at 600/month"
+gw approve acme/champions-01 --gate A
 gw show acme/champions-01                        # Gate B: verification.md, accepted findings
 gw approve acme/champions-01 --gate B
 ```
@@ -150,7 +149,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/champions-01 --gate A --comment "Batch of 6 a week; budget stays at 600/month" --waive-gold "practice run"
+gw approve acme/champions-01 --gate A --waive-gold "practice run"
 gw approve acme/champions-01 --gate B --accept-unverified "practice run"
 ```
 
@@ -165,7 +164,7 @@ gw idea acme "champions-01: switch ON, add a second trigger on the HELD LIST to 
 - **Tight watched segment.** Two-signal minimum, LinkedIn URL required. Rows without one are skipped before any paid step.
 - **Free checks first.** Sanity, dedupe and the name-based hints are code nodes. Paid enrichment starts after them.
 - **Claygent last.** The use-case research runs only for rows that passed every check.
-- **Batch × schedule × worst case.** That's the only budget mechanism that holds under concurrent runs.
+- **Batch × schedule.** With the credits per run Verify measured, that's what bounds a month, and it holds under concurrent runs.
 
 ## Failure modes
 

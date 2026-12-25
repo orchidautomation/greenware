@@ -40,7 +40,7 @@ async function toGateA(opts: { gold: boolean }) {
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
-  decideGate(t.f, ref, opts.gold ? { gate: "A", decision: "approved" } : { gate: "A", decision: "approved", waiveGold: "No holdout yet" });
+  decideGate(t.f, ref, opts.gold ? { gate: "A", decision: "approved" } : { gate: "A", decision: "approved", waiveGold: "No holdout" });
   return ref;
 }
 
@@ -80,7 +80,7 @@ describe("Gate B counts every verdict that isn't a pass (GREE-14 #3)", () => {
 
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " ", ackNoStandards: true })).toThrow("--accept-failed");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true, asIs: true });
     expect(loadApproval(t.f, ref, "B")?.acceptFailed).toBe("Pilot only; the gold arrives next month");
   }, 60_000);
 });
@@ -232,8 +232,8 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
     const { ref } = await toFunctionGateB(false);
     expect(loadPlay(t.f, ref).statusMessage).toContain("provide gold data");
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow("--waive-gold");
-    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains yet" });
-    expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("No labeled domains yet");
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains" });
+    expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("No labeled domains");
   }, 60_000);
 
   test("Gate B enforces the unverified share and the waived holdout, with --accept-unverified recorded", async () => {
@@ -244,8 +244,8 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A3"], requiresAcceptance: true });
     expect(play.statusMessage).toContain('--accept-unverified "<reason>" required');
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("1/3");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist yet" });
-    expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("No holdout rows exist yet");
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist" });
+    expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("No holdout rows exist");
   }, 60_000);
 
   test("a pass without the configured real rows through its node is a flawed Verify, and a passed holdout needs its gold data", async () => {
@@ -255,7 +255,7 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
       writeJson(ctx, "verification.json", v);
     } });
     const { ref, advanceToB } = await toFunctionGateB(false, lax);
-    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains yet" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains" });
     const play = await advanceToB();
     expect(play).toMatchObject({ stage: "verify", status: "manual" });
     const errors = play.attempts.filter((a) => a.stage === "verify").flatMap((a) => a.errors).join(" ");

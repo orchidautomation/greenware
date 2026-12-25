@@ -12,7 +12,7 @@ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs in Salesf
 
 ```
 Decompose → Clarify → Research → Spec + Contract → Plan
-   ◆ Gate A: you approve the spec, the pass/fail contract, the plan and the budget
+   ◆ Gate A: you approve the spec, the pass/fail contract and the plan
 Build (official clay CLI) → Verify (an independent agent, on real records and holdouts) → Audit
    ◆ Gate B: you approve going live for one exact snapshot
 Publish (never launches sequences) → Document

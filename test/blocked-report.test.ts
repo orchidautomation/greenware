@@ -95,7 +95,7 @@ test("a blocked report on a to-do that isn't due before Build, or is recorded do
   await advance(t.f, ref, { runner: source });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: source });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["crm.hubspot"] });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["crm.attio"] });
   const blockedOn = (prereq: string): Runner => ({
     name: "prereq-blocker",
     runStage: async (ctx) => {
@@ -103,11 +103,11 @@ test("a blocked report on a to-do that isn't due before Build, or is recorded do
       return { ok: true };
     },
   });
-  recordPersonTodoDone(t.f, ref, "crm.hubspot", {}); // so Build's agent runs
+  recordPersonTodoDone(t.f, ref, "crm.attio", {}); // so Build's agent runs
   const first = await runCurrentStage(t.f, ref, { runner: blockedOn("slack.channel") });
   expect(first.attempts.at(-1)).toMatchObject({ stage: "build", outcome: "flawed" });
   expect(first.attempts.at(-1)?.errors.join(" ")).toContain("slack.channel is due before go-live, not before Build");
-  const second = await runCurrentStage(t.f, ref, { runner: blockedOn("crm.hubspot") });
+  const second = await runCurrentStage(t.f, ref, { runner: blockedOn("crm.attio") });
   expect(second.attempts.at(-1)).toMatchObject({ stage: "build", outcome: "flawed" });
   expect(second.attempts.at(-1)?.errors.join(" ")).toContain("records it done");
 }, 30_000);
