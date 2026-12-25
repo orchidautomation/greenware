@@ -50,6 +50,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/so there is nothing to pause$/, "-hasnt-published-anything-that-runs-in-clay-so-there-is-nothing-to-pause"],
   [/^published\.json names .* but (the signed snapshot|Publish's receipt) names/, "publishedjson-names--but-the-signed-snapshot-names--or-publishs-receipt"],
   [/^only published\.json says which workflow/, "only-publishedjson-says-which-workflow--runs-gw-pause"],
+  [/^Opt-out lists not checked/, "opt-out-lists-not-checked-gw-resume-gw-action"],
+  [/still holds the old one.*No action was performed|which opt-out lists would be used/, "still-holds-the-old-one--no-action-was-performed-gw-action"],
   [/can't be resumed/, "-cant-be-resumed-yet-or-cant-be-resumed-gw-resume"],
   [/its publish record (can't be read|names no live)/, "its-publish-record-cant-be-read-names-no-live-workflow-is-missing-or-is-still-to-come-gw-check"],
   [/reopen is for blocked, manual or stopped plays|hasn't passed Gate A yet/, "reopen-is-for-blocked-manual-or-stopped-plays-or-hasnt-passed-gate-a-yet"],
