@@ -831,7 +831,7 @@ Each line gives the reason Greenware had for not running the step. For a functio
 
 Run it only if the function or agent changes nothing and sends nothing, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`. Or approve, and try the step with the first live check.
 
-A step that writes to Audiences is listed when a test was refused for it, because [something live in the workspace may start from Audiences](/reference/troubleshooting#a-write-to-audiences). A function Greenware read during a test, and found to stay inside Clay, isn't listed. See [`test_writes_outside`](/reference/troubleshooting#test_writes_outside-exit-77) for how a test is checked.
+A step that writes to Audiences is listed when a test was refused for it, because [something live in the workspace may start from Audiences](/reference/troubleshooting#a-write-to-audiences), and when no run Verify used shows that it ran ("writes to Audiences, and no test has run it yet"). When a function is published again, the newest check of it counts. A function Greenware read during a test, and found to stay inside Clay, isn't listed. See [`test_writes_outside`](/reference/troubleshooting#test_writes_outside-exit-77) for how a test is checked.
 
 #### The audience it will run on
 

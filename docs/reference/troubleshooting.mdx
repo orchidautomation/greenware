@@ -886,7 +886,11 @@ this test would run the step "Save fit" (wfn_…), which writes to Audiences, an
 starts from Audiences (audience_segment trigger)
 ```
 
-The play's own draft never counts, because it isn't live. "Clay didn't show every … in this workspace" means one of those lists couldn't be read to its end, so nothing proves the write safe. For tables that is the usual answer outside Clay's Enterprise plans, whose logins alone can list tables, and in a workspace with more than 20 tables.
+The play's own draft never counts, because it isn't live. "Clay didn't show every … in this workspace" means one of those lists couldn't be read to its end, so nothing proves the write safe. For tables that is the usual answer outside Clay's Enterprise plans, whose logins alone can list tables.
+
+"Greenware reads the source of at most 20 tables before a test and this workspace has …" is Greenware's own limit, not Clay's. Each table takes a call of its own, one after the other, before every test that may save to Audiences. Delete tables nobody uses to get under it, or leave the write to its first live check.
+
+A paused workflow or trigger, a paused or errored signal and a paused ad sync don't count, because nothing starts from them now. When someone resumes one later, it may act on the records a test saved in the meantime. Before you resume one that reads Audiences, look at what its audience holds.
 
 You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as never run for real. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
 
@@ -894,9 +898,26 @@ You don't have to do anything: Verify tests every step before the write, and Gat
 
 The draft couldn't be read, or it changed between the check and the test. Nothing started. Retry in a moment, once nobody is editing the draft in Clay. For `runs resume` it means the version that run started on couldn't be read: leave the run paused and start a new test.
 
+### `draft_busy` (exit 77)
+
+A test and an edit met. While a test is checked and started, no `gw` command changes a draft it runs, or a function that draft calls, in any play of this client; while an edit is being sent, no test starts. Nothing was changed or started, and it isn't a failed attempt: the stage runs the same command again.
+
+```txt
+a test is being checked or is running on a draft this would change, and it must run the draft that was
+checked; nothing was changed
+```
+
+A command waits 20 seconds by itself before it says this. While a test is only being checked, every draft of the client waits, usually for a few seconds. From then on it is the drafts, functions, tables and Claygents that test read, until its command returns: at most 2 minutes, or as long as its `--wait` says (10 minutes at most). Reads never wait. The engine's own edits, such as the go-live edits at Publish, wait until the test is over.
+
+If a `gw` process is killed, what it held is free at once. A folder shared with another machine is the exception: there it takes up to 17 minutes.
+
+### `file_unreadable` (exit 77)
+
+A file a command names is missing, isn't a regular file, or doesn't hold a JSON object or list where Clay takes JSON. Nothing was sent. Greenware reads each file once and sends Clay what it read, so changing the file while the command runs changes nothing. Fix the path or the file, or pass the JSON inline. "more than one value of this call is too large" means two values over 100 KB in one command: make one of them smaller.
+
 ### `test_call_unclear` (exit 77)
 
-A test named a flag twice, used a flag Greenware hasn't reviewed, or named more than one step, so what Clay would run isn't clear. The message shows how to write it. For a held request it means the request names an older version of the draft or a single action: deny it in Clay and start the test again.
+A test named a flag twice, used a flag Greenware hasn't reviewed, or named more than one step, so what Clay would run isn't clear. The message shows how to write it. For a held request it means the request names an older version of the draft or a single action, or has a field Greenware doesn't know: deny it in Clay and start the test again.
 
 ### `downstream_writes_outside` (exit 77)
 

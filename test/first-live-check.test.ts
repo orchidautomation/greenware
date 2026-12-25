@@ -8,6 +8,9 @@ import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
+import { recordJudged } from "../src/core/test-guard.ts";
+import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -52,6 +55,12 @@ test("the sample play tests end to end, its suppression function included, and g
   const kept = readFileSync(evidence, "utf8");
   rmSync(evidence);
   expect(neverRunForReal(t.f, ref).map((s) => s.name)).toEqual(["Suppression check"]);
+  // A save to Audiences that a test was allowed to run stays on the list until a run Verify cites shows that it ran.
+  const [, step] = Object.entries(snapshotOf(t.f, ref)!.draftNodes!).find(([, n]) => n.name === "Suppression check")!;
+  recordJudged(t.f, ref, "twin", [], {}, { [step.hash]: "writes to Audiences" });
+  expect(neverRunForReal(t.f, ref)).toEqual([expect.objectContaining({ name: "Suppression check", why: "writes to Audiences, and no test has run it yet" })]);
+  await verifyRunEvidence(t.f, loadPlay(t.f, ref));
+  expect(neverRunForReal(t.f, ref)).toEqual([]);
   writeFileSync(evidence, kept);
 
   decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });

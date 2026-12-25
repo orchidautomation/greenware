@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { cachedSnapshots, judgedSteps, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
+import { cachedSnapshots, judgedSteps, recordJudged, recordRan, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
 import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import type { DraftFacts, ReadJson } from "../src/core/draft-reach.ts";
 import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
@@ -524,7 +524,6 @@ describe("a write to Audiences, and what live in the workspace it could set off"
       { [LIVE_LIST]: { data: [] } },
       { [LIVE_LIST]: { scope: "live", data: [], cursor: "next" } },
       { [SEQUENCES]: { data: [], cursor: "next" } },
-      { [TABLES]: { data: tables(21) } },
       { [TABLES]: { data: tables(1) } },
       source({}),
     ];
@@ -533,8 +532,12 @@ describe("a write to Audiences, and what live in the workspace it could set off"
       expect([Object.keys(more)[0], r.code, steps(r)]).toEqual([Object.keys(more)[0], "test_writes_outside", ["save"]]);
       expect(r.message).toContain("so something live may start from Audiences");
     }
-    // One Clay didn't answer may answer next time.
-    expect([judge({ [TABLES]: undefined })!.retryable, judge({ [TABLES]: { data: tables(21) } })!.retryable]).toEqual([true, false]);
+    // One Clay didn't answer may answer next time. More tables than Greenware reads is its own limit, and it says so.
+    expect(judge({ [TABLES]: undefined })!.retryable).toBe(true);
+    const many = judge({ [TABLES]: { data: tables(21) } })!;
+    expect([many.code, many.retryable]).toEqual(["test_writes_outside", false]);
+    expect(many.message).toContain("Greenware reads the source of at most 20 tables before a test and this workspace has 21");
+    expect(many.message).toContain("That limit is Greenware's own: a person deletes the tables nobody uses, or leaves this step to its first live check");
   });
 
   test("a list is read to its last page", () => {
@@ -550,6 +553,18 @@ describe("a write to Audiences, and what live in the workspace it could set off"
     expect(testRefusal(nodeTest("f", "--inputs", "{}"), on(g, { ...QUIET, ...columns, ...published(trigger("audience_segment")) }))!.message).toContain("writes to Audiences, and the live workflow wf_other");
   });
 
+  test("a table function's columns decide: only reads pass undeclared, one that writes or that Clay hides is refused", () => {
+    const g = graph(step("f", { tools: [{ toolType: "clay_function", tableId: "t_1", inputMappingConfig: {} }] }, ["start"]));
+    const column = (actionKey: string) => ({ type: "action", id: `f_${actionKey}`, name: actionKey, settings: { actionPackageId: "pkg_clay", actionKey } });
+    const reads = [{ type: "source", id: "f_in", name: "Inputs" }, { type: "basic", id: "f_d", name: "Domain" }, column("lookup-audiences-record")];
+    const on_ = (data: unknown) => on(g, { ...QUIET, "tables columns get t_1": data });
+    for (const call_ of [nodeTest("f", "--inputs", "{}"), WHOLE]) {
+      expect(testRefusal(call_, on_({ data: reads }))).toBeNull();
+      expect(testRefusal(call_, on_({ data: [...reads, column("salesforce-create-task")] }))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("salesforce-create-task") });
+      expect(testRefusal(call_, on_(undefined))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("gw client read-only acme t_1") });
+    }
+  });
+
   test("the workspace is read only for a draft that writes to Audiences in this test, and never for Build's own check", () => {
     const lists = (g: { reads: string[] }) => g.reads.filter((x) => x !== GRAPH);
     const plain = on(graph(step("find", {}, ["start"])), QUIET);
@@ -562,20 +577,70 @@ describe("a write to Audiences, and what live in the workspace it could set off"
     expect(asked).toEqual([]);
   });
 
-  test("Gate B hears of it: why it was refused, and nothing once a test ran it", () => {
-    const heard: [string[], Record<string, string>][] = [];
-    const over = { judged: (p: string[], r: Record<string, string>) => void heard.push([p, r]) };
+  test("Gate B hears of it: why it was refused, or that it waits for a run that shows it ran", () => {
+    const heard: [string[], Record<string, string>, Record<string, string>][] = [];
+    const over = { judged: (p: string[], r: Record<string, string>, s: Record<string, string>) => void heard.push([p, r, s]) };
     const [find, save] = [SAVE.nodes[1], SAVE.nodes[2]].map(nodeFingerprint) as [string, string];
     judge(published(trigger("audience_segment")), over);
-    expect(heard).toEqual([[[find], { [save]: expect.stringContaining("the live workflow wf_other starts") }]]);
+    expect(heard).toEqual([[[find], { [save]: expect.stringContaining("the live workflow wf_other starts") }, {}]]);
     heard.length = 0;
     judge({}, over);
-    expect(heard).toEqual([[[find], {}], [[save], {}]]);
+    // A test may run it now. That Clay was asked proves nothing: it may hold the call or refuse it.
+    expect(heard).toEqual([[[find], {}, { [save]: "writes to Audiences" }]]);
     // A test that didn't reach it says nothing about it.
     heard.length = 0;
     testRefusal(nodeTest("find", "--inputs", "{}"), on(SAVE, QUIET, over));
-    expect(heard).toEqual([[[find], {}]]);
+    expect(heard).toEqual([[[find], {}, {}]]);
   });
+
+  test("the newest judgment wins, and only a run settles a save", () => {
+    t = tempFactory();
+    const play = { client: "acme", id: "p" };
+    const { f } = t;
+    const now = () => { const j = judgedSteps(f, play, "twin"); return [[...j.proven].sort(), Object.fromEntries(j.refused)]; };
+    recordJudged(f, play, "twin", ["look", "call"], {}, { save: "writes to Audiences" });
+    const waits = "writes to Audiences, and no test has run it yet";
+    expect(now()).toEqual([["call", "look"], { save: waits }]);
+    // The function behind `call` was published again and sends: the step itself is the same.
+    recordJudged(f, play, "twin", ["look"], { call: "sends a message" });
+    expect(now()).toEqual([["look"], { save: waits, call: "sends a message" }]);
+    // A run settles the save, never a refusal, and the next test doesn't list the save again.
+    recordRan(f, play, "twin", ["save", "call", "look"]);
+    recordJudged(f, play, "twin", ["look"], {}, { save: "writes to Audiences" });
+    expect(now()).toEqual([["look", "save"], { call: "sends a message" }]);
+    // Something live starts from Audiences now, and a run from before doesn't change that.
+    recordJudged(f, play, "twin", [], { save: "writes to Audiences, and a signal watches" });
+    recordRan(f, play, "twin", ["save"]);
+    expect(now()).toEqual([["look"], { call: "sends a message", save: "writes to Audiences, and a signal watches" }]);
+    recordJudged(f, play, "twin", ["call"], {});
+    expect(now()[0]).toEqual(["call", "look"]);
+  });
+});
+
+test("an ungated AI step that can use Slack is refused in Verify on a real row and on its own, and the play stays where it was", () => {
+  const d = draft();
+  const people = d.must("workflows", "triggers", "create", d.wf, "--input", '{"triggerType":"audience_segment","segmentId":"audseg_closedwon45d","entityType":"ACCOUNT"}');
+  const company = d.tool("Company", "enrich-company", people.workflowNodeId);
+  const verify = (...args: string[]) => clayx(["workflows", ...args], d.verify);
+  const row = (verify("test-data", "seed", d.wf, "--trigger", people.resourceId).json as Json).data[0];
+  expect(row.origin).toBe("record");
+  const whole = ["test-data", "run", d.wf, "--trigger", people.resourceId, "--rows", row.id];
+  const run = (verify(...whole).json as Json).runs[0].workflowRunId as string;
+  d.settle(run);
+  // Classify is the one use of this action that stays inside Clay, unless it is given a server.
+  for (const useCase of ["decision", "claygent"]) {
+    const ai = d.node(`Message ${useCase}`, { nodeType: "tool", tools: [action("use-ai", { useCase: lit(useCase), mcpServers: lit("slack"), prompt: lit("Send this account's contact a Slack message") }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57")] }, company);
+    const before = loadPlay(d.f, d.play);
+    for (const args of [whole, ["test-data", "run", d.wf, "--rows", row.id], ["nodes", "test", d.wf, ai, "--source-run", run]]) {
+      const e = errorOf(verify(...args));
+      expect([args.join(" "), e.code, e.details.retryable]).toEqual([args.join(" "), "test_writes_outside", false]);
+      expect(e.details.outsideSteps.map((s: Json) => s.id)).toContain(ai);
+      expect(e.details.hint).toContain('Record the refused step as "not run for real" with this message, and go on');
+    }
+    // A refused call changes nothing about the attempt: no retry is used, and nobody is asked.
+    expect(loadPlay(d.f, d.play)).toEqual(before);
+  }
+  expect(outsideCalls()).toEqual([]);
 });
 
 test("another live workflow on Audiences: the save never runs, what comes before it still tests, and pausing that workflow allows it", () => {
@@ -621,6 +686,19 @@ describe("held requests", () => {
     expect(held("workflows.code.test", {})).toBeNull();
     expect(held("workflows.actions.test", {})!.code).toBe("test_call_unclear");
     expect(held("workflows.run", { startingNodeId: "a", nodeId: "w" })!.code).toBe("test_call_unclear");
+  });
+  test("one that starts at the trigger runs the whole draft, under any name the trigger has", () => {
+    for (const id of ["start", "wft_start"]) for (const action_ of ["workflows.run", "workflows.nodes.test"]) {
+      const on_ = { ...g, summary: { ...(g.summary as Json), triggers: [{ id: "wft_start", nodeId: "start" }] } };
+      expect(steps(held(action_, { startingNodeId: id, inputs: { domain: "a.example" }, preserveSuppliedInputs: true }, on_))).toEqual(["w"]);
+    }
+    const quiet = graph(step("a", {}, ["start"]));
+    expect(held("workflows.run", { startingNodeId: "start", inputs: {} }, quiet)).toBeNull();
+  });
+  test("a field nobody reviewed could make it run more, so it is refused and named", () => {
+    for (const input of [{ nodeId: "a", fromHere: true }, { nodeId: "a", inputs: {}, downstream: false }, { rowIds: ["1"], all: true }]) {
+      expect(held("workflows.nodes.test", input)).toMatchObject({ code: "test_call_unclear", message: expect.stringContaining(`("${Object.keys(input).at(-1)}")`) });
+    }
   });
   test("a request that names a version runs only when it is the draft as it is now", () => {
     const plain = graph(step("a", {}, ["start"]));

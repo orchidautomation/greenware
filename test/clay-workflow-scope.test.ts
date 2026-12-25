@@ -231,6 +231,7 @@ test("Build can test one persisted node or sandbox code, but spends only within 
   expect(clayx(["workflows", "runs", "test", wf], o).stderr).toContain("stage_permission_denied");
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows code") echo '{"success":true,"output":{"ok":true}}';;
   "workflows runs") echo '{"data":[]}';;`);
+  writeFileSync(join(playDir(t.f, play), "handler.py"), "def handler(context):\n    return {'ok': True}\n");
   const live = { ...o, mode: "live" as const };
   const active = acquireLease(t.f, { ...play, id: `${play.id}.build-test` }, newRunId());
   if ("busy" in active) throw new Error("unexpected Build lease");

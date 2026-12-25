@@ -285,7 +285,10 @@ const STOPPED_SIGNAL: ReadonlySet<unknown> = new Set(["Paused", "Errored", "Disa
 const STOPPED_SYNC: ReadonlySet<unknown> = new Set(["DRAFT", "PAUSED"]);
 const ENDED_SYNC: ReadonlySet<unknown> = new Set(["DONE", "FAILED", "BULK_ENRICHMENT_FAILED"]);
 const MAX_PAGES = 5;
-/** Each table takes a read of its own, and every test waits for them. A workspace with more counts as unread. */
+/**
+ * Each table takes a Clay call of its own, one after the other, before every test that may save to Audiences, and all of
+ * the workspace's lists together get 30 seconds (clayx METER_DEADLINE_MS). A workspace with more counts as unread.
+ */
 const MAX_TABLES = 20;
 
 /** Every row of a list, or null when it can't be read to its end. */
@@ -344,7 +347,8 @@ function startsFromAudiences(read: ReadJson): string | null {
   if (sync) return `the ad sync ${named(sync)} pushes an audience to an ad platform`;
 
   const tables = everyRow(read, ["tables", "list", "--limit", "100"]);
-  if (!tables || tables.length > MAX_TABLES) return unread("table");
+  if (!tables) return unread("table");
+  if (tables.length > MAX_TABLES) return `Greenware reads the source of at most ${MAX_TABLES} tables before a test and this workspace has ${tables.length}, so one of them may take its rows from Audiences. That limit is Greenware's own: a person deletes the tables nobody uses, or leaves this step to its first live check`;
   for (const table of tables) {
     const columns = /^t_[A-Za-z0-9_-]+$/.test(str(table.id)) ? everyRow(read, ["tables", "columns", "get", str(table.id)]) : null;
     if (!columns?.length) return unread("table's source");
@@ -590,6 +594,8 @@ export const draftWrites = (graph: unknown, start: readonly string[] | null, fac
  */
 export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, facts: DraftFacts): WriteStep[] | null {
   if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
+  // From the trigger, everything runs.
+  if (triggersOf(graph).has(nodeId)) return draftWrites(graph, null, facts);
   const nodes = graph.nodes as Raw[];
   const ids = new Set([nodeId]);
   if (fromHere) {
@@ -602,12 +608,18 @@ export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, fa
   return steps.length === ids.size ? steps.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, [])) : null;
 }
 
+/** Every id a graph's triggers go by, as a trigger or as a step. */
+export function triggersOf(graph: Raw): Set<string> {
+  const listed = isRecord(graph.summary) ? list(graph.summary.triggers).flatMap((t) => [str(t.id), str(t.nodeId)]) : [];
+  return new Set([...listed, ...list(graph.nodes).filter((n) => n.nodeType === "trigger").map(idOf)].filter(Boolean));
+}
+
 /** draftWrites, for a draft or for a function's published steps, whose caller may fix its inputs. */
 function reached(graph: unknown, start: readonly string[] | null, facts: DraftFacts, given: Given, seen: readonly string[]): WriteStep[] {
   const nodes = isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? (graph.nodes as Raw[]) : null;
   if (!nodes || !isRecord(graph) || !isRecord(graph.summary) || !nodes.every(idOf)) return [UNREAD];
   const byId = new Map(nodes.map((n) => [idOf(n), n]));
-  const triggers = new Set([...list(graph.summary.triggers).flatMap((t) => [str(t.id), str(t.nodeId)]), ...nodes.filter((n) => n.nodeType === "trigger").map(idOf)].filter(Boolean));
+  const triggers = triggersOf(graph);
   const draft: Draft = { byId, triggers: start ? new Set(start) : triggers, given };
   const routes = routesOf(nodes, graph.summary.edges);
   const steps = nodes.filter((n) => n.nodeType !== "trigger");

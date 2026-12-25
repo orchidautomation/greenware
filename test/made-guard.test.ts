@@ -617,6 +617,8 @@ describe("on simulated Clay", () => {
 
 // Review scene 4, on a play without a signal: its tests run on real records, and a row an agent types isn't one.
 describe("a play that listens to no signal", () => {
+  /** From now on Clay doesn't say what any table function does. */
+  const hideColumns = () => injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 4, code: "forbidden", message: "no access", times: 1000 });
   async function lookalikes(id: string) {
     t?.cleanup();
     t = tempFactory();
@@ -633,12 +635,15 @@ describe("a play that listens to no signal", () => {
   }
 
   test("a gated draft tests as before: seeded rows, any typed row, and the report says what they were", async () => {
-    // Its table function is undeclared, and its gate reads the run_mode a merge step fixes at test.
+    // Its table function is declared by nobody, and its gate reads the run_mode a merge step fixes at test.
     const { play, runner } = await lookalikes("gated");
     expect(await advance(t.f, play, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(readFileSync(join(playDir(t.f, play), "verification.md"), "utf8")).toContain("3 test rows were run: 3 real records. Greenware counted this itself");
     const other = await lookalikes("typed-test");
-    // A typed row follows the rule made events do: what its table function does, nobody can tell yet.
+    // Clay shows the table's columns: inputs, plain ones and a record lookup. That proves it only reads, so a typed row may run.
+    expect(other.run(other.type({ domain: "bare.example" })).stderr).toBe("");
+    // The same draft while Clay doesn't show them: what the function does, nobody can tell, until a person says so.
+    hideColumns();
     expect(refused(other.run(other.type({ domain: "bare.example" }))).message).toContain("--play typed-test");
     declareReadOnly(t.f, "acme", "t_suppress", { play: "typed-test", read: asPerson });
     // What the row says about the mode changes nothing: the draft fixes it.
@@ -653,13 +658,15 @@ describe("a play that listens to no signal", () => {
     expect(run(seeded).stderr).toBe("");
   });
 
-  test("typed inputs never reach a step that writes or may, and test one a person says only looks something up", async () => {
+  test("typed inputs never reach a step that writes or may, and test one that Clay or a person says only looks something up", async () => {
     const { play, wf, first } = await lookalikes("step");
     const node = twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]).nodeId;
     const table = twin(["workflows", "nodes", "create", wf, "--input", TABLE(first())]).nodeId;
     const step = (id: string) => verifyCall(play, ["workflows", "nodes", "test", wf, id, "--inputs", '{"domain":"typed.example"}']);
     expect(refused(step(node)).code).toBe("made_event_write");
-    expect(refused(step(table)).code).toBe("made_event_write");
+    expect(step(table).stderr).toBe("");
+    hideColumns();
+    expect(refused(step(table))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("--play step") });
     declareReadOnly(t.f, "acme", "t_suppress", { play: "step", read: asPerson });
     expect(step(table).exitCode).toBe(0);
   });

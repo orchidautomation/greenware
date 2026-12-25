@@ -8,9 +8,9 @@ import { judgedSteps } from "./test-guard.ts";
  * The steps no test ever ran for real (ORCHID-752): the test guard stops before a step that can send or write outside
  * Clay, so approving Gate B is the first time it runs. Gate B names each one, and ops.md says how a person tries them on
  * a few records first. Read from the engine-signed snapshot. A step the guard read and proved stays inside Clay is left
- * out. A write to Audiences is listed when a test was refused for what it could set off, and not while the draft only
- * holds it off: that is the play's own record. The reason is the one the guard gave. When the guard's record is missing
- * or was edited, every step outside Clay is still listed.
+ * out. A write to Audiences is listed when a test was refused for what it could set off, or when no run Verify cites
+ * shows that it ran, and not while the draft only holds it off: that is the play's own record. The reason is the one the
+ * guard gave. When the guard's record is missing or was edited, every step outside Clay is still listed.
  */
 export function neverRunForReal(f: Factory, ref: PlayRef): OutsideStep[] {
   const nodes = Object.entries(snapshotOf(f, ref)?.draftNodes ?? {}).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger");
