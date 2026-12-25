@@ -2,9 +2,9 @@ import type { Factory } from "./factory.ts";
 import { hostName, inspectRun } from "./lease.ts";
 import { isHeld } from "./hold.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlaysWithProblems, type PlayRef } from "./play.ts";
+import { listPlaysWithProblems, type PlayRef, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
-import { goesOnByItself, pendingWait } from "./wait-out.ts";
+import { diedLongAgo, goesOnByItself, longDead, pendingWait } from "./wait-out.ts";
 
 /** One play as `gw resume` sees it: whether its run died, and why it is resumed or left. */
 export interface ResumeItem {
@@ -39,6 +39,8 @@ function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {
   }
   switch (play.status) {
     case "running":
+      // `gw resume` also runs after a reboot with nobody there, so it keeps the limit gw run and the board have.
+      if (diedLongAgo(play, run)) return leave(`${longDead(play, run)}. To go on: gw retry ${refString(play)}`);
       return { resume: true, why: `its run died: ${run.reason}` };
     case "ready": {
       // Its attempt closed as interrupted too, but no run of it died: it waits for something that passes with time.

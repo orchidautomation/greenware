@@ -15,7 +15,7 @@ import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { engineSkew } from "../core/engine-version.ts";
 import { withPlayLease } from "../core/lease.ts";
-import { type Clock, holdWait, systemClock, waiterAlive, pendingWait } from "../core/wait-out.ts";
+import { type Clock, goesOnByItself, heldByAnother, holdWait, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting, systemClock, takeTurn, waiterAlive } from "../core/wait-out.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -92,7 +92,7 @@ const SIGNUM: Record<"SIGHUP" | "SIGINT" | "SIGTERM", number> = { SIGHUP: 1, SIG
 export interface RunHereOptions {
   /** What to do when the play waits by itself (wait-out.ts): sit it out and go on (default), or return the waiting play. */
   onWait?: "sit" | "return";
-  /** The keeper of a play that waits for the Claude login: it sits that out too, trying again now and then. */
+  /** The keeper: started by gw itself, not by a person, to carry a play on. It sits a wait for the Claude login out too. */
   keep?: boolean;
   /** Nobody told this gw to run the play: checked once it holds the lease (RunStageOptions). */
   mayGoOn?: RunStageOptions["mayGoOn"];
@@ -104,6 +104,18 @@ export interface RunHereOptions {
 
 /** Whether the play is still in the wait it was in: nobody stopped it, tried it or moved it on meanwhile. */
 const sameWait = (a: PlayState, b: PlayState): boolean => pendingWait(b) !== undefined && b.wait?.until === a.wait?.until && b.wait?.tries === a.wait?.tries;
+
+/** Change the play under its lease, or null when another process holds it for longer than a moment. */
+async function changePlay(f: Factory, ref: PlayRef, change: (now: PlayState) => PlayState): Promise<PlayState | null> {
+  for (const until = Date.now() + 2_000; ; await Bun.sleep(50)) {
+    try {
+      return withPlayLease(f, ref, () => change(loadPlay(f, ref)));
+    } catch (e) {
+      if (!(e instanceof PlayBusyError)) throw e;
+      if (Date.now() > until) return null;
+    }
+  }
+}
 
 /**
  * Run a play on, and sit out each wait for something that passes with time (wait-out.ts). No lease is held while waiting, so a
@@ -120,29 +132,44 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
       if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
     },
   };
-  let play = o.keep && pendingWait(loadPlay(f, ref)) ? loadPlay(f, ref) : await advance(f, ref, { ...opts, mayGoOn: o.mayGoOn });
+  let play = loadPlay(f, ref);
+  /** What the person set while the play waited holds for its next try. The play as it stops, when that can't be read. */
+  const settingsProblem = async (as: PlayState): Promise<PlayState | null> => {
+    try {
+      readSettingsAgain(f, ref);
+      return null;
+    } catch (e) {
+      return (await changePlay(f, ref, (p) => (sameWait(as, p) ? stopWaiting(f, p, (e as Error).message) : p))) ?? loadPlay(f, ref);
+    }
+  };
+  const sits = o.keep && pendingWait(play) && !goesOnByItself(f, play);
+  if (o.mayGoOn && pendingWait(play)) {
+    const stopped = await settingsProblem(play); // gw run read them before it ran the plays ahead of this one
+    if (stopped) return stopped;
+  }
+  if (!sits) play = await advance(f, ref, { ...opts, mayGoOn: o.keep ? stillGoesOn(f) : o.mayGoOn });
   for (;;) {
     const wait = pendingWait(play);
     if (!wait || o.onWait === "return" || (wait.kind === "login" && (!o.keep || wait.source === "clay"))) return play;
-    try {
-      play = withPlayLease(f, ref, () => {
-        const now = loadPlay(f, ref);
-        return sameWait(play, now) ? holdWait(f, now) : now;
-      });
-    } catch (e) {
-      if (e instanceof PlayBusyError) return loadPlay(f, ref); // someone else is on it
-      throw e;
-    }
-    if (pendingWait(play)?.until !== wait.until) return play;
+    const taken = await changePlay(f, ref, (now) => (sameWait(play, now) && !heldByAnother(now.wait!) ? holdWait(f, now) : now));
+    if (!taken) return loadPlay(f, ref); // someone else is on it
+    play = taken;
+    if (pendingWait(play)?.until !== wait.until || heldByAnother(play.wait!)) return play;
     (o.say ?? console.error)(`${refString(ref)}: ${play.statusMessage}`);
     await clock.sleep(Date.parse(wait.until!), signal);
-    const now = loadPlay(f, ref);
+    let now = loadPlay(f, ref);
+    if (wait.kind === "usage_limit") {
+      // The other plays waited for the same reset: one goes on at a time.
+      for (let turn = 0; !signal.aborted && sameWait(play, now) && (turn = takeTurn(f, clock.now())) > clock.now(); now = loadPlay(f, ref)) await clock.sleep(turn, signal);
+    }
     if (signal.aborted || !sameWait(play, now)) return now;
     // `gw update` ran meanwhile: this process has the old code, so a new one goes on.
     if (engineSkew()) {
-      spawnRun(f, ref);
+      leaveWaiting(f, ref);
       return now;
     }
+    const stopped = await settingsProblem(now);
+    if (stopped) return stopped;
     try {
       play = await advance(f, ref, { ...opts, mayGoOn: (p) => sameWait(now, p) });
     } catch (e) {
@@ -183,7 +210,7 @@ export async function runHere(f: Factory, ref: PlayRef, o: RunHereOptions = {}):
   });
   let play: PlayState;
   try {
-    return await driveOn(f, ref, ac.signal, o);
+    play = await driveOn(f, ref, ac.signal, o);
   } finally {
     for (const [sig, h] of handlers) process.off(sig, h);
   }
@@ -275,11 +302,25 @@ export const KEEP_WAITING = "GW_KEEP_WAITING";
  * play's own tab does it. True when one was started.
  */
 export function leaveWaiting(f: Factory, ref: PlayRef): boolean {
-  const play = loadPlay(f, ref);
-  const wait = pendingWait(play);
-  if (!wait || usingHerdr(f) || (wait.kind === "login" && wait.source === "clay") || waiterAlive(wait) || inspectRun(f, play).state === "live") return false;
-  spawnRun(f, ref, true).child.on("error", () => {});
-  return true;
+  const alone = (play: PlayState): boolean => {
+    const wait = pendingWait(play);
+    return wait !== undefined && !(wait.kind === "login" && wait.source === "clay") && !heldByAnother(wait);
+  };
+  if (usingHerdr(f) || !alone(loadPlay(f, ref))) return false;
+  try {
+    // Started and put on record under the lease, so two gw that leave the same play waiting start one process.
+    return withPlayLease(f, ref, () => {
+      const play = loadPlay(f, ref);
+      if (!alone(play)) return false;
+      const { child } = spawnRun(f, ref, true);
+      child.on("error", () => {});
+      if (child.pid) holdWait(f, play, child.pid);
+      return true;
+    });
+  } catch (e) {
+    if (e instanceof PlayBusyError) return false; // it runs, or another gw is doing this
+    throw e;
+  }
 }
 
 /**

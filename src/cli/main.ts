@@ -49,7 +49,7 @@ import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
-import { awaitsClayLogin, goesOnByItself, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
+import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -1187,7 +1187,11 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, c.exit);
         }
       }
-      for (const x of listPlays(f)) leaveWaiting(f, x);
+      for (const x of listPlays(f).filter(sound)) {
+        leaveWaiting(f, x);
+        const run = inspectRun(f, x);
+        if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
+      }
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;

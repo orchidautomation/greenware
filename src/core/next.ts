@@ -14,7 +14,7 @@ import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
-import { gaveUp, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
+import { diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -212,6 +212,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     }
     case "running": {
       const r = run ?? inspectRun(f, play);
+      if (diedLongAgo(play, r)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: longDead(play, r) };
       if (r.state === "stale") {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: `the gw process running ${title} is gone (${r.reason}); retry recovers it` };
       }

@@ -1164,6 +1164,13 @@ const PERSON_CONFIRMATION = new Set([
 const BULK_PAUSE_FLAGS = new Set(["--run-id", "--dry-run", "--submission-id", "--intent"]);
 
 /** Spend-class commands that only stop runs. */
+/** Whether this call starts runs or otherwise spends (an approval performs what Clay held). Stopping a run doesn't. */
+export function startsRuns(args: string[]): boolean {
+  const c = classify(args);
+  const command = c.path.join(" ");
+  return !c.help && (c.cls === "spend" ? !STOPS_RUNS.has(command) : command === "approvals approve");
+}
+
 const STOPS_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs bulk stop"]);
 
 /** Ends what a call holds. `unclear`: it may still reach Clay (`mayStillLand`). */

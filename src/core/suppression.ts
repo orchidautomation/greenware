@@ -221,7 +221,7 @@ export function planListsMissing(f: Factory, play: PlayRef): { needed: string[];
  * The hash of a saved suppression list's generated code (or CSV if no .py exists), or null when absent. Keyed, because a
  * committed plain hash of a list of one gives it away; `like` is a recorded hash to answer in the same form.
  */
-function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
+export function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
   const dir = join(clientDir(f, clientId), "suppression");
   const path = [`${name}.py`, `${name}.csv`].map((file) => join(dir, file)).find((p) => existsSync(p));
   if (!path) return null;
