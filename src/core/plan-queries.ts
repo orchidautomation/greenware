@@ -316,7 +316,7 @@ export const simulatedQueryGuide = (): string => `
 
 This factory runs on simulated Clay, whose Salesforce answers only part of what the real one does. Nothing below makes a query wrong, but Build can't test one that goes past it and stops there. Choose a form it answers when one does the job; otherwise keep the right query and say under \`## Risks\` that simulated Clay can't test it.
 
-- It answers SELECT with plain and related fields, WHERE with =, !=, <, >, LIKE, IN, NOT IN, AND, OR, NOT and brackets, dates and date literals, ORDER BY, LIMIT and OFFSET. It does not answer COUNT() or any other function, GROUP BY, a subquery, TYPEOF, a fiscal date literal, LAST_N_YEARS, or ORDER BY on a picklist: sort, count and group in a code step.
+- It answers SELECT with plain and related fields, WHERE with =, !=, <, >, LIKE, IN, NOT IN, AND, OR, NOT and brackets, dates and date literals, ORDER BY, LIMIT and OFFSET. It answers up to two of Id IN (SELECT AccountId FROM …) and Id NOT IN (SELECT AccountId FROM …), which is how one query leaves out customers: add AccountId != null inside the brackets. It does not answer COUNT() or any other function, GROUP BY, a subquery in SELECT, TYPEOF, a fiscal date literal, LAST_N_YEARS, or ORDER BY on a picklist: sort, count and group in a code step.
 - It holds these objects and fields: ${simulatedObjects()}. Owner, Account and RecordType can be followed.
 - Its records are made up. What a lookup returns here never confirms a field, a stage or a record type of the client's own Salesforce.
 `;

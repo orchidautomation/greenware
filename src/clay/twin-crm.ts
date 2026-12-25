@@ -1,4 +1,4 @@
-import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, soqlTests } from "./soql.ts";
+import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "./soql.ts";
 import { RECORD_TYPES, recordTypeId } from "./twin-record-types.ts";
 import { crmTables, deals, OWNER_ID, RECORDS } from "./twin-records.ts";
 import { isObject, simulatedId } from "./twin-simulate.ts";
@@ -121,12 +121,13 @@ function soql(query: string): Answer {
   if (wrong.length) throw new Refused(`${wrong.map((e) => `${e.code}: ${e.message}${e.fix ? `. Instead: ${e.fix}` : ""}`).join("; ")}. Salesforce refuses this query, or never matches it`);
   const gaps = soqlGaps(q, tables());
   if (gaps.length) throw notSimulated(gaps.join("; nor "));
-  for (const t of soqlTests(q.where)) {
+  for (const t of withSubqueries(q).flatMap((one) => soqlTests(one.where))) {
     const [v] = t.values;
     if (t.op === "LIKE" && v?.kind === "text" && !v.text.replace(/[%_]/g, "").trim()) throw new Refused(`the SOQL query asks for ${t.field.join(".")} LIKE '${v.text}', which matches every record: the value it was built from is empty`);
   }
-  const answer = found(answerSoql(q, tables()), READ);
-  const assumed = [answer.assumed, soqlAssumed(q)].filter(Boolean).join(". ");
+  const blanks = new Set<string>();
+  const answer = found(answerSoql(q, tables(), blanks), READ);
+  const assumed = [answer.assumed, soqlAssumed(q), ...blanks].filter(Boolean).join(". ");
   return assumed ? { ...answer, assumed } : answer;
 }
 
