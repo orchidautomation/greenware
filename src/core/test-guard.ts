@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepsNow, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
+import { allOf, type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepsNow, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
@@ -199,13 +199,9 @@ function findings(graph: Graph, scope: RunScope, facts: DraftFacts): WriteStep[]
 
 /** One entry for each step, in the order they run, with all it may do. */
 function perStep(graph: Graph, found: readonly WriteStep[]): OutsideStep[] {
-  const steps = new Map<string, OutsideStep>();
-  for (const { id = "", name, why } of found) {
-    const had = steps.get(id);
-    if (!had) steps.set(id, { id, name, why });
-    else if (!had.why.includes(why)) had.why += `, and ${why}`;
-  }
-  return inRunOrder([...steps.values()], wiresOf(graph));
+  const steps = new Map<string, WriteStep[]>();
+  for (const w of found) steps.set(w.id ?? "", [...(steps.get(w.id ?? "") ?? []), w]);
+  return inRunOrder([...steps].map(([id, writes]): OutsideStep => ({ id, name: writes[0]!.name, why: allOf(writes) })), wiresOf(graph));
 }
 
 /** Each step with every step before it. */
@@ -298,12 +294,13 @@ const MAX_COMMANDS = 25;
 
 function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: OutsideStep[], call: TestCall, missed: boolean, found: readonly WriteStep[]): TestRefusal {
   const before = stepsLeadingTo(graph, outside.map((s) => s.id));
-  const testInstead = [
+  const commands = [
     ...before.map((id) => `gw clay workflows nodes test ${wf} ${id} --inputs '<json>'`),
     ...outside.map((s) => `gw clay workflows nodes get ${wf} ${s.id}`),
-  ].slice(0, MAX_COMMANDS);
+  ];
+  const testInstead = commands.slice(0, MAX_COMMANDS);
   const what = call.held ? "approving this held test" : scope.kind === "step" && !scope.fromHere ? "this one-step test" : "this test";
-  const how = `${before.length ? "test each step before it on its own, using the step before's output as its --inputs, then read" : "read"} the refused step with nodes get to see the message or record it would receive (testInstead lists the commands)`;
+  const how = `${before.length ? "test each step before it on its own, using the step before's output as its --inputs, then read" : "read"} the refused step with nodes get to see the message or record it would receive (testInstead lists ${commands.length > MAX_COMMANDS ? `the first ${MAX_COMMANDS} of ${commands.length} commands` : "the commands"})`;
   // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
   const sure = found.some((w) => isKnown(w) || w.kind === "spreads");
   const lookup = found.some((w) => !isKnown(w) && w.kind !== "spreads") ? `. ${sure ? "A refused step" : "One"} that only looks something up needs no live-run check, so never add one to get it tested: it stays not tested, and Gate B lists it` : "";

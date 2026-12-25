@@ -7,7 +7,7 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PL
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
+import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
@@ -2278,7 +2278,8 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       const { code, message, ...details } = outside;
       return { denied: { ...denial(o, classified, EXIT_DENIED, code, message, details), ...(judged ? { judged } : {}) } };
     }
-    if (starts) starts = { ...starts, ...(leaves ? { leaves } : {}), ...(judged ? { judged } : {}) };
+    const held = approval ? { ...(heldRows ? { rows: heldRows } : {}), ...(sourceRun ? { sourceRun } : {}), ...(heldTyped ? { typed: true as const } : {}) } : undefined;
+    if (starts) starts = { ...starts, ...(leaves ? { leaves } : {}), ...(judged ? { judged } : {}), ...(held ? { held } : {}) };
     hold?.narrow([...read]);
   }
 
@@ -2556,7 +2557,7 @@ function drawnRows(args: string[], path: string[], json: unknown): string[] | un
 }
 
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
-interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number; leaves?: LeavingStep[]; judged?: JudgedStep[] }
+interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number; leaves?: LeavingStep[]; judged?: JudgedStep[]; held?: HeldData }
 
 function runsStarted(raw: { exitCode: number; stderr: string }, r: ClayCallResult, { runs, seed }: SpendStart, receiptJson: unknown, resumed?: string): StartedRuns {
   if (raw.exitCode !== 0) return heldApproval(raw.stderr) || definitelyNotAccepted(r) || UNPAID.has(clayErrorCode(raw.stderr) ?? "") ? { started: [], notStarted: runs } : { started: null };
@@ -2568,8 +2569,9 @@ function runsStarted(raw: { exitCode: number; stderr: string }, r: ClayCallResul
   const parts = (json: unknown) => {
     const j = json as Record<string, unknown> | undefined;
     const receipt = (j?.result ?? j) as { runId?: unknown; workflowRun?: { id?: unknown }; body?: unknown; failedRows?: unknown; failedRowIds?: unknown } | undefined;
-    const one = receipt?.runId ?? receipt?.workflowRun?.id;
+    // An approved request's answer keeps what the held command would have said in `result.body`.
     const body = receipt?.body as typeof receipt;
+    const one = receipt?.runId ?? receipt?.workflowRun?.id ?? body?.runId ?? body?.workflowRun?.id;
     const failed = [receipt?.failedRows, receipt?.failedRowIds, body?.failedRows, body?.failedRowIds].find(Array.isArray) as unknown[] | undefined;
     return { ids: typeof one === "string" ? [one] : extractTestRuns(json).map((x) => x.runId), failed: failed?.length ?? 0 };
   };
@@ -2618,7 +2620,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   const added = result.exitCode === 0 ? (result.json as { data?: unknown } | undefined)?.data : undefined;
   const typed = recordIds && { rowsChecked: true as const, agentRows: typedByAgent(Array.isArray(added) ? added.filter((x) => x && typeof x === "object") : [], recordIds) };
   const drawn = result.exitCode === 0 && !classified.help ? drawnRows(args, classified.path, result.json) : undefined;
-  record(o, args, result, human, receiptJson, callId, typed ?? (drawn || began ? { ...began, ...(began && starts?.leaves ? { leaves: starts.leaves } : {}), ...(began && starts?.judged ? { judged: starts.judged } : {}), ...(drawn ? { clayRows: drawn } : {}) } : undefined));
+  record(o, args, result, human, receiptJson, callId, typed ?? (drawn || began ? { ...began, ...(began && starts?.leaves ? { leaves: starts.leaves } : {}), ...(began && starts?.judged ? { judged: starts.judged } : {}), ...(began && starts?.held ? { held: starts.held } : {}), ...(drawn ? { clayRows: drawn } : {}) } : undefined));
   return result;
 }
 

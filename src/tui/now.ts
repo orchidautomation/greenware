@@ -195,7 +195,8 @@ function gate(f: Factory, play: PlayState): DetailLine[] {
     ...(assumed ? [{ text: `Approving builds on ${plural(assumed, "assumed answer")}.`, tone: "warn" as const }] : []),
     { text: "" },
     { text: `Press a to approve (you type approve to confirm), x to reject with a comment.`, tone: "dim" },
-    { text: `next: gw approve ${refString(play)} --gate ${g}`, tone: "id" },
+    // This pane reads nothing from Clay, so at Gate B it has no hash to give: the review has.
+    { text: g === "B" ? `next: gw show ${refString(play)} (prints the approve command with its hash)` : `next: gw approve ${refString(play)} --gate ${g}`, tone: "id" },
   ];
 }
 

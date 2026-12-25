@@ -32,7 +32,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { type DraftSteps, draftStepLines, openSteps, refusedSteps } from "./gate-steps.ts";
+import { type DraftSteps, draftStepLines, type Covered, comparedSteps, openSteps } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
@@ -191,6 +191,13 @@ function recordPreview(f: Factory, ref: PlayRef, gate: "A" | "B", hash: string, 
   const kept = previews(f, ref, gate).filter((x) => x.hash !== hash);
   writeJson(previewPath(f, ref, gate), { previews: [{ hash, files: fp.files, bound: fp.hash, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });
 }
+
+const utc = (at: string) => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
+/** Which review an approval without a hash was about. */
+const coveredLine = ({ hash, at }: Covered): string =>
+  hash && at ? `This approval covers the Gate B review shown at ${utc(at)}, hash ${hash}`
+  : at ? `This approval covers the steps as Clay showed them when the play reached Gate B, at ${utc(at)}: nobody has opened a review of it`
+  : "This approval covers no review: nobody has opened one, and the draft has no step that sends or writes";
 
 /** What a person is shown when they open a review: its hash, and at Gate B the steps it covers, to show with it. */
 export interface GateReviewed { hash: string | null; steps?: DraftSteps }
@@ -399,6 +406,8 @@ export interface GateDecision {
   asIs?: boolean | string[];
   /** Lines the person approving should see as Gate A applies: replaced filters, both counts, a boundary tolerance. */
   report?: (line: string) => void;
+  /** Called once Gate B is approved without a hash: which review that covered, to say after the decision. Without this it goes to `report`. */
+  covered?: (line: string) => void;
   /** Called once an approval with a comment is recorded: what the comment does, for `--json`. The same sentence goes to `report`. */
   commented?: (c: ApprovalComment) => void;
   /** Called once a rejection is recorded: what became of each answer (`Q1: …`) in its comment, for `--json`. The same sentences go to `report`. */
@@ -1485,11 +1494,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       );
     }
   }
+  let covers: Covered | undefined;
   if (coversSteps) {
     // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't
     // shown. Last of all the checks, so a refusal for a missing flag never costs a second look.
-    const refused = refusedSteps(f, state, artifactHash, d.expectedArtifactHash);
-    if (refused) {
+    const compared = comparedSteps(f, state, artifactHash, d.expectedArtifactHash);
+    if (compared && "covers" in compared) covers = compared.covers;
+    else if (compared) {
+      const refused = compared;
       recordPreview(f, ref, "B", refused.hash, gateFingerprint(f, ref, "B"));
       throw new FactoryError(
         [
@@ -1518,6 +1530,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedLive,
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
+    review: covers?.at || covers?.hash ? covers : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
   });
   let approval: Approval;
@@ -1530,6 +1543,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  // Without a hash nobody said which review they read, so the answer does.
+  if (covers && d.expectedArtifactHash === undefined) (d.covered ?? d.report)?.(coveredLine(covers));
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
