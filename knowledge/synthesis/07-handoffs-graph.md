@@ -1,6 +1,6 @@
 # 07b · Handoff graph: a Salesforce task for the right rep
 
-The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on one account known to be in the CRM before go-live (07, rule 7).
+The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on accounts known to be in the CRM before go-live (07, rule 7). It leaves out the live-run check that goes before each write (07, rule 8). Add it, and send the step before the write there instead: a code step's `transition_to` names its target, so change that name too.
 
 Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section below is also in the cookbook page `route-to-reps`, and the two must stay the same.
 

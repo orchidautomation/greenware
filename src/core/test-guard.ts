@@ -307,7 +307,10 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
   ].slice(0, MAX_COMMANDS);
   const what = call.held ? "approving this held test" : scope.kind === "step" && !scope.fromHere ? "this one-step test" : "this test";
   const how = `${before.length ? "test each step before it on its own, using the step before's output as its --inputs, then read" : "read"} the refused step with nodes get to see the message or record it would receive (testInstead lists the commands)`;
-  const route = scope.kind === "step" && !scope.fromHere ? "" : ". To run the whole draft in one test, Build puts a rules step before the refused one that goes on only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step";
+  // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
+  const route = scope.kind === "step"
+    ? ". A test of one step skips the live-run check before a write, so never test the writing step itself: only a run of the whole draft ends at a check that is off"
+    : ". To run the whole draft in one test, Build puts a live-run check right before the refused step: a rules step that goes on to it only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step. The check is off only when the draft itself fixes that value, not when the row or a workflow input decides it";
   return {
     code: "test_writes_outside",
     message: `${what} would run ${named(outside)}. Greenware never runs a step from a test unless it is proven to stay inside Clay`,

@@ -40,7 +40,7 @@ Any column whose name contains `email` or `phone`, and any value that looks like
 
 ## What Clarify asks, and good answers
 
-Routing plays ask more than most, because only you know the roster and the CRM rules. With no decisions recorded, a real Clarify asked seven: whether Clay may create Leads or only Tasks in the CRM, where the account owner lives and which accounts count as existing, the new-business roster, the Gmail path, the alert and what the 5-minute SLA measures, daily volume and a credit cap, and the form payload. The `routing.owner` and `routing.roster` decisions below answer two of those before Clarify runs. Question numbers come from Clarify, so match by meaning.
+Routing plays ask more than most, because only you know the roster and the CRM rules. With no decisions recorded, a real Clarify asked seven: whether Clay may create Leads or only Tasks in the CRM, where the account owner lives and which accounts count as existing, the new-business roster, the Gmail path, the alert and what the 5-minute SLA measures, daily volume, and the form payload (it also asked for a credit cap, which Clarify no longer does). The `routing.owner` and `routing.roster` decisions below answer two of those before Clarify runs. Question numbers come from Clarify, so match by meaning.
 
 | Question | Good answer |
 |---|---|

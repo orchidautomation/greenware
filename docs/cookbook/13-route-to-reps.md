@@ -334,7 +334,7 @@ A held company costs a person time, so report how many were held for each reason
 
 The writes change nothing on simulated Clay, and each says so (`simulated: nothing was sent or changed`). On real Clay a test run writes for real, so Greenware refuses any test that could reach one of the five writes outside Clay. With the live-run checks above in place, the whole graph tests up to them.
 
-Clay doesn't publish what the Salesforce steps return. Where simulated Clay had to choose a shape, the step's output carries a `simulatorAssumption` line. **Before go-live, run one account you know is in Salesforce through the client's workspace and check that it reaches Create account task.** If the real shape differs, the code above stops the run and says so.
+Clay doesn't publish what the Salesforce steps return. Where simulated Clay had to choose a shape, the step's output carries a `simulatorAssumption` line. **Before go-live, run accounts you know are in Salesforce through the client's workspace and check that they reach the live-run check before Create account task.** If the real shape differs, the code above stops the run and says so.
 
 ## Check at Gate A
 
@@ -342,7 +342,7 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 - **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.
 - **Every lookup has a not-found route**, and a failed lookup never takes it.
 - **The owner's active flag is checked before the task.** Salesforce refuses a task for someone who has left.
-- **The contract names one account known to be in the CRM** and says it must reach the task step before go-live.
+- **The contract names accounts known to be in the CRM** (three, unless you changed `minRealRowsPerAssertion`) and says they must reach the live-run check, the last step before the task. The task itself is written only once the play is live.
 - **Salesforce is connected with a user who may create tasks and leads**, and the Clay app is in the Slack channel. `gw clay --client acme app-accounts list --filter type=salesforce` lists the connection.
 
 ## Failure modes

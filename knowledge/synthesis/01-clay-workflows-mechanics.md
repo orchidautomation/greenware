@@ -589,7 +589,7 @@ gw clay workflows graph validate <wf>   # valid: false exits 2 with error.code v
 gw clay workflows graph format <wf>     # re-layout; persists a snapshot
 gw clay workflows diagram <wf>          # .diagram is Mermaid: render it as a ```mermaid block
 
-# ── 6. Estimate ───────────────────────────────────────────────────────────
+# ── 6. Estimate (for a person who asks; stage agents skip it) ─────────────
 gw clay workflows estimate-credits <wf>                        # .estimatedCredits: draft, per run
 gw clay workflows estimate-credits <wf> --node <waterfallNodeId>
 gw clay credits balance                                        # balance, actionExecutionBalance (internal check)
@@ -748,7 +748,7 @@ Sources: `S/workflows-discover-actions/cost-and-budget.md`, `CLI §workflows est
 | `estimatedCredits: null` | Something in scope cannot be priced (a missing action, or a waterfall without configured providers). **The cost is unknown, not zero.** Do not quote a figure. |
 | All zeros | Nothing in scope charges credits. |
 
-- Re-run the estimate after every edit. Multiply by the record count **only when each record starts one run**.
+- An estimate is for the draft as it was: when a person asks for one, run it again after an edit. Multiply by the record count **only when each record starts one run**.
 - **Greenware refuses nothing on an estimate.** A missing, failed or fan-out estimate never stops a plan or a test run. After Build the engine records Clay's figure for a person to read; Gate B shows what test runs measured (`dataCreditsUsed`, `actionCreditsUsed`).
 - Catalog `creditCost` and `usesPrivateKeyCost` are plan base prices, not configured-run quotes. Never sum them into a total. A missing price means unknown, not free.
 
@@ -1053,13 +1053,12 @@ clay workflows nodes create <wf> --input crm.json          # → CRM
 clay workflows graph get <wf> --mode full | jq '.summary.edges'   # check the ruleId and default edges persisted
 ```
 
-**Step 6. Validate, show, estimate.**
+**Step 6. Validate and show.**
 
 ```bash
 clay workflows graph validate <wf> | jq '{valid, errors}'
 clay workflows graph format <wf>
 clay workflows diagram <wf> | jq -r '.diagram'
-clay workflows estimate-credits <wf> | jq '.estimatedCredits'   # null → "cannot reliably estimate"
 ```
 
 **Step 7. Test on a real record.** The CRM upsert writes outside Clay, so get the user's consent naming the record and step, or let the approval card ask.

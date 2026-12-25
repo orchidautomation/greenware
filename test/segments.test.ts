@@ -3,9 +3,11 @@ import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } 
 import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { prepareStageContext } from "../src/core/context.ts";
+import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { SegmentContract } from "../src/core/schemas.ts";
 import { checkSegmentCount, saveSegment, validateSegmentContract } from "../src/core/segments.ts";
 import { parseGolden, setStandard } from "../src/core/standards.ts";
@@ -224,6 +226,17 @@ test("Gate A refuses tampered evidence, contract or spec, another run, another p
   savePlay(t.f, { ...state, id: other.id });
   expect(() => saveSegment(t.f, other)).toThrow(/signed segment count/);
   expect(creates()).toBe(0);
+});
+
+test("Gate A names the limit on test runs only for a deliverable that has a Verify stage", () => {
+  gate();
+  const shown = () => gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n");
+  expect(loadPlay(t.f, ref).deliverable).toBe("segment");
+  expect(shown()).not.toMatch(/test limit|one row first/);
+  for (const [deliverable, tested] of [["segment", false], ["one_off_search", false], ["workflow", true], ["function", true], ["routine", true]] as const) {
+    savePlay(t.f, { ...loadPlay(t.f, ref), deliverable });
+    expect([deliverable, creditLines(t.f, ref, "A").some((l) => l.startsWith("test limit: 500 metered credits"))]).toEqual([deliverable, tested]);
+  }
 });
 
 test("applied standards require every same-entity golden; membership uses the counted filter and every page, not record contents", () => {

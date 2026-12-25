@@ -54,7 +54,7 @@ function runner(seen: Seen, over: { prereqs?: ReturnType<typeof watch>; readme?:
   } };
 }
 
-async function approved(id: string, over: Parameters<typeof runner>[1] = {}) {
+async function approved(id: string, over: Parameters<typeof runner>[1] & { ruling?: string } = {}) {
   t = tempFactory();
   const seen: Seen = { stages: [], prompts: {} };
   const go = runner(seen, over);
@@ -64,7 +64,7 @@ async function approved(id: string, over: Parameters<typeof runner>[1] = {}) {
   const atA = await advance(t.f, ref, { runner: go });
   expect(atA.statusMessage).toStartWith("Gate A");
   const gateA = gateReviewLines(t.f, atA, "A").map((l) => l.text).join("\n");
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history to hold out", comment: "1 as recommended" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history", comment: over.ruling });
   return { ref, go, seen, gateA };
 }
 
@@ -101,7 +101,7 @@ describe("a play whose only trigger is a signal", () => {
     expect(lines).not.toMatch(/real (signal )?events/);
 
     // It is a note: the flags are the ones this play needed anyway (its waived holdout and no client standards).
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No closed-won history to hold out", ackNoStandards: true });
+    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No closed-won history", ackNoStandards: true });
     const refused = await advance(t.f, ref, { runner: go, maxSteps: 2 });
     expect(refused.attempts.at(-1)).toMatchObject({ stage: "document", outcome: "flawed" });
     expect(refused.attempts.at(-1)!.errors.join()).toContain('must say the workflow was "tested on 3 events Greenware made from real records"');
@@ -193,7 +193,7 @@ describe("a job-change play", () => {
   });
 
   test("an audience with no records gets events in the plan's shape, and says so", async () => {
-    const { ref, go, seen } = await approved("empty", { prereqs: watch("nobody@nowhere.example") });
+    const { ref, go, seen } = await approved("empty", { prereqs: watch("nobody@nowhere.example"), ruling: "[GREENWARE] watchlist: start with nobody on it" });
     const b = await advance(t.f, ref, { runner: go });
     expect(b.stage).toBe("gate_b");
     expect(seen.prompts.verify).toContain("holds no records");

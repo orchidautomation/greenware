@@ -37,10 +37,10 @@ A plain approval is refused, because approving past an open question would drop 
 
 ```text
 $ gw approve acme/rule-01 --gate A
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Approve with --comment "<your rulings>" (for example "1-4 as recommended"), or reject with --comment to replan.
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. The seed AE or the candidate territory owner approves? (recommended: seed AE). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
 ```
 
-Two ways forward:
+Every question needs an answer. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
 
 ```bash
 # The plan is right once your rulings are applied: approve with them. Build follows the rulings where they differ from plan.md.
@@ -126,10 +126,10 @@ The limit is on what Clay metered, checked before each spend-class call, so the 
 | Message | Why | Instead |
 |---|---|---|
 | `… is waiting at Gate A, so there is nothing to reopen` | The play is at the gate | `gw approve … --comment` or `gw reject …` there |
-| `… is stopped at Gate A; reopen is for blocked or manual plays (at a gate, reject)` | You took it off the board with `gw stop` | `gw retry <play>` puts it back where it was, then rule on it there |
-| `… is at Gate B; reopen is for blocked or manual plays (at a gate, reject)` | Reopen works only on a play that stopped for a person (blocked or manual) after the gate | `gw reject <play> --gate B --to plan --comment "<rulings>"` for a replan, or wait for the play to stop |
-| `… hasn't passed Gate A yet: …` | Nothing to void | Answer the questions, or `gw retry` |
+| `… is at Gate B; reopen is for blocked, manual or stopped plays` | Reopen works only on a play that stopped after the gate: blocked, manual, or by you with `gw stop` | `gw reject <play> --gate B --to plan --comment "<rulings>"` for a replan, or wait for the play to stop |
+| `… hasn't passed Gate A yet: …` | Nothing to void, also when you stopped the play at Gate A | Answer the questions, or `gw retry <play>`, then rule at the gate |
 | `Reopening a gate needs a comment` | Rulings are the point | `--comment "<rulings>"` |
+| `Nothing was approved: … isn't a plain yes` | The comment is neither a yes nor a ruling that starts with a number or key | Start each ruling with what it answers (`1: …`), or pick one of the two commands it prints |
 | `--approve can't apply: …` | The ruling has no `Plan limit:` line, Gate A's approval no longer covers the current artifacts, or the plan needs a decision of its own from you (gold data, a blocked requirement, a new signal and the rest listed in [section 1](#1-rulings-at-gate-a)) | Reopen without `--approve`, then approve the replan at the gate |
 
 ## 5. Stopping and resuming
@@ -143,7 +143,7 @@ gw retry acme/lal-cap
 
 ## Practice the moves
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), this play goes through a replan, a pause, a ruling and a Gate B rejection, then publishes on simulated Clay. The practice agents replay a recording, so they don't act on your rulings. You're practicing the commands and seeing where each one sends the play:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), this play goes through a replan, a pause and a Gate B rejection, then publishes on simulated Clay. The practice agents replay a recording, so they don't act on your rulings. You're practicing the commands and seeing where each one sends the play:
 
 <!-- walkthrough: rulings -->
 
@@ -153,7 +153,7 @@ gw answer acme/rule-01 --defaults                 # stops at Gate A
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"      # Plan runs again, back to Gate A
 gw stop acme/rule-01 --comment "AE team on offsite until Monday"                    # off the board
 gw retry acme/rule-01                             # back at Gate A
-gw approve acme/rule-01 --gate A --comment "Seed AE approves, as recommended" --waive-gold "practice run"
+gw approve acme/rule-01 --gate A --comment "looks good" --waive-gold "practice run"
 gw reject acme/rule-01 --gate B --comment "Rep task due next business day, not same day"   # Build runs again, back to Gate B
 gw approve acme/rule-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```

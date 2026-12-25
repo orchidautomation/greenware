@@ -151,14 +151,14 @@ test("GREE-13 #6 (f05): at Gate A an unreadable requirements.json is a pending r
   const good = readFileSync(file, "utf8");
   writeFileSync(file, good.replace('"source":"none"', '"source":"planner"'));
   expect(pendingRulings(t.f, ref).unreadable).toContain("requirements.json");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Labels arrive next month" })).toThrow(/requirements\.json, which can't be read/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" })).toThrow(/^Cannot approve the plan: requirements\.json: /);
   // Valid again, but the planner turned the blocked row into a guess behind the person's back.
   const flipped = JSON.parse(good);
   flipped.requirements.find((r: { key: string }) => r.key === "persona.default2").status = "guess";
   writeFileSync(file, JSON.stringify(flipped));
   expect(keysLeftBlockedWithoutRuling(t.f, ref)).toEqual(["persona.default2"]);
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "looks fine, ship it, no more notes", waiveGold: "Labels arrive next month" })).toThrow("persona.default2 was blocked after Research");
-  decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "persona.default2: VP RevOps as recommended", waiveGold: "Labels arrive next month" });
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "ship it", waiveGold: "Pilot has no holdout labels" })).toThrow("persona.default2 was blocked after Research");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "persona.default2: VP RevOps as recommended", waiveGold: "Pilot has no holdout labels" });
   expect(loadPlay(t.f, ref).stage).toBe("build");
 }, 30_000);
 
@@ -167,7 +167,7 @@ test("GREE-12 #5: a function plan's Gate A comment reaches Build through feedbac
   const runner = new ScriptedRunner("function");
   const ref = createPlay(t.f, "acme", "Normalize incoming domains as a reusable function", { id: "fn" });
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_a");
-  const comment = "Ruling on the open decision: return null, never a guessed id, when no match";
+  const comment = "1: return null, never a guessed id, when no match";
   decideGate(t.f, ref, { gate: "A", decision: "approved", comment });
   const dir = join(playDir(t.f, ref), "feedback");
   expect(existsSync(dir)).toBe(true);
@@ -187,10 +187,10 @@ test("GREE-17 sibling: a ruling or waiver of \"ok\" is refused; real text passes
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_a");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "ok", waiveGold: "pilot data arrives later" })).toThrow("needs more than an acknowledgement");
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "ok", waiveGold: "Pilot has no holdout labels" })).toThrow("needs more than an acknowledgement");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "consent.eu: eGift only", waiveGold: "ok" })).toThrow("--waive-gold needs more than an acknowledgement");
   expect(existsSync(join(playDir(t.f, ref), "setup.json"))).toBe(false);
-  decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "consent.eu: eGift only", waiveGold: "pilot data arrives later" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "consent.eu: eGift only", waiveGold: "Pilot has no holdout labels" });
   expect(loadPlay(t.f, ref).stage).toBe("build");
 }, 30_000);
 

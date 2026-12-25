@@ -148,18 +148,18 @@ export function changeCommand(play: PlayState, words = "<what to change>", opts:
     const reopen = `gw reopen ${ref} --gate A ${comment}`;
     if (!opts.running && ["stopped", "blocked", "manual"].includes(play.status)) return `To change it: ${reopen}`;
     if (!opts.running && play.status === "gate" && !opts.answers) return `To change it: gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to plan" : ""} ${comment}`;
-    return `${play.status === "running" || opts.running ? "Stop it first" : "To change it, stop it first"}: ${stop}, then: ${reopen}`;
+    return `${play.status === "running" || opts.running ? "Stop it first" : "To change it, stop it first"}: ${stop} && ${reopen}`;
   }
   const reject = `gw reject ${ref} --gate A${opts.answers && order.includes("research") ? " --to research" : ""} ${comment}`;
   if (play.stage === "gate_a" && play.status === "gate") return `To change it: ${reject}`;
-  if (play.stage === "gate_a" && play.status === "stopped") return `Put it back at the gate first: gw retry ${ref}, then: ${reject}`;
+  if (play.stage === "gate_a" && play.status === "stopped") return `Put it back at the gate first: gw retry ${ref} && ${reject}`;
   // Before Gate A the person's answers are what a new Research reads; anything else they type is Gate A's to take.
   // One command per answer, and -- before the text: "--defaults" is an answer here, not a flag.
-  const answers = opts.answers ? rulingAnswers(words).answers.map((a) => `gw answer ${ref} ${a.id} -- ${quoteArg(oneLine(a.text))}, then: `) : [];
+  const answers = opts.answers ? rulingAnswers(words).answers.map((a) => `gw answer ${ref} ${a.id} -- ${quoteArg(oneLine(a.text))} && `) : [];
   const again = answers.length ? `${answers.join("")}gw retry ${ref} --from research` : null;
   if (play.stage === "clarify" && play.status === "waiting_human" && !opts.running) return `Answer its questions first (gw questions ${ref}), then at Gate A: ${reject}`;
-  if (play.status === "running" || opts.running) return `Stop it first: ${stop}, then: ${again ?? `gw retry ${ref}, then at Gate A: ${reject}`}`;
-  if (again) return `To change it: ${play.status === "stopped" ? "" : `${stop}, then: `}${again}`;
+  if (play.status === "running" || opts.running) return again ? `Stop it first: ${stop} && ${again}` : `Stop it first: ${stop} && gw retry ${ref}, then at Gate A: ${reject}`;
+  if (again) return `To change it: ${play.status === "stopped" ? again : `${stop} && ${again}`}`;
   return `Get it to Gate A first: gw ${play.status === "ready" ? "run" : "retry"} ${ref}, then: ${reject}`;
 }
 

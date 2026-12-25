@@ -325,7 +325,7 @@ async function built(id: string, extra?: { name: string; body: (from: string) =>
   await advance(t.f, play, { runner });
   acceptAllDefaults(t.f, play);
   await advance(t.f, play, { runner });
-  decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history to hold out" });
+  decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history" });
   let s = await advance(t.f, play, { runner, maxSteps: 1 });
   if (extra?.fixes) {
     expect(s).toMatchObject({ stage: "build", status: "ready" });
@@ -357,7 +357,7 @@ describe("on simulated Clay", () => {
     expect(report).toContain("No test row was run.");
     const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
     expect(lines).toContain(note);
-    expect(lines).toContain('gw client read-only acme t_suppress (only if it changes nothing), then gw reject acme/open --gate B --to verify --comment "test it now"');
+    expect(lines).toContain('only if it changes nothing: gw client read-only acme t_suppress && gw reject acme/open --gate B --to verify --comment "test it now"');
 
     declareReadOnly(t.f, "acme", "t_suppress", { note: "a lookup in our partner list" });
     decideGate(t.f, play, { gate: "B", decision: "rejected", to: "verify", comment: "test it now" });
@@ -549,7 +549,9 @@ describe("on simulated Clay", () => {
     const before = process.env.GW_CLAY_BIN;
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
       `"workflows graph") echo '${JSON.stringify(draft({ set: UPSERT }, wf))}';;`,
-      `"workflows triggers") echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}';;`,
+      // Nothing live starts from Audiences, so only the invented event stands in the way.
+      `"workflows triggers") if [ "$3" = "list" ]; then echo '{"scope":"live","data":[]}'; else echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}'; fi;;`,
+      `"signals list"|"sequences list"|"ad-syncs list"|"tables list") echo '{"data":[]}';;`,
       `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
       `"workflows test-data"|"workflows runs") echo '{"data":[]}';;`,
       `"approvals get") echo '{"id":"aar_1","action":"workflows.runs.test","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":[{"domain":"northwind.example"}]}}}';;`,
@@ -575,7 +577,7 @@ describe("a play that listens to no signal", () => {
     await advance(t.f, play, { runner });
     acceptAllDefaults(t.f, play);
     await advance(t.f, play, { runner });
-    decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history to hold out" });
+    decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history" });
     const s = await advance(t.f, play, { runner, maxSteps: 1 });
     const wf = snapshotOf(t.f, s)!.workflowId;
     const type = (inputs: object) => (verifyCall(play, ["workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ inputs }])]).json as { data: { id: string }[] }).data[0]!.id;

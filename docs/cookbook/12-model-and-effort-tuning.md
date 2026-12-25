@@ -202,7 +202,7 @@ How to read it, one row per configuration and measured stage:
 
 Nothing is scored by a model: every column is read from what the engine already recorded, and `gw bench` never judges prose. A change is worth keeping when `1ST PASS` and `ATTEMPTS` hold, `P/F/U` and `LOOPS` don't get worse, and `COST` or `TIME` goes down. One trial per play is a sample of one, so raise `trials`, or add plays, before believing a small difference.
 
-A trial that ends `manual` or `blocked` is a result, not a crash: it counts as a failed trial, shows in `STOPPED`, and the other trials still run. `failures-bench`, in the same `~/.greenware/app/fixtures/bench/suites/` folder, holds one play that completes, one whose Spec never validates and one whose Build stops on a to-do only a person can do:
+A trial that ends `manual` or `blocked` is a result, not a crash: it counts as a failed trial, shows in `STOPPED`, and the other trials still run. `failures-bench`, in the same `~/.greenware/app/fixtures/bench/suites/` folder, holds one play that completes, one whose Spec never validates and one whose Build stops on a connection only a person can make:
 
 ```text
 gw bench failures-bench · 3 plays × 1 configuration × 1 trial · runner scripted · spec → verify
@@ -210,12 +210,12 @@ gw bench failures-bench · 3 plays × 1 configuration × 1 trial · runner scrip
 CONFIG   STAGE   MODEL          1ST PASS  ATTEMPTS  LOOPS  P/F/U  CREDITS  COST  TIME  STOPPED
 default  spec    opus·medium    2/3       1.33      –      –      –        –     0.1s  manual 1
 default  plan    opus·medium    2/2       1         –      –      40       –     0.2s
-default  build   sonnet·medium  1/2       1         0      –      15       –     0.2s  blocked 1
+default  build   sonnet·medium  1/1       1         0      –      15       –     0.2s  blocked 1
 default  verify  sonnet·medium  1/1       1         –      3/0/1  –        –     0.2s
 
 default: 1 completed, 2 failed (3 trials)
 ✗ default · broken-spec #1: manual at spec: Spec + Contract failed validation 2 times: attempt 2 …
-✗ default · blocked-build #1: blocked at build: Build stopped on your to-do signal.news. · do thi…
+✗ default · blocked-build #1: blocked at build: Build stopped on your to-do crm.attio. · do thi…
 Results: benchmarks/failures-bench/results/2026-12-11T19-05-22Z.json
 ```
 

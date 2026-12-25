@@ -517,7 +517,7 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
 }
 
 /** How to have Greenware test what it couldn't, for the person at Gate B. */
-export const testableCommand = (ref: string, why = "") => /gw client read-only \S+ \S+/.test(why) ? `${/gw client read-only \S+ [\w-]+/.exec(why)![0]} (only if it changes nothing), then gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm, then gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+export const testableCommand = (ref: string, why = "") => /gw client read-only \S+ \S+/.test(why) ? `only if it changes nothing: ${/gw client read-only \S+ [\w-]+/.exec(why)![0]} && gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {

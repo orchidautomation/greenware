@@ -134,7 +134,7 @@ test("GREE-13 #3: a standing approval recorded for a prose ruling is declined wh
   const p = loadPlay(t.f, ref);
   expect(p.autoApprove).toBeUndefined();
   expect(p.stage).toBe("gate_a");
-  expect(p.statusMessage).toContain("asked for a change");
+  expect(p.statusMessage).toContain("which only you can decide");
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 });
 
