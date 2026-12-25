@@ -8,7 +8,7 @@ import { deals } from "../src/clay/twin-records.ts";
 import { sameId } from "../src/clay/twin-soql.ts";
 import { clientDir, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, playDir, refString } from "../src/core/play.ts";
-import { planQueryErrors, planQueryNotes } from "../src/core/plan-queries.ts";
+import { planQueryErrors, planQueryNotes, salesforceReads } from "../src/core/plan-queries.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
@@ -69,7 +69,7 @@ test("every mistake is said at once, because a planner gets one retry", () => {
 
 test("a form Salesforce's pages don't settle is a line at Gate A, and simulated Clay stops on it without calling it wrong", () => {
   const deep = (n: number) => `SELECT Id FROM Account WHERE ${"(".repeat(n)}Name = 'a'${")".repeat(n)}`;
-  for (const [query, what] of [["SELECT Id FROM Account;", "a closing semicolon"], ["SELECT Id FROM Account WHERE CreatedDate > 2026-01-31T09:00Z", "the date 2026-01-31T09:00Z"], ["SELECT Id FROM Account WHERE OwnerId = ''", "OwnerId = '', an ID that is empty"], ["SELECT NEWFN(Name) FROM Account", "NEWFN()"], ["SELECT Id FROM Account ALL ROWS", "ALL ROWS"], ["SELECT Id FROM Account OFFSET 5 LIMIT 5", "LIMIT after OFFSET"], [deep(20_000), "brackets nested more than 100 deep"]] as const) {
+  for (const [query, what] of [["SELECT Id FROM Account;", "a closing semicolon"], ["SELECT Id FROM Account WHERE CreatedDate > 2026-01-31T09:00Z", "the date 2026-01-31T09:00Z"], ["SELECT Id FROM Account WHERE OwnerId = ''", "OwnerId = '', an ID that is empty"], ["SELECT NEWFN(Name) FROM Account", "NEWFN()"], ["SELECT Id FROM Account ALL ROWS", "ALL ROWS"], ["SELECT Id FROM Account WHERE DAY_ONLY(CreatedDate) = TODAY", "DAY_ONLY() with TODAY"], ["SELECT Id FROM Opportunity WHERE IsWon = 1", "IsWon = 1, a number for true or false"], ["SELECT Id, (SELECT Line__c.Name FROM Lines__r WHERE Line__c.Qty__c > 1 ORDER BY Line__c.Name) FROM Order_Form__c", "whether Line__c is the object Lines__r reads"], ["SELECT Id FROM Account OFFSET 5 LIMIT 5", "LIMIT after OFFSET"], [deep(20_000), "brackets nested more than 100 deep"]] as const) {
     const { dir } = plan([lookup(query)]);
     expect([what, planQueryErrors(dir)]).toEqual([what, []]);
     expect(planQueryNotes(dir, "live").unchecked).toContain(what);
@@ -85,6 +85,7 @@ test("a form Salesforce's pages don't settle is a line at Gate A, and simulated 
   for (const part of ["Prospecting, which has no quotes: text fails without them", "LIMIT N"]) expect(planQueryNotes(bare, "live").unchecked).toContain(part);
   // A part these rules pass over is named too.
   const parts = planQueryNotes(plan([lookup("SELECT OwnerId, COUNT(Id) FROM Opportunity WHERE DAY_ONLY(CreatedDate) = 2026-01-01 AND {{more}} GROUP BY OwnerId HAVING COUNT(Id) > 1")]).dir, "live").unchecked;
+  expect(planQueryNotes(plan([lookup("SELECT Id FROM Lead WHERE DAY_ONLY(convertTimezone(CreatedDate)) = 2026-01-01")]).dir, "live").guesses).toBeUndefined();
   for (const part of ["DAY_ONLY() in WHERE", "a condition that a step fills in", "HAVING"]) expect(parts).toContain(`${part}, in Find won deals`);
 });
 
@@ -208,6 +209,10 @@ test("a text value put into a query is said at Gate A until a code step escapes 
   expect(values(by("company_soql"), "skipped when empty", escapes("company_soql"))).toBe("");
   // A name proves nothing alone, nor does a step that escapes another value or says it doesn't.
   for (const other of ["Code: Rank; outputs: `$.y`", escapes("site_soql"), escapes("company_soql").replace("escapes", "does not escape")]) expect(values(by("company_soql"), "skipped when empty", other)).toContain("{{company_soql}}");
+  // One value used by two steps is named once, with both.
+  const twice = values(by("company"), "", lookup(by("company"), "", "Find leads"));
+  expect(twice).toContain("nothing says {{company}} (Find accounts, Find leads) is escaped");
+  expect(twice).toContain("what happens when {{company}} (Find accounts, Find leads) is empty");
   // An ID is no text, and a value inside a subquery is one too.
   expect(values("SELECT Id FROM Task WHERE WhatId = '{{account}}'", "skipped when empty")).toBe("");
   expect(values("SELECT Id, (SELECT Id FROM Contacts WHERE LastName = '{{who}}') FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Email = '{{mail}}')", "skipped when empty")).toMatch(/\{\{who\}\}.*\{\{mail\}\}/);
@@ -241,30 +246,65 @@ test("what Research didn't confirm for this client's Salesforce is one line at G
   const lines = gateReviewLines(t.f, ref, "A").map((l) => l.text).filter((x) => x.startsWith("Guess:"));
   expect(lines).toHaveLength(1);
   for (const part of ["RecordType.DeveloperName 'New_Business' (Find won deals)", "StageName 'Closed Won'", "the field Segment__c", "Segment__c 'Mid'"]) expect(lines[0]).toContain(part);
-  // A verified requirement counts when its evidence is a read of Salesforce, and names the field the value is for.
-  const verified = (evidence: string, answer = "Opportunity record type New_Business", over = {}) => guesses(FIXED, { requirement: { status: "verified", source: "workspace", answer, evidence, ...over } });
+  // A verified requirement counts when its answer gives the value, its evidence is a lookup that brought it back, and the ledger shows that lookup.
   const READ = "salesforce-lookup-via-soql: SELECT DeveloperName FROM RecordType WHERE SobjectType = 'Opportunity' returned New_Business";
-  expect(verified(READ)).toBeUndefined();
-  for (const [evidence, answer, over] of [["audiences fields list-values opportunity_type", undefined, {}], ["Clay's opportunity_type list has New_Business, the record type", undefined, {}], ["Salesforce's Opportunity record type (RecordType.DeveloperName)", undefined, {}], [READ, undefined, { status: "inferred" }], [READ, undefined, { source: "precedent" }], [`${READ} (simulated Clay)`, undefined, {}], [READ, "RecordType is not New_Business", {}], ["salesforce-lookup-via-soql: 120 deals", "opportunity_type is New_Business", {}]] as const) expect([evidence, answer, verified(evidence, answer, { ...over })]).toEqual([evidence, answer, expect.stringContaining("New_Business")]);
-  // A field of the client's own needs a read of Salesforce or its field list; Clay's own copy of the data has other names.
-  const field = (evidence: string) => guesses("SELECT Id, Segment__c FROM Account", { requirement: { status: "verified", source: "workspace", answer: "Segment__c on Account", evidence } });
-  expect(field("audiences fields list has Segment__c")).toContain("the field Segment__c");
-  for (const evidence of ["salesforce-lookup-via-soql: SELECT Segment__c FROM Account LIMIT 1", "actions dynamic-fields for Salesforce create-object lists object_fields|Segment__c"]) expect([evidence, field(evidence)]).toEqual([evidence, undefined]);
-  // Read on simulated Clay, it says nothing about the client's own Salesforce, even once the factory is live.
-  const read = plan([lookup(FIXED)], { requirement: { status: "verified", source: "workspace", answer: "record type New_Business", evidence: READ } });
+  const call = (args: string[], over = {}) => ({ ts: "2026-12-25T00:00:00Z", play: "acme/x", stage: "build", mode: "live", args: ["workflows", ...args], class: "spend", exitCode: 0, ...over });
+  const asked = (soql_query: string, over = {}) => call(["actions", "test", "pkg", "salesforce-lookup-via-soql", "--inputs", JSON.stringify({ soql_query })], over);
+  const types = asked("SELECT DeveloperName FROM RecordType WHERE SobjectType = 'Opportunity'");
+  const made = [types, asked("SELECT Id, StageName, Segment__c FROM Opportunity")];
+  const verified = (evidence: string, answer: string, { query = FIXED, over = {}, calls = made }: { query?: string; over?: object; calls?: readonly ReturnType<typeof call>[] } = {}) =>
+    planQueryNotes(plan([lookup(query)], { requirement: { status: "verified", source: "workspace", answer, evidence, ...over } }).dir, "live", salesforceReads([...calls], "acme/x", "live")).guesses;
+  const NAME = "Opportunity record type New_Business";
+  const WON = "SELECT Id FROM Opportunity WHERE StageName = 'Closed Won'";
+  for (const [evidence, answer, more] of [
+    [READ, NAME, {}], ["SELECT Id FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business' -> 41 deals", NAME, {}], ["salesforce-lookup-via-soql SELECT Id, StageName FROM Opportunity LIMIT 5 → Closed Won, Prospecting", "Closed Won, not Prospecting", { query: WON }],
+    ["gw clay workflows runs steps wf_abc123 run_def456 returned StageName Closed Won", "Closed Won", { query: WON, calls: [call(["runs", "steps", "wf_abc123", "run_def456"])] }],
+  ] as const) expect([evidence, verified(evidence, answer, more)]).toEqual([evidence, undefined]);
+  for (const [evidence, answer, more] of [
+    // Its evidence names a query, or Salesforce, but nothing came back from there.
+    ["gw clay audiences fields list-values stage (Closed Won 41). No SOQL read of Salesforce was run", "Closed Won", { query: WON }], ["Clay list-values: rt_new_business 38. SOQL on RecordType needs an operator; name New_Business is inferred", "New_Business", {}],
+    ["SELECT Id FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business' -> 0 rows", "0 won deals came back", {}], ["SELECT Id FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business' -> 0 rows", NAME, {}], ["salesforce-lookup-via-soql StageName = 'Closed Won' failed: INVALID_FIELD", "The query returned an error", { query: WON }], ["SELECT Id FROM Opportunity WHERE StageName = 'Closed Won' returned an error", "Closed Won", { query: WON }],
+    ["audiences fields list-values opportunity_type", NAME, {}], ["Salesforce's Opportunity record type (RecordType.DeveloperName)", NAME, {}], ["SELECT DeveloperName FROM RecordType", NAME, {}], ["salesforce-lookup-via-soql: 120 deals", "opportunity_type is New_Business", {}], ["Clay's synced RecordType list: select New_Business from it, returned New_Business", NAME, {}], ["SELECT Id FROM Opportunity WHERE RecordType.DeveloperName != 'New_Business' -> 41 deals", NAME, {}],
+    ["SELECT Id FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business' OR IsWon = true -> 41 deals", NAME, {}], ["SELECT LeadSource FROM Opportunity returned Closed Won", "Closed Won", { query: WON }],
+    ["SELECT Id FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business' returned deals", NAME, {}], ["salesforce-lookup-via-soql: SELECT StageName FROM Opportunity returned Closed Won Partner", "Closed Won", { query: WON }],
+    // The words are right, and the rest isn't.
+    [`${READ}. The second page failed`, NAME, {}], [`${READ}; may be another org`, NAME, {}],
+    [READ, "The record types were read", {}], [READ, "RecordType is not New_Business", {}], [READ, NAME, { over: { status: "inferred" } }], [READ, NAME, { over: { source: "precedent" } }], [`${READ} (simulated Clay)`, NAME, {}],
+    // The ledger has no such lookup: none, a failed or denied one, another play's, one on simulated Clay, or one of another field.
+    [READ, NAME, { calls: [] }], ...[{ exitCode: 1 }, { denied: "class" }, { play: "acme/other" }].map((x) => [READ, NAME, { calls: [asked("SELECT DeveloperName FROM RecordType", x)] }] as const), [READ, NAME, { calls: [types, call(["get"], { mode: "twin" })] }], [READ, NAME, { calls: [asked("SELECT Name FROM Account")] }], [READ, NAME, { calls: [call(["runs", "steps", "wf_abc123", "run_def456"])] }],
+  ] as const) expect([evidence, answer, more, verified(evidence, answer, more)]).toEqual([evidence, answer, more, expect.stringMatching(/New_Business|Closed Won/)]);
+  // A field of the client's own needs such a lookup, or a listing of Salesforce's fields; Clay's own copy of the data has other names.
+  const lists = call(["actions", "dynamic-fields", "pkg", "create-object", "object_fields", "--inputs", '{"object_type":"Opportunity"}']);
+  const field = (evidence: string, calls = made) => verified(evidence, "Segment__c on Opportunity", { query: "SELECT Id, Segment__c FROM Opportunity", calls });
+  for (const evidence of ["audiences fields list has Segment__c", "actions dynamic-fields for Salesforce create-object lists object_fields|Segment__c"]) expect([evidence, field(evidence)]).toEqual([evidence, expect.stringContaining("the field Segment__c")]);
+  expect(field("salesforce-lookup-via-soql: SELECT Segment__c FROM Opportunity LIMIT 1 returned Segment__c Mid")).toBeUndefined();
+  expect(field("actions dynamic-fields for Salesforce create-object lists object_fields|Segment__c", [lists])).toBeUndefined();
+  // Gate A reads the ledger itself. Read on simulated Clay, it says nothing about the client's Salesforce, even once the factory is live.
+  const read = plan([lookup(FIXED)], { requirement: { status: "verified", source: "workspace", answer: NAME, evidence: READ } });
   const atGate = (clay: "live" | "twin") => gateReviewLines({ ...t.f, config: { ...t.f.config, clay } }, read.ref, "A").filter((l) => l.text.startsWith("Guess:")).length;
-  expect([atGate("live"), atGate("twin")]).toEqual([0, 1]);
-  appendFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), `${JSON.stringify({ ts: "2026-12-25T00:00:00Z", play: refString(read.ref), stage: "research", mode: "twin", args: ["workflows", "actions", "test"], class: "read", exitCode: 0 })}\n`);
+  const log = (entry: object) => appendFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), `${JSON.stringify({ ...entry, play: refString(read.ref) })}\n`);
   expect(atGate("live")).toBe(1);
-  // Of a person's answer, only their own words count, and only when they give the value.
-  const answered = (answer: string, answeredBy = "human") => {
-    const { dir } = plan([lookup(FIXED)]);
-    writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question: "Is RecordType.DeveloperName New_Business the record type of new deals?", why: "x", default: "New_Business", source: "human", priority: "P0", status: "answered", answer, answeredBy }] }));
+  log(types);
+  expect([atGate("live"), atGate("twin")]).toEqual([0, 1]);
+  log(call(["actions", "test"], { mode: "twin" }));
+  expect(atGate("live")).toBe(1);
+  // Of a person's answer, only their own words count, and only when they give the value and settle it.
+  const answered = (answer: string, { by = "human", question = "Is RecordType.DeveloperName New_Business the record type of new deals?", query = FIXED } = {}) => {
+    const { dir } = plan([lookup(query)]);
+    writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question, why: "x", default: "New_Business", source: "human", priority: "P0", status: "answered", answer, answeredBy: by }] }));
     return planQueryNotes(dir, "live").guesses;
   };
-  for (const answer of ["No, it isn't", "I don't know", "Yes", "Not New_Business, we use Net_New", "It isn’t New_Business", "New_Business I think", "Net_New"]) expect([answer, answered(answer)]).toEqual([answer, expect.stringContaining("New_Business")]);
-  expect(answered("New_Business", "default")).toContain("New_Business");
-  for (const answer of ["New_Business", "Yes, New_Business"]) expect([answer, answered(answer)]).toEqual([answer, undefined]);
+  for (const answer of ["No, it isn't", "I don't know", "Yes", "Not New_Business, we use Net_New", "It isn’t New_Business", "New_Business I think", "New_Business, not sure", "New_Business if they have it", "Net_New", "Net_New, not New_Business"]) expect([answer, answered(answer)]).toEqual([answer, expect.stringContaining("New_Business")]);
+  expect(answered("New_Business", { by: "default" })).toContain("New_Business");
+  for (const answer of ["New_Business", "Yes, New_Business", "New_Business, not Renewal", "New_Business (not Renewal)", "New_Business, and not Net New"]) expect([answer, answered(answer)]).toEqual([answer, undefined]);
+  // Plain words about Salesforce name the field too, but not another system's field or another object's.
+  expect(answered("Closed Won", { question: "Which Salesforce stage means won?", query: WON })).toBeUndefined();
+  for (const answer of ["Closed Won Partner", "Closed Won Direct, not Closed Won", "Closed Won Direct, not Won"]) expect([answer, answered(answer, { question: "Which Salesforce stage means won?", query: WON })]).toEqual([answer, expect.stringContaining("Closed Won")]);
+  for (const [answer, sure] of [["Closed Won", false], ["Closed Won, not Won", false], ["Won", true], ["Yes, Won", true], ["Use Won", true]] as const) expect([answer, answered(answer, { question: "Which Salesforce stage means won?", query: WON.replace("Closed Won", "Won") }) === undefined]).toEqual([answer, sure]);
+  for (const question of ["Which stage means won?", "Which Clay field has the Salesforce stage?", "Which Salesforce lead source is best?"]) expect([question, answered("Closed Won", { question, query: WON })]).toEqual([question, expect.stringContaining("Closed Won")]);
+  const working = "SELECT Id FROM Lead WHERE Status = 'Working'";
+  expect(answered("Working", { question: "Which Salesforce lead status counts?", query: working })).toBeUndefined();
+  expect(answered("Working", { question: "Which Salesforce case status counts?", query: working })).toContain("Status 'Working'");
   // What every Salesforce has is no guess, and a name it doesn't publish is.
   expect(guesses("SELECT Id, Owner.Email FROM Opportunity WHERE IsWon = true AND CloseDate = LAST_N_DAYS:45")).toBeUndefined();
   expect(guesses("SELECT Id, StageNme FROM Opportunity")).toContain("the field StageNme, which Salesforce's own list of Opportunity fields doesn't have");
@@ -272,6 +312,16 @@ test("what Research didn't confirm for this client's Salesforce is one line at G
   // Inside a subquery too, in SELECT and in WHERE.
   expect(guesses("SELECT Id, (SELECT Id FROM Opportunities WHERE StageName = 'Won' AND Tier__c = 'A') FROM Account")).toMatch(/Tier__c.*StageName 'Won'/);
   expect(guesses("SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business')")).toContain("New_Business");
+  // A known relationship is followed from any object, and an object with no list here is named.
+  const notes = (query: string) => planQueryNotes(plan([lookup(query)]).dir, "live");
+  for (const object of ["OpportunityContactRole", "OpportunityLineItem"]) {
+    expect(guesses(`SELECT Id FROM ${object} WHERE Opportunity.StageName = 'Closed Wonn'`)).toContain("Opportunity.StageName 'Closed Wonn'");
+    expect(guesses(`SELECT Opportunity.StageNme FROM ${object}`)).toContain("the field Opportunity.StageNme");
+  }
+  expect(planQueryErrors(plan([lookup("SELECT Id FROM OpportunityLineItem WHERE Opportunity.IsWon = 'yes'")]).dir)).toEqual([expect.stringContaining("Opportunity.IsWon holds true or false")]);
+  for (const [object, where] of [["CampaignMember", "Status = 'Respondedd'"], ["Contract", "Status = 'Activatd'"], ["Order", "Status = 'Draftt'"], ["Quote", "Status = 'Aproved'"], ["AccountTeamMember", "TeamMemberRole = 'CSMM'"], ["Acount", "Acount.Name = 'Acme'"]]) expect([object, notes(`SELECT Id FROM ${object} WHERE ${where}`).unchecked]).toEqual([object, expect.stringContaining(`the fields and values of ${object}, an object Greenware has no list for, in Find won deals`)]);
+  expect(notes("SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contract WHERE Status = 'Activatd')").unchecked).toContain("the fields and values of Contract");
+  expect(notes("SELECT Id FROM Opportunity WHERE IsWon = true").unchecked).toBeUndefined();
   // A query left out of the plan is named: nothing could check it.
   const open = plan([lookup(FIXED), "Tool (clay_action): Find accounts, `salesforce-lookup-via-soql`; the account query in `07-handoffs-graph.md`", lookup("SELECT … FROM Lead", "", "Find leads")]);
   expect(planQueryErrors(open.dir)).toEqual([]);
@@ -296,6 +346,10 @@ test("the other lookups and writes: only a value written out that the tool can n
     expect([node, planQueryErrors(dir)]).toEqual([node, []]);
     expect([node, planQueryNotes(dir, "live").suspects]).toEqual([node, expect.stringContaining(says)]);
   }
+  // A valid query that can find nothing is a line too.
+  const never = (rest: string) => { const { dir } = plan([lookup(`SELECT Id FROM Opportunity ${rest}`)]); expect(planQueryErrors(dir)).toEqual([]); return planQueryNotes(dir, "live").suspects; };
+  for (const [rest, says] of [["WHERE CloseDate > TODAY AND CloseDate < TODAY", "CloseDate > TODAY and CloseDate < TODAY can't be true together"], ["WHERE IsWon = true AND (Amount > 5 AND Amount <= 5)", "Amount > 5 and Amount <= 5"], ["WHERE CloseDate >= 2026-02-01 AND CloseDate <= 2026-01-01", "can't be true together"], ["LIMIT 0", "LIMIT 0 reads no record"]] as const) expect([rest, never(rest)]).toEqual([rest, expect.stringContaining(says)]);
+  for (const rest of ["WHERE CloseDate >= TODAY AND CloseDate <= TODAY", "WHERE CloseDate > TODAY OR CloseDate < TODAY", "WHERE Amount >= 5 AND Amount <= 5", "WHERE Amount > 5 AND Amount >= 5 AND Amount < 6", "WHERE CloseDate > LAST_N_DAYS:30 AND CloseDate < NEXT_N_DAYS:30", "WHERE CloseDate = THIS_YEAR AND CloseDate <= TODAY", "LIMIT 1"]) expect([rest, never(rest)]).toEqual([rest, undefined]);
   // A step that is right has no line at all.
   for (const node of [step("create-object", "`object_fields|OwnerId: owner.Id`, `object_fields|WhatId: account Id from node 4`"), step("slack-send-message-to-dm", "`recipientType: email`, `recipient: $.owner_email`"), "Code: Read `$.result.wasSent` of `slack-send-message-to-dm`", "Code: Read the warehouse with `SELECT * FROM crm.accounts` for Salesforce"]) expect([node, planQueryNotes(plan([node]).dir, "live")]).toEqual([node, {}]);
 });

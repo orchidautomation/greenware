@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { publishedObject } from "../clay/soql-fields.ts";
-import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlDoubts, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "../clay/soql.ts";
+import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlDoubts, soqlNever, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "../clay/soql.ts";
 import { simulatedLookupGap, simulatedObjects, simulatedSoqlGaps } from "../clay/twin-crm.ts";
+import type { LedgerCall } from "./ledger.ts";
 import { loadRequirements } from "./requirements.ts";
 import { QuestionsFile } from "./schemas.ts";
 import { type PlanNode, primitiveNodes } from "./standard-constraints.ts";
@@ -35,10 +36,11 @@ const nameOf = (n: PlanNode) => (/^[^:`\n]*:\s*([^,;`\n(]+)/.exec(n.text)?.[1] ?
 const label = (n: PlanNode) => `node ${n.n}${nameOf(n) ? ` (${nameOf(n)})` : ""}`;
 const mentions = (text: string, name: string) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`, "i").test(text);
 
-/** What a text has in backticks or a code block, and what stands before it. */
+/** What a text has in backticks or a code block, and what stands on each side of it. */
 interface Span {
   text: string;
   before: string;
+  after: string;
   /** Written as the step's `soql_query` input. */
   named: boolean;
 }
@@ -46,7 +48,7 @@ const spans = (text: string): Span[] =>
   [...text.matchAll(/```[^\n]*\n([\s\S]*?)```|`([^`]+)`/g)].map((m) => {
     const inside = (m[1] ?? m[2]!).trim();
     const input = /^soql_query\s*[:=]\s*(["']?)([\s\S]*)\1$/i.exec(inside);
-    return { text: input ? input[2]!.trim() : inside, before: text.slice(Math.max(0, m.index - 60), m.index), named: !!input };
+    return { text: input ? input[2]!.trim() : inside, before: text.slice(Math.max(0, m.index - 60), m.index), after: text.slice(m.index + m[0].length, m.index + m[0].length + 60), named: !!input };
   });
 /** A SELECT, but not a sentence that starts with that word: "Select one owner from the list". */
 function isQuery(text: string): boolean {
@@ -56,7 +58,9 @@ function isQuery(text: string): boolean {
   return !/^(?:the|an?|each|every|this|that|these|those|our|your|their|its|all|any)$/i.test(m[4]!) && !/^\w+ \w+ \w+/.test(m[2]!) && !/^(?:one|the|an?|all|any|each|every|only)\s/i.test(m[2]!);
 }
 /** Right before a query, this says the step doesn't run it. */
-const NOT_THIS = /\b(?:not|never|instead of|rather than|unlike|avoid(?:s|ing)?|replac(?:es|ing)|(?:old|previous|earlier|wrong)(?: query)?)[:,]?\s*$/i;
+const NOT_THIS = /\b(?:(?:not|never|instead of|rather than|unlike|avoid(?:s|ing)?|replac(?:es|ing)|(?:old|previous|earlier|wrong)(?: query)?)[:,]?|(?:do not|must not|cannot|never|no longer|\w+n[’']t)\b[^.;:\n`]{0,30})\s*$/i;
+/** And right after it: `SELECT * FROM Account` isn't allowed. */
+const NOT_THAT = /^[\s,)]*(?:which |that |it )?(?:(?:is|are|was|would be|will be)(?: not|n[’']t| never)? (?:wrong|invalid|refused|rejected|forbidden|unsupported|illegal|broken)|(?:is|are|was|would be) (?:not|never) (?:allowed|valid|supported|soql|right|correct|ok|permitted|legal)|(?:is|are|was|would|wo|ca|do|does)n[’']t (?:be )?(?:allowed|valid|supported|soql|right|correct|ok|permitted|legal|work)|(?:would |will )?fails?|(?:would |will )?never works?|does not work|will not work|would not work|cannot work)\b/i;
 
 /** The kinds of step that call no action, whatever their text names. */
 const NO_ACTION = /^\W*(?:code|agent|claygent|conditional|merge|delay|trigger|search)(?:\s+(?:step|node))?\s*(?:[^\w\s]|$)/i;
@@ -128,7 +132,7 @@ function queriesOf(nodes: PlanNode[]): { written: PlanQuery[]; unwritten: PlanNo
     const looksUp = isLookup(node);
     // A code step may write the query another step runs, or quote another database's: it is read, never refused.
     if (!looksUp && !/\bsoql\b|salesforce-lookup-via-soql/i.test(node.text)) continue;
-    const all = spans(node.text).filter((s) => (s.named || isQuery(s.text)) && !NOT_THIS.test(s.before));
+    const all = spans(node.text).filter((s) => (s.named || isQuery(s.text)) && !NOT_THIS.test(s.before) && !NOT_THAT.test(s.after));
     const own = all.some((s) => s.named) ? all.filter((s) => s.named) : all;
     const readable = own.filter((s) => isQuery(s.text) && !/…|\.\.\./.test(s.text));
     if (looksUp && (!own.length || readable.length < own.length)) unwritten.push(node);
@@ -170,7 +174,8 @@ const inputsOf = (n: PlanNode): [string, string][] =>
 /** An address written out, and nothing else: not a variable, a path or a description of one. */
 const isEmail = (value: string) => /^[^\s@{}<>[\]$:]+@[^\s@{}<>[\]$:]+\.[a-z]{2,}$/i.test(value);
 const isNumber = (value: string) => /^\d+$/.test(value);
-const isSlackId = (value: string) => /^[UW][A-Z0-9]{7,}$/.test(value);
+/** A word in capitals, such as USEREMAIL, is a stand-in. */
+const isSlackId = (value: string) => /^(?=.*\d)[UW][A-Z0-9]{7,}$/.test(value);
 /** Reads like a value a step fills in, or a description of an ID, rather than the value itself. */
 const refers = (value: string) => /[${}<>[\]]|\bids?\b|\w\.\w|Id\b|_id\b|\b(?:owner|user|account|contact|lead|record|node|step|from|the)\b/i.test(value);
 const saysEmail = (value: string) => !isEmail(value) && /e-?mail(?:_?address)?\W*$/i.test(value);
@@ -233,32 +238,39 @@ export interface PlanQueryNotes {
 
 /**
  * What Gate A says about a plan's queries: one line each, and nothing when there is nothing to say. Never a plan error.
- * `simulatedReads`: Research read simulated Clay, whose Salesforce is made up, so nothing it read there confirms anything.
+ * `reads`: what the ledger says was read of the client's own Salesforce (`salesforceReads`).
  */
-export function planQueryNotes(dir: string, clay: "live" | "twin", simulatedReads = clay === "twin"): PlanQueryNotes {
+export function planQueryNotes(dir: string, clay: "live" | "twin", reads: SalesforceReads = NO_READS): PlanQueryNotes {
   const nodes = primitiveNodes(read(dir, "plan.md"));
   const { written, unwritten } = queriesOf(nodes);
-  const known = confirmations(dir, simulatedReads);
+  const known = confirmations(dir, reads);
   const guesses = new Map<string, string>();
   const gaps = new Set<string>();
   const names = [...new Set(unwritten.map((n) => nameOf(n) || label(n)))];
   const unchecked = new Set(names.length ? [`the quer${names.length > 1 ? "ies" : "y"} of ${names.join(", ")}, which the plan doesn't write out`] : []);
   const suspects = new Set<string>();
-  const unescaped = new Set<string>();
-  const empty = new Set<string>();
+  /** Each value a step puts into a query, once, with every step that uses it. */
+  const unescaped = new Map<string, Set<string>>();
+  const empty = new Map<string, Set<string>>();
+  const add = (to: Map<string, Set<string>>, value: string, step: string) => to.set(value, (to.get(value) ?? new Set()).add(step));
   for (const q of written) {
     const own = isLookup(q.node);
     // A code step's SELECT counts only when it reads an object Salesforce has.
     if (!own && !publishedObject(q.parsed.object) && !/__c$/i.test(q.parsed.object)) continue;
     if (!q.certain) for (const e of soqlProblems(q.parsed)) suspects.add(`${e.message}, in ${q.name}`);
     for (const what of soqlDoubts(q.parsed)) unchecked.add(`${what}, in ${q.name}`);
-    for (const one of withSubqueries(q.parsed)) for (const what of guessesOf(one, known)) guesses.set(what, guesses.get(what) ?? q.name);
+    for (const one of withSubqueries(q.parsed)) {
+      for (const what of guessesOf(one, known)) guesses.set(what, guesses.get(what) ?? q.name);
+      for (const what of soqlNever(one)) suspects.add(`${what}, in ${q.name}`);
+      // An object the reference file doesn't list, or a typo: `guessesOf` can't tell which of its fields hold a fixed value.
+      if (one.object && !publishedObject(one.object) && !/__\w$/.test(one.object)) unchecked.add(`the fields and values of ${one.object}, an object Greenware has no list for, in ${q.name}`);
+    }
     if (clay === "twin" && !soqlProblems(q.parsed).length) for (const gap of simulatedSoqlGaps(q.parsed)) if (!soqlDoubts(q.parsed).some((d) => gap.startsWith(d))) gaps.add(`${gap}, in ${q.name}`);
     for (const { text, isId } of quotedValues(q.parsed)) for (const n of holesIn(text)) {
       const name = q.filled[n] ?? "";
-      const what = `${name ? `{{${name}}}` : "a value"} (${q.name})`;
-      if (!isId && !isEscaped(nodes, name)) unescaped.add(what);
-      if (!saysEmpty(nodes, q.node, name)) empty.add(what);
+      const what = name ? `{{${name}}}` : "a value";
+      if (!isId && !isEscaped(nodes, name)) add(unescaped, what, q.name);
+      if (!saysEmpty(nodes, q.node, name)) add(empty, what, q.name);
     }
   }
   for (const n of nodes) {
@@ -266,9 +278,10 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", simulatedRead
     for (const x of inputFindings(n)) if (!x.certain) suspects.add(`${nameOf(n) || label(n)} sets ${x.input} to ${x.value}, and ${x.why}`);
   }
   const all = (x: Iterable<string>) => [...x].join("; ");
+  const steps = (x: Map<string, Set<string>>) => all([...x].map(([value, of]) => `${value} (${[...of].join(", ")})`));
   const values = [
-    ...(unescaped.size ? [`nothing says ${all(unescaped)} is escaped, so an apostrophe or a backslash in it can break the query or change what it finds`] : []),
-    ...(empty.size ? [`nothing says what happens when ${all(empty)} is empty`] : []),
+    ...(unescaped.size ? [`nothing says ${steps(unescaped)} is escaped, so an apostrophe or a backslash in it can break the query or change what it finds`] : []),
+    ...(empty.size ? [`nothing says what happens when ${steps(empty)} is empty`] : []),
   ];
   return {
     ...(guesses.size ? { guesses: `Guess: nothing confirms for this client's Salesforce ${[...guesses].map(([what, step]) => `${what} (${step})`).join("; ")}. If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce` } : {}),
@@ -314,43 +327,126 @@ const saysEmpty = (nodes: PlanNode[], own: PlanNode, name: string): boolean => {
   return sentences(own).some((s) => EMPTY.test(s) || /\b(?:runs?|only|skip(?:s|ped)?)\b.*\b(?:when|if|after|exactly one)\b/i.test(s)) || !!name && nodes.some((n) => n !== own && mentions(n.text, name) && sentences(n).some((s) => EMPTY.test(s) && (mentions(s, name) || mentions(s, name.replace(/_soql$/i, "")))));
 };
 
-/** One thing the play knows. `says` is what may give the value, and `about` the text that must name Salesforce's field. */
-interface Known {
-  says: string;
-  about: string;
-  /** Lists the connected Salesforce's fields, so it confirms a field but no value. */
-  fieldsOnly?: true;
-}
-/** An answer with one of these may be saying the opposite, or that the person isn't sure. */
-const IN_DOUBT = /\?|\b(?:no|not|never|isn't|aren't|wasn't|don't|doesn't|didn't|won't|can't|cannot|unsure|unknown|unclear|maybe|perhaps|probably|possibly|might|may|think|guess|assum\w*|wrong|used to|formerly|previously|old|instead|except)\b/i;
-const isRead = /\bsalesforce-lookup-[\w-]+|\bsoql\b|\bselect\b[\s\S]+\bfrom\b/i;
+// ── What confirms a guess ──
 
-/** What confirms something about the client's own Salesforce: a person's answer that gives it, or a read of Salesforce. In doubt, neither. */
-function confirmations(dir: string, simulatedReads: boolean): Known[] {
+/** Reads of the client's own Salesforce that Clay answered, from the ledger. It keeps what was asked, never what came back. */
+export interface SalesforceReads {
+  /** What each lookup in Salesforce asked for. */
+  lookups: string[];
+  /** The run a workflow's steps were read from, by the IDs in the call: one of its steps may be a Salesforce lookup. */
+  runs: string[][];
+  /** What each listing of Salesforce's fields asked for. */
+  fieldLists: string[];
+}
+export const NO_READS: SalesforceReads = { lookups: [], runs: [], fieldLists: [] };
+
+/** Nothing on simulated Clay, or once this play has read it: that Salesforce is made up, and Research may cite it later. */
+export function salesforceReads(calls: LedgerCall[], play: string, clay: "live" | "twin"): SalesforceReads {
+  if (clay === "twin" || calls.some((c) => c.play === play && c.mode === "twin")) return NO_READS;
+  const answered = calls.filter((c) => (c.play === play || c.play === null) && c.mode === "live" && c.exitCode === 0 && !c.denied && !c.args.some((a) => a === "--help" || a === "-h"));
+  const asked = (...path: string[]) => answered.filter((c) => path.every((p, i) => c.args[i] === p));
+  return {
+    lookups: asked("workflows", "actions", "test").map((c) => c.args.join(" ")).filter((a) => /\bsalesforce-lookup-/.test(a)),
+    runs: asked("workflows", "runs", "steps").map((c) => c.args.slice(3).filter((a) => /^\w*[-_]\w{4,}$/.test(a) && !a.startsWith("-"))),
+    fieldLists: asked("workflows", "actions", "dynamic-fields").map((c) => c.args.join(" ")).filter((a) => /salesforce|\b(?:create|update|upsert)-object\b/i.test(a)),
+  };
+}
+
+/** A value of a query that only this client's Salesforce settles. */
+interface Claim {
+  value: string;
+  /** Salesforce's names for the field it is in. Empty for a record's own Id. */
+  beside: string[];
+  /** The object that field is on. */
+  on: string;
+}
+/** One thing the play knows, and what it settles. */
+interface Known {
+  value(claim: Claim): boolean;
+  /** A field, or an object, by its name. */
+  name(name: string, on: string): boolean;
+}
+
+/** With one of these a text may say the opposite, that nothing was found, or that nobody is sure. */
+const IN_DOUBT = /\?|(?<![\w.,:-])0(?![\w,:-]|\.\d)|\b(?:no|not|never|none|nothing|null|zero|empty|without|\w+n't|cannot|unsure|unknown|unclear|untested|unverified|unconfirmed|unavailable|maybe|perhaps|probably|possibly|likely|might|may|could|should|would|if|unless|think|believe|guess\w*|assum\w*|infer\w*|expect\w*|needs?|pending|todo|planned|example|fail\w*|error\w*|denied|refused|rejected|timed out|wrong|used to|formerly|previously|old|instead|except)\b|invalid/i;
+/** ", not Renewal": what the value is not, by a name of its own, which leaves the value itself in no doubt. */
+const NOT_ANOTHER = /[\s,;(]*\b(?:and |but )?not\s+(["'`]?)(?:[A-Z][\w-]*|\w*_\w+)(?: [A-Z][\w-]*)*\1\)?(?=\s*(?:[.,;)]|$))/g;
+/** Whether a text has this value as a whole: "Closed Won Partner" is another stage than "Closed Won", and so is "Won". */
+const gives = (text: string, value: string) =>
+  mentions(text, value) && !new RegExp(`\\b(?!(?:Yes|Use|Only|Just|The|Salesforce|Opportunity|Stage|Status|Type|Name)\\b)[A-Z][a-z]+ +${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)|(?<!\\w)${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} +[A-Z]`).test(text);
+/** Whether a text gives this value and leaves no doubt about it. */
+function settles(text: string, value: string): boolean {
+  const plain = text.replace(/[‘’]/g, "'").trim();
+  const rest = plain.replace(NOT_ANOTHER, "");
+  return gives(rest, value) && !IN_DOUBT.test(rest.split(value).join(" "));
+}
+
+const LOOKS_UP = /\bsalesforce-lookup-[\w-]+|\bselect\b[\s\S]+\bfrom\b|\bruns steps\b/i;
+/** Another place the same value may come from: Clay's own copy of the data, another tool, or a file. */
+const ELSEWHERE = /list-values|audiences?\b|synced|\bclay (?:field|list|table)|hubspot|warehouse|snowflake|bigquery|\bcsv\b|spreadsheet|\bsheet\b/i;
+const CAME_BACK = /->|→|=>|\b(?:returns|returned|gave|found|answered|came back with)\b/i;
+const SOME_ROWS = /(?<![\w.,-])[1-9][\d,]*\s+(?:rows?|records?|results?|deals?|opportunit(?:y|ies)|accounts?|contacts?|leads?|cases?|tasks?|users?)\b/i;
+/** Whether evidence cites a lookup in Salesforce that brought back this value, or a field when `beside` is empty, in one sentence of its own. */
+function broughtBack(evidence: string, value: string, beside: string[]): boolean {
+  return evidence.split(/;|\n|\.\s+/).some((s) => {
+    const at = CAME_BACK.exec(s);
+    if (!at || !LOOKS_UP.test(s.slice(0, at.index)) || ELSEWHERE.test(s) || (beside.length && !beside.some((w) => mentions(s, w)))) return false;
+    const [asked, back] = [s.slice(0, at.index), s.slice(at.index + at[0].length)];
+    if (beside.length ? gives(back, value) : mentions(back, value)) return true;
+    // Rows that a filter on exactly this value let through hold it too.
+    const filter = new RegExp(`([\\w.]+)\\s*=\\s*'${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`, "i").exec(asked);
+    return !!filter && beside.some((w) => mentions(filter[1]!, w)) && !/\bor\b/i.test(asked) && SOME_ROWS.test(back);
+  });
+}
+
+/**
+ * What confirms something about the client's own Salesforce, and nothing else does: a person's answer that gives it, or
+ * an answer of Research that gives it, citing a lookup that brought it back, which the ledger shows was made.
+ */
+function confirmations(dir: string, reads: SalesforceReads): Known[] {
   const out: Known[] = [];
-  if (!simulatedReads) for (const r of loadRequirements(dir)?.requirements ?? []) {
+  for (const r of loadRequirements(dir)?.requirements ?? []) {
     // Another play's reads may have been simulated, and this one can't tell.
     if (r.status !== "verified" || r.source === "precedent" || r.source === "none" || /simulat|\btwin\b|[0-9A-Z]{3}SIM\d/i.test(`${r.answer} ${r.evidence}`)) continue;
-    const lists = /dynamic-fields/i.test(r.evidence) && /salesforce|\b(?:create|update|upsert)-object\b|object_fields|d0c0a70d/i.test(r.evidence);
-    if ((!isRead.test(r.evidence) && !lists) || IN_DOUBT.test(r.answer.replace(/[‘’]/g, "'"))) continue;
-    out.push({ says: `${r.answer}\n${r.evidence}`, about: `${r.need}\n${r.answer}\n${r.evidence}`, ...(isRead.test(r.evidence) ? {} : { fieldsOnly: true }) });
+    if (IN_DOUBT.test(r.evidence.replace(/[‘’]/g, "'"))) continue;
+    const made = (names: string[]) => reads.lookups.some((a) => !names.length || names.some((w) => mentions(a, w))) || reads.runs.some((ids) => ids.length > 0 && ids.every((id) => r.evidence.includes(id)));
+    out.push({
+      value: (c) => settles(r.answer, c.value) && made(c.beside) && broughtBack(r.evidence, c.value, c.beside),
+      name: (name, on) => {
+        if (made([name]) && broughtBack(r.evidence, name, [])) return true;
+        const listed = r.evidence.split(/;|\n|\.\s+/).some((s) => /dynamic-fields/i.test(s) && /salesforce|\b(?:create|update|upsert)-object\b/i.test(s) && !ELSEWHERE.test(s) && mentions(s, name));
+        return listed && reads.fieldLists.some((a) => mentions(a, on));
+      },
+    });
   }
   try {
     const file = QuestionsFile.safeParse(JSON.parse(read(dir, "questions.json") || "null"));
     // The question's own words are the agent's: only the answer can give a value.
-    if (file.success) for (const x of file.data.questions) if (x.answeredBy === "human" && x.answer && !IN_DOUBT.test(x.answer.replace(/[‘’]/g, "'"))) out.push({ says: x.answer, about: `${x.question}\n${x.answer}` });
+    if (file.success) for (const x of file.data.questions) if (x.answeredBy === "human" && x.answer) {
+      const [answer, about] = [x.answer, `${x.question}\n${x.answer}`];
+      out.push({ value: (c) => settles(answer, c.value) && (!c.beside.length || asksAbout(about, c)), name: (name) => settles(answer, name) });
+    }
   } catch {
     // A questions.json that can't be read confirms nothing, and Clarify's own check reports it.
   }
   return out;
 }
 
+/** Whether a question and its answer are about this field: by Salesforce's name for it, or in plain words about Salesforce ("Which Salesforce stage means won?"). */
+function asksAbout(text: string, { beside, on }: Claim): boolean {
+  if (beside.some((w) => /[A-Z].*[A-Z]|_/.test(w) && mentions(text, w))) return true;
+  if (!/\b(?:salesforce|sfdc)\b/i.test(text) || ELSEWHERE.test(text)) return false;
+  const plain = beside.map((w) => w.replace(/__c$/i, "").replace(/(?<=.)(?:Name|Id)$/, "").replace(/_+|(?<=[a-z])(?=[A-Z])/g, " ").trim());
+  if (!plain.some((w) => mentions(text, w) || mentions(text, `${w}s`))) return false;
+  // Several objects have a field called Status or Type, so the question must not be about another one.
+  const others = ["Account", "Case", "Contact", "Contract", "Lead", "Opportunity", "Order", "Quote", "Task", "Campaign"].filter((o) => mentions(text, o) || mentions(text, o.replace(/y$/, "ie") + "s"));
+  return !beside.some((w) => /^(?:Status|Type|Rating|Reason)$/.test(w)) || !others.length || others.includes(on);
+}
+
 function guessesOf(q: SoqlQuery, known: Known[]): string[] {
   const out: string[] = [];
   if (!q.object) return out;
-  const hasField = (name: string) => known.some((k) => mentions(k.says, name));
-  /** A value counts only beside the Salesforce field it is for: Clay's own copy of a value names another field. */
-  const hasValue = (value: string, beside: string[]) => known.some((k) => !k.fieldsOnly && mentions(k.says, value) && (!beside.length || beside.some((w) => mentions(k.about, w))));
+  const hasField = (name: string, on = q.object) => known.some((k) => k.name(name, on));
   if (/__\w$/.test(q.object) && !hasField(q.object)) out.push(`the object ${q.object}`);
   const tests = soqlTests(q.where);
   const seen = new Set<string>();
@@ -361,7 +457,7 @@ function guessesOf(q: SoqlQuery, known: Known[]): string[] {
     const name = f.path.join(".");
     if (seen.has(name.toLowerCase()) || f.type) continue;
     seen.add(name.toLowerCase());
-    if (custom ? !hasField(custom) : f.on && f.on !== "Name" && !hasField(own)) out.push(`the field ${name}${custom ? "" : `, which Salesforce's own list of ${f.on} fields doesn't have`}`);
+    if (custom ? !hasField(custom, f.on) : f.on && f.on !== "Name" && !hasField(own, f.on)) out.push(`the field ${name}${custom ? "" : `, which Salesforce's own list of ${f.on} fields doesn't have`}`);
   }
   for (const t of tests) {
     if (t.fn) continue;
@@ -371,7 +467,7 @@ function guessesOf(q: SoqlQuery, known: Known[]): string[] {
     const theirs = f.type === "id" || f.type === "ref" || ((f.type === "picklist" || f.type === "multi") && f.on !== "Name" && own !== "SobjectType") || (f.on === "RecordType" && /^(?:Developer)?Name$/.test(own)) || (!f.type && /__c$/.test(own)) || (!f.on && t.field.at(-2) === "RecordType");
     if (!theirs) continue;
     const beside = own === "Id" ? [] : f.on === "RecordType" || t.field.at(-2) === "RecordType" ? ["RecordType", "record type", "record types", "DeveloperName"] : [own];
-    for (const v of t.values) if (v.kind === "text" && !v.filled && v.text.trim() && !hasValue(v.text, beside)) out.push(`${f.path.join(".")} '${v.text}'`);
+    for (const v of t.values) if (v.kind === "text" && !v.filled && v.text.trim() && !known.some((k) => k.value({ value: v.text, beside, on: f.on ?? q.object }))) out.push(`${f.path.join(".")} '${v.text}'`);
   }
   return [...new Set(out)];
 }

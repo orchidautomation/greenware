@@ -94,8 +94,9 @@ const syntax = (message: string, fix = "") => new SoqlRefused("MALFORMED_QUERY",
 const near = (query: string, at: number) => JSON.stringify(shown(query.slice(at, at + 60).trim().slice(0, 30)));
 
 const DAY = 86_400_000;
-const FIRST_DATE = Date.UTC(1700, 0, 1);
-const LAST_DATE = Date.UTC(4000, 11, 31);
+// Its limits are GMT and "offset by your time zone", so a day more at each end isn't certain to fail.
+const FIRST_DATE = Date.UTC(1700, 0, 1) - DAY;
+const LAST_DATE = Date.UTC(4000, 11, 31) + 2 * DAY;
 /** select_dateformats: YYYY-MM-DD, or YYYY-MM-DDThh:mm:ss with Z or an offset; 1700-01-01 to 4000-12-31. Null for a form its page doesn't list. */
 function readDate(text: string): SoqlValue | SoqlRefused | null {
   const m = /^(\d{4})-(\d\d?)-(\d\d?)(?:T(\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?(Z|[+-]\d\d:?\d\d)?)?$/i.exec(text);
@@ -408,7 +409,7 @@ class Reader {
   private args(fn: string, q: SoqlQuery): string {
     if (NOT_SOQL.has(upper(fn))) this.refuse(syntax(`SOQL has no function ${fn}()`, "compare the plain field, and work out anything else in a code step"));
     else if (!FUNCTIONS.has(upper(fn))) this.unsure(`${fn}(), a function Salesforce's pages don't list`);
-    const first = this.word();
+    const first = this.is("(", 1) ? undefined : this.word();
     const fields = this.is(")") ? [] : this.skip();
     this.expect(")");
     if (FUNCTIONS.has(upper(fn)) && upper(fn) !== "FIELDS") q.others.push(...fields);
@@ -521,7 +522,14 @@ class Reader {
       else this.errors.push(syntax("FROM names a table of another database", "FROM Account"));
       return q;
     }
-    const local = (path: string[]) => (path.length > 1 && [alias, q.object].some((x) => x && upper(x) === upper(path[0])) && !(upper(path[0]) !== upper(alias) && publishedField(q.object, `${path[0]}Id`)) ? path.slice(1) : path);
+    const ownName = (path: string[]) => (path.length > 1 && [alias, q.object].some((x) => x && upper(x) === upper(path[0])) && !(upper(path[0]) !== upper(alias) && publishedField(q.object, `${path[0]}Id`)) ? path.slice(1) : path);
+    // `(SELECT Line__c.Name FROM Lines__r)`: a child query may name its object, which only the client's Salesforce ties to `Lines__r`.
+    const local = (path: string[]): string[] => {
+      const rest = ownName(path);
+      if (role !== "child" || rest.length < 2 || !/__c$/i.test(rest[0]!)) return rest;
+      this.leave(`whether ${rest[0]} is the object ${q.object} reads`);
+      return rest.slice(1);
+    };
 
     let last = -1;
     let grouped = false;
@@ -792,7 +800,9 @@ class Reader {
     if (w.value) {
       this.at++;
       if (w.value.kind === "text" && w.value.text.length > 4000) this.errors.push(syntax("a value is longer than the 4,000 characters Salesforce takes in WHERE")); // select_conditionexpression
-      if (fn && DATE_FUNCTIONS.has(fn) && w.value.kind === "range") this.errors.push(syntax(`${fn}() can't be compared with ${w.value.name}`, `compare the date field itself: CloseDate = ${w.value.name}`)); // select_date_functions
+      // Its page rules out CALENDAR_YEAR() = THIS_YEAR, a number and a date. DAY_ONLY() gives a date, which it doesn't settle.
+      if (fn === "DAY_ONLY" && w.value.kind === "range") this.unsure(`DAY_ONLY() with ${w.value.name}`);
+      else if (fn && DATE_FUNCTIONS.has(fn) && w.value.kind === "range") this.errors.push(syntax(`${fn}() can't be compared with ${w.value.name}`, `compare the date field itself: CloseDate = ${w.value.name}`)); // select_date_functions
       const next = this.word();
       if (w.value.kind !== "text" && !w.loose && next?.value?.kind === "number" && /^[+-]/.test(next.text)) {
         this.errors.push(noSums(JSON.stringify(next.text)));
@@ -876,6 +886,8 @@ export interface SoqlField {
   /** The names as Salesforce writes them, where known. */
   path: string[];
 }
+/** Relationships that lead to the same object from every standard object that has them, such as OpportunityLineItem's `Opportunity`. */
+const LINKS = new Map([...["Account", "Case", "Contact", "Lead", "Opportunity", "RecordType", "User"].map((x) => [x, x]), ["Owner", "Name"], ["CreatedBy", "User"], ["LastModifiedBy", "User"]].map(([name, to]) => [name!.toLowerCase(), [name!, to!] as const]));
 /** Follows `Account.Owner.Name` from an object through the published relationships. */
 export function resolveField(object: string, path: string[]): SoqlField {
   let on = publishedObject(object);
@@ -888,8 +900,9 @@ export function resolveField(object: string, path: string[]): SoqlField {
       return { type: f?.type ?? usual, ...(on ? { on } : {}), path: [...out, f?.name ?? part] };
     }
     const link = on ? publishedField(on, `${part}Id`) : undefined;
-    out.push(link ? link.name.slice(0, -2) : part);
-    on = link?.to;
+    const usual = on ? undefined : LINKS.get(part.toLowerCase());
+    out.push(link ? link.name.slice(0, -2) : (usual?.[0] ?? part));
+    on = link ? link.to : usual?.[1];
   }
   return { type: null, path };
 }
@@ -1023,6 +1036,11 @@ function checkTest(q: SoqlQuery, t: SoqlTest, f: SoqlField, must: boolean, say: 
     } else if (typed) {
       const day = f.type === "date" || f.type === "datetime";
       // primitive_data_types: a date filters only date fields, and a date and time only dateTime fields.
+      // Its page of field types writes a boolean "true (or 1)".
+      if (f.type === "boolean" && v.kind === "number" && (v.number === 0 || v.number === 1)) {
+        doubts.push(`${name} ${t.op} ${v.number}, a number for true or false`);
+        continue;
+      }
       const fits = day ? v.kind === f.type || v.kind === "range" : v.kind === f.type || (v.kind === "currency" && f.type === "number");
       if (!fits) say("INVALID_FIELD", `${name} holds ${typed}, and the query compares it with ${v.kind === "text" ? `the text '${shown(v.text)}'` : v.kind === "range" ? v.name : v.kind === "date" ? "a date alone" : v.kind === "datetime" ? "a date and time" : "another kind of value"}`, day ? (f.type === "date" ? `${name} ${t.op} 2026-01-31, or LAST_N_DAYS:30, with no quotes` : `${name} ${t.op} 2026-01-31T00:00:00Z, or LAST_N_DAYS:30, with no quotes`) : `${name} ${t.op} ${f.type === "boolean" ? "true" : "500"}, with no quotes`);
     }
@@ -1065,4 +1083,31 @@ export function soqlRange(name: string, n = 0, now = Date.now()): { from: number
   if (ago) return whole(ago[1]!, -n);
   const [, which, unit] = /^(LAST|THIS|NEXT)_([A-Z]+)$/.exec(name)!;
   return whole(unit!, { LAST: -1, THIS: 0, NEXT: 1 }[which!]!);
+}
+
+/** What makes a valid query find nothing whatever Salesforce holds: LIMIT 0, or limits on one field that leave no value. */
+export function soqlNever(q: SoqlQuery): string[] {
+  const out = q.limit === 0 ? ["LIMIT 0 reads no record"] : [];
+  const fields = new Map<string, { low: number; high: number; lowOut: boolean; highOut: boolean; said: string[] }>();
+  for (const t of required(q.where)) {
+    const [v] = t.values;
+    if (t.fn || !v || t.values.length > 1 || !["=", "<", "<=", ">", ">="].includes(t.op)) continue;
+    const days = v.kind === "range" ? soqlRange(v.name, v.n) : null;
+    // The first and last number or moment the value covers.
+    const span = v.kind === "number" ? [v.number, v.number] : v.kind === "datetime" ? [v.at, v.at] : v.kind === "date" ? [v.at, v.at + DAY - 1] : days ? [days.from * DAY, (days.to + 1) * DAY - 1] : null;
+    if (!span) continue;
+    const [first, last] = span as [number, number];
+    const key = t.field.join(".").toLowerCase();
+    const f = fields.get(key) ?? { low: -Infinity, high: Infinity, lowOut: false, highOut: false, said: [] };
+    const low = t.op === ">" ? last : t.op === ">=" || t.op === "=" ? first : -Infinity;
+    const high = t.op === "<" ? first : t.op === "<=" || t.op === "=" ? last : Infinity;
+    if (low >= f.low) f.lowOut = t.op === ">" || (low === f.low && f.lowOut);
+    if (high <= f.high) f.highOut = t.op === "<" || (high === f.high && f.highOut);
+    f.low = Math.max(f.low, low);
+    f.high = Math.min(f.high, high);
+    f.said.push(`${t.field.join(".")} ${t.op} ${v.kind === "number" ? v.number : v.kind === "range" ? `${v.name}${v.n === undefined ? "" : `:${v.n}`}` : (v as { text: string }).text}`);
+    fields.set(key, f);
+  }
+  for (const f of fields.values()) if (f.low > f.high || (f.low === f.high && (f.lowOut || f.highOut))) out.push(`${f.said.join(" and ")} can't be true together, so the query finds nothing`);
+  return out;
 }

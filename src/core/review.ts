@@ -25,7 +25,7 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { planQueryNotes } from "./plan-queries.ts";
+import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -302,9 +302,8 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 /** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
 function queryLines(f: Factory, play: PlayState): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
-  // What Research read on simulated Clay says nothing about the client's Salesforce, even once the factory is live.
-  const simulated = f.config.clay === "twin" || readLedger(f, play.client).calls.some((c) => c.play === refString(play) && c.mode === "twin");
-  return Object.values(planQueryNotes(playDir(f, play), f.config.clay, simulated)).map((text: string) => ({ text, tone: "warn" as const }));
+  const reads = salesforceReads(readLedger(f, play.client).calls, refString(play), f.config.clay);
+  return Object.values(planQueryNotes(playDir(f, play), f.config.clay, reads)).map((text: string) => ({ text, tone: "warn" as const }));
 }
 
 /** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
