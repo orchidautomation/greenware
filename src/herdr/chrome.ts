@@ -7,6 +7,7 @@
  * links, dim secondary. The words carry the meaning on their own (Herdr's rules color by text).
  */
 import { headline } from "../cli/format.ts";
+import { isHeld } from "../core/hold.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -57,6 +58,7 @@ export function chromeState(play: PlayState, q: QuestionCounts): { state: string
     case "ready":
       return { state: `${title} next`, tone: "working" };
     case "waiting_human":
+      if (isHeld(play)) return { state: "which client?", tone: "needs" };
       return play.stage === "plan" ? { state: "suppression lists", tone: "needs" } : { state: plural(q.open, "question"), tone: "needs" };
     case "gate":
       return { state: `Gate ${stageDef(play.stage).gate}`, tone: "needs" };

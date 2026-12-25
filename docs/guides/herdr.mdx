@@ -69,7 +69,7 @@ Then start a play as usual. It opens in its own tab:
 gw idea acme "route inbound demo requests to the right AE"
 ```
 
-If Herdr isn't running, the play is created and waits; it appears in its tab, ready to go, when you open Herdr. Opening Herdr brings back the tab of every active play. A play created before you switched to Herdr has no tab yet: `gw run` opens one for every active play.
+If Herdr isn't running, the play is created and waits; it appears in its tab, ready to go, when you open Herdr. Opening Herdr brings back the tab of every active play. A play created before you switched to Herdr has no tab yet: `gw run` opens one for every active play. The exception is a play whose [idea names another client](/reference/cli#gw-idea): `gw run` names it and leaves it, and a tab it already has reads `which client?` and starts nothing until you run `gw run <client>/<play>`.
 
 ## What you see
 

@@ -17,6 +17,7 @@ import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
+import { heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLines } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -78,7 +79,8 @@ Get started
 Run and watch
   gw run [<client>/<play>] [--detach] [--json]
       advance every ready play, or one
-      (--detach needs one)
+      (--detach needs one). Without one, a play whose idea names another client
+      is left and named: only gw run <client>/<play> starts it
   gw status [<client>] [--json [--full]] [--watch]
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's
@@ -562,6 +564,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       width,
     ),
   );
+  if (isHeld(play)) {
+    // It hasn't run, so there is nothing else to show: only whose it is, which a person says.
+    say(`\n${yellow(`${play.statusMessage ?? "Which client is it for?"} It hasn't started.`)}`);
+    for (const l of settleLines(heldPlay(f, play))) say(`  ${l}`);
+    return 0;
+  }
   const orphaned = unreferencedBuildEvidence(f, ref);
   if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.map(oneLine).join(", ")}`)}`);
   const gate = stageDef(play.stage).gate;
@@ -967,31 +975,39 @@ async function main(argv: string[], io: Io): Promise<number> {
       return ideaCommand(f, p, io, { ...runFlags(p), id: p.str("id") });
     case "run": {
       const detach = p.bool("detach");
+      // A play whose idea names another client starts only when a person names the play (ORCHID-757).
+      const held = p.positional[0] ? [] : heldPlays(f);
+      const sayHeld = () => {
+        if (!io.json) for (const h of held) io.print(heldLine(h));
+      };
       if (usingHerdr(f)) {
         // In Herdr each play's viewer pane drives its own engine: make sure every active play has one.
-        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired");
-        if (!active.length && !io.json) io.print("No active plays.");
+        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !isHeld(x));
+        if (!active.length && !held.length && !io.json) io.print("No active plays.");
         const results: Record<string, unknown>[] = [];
         let code = 0;
         for (const x of active) {
+          if (p.positional[0]) releaseHold(f, x);
           openPlay(f, x);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         }
-        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results });
+        sayHeld();
+        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held });
         return code;
       }
       if (p.positional[0]) {
         const ref = refArg(p.positional[0], f);
         const before = loadPlay(f, ref);
         assertNotRetired(before, "run");
+        releaseHold(f, ref);
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       const ready = listPlays(f).filter((x) => x.status === "ready");
-      if (!ready.length && !io.json) io.print("No ready plays.");
+      if (!ready.length && !held.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = [];
       let code = 0;
@@ -1011,7 +1027,8 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, c.exit);
         }
       }
-      if (io.json) io.emit({ command: "run", results });
+      sayHeld();
+      if (io.json) io.emit({ command: "run", results, held });
       return code;
     }
     case "wait": {

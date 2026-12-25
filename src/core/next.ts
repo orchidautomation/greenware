@@ -8,6 +8,7 @@ import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
+import { heldStep, isHeld } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
@@ -185,6 +186,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `running ${title} since ${since}${who}` };
     }
     case "waiting_human": {
+      if (isHeld(play)) return heldStep(f, play);
       if (play.stage === "plan") {
         const names = planListsMissing(f, play).missing;
         const name = names[0] ?? "<name>";

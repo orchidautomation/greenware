@@ -245,7 +245,17 @@ next: gw idea acme - --not-a-secret   # and the same idea again
 
 ### "The idea names …, another client here, so it is saved and not started"
 
-The text you gave one client names another, and nobody was at a terminal to say which it is for. The play is saved and nothing has run. The line has both commands: `gw run <client>/<play>` when it is for the client you typed, or the one that stops it and starts the same words for the other client. `gw run` with no play named starts every ready play, this one included, so settle it first.
+The text you gave one client names another, and nobody was at a terminal to say which it is for. The play is saved and nothing has run. The line has both commands: `gw run <client>/<play>` when it is for the client you typed, or the one that stops it and starts the same words for the other client.
+
+Until then the play waits on you. `gw run` with no play named, a cron job and Herdr start the other plays and leave this one, and `gw status`, `gw inbox` and the board list it. `gw show <client>/<play>` prints both commands again. Naming the play is what starts it, so say which client it is for first: `gw retry` never does, even after `gw stop`.
+
+### "… was not started: its idea names … too"
+
+`gw run` with no play named passed a play that is [waiting for you to say which client it is for](#the-idea-names--another-client-here-so-it-is-saved-and-not-started). Run the one of the two commands on that line that you mean. The exit code is that of the plays that did run.
+
+### "… waits for a person to say which client it is for, so a play stage can't start it"
+
+A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ran `gw run` on a play whose idea names another client. Only a person says whose it is: run the command from your own terminal.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 

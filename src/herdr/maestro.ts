@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { agentSettings } from "../core/agents.ts";
 import { ensureShim, type Factory, shimExportCommand } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
+import { isHeld } from "../core/hold.ts";
 import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
@@ -126,6 +127,7 @@ export function maestroMessage(f: Factory, play: PlayState, openCount: number): 
   const at = `${round}:${play.statusMessage ?? ""}`;
   switch (play.status) {
     case "waiting_human":
+      if (isHeld(play)) return { key: at, text: `[greenware] ${ref} has not started. ${play.statusMessage ?? "Which client is it for?"} Ask the user, and run only the command they choose. ${renderNext(nextStep(f, play))}` };
       if (play.stage === "plan") {
         return { key: at, text: `[greenware] ${play.statusMessage ?? "The plan is waiting for suppression lists."} Tell the user which lists to save and from what export; they run the commands themselves.` };
       }

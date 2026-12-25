@@ -9,6 +9,7 @@ import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gat
 import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
+import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { loadPrereqs } from "../core/setup.ts";
@@ -135,7 +136,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   const where = scopeName(scope);
   const scoped = scopedItems(f, scope);
   const items = scoped.items;
-  const plays = scoped.plays.filter((p) => p.status === "waiting_human");
+  const plays = scoped.plays.filter((p) => p.status === "waiting_human" && !isHeld(p));
   // One play's tab shows that play alone; the client's unchecked or failing checks belong to the client's inbox.
   const footer = scope.kind === "play" ? [] : inboxFooter(f, scopeClient(scope), termWidth());
   if (!items.length) {
