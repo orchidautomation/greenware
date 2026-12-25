@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
+import { isNumberName } from "./open-decisions.ts";
 import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
@@ -277,7 +278,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             review,
           };
         }
-        const inSpec = pending.needsRuling ? [] : openDecisions(f, play, pending).filter((d) => /^[QU]?\d+$/.test(d.name));
+        const inSpec = pending.needsRuling ? [] : openDecisions(f, play, pending).filter((d) => isNumberName(d.name));
         if (hasPendingRulings(pending) || inSpec.length) {
           const what = [inSpec.length ? `the spec's open decisions (${inSpec.map((d) => d.name).join(", ")})` : "", pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {

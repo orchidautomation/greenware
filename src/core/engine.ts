@@ -50,6 +50,7 @@ import {
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
+import { personsWords } from "./open-decisions.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -179,7 +180,7 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
     const path = join(dir, name);
     const writtenAt = /-(\d{13})\.md$/.exec(name)?.[1];
     if (!statSync(path).isFile() || !Number.isFinite(since) || !writtenAt || Number(writtenAt) < since) continue;
-    text += `\n${readFileSync(path, "utf8")}`;
+    text += `\n${personsWords(readFileSync(path, "utf8"))}`;
   }
   const named = new Set(outputs.filter((name) => text.includes(name)));
   if (named.size) return named;
