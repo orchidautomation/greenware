@@ -1,8 +1,10 @@
 /**
- * The record types of simulated Salesforce, and the one each deal of twin-records.ts has. Clay's synced deals call the
- * same thing `opportunity_type: rt_new_business`; Salesforce holds an Id, a DeveloperName and a label, and none of them
- * reads `rt_new_business`. Prefix 012 is general knowledge of Salesforce; the last three characters are the real
- * checksum of the first fifteen, as in an 18-character ID Salesforce gives out.
+ * The record types of simulated Salesforce. Salesforce holds an Id, a DeveloperName and a label for each. Clay's synced
+ * `opportunity_type` holds whichever the client mapped, so a workspace of the twin holds one of them, as real ones do:
+ * - the small one holds the Id (twin-records.ts), the case knowledge/synthesis/06-requirement-keys.md says to look out for
+ * - the realistic one holds the label, `New Business`, which is no DeveloperName: that is `New_Business`
+ * Prefix 012 is general knowledge of Salesforce; the last three characters are the real checksum of the first fifteen, as
+ * in an 18-character ID Salesforce gives out.
  */
 interface RecordType {
   Id: string;
@@ -31,8 +33,5 @@ export const RECORD_TYPES: readonly RecordType[] = [
   type("0125g000000QkY3", "Renewal (old)", "Renewal_Old", false),
 ];
 
-const BY_DEAL_TYPE = new Map([["rt_new_business", "New_Business"], ["rt_expansion", "Expansion"]]);
-
-/** The record type Id of a deal by Clay's `opportunity_type`, or null for a type this file doesn't know. */
-export const recordTypeId = (opportunityType: unknown): string | null =>
-  RECORD_TYPES.find((r) => r.DeveloperName === BY_DEAL_TYPE.get(String(opportunityType)))?.Id ?? null;
+export const NEW_BUSINESS = RECORD_TYPES[0]!.Id;
+export const EXPANSION = RECORD_TYPES[1]!.Id;
