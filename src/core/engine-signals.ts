@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
-import { clayx, definitelyNotAccepted, type ClayCallResult } from "../clay/clayx.ts";
+import { allPages, clayx, definitelyNotAccepted, notFound, type ClayCallResult } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type SetupRecord, SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type SignalPrereq } from "./schemas.ts";
-import { hasFactorySecret } from "./integrity.ts";
+import { canonical, hasFactorySecret } from "./integrity.ts";
+import { quoteArg } from "./reasons.ts";
 import { loadPrereqs, loadSetup, recordTodoDone, SETUP_REPAIR, setupProblem } from "./setup.ts";
 
 /**
@@ -38,6 +39,8 @@ const Claim = z.object({
   sent: z.boolean().default(false),
   triggerId: z.string().optional(),
   signalId: z.string().optional(),
+  /** The prereqs.json entry it was created from, to show beside a changed one. Absent on an older claim. */
+  signal: z.record(z.string(), z.unknown()).optional(),
   at: z.string(),
 });
 export type SignalClaim = z.infer<typeof Claim>;
@@ -60,7 +63,7 @@ export function readSignalClaim(f: Factory, ref: PlayRef, key: string): SignalCl
  * signed setup.json and each existing id checked against the plan's reused audiences. A string says why it can't be
  * built. Never --activate: a new signal starts paused.
  */
-export function signalCreateArgs(s: SignalPrereq, setup: SetupRecord): string[] | string {
+export function signalCreateArgs(s: SignalPrereq, setup: Pick<SetupRecord, "audiences" | "existingAudiences">): string[] | string {
   const ids: string[] = [];
   for (const raw of (s.input.segmentIds as unknown[]) ?? []) {
     const ref = typeof raw === "string" ? SIGNAL_AUDIENCE_REF.exec(raw) : null;
@@ -108,6 +111,100 @@ export function approvedSignalCreate(f: Factory, ref: PlayRef, key: string): { s
 }
 
 export const argsHash = (args: string[]) => sha256(args);
+
+/** The signal this play already has in Clay for one of its plan's signals, and whether the plan still describes it. */
+export type SignalNow =
+  /** There is none, as far as gw knows: approving creates it. */
+  | { state: "none" }
+  /** A create was sent and never confirmed, so it isn't sent again (createOne). */
+  | { state: "unconfirmed" }
+  /** `changed`: the plan describes another one now. `unknown`: nothing on file says what the recorded id was made with. */
+  | { state: "same" | "changed" | "unknown"; id: string | null; trigger?: string; was?: Record<string, unknown> };
+
+/**
+ * Read from the engine's claim and from setup.json, never from Clay. A signal is the plan's own only when the whole
+ * config is: type, name, input, schedule and filter, and the audiences it watches as `audiences` resolves them.
+ */
+export function signalNow(f: Factory, ref: PlayRef, s: SignalPrereq, audiences?: Pick<SetupRecord, "audiences" | "existingAudiences">): SignalNow {
+  const setup = loadSetup(f, ref);
+  const watching = (config: SignalPrereq, by: Pick<SetupRecord, "audiences" | "existingAudiences"> | null) => (by ? signalCreateArgs(config, by) : "no setup.json");
+  const now = watching(s, audiences ?? setup);
+  const recorded = setup?.external.find((x) => x.key === s.key && x.status === "done");
+  const asks = recorded?.asks;
+  const here = asks ? asks.mode === f.config.clay && asks.workspace === (loadClient(f, ref.client).clayWorkspaceId ?? "") : !!recorded && (setup?.mode === undefined || (setup.mode === f.config.clay && (setup.workspaceId ?? "") === (loadClient(f, ref.client).clayWorkspaceId ?? "")));
+  let claim: SignalClaim | null;
+  try {
+    claim = readSignalClaim(f, ref, s.key);
+  } catch {
+    return { state: "unconfirmed" }; // a claim nobody can read: createOne stops on it and says so
+  }
+  const made = claim?.triggerId ? claim : null;
+  if (recorded && here && asks?.signal && canonical(asks.signal) === canonical(s) && (!audiences || canonical(watching(s, setup)) === canonical(now))) {
+    return { state: "same", id: recorded.value, ...(made?.signalId === recorded.value ? { trigger: made?.triggerId } : {}) };
+  }
+  if (made && Array.isArray(now) && argsHash(now) === made.argsHash) return { state: "same", id: made.signalId ?? null, trigger: made.triggerId };
+  const own = recorded && here && recorded.value !== null && recorded.value !== made?.signalId;
+  const was = own ? asks?.signal : (made?.signal ?? asks?.signal);
+  if (own || (recorded && here && !made)) return { state: asks?.signal ? "changed" : "unknown", id: recorded.value, ...(was ? { was } : {}) };
+  if (made) return { state: "changed", id: made.signalId ?? null, trigger: made.triggerId, ...(was ? { was } : {}) };
+  return { state: claim ? "unconfirmed" : "none" };
+}
+
+/** Forget a create whose signal Clay says is gone: its claim would keep the one approved now from being created. */
+export const forgetSignalClaim = (f: Factory, ref: PlayRef, key: string): void => rmSync(signalClaimPath(f, ref, key), { force: true });
+
+/**
+ * Signals this play has in Clay under a to-do the plan doesn't list any more: a replan that renames or drops one leaves
+ * it there, and creates another beside it. Shown at Gate A, so that is never a surprise.
+ */
+export function leftoverSignals(f: Factory, ref: PlayRef, signals: readonly SignalPrereq[]): { key: string; id: string | null; trigger: string }[] {
+  const dir = join(f.root, ".greenware", "signal-creates");
+  if (!existsSync(dir)) return [];
+  const workspace = loadClient(f, ref.client).clayWorkspaceId ?? "";
+  return readdirSync(dir).filter((n) => n.endsWith(".json")).flatMap((n) => {
+    let c: SignalClaim | undefined;
+    try {
+      c = Claim.safeParse(JSON.parse(readFileSync(join(dir, n), "utf8"))).data;
+    } catch {
+      return []; // its own signal's create reports it
+    }
+    if (!c?.triggerId || c.play !== refString(ref) || c.mode !== f.config.clay || c.workspace !== workspace || signals.some((s) => s.key === c.key)) return [];
+    return [{ key: c.key, id: c.signalId ?? null, trigger: c.triggerId }];
+  });
+}
+
+/** The create a config stands for, as Gate A prints it: whole, because approving authorizes exactly this. */
+export function signalCommand(s: Record<string, unknown>): string {
+  return `clay signals create --type ${s.type} --name '${s.name}' --input '${JSON.stringify(s.input)}'${s.schedule ? ` --schedule ${s.schedule}` : ""}${s.filter ? ` --filter '${JSON.stringify(s.filter)}'` : ""}`;
+}
+
+/** The two ways to settle a signal the plan describes differently now, each one command: keep the one in Clay, or delete it so approving creates the new one. */
+export function settleSignal(ref: PlayRef, key: string, now: Extract<SignalNow, { id: string | null }>): { keep: string; replace: string } {
+  return {
+    keep: `gw todo done ${refString(ref)} ${key} --value ${now.id ? quoteArg(now.id) : '"<its sig_ id>"'}`,
+    replace: `gw action ${refString(ref)} --confirm -- signals delete ${now.trigger ?? "<its td_ id, from gw clay signals list>"}`,
+  };
+}
+
+/** Why Gate A can't be approved past a signal the plan describes differently now, or null: there is none, it is the same, or Clay says the old one is gone. */
+export function unsettledSignal(f: Factory, ref: PlayRef, s: SignalPrereq, audiences: Pick<SetupRecord, "audiences" | "existingAudiences">, call: (args: string[]) => unknown, read: (args: string[]) => ClayCallResult): string | null {
+  const now = signalNow(f, ref, s, audiences);
+  if (now.state !== "changed" && now.state !== "unknown") return null;
+  if (now.trigger) {
+    const got = read(["signals", "get", now.trigger]);
+    if (notFound(got)) return null;
+    if (got.exitCode !== 0) return `it can't tell whether the old ${s.key} (${now.trigger}) is still in Clay: ${errorText(got)}. Approve again once Clay answers.`;
+  } else if (now.id) {
+    const rows = allPages<{ id?: string; signal?: { id?: string } }>((cursor) => call(["signals", "list", ...cursor]));
+    if (!rows) return `it can't list every signal in Clay, so it can't tell whether the old ${s.key} (${now.id}) is still there. Approve again once Clay answers.`;
+    const row = rows.find((r) => r.signal?.id === now.id || r.id === now.id);
+    if (!row) return null;
+    now.trigger = row.id;
+  }
+  const { keep, replace } = settleSignal(ref, s.key, now);
+  const what = now.state === "unknown" ? "nothing on file says which config it was made with" : "the plan has changed its config or the audience it watches since";
+  return `you already have a signal in Clay for ${s.key} (${[now.id, now.trigger].filter(Boolean).join(", trigger ") || "no id recorded"}), and ${what}. gw show ${refString(ref)} has both. Keep that one for this plan: ${keep}. Or delete it, and approving creates the new one paused: ${replace}. Then approve again.`;
+}
 
 /**
  * Create every approved signal a play at Build still needs, paused, and record each one's sig_ id as its to-do done.
@@ -157,7 +254,7 @@ function createOne(f: Factory, ref: PlayRef, s: SignalPrereq, where: string): st
   const p = signalClaimPath(f, ref, s.key);
   const nonce = randomUUID();
   const client = loadClient(f, ref.client);
-  const fresh: SignalClaim = { play: where, key: s.key, mode: f.config.clay, workspace: client.clayWorkspaceId ?? "", argsHash: hash, nonce, sent: false, at: nowIso() };
+  const fresh: SignalClaim = { play: where, key: s.key, mode: f.config.clay, workspace: client.clayWorkspaceId ?? "", argsHash: hash, nonce, sent: false, signal: s, at: nowIso() };
   mkdirSync(join(f.root, ".greenware", "signal-creates"), { recursive: true });
   try {
     writeFileSync(p, JSON.stringify(fresh), { flag: "wx" });

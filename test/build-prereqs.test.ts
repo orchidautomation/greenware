@@ -240,7 +240,7 @@ test("a to-do already recorded done, or only gate_a and later to-dos, need no --
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-done");
   // The engine's signed record says it's done (as `gw todo done` writes it).
-  const external = [{ key: "crm.attio", what: TODO, neededBy: "build", status: "done", value: "sig_123" }];
+  const external = [{ key: "crm.attio", what: TODO, neededBy: "build", status: "done", value: "sig_123", doneBy: "dana", asks: { mode: "twin", workspace: "ws_demo", required: true, reason: "connection_missing", connection: "attio" } }];
   writeJson(join(playDir(t.f, ref), "setup.json"), signRecord(t.f.root, { appliedAt: "2026-12-01", mode: "twin", workspaceId: "ws_demo", fields: {}, audiences: {}, records: {}, external }));
   expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text)).toContain(`  done: crm.attio: ${TODO}`);
   expect(nextStep(t.f, loadPlay(t.f, ref)).command).not.toContain("--ack-todo");

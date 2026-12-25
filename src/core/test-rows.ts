@@ -2,9 +2,11 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } 
 import { join } from "node:path";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { costCap } from "./credits.ts";
-import { writeAtomic } from "./fsutil.ts";
+import type { Factory } from "./factory.ts";
+import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { missingOutput, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
+import { type PlayRef, refString } from "./play.ts";
 import type { Assertion } from "./schemas.ts";
 import { parseCsv } from "./suppression.ts";
 import { holdsTestDataset } from "./trigger-plan.ts";
@@ -242,6 +244,24 @@ export function personRowFiles(dir: string): Map<string, string> {
 }
 
 /**
+ * For Gate A: what a person's own CSVs will be used for under this plan. A file goes by its trigger's name alone, so a
+ * replan that changes the trigger, or its name, shows here before it is approved.
+ */
+export function personRowUses(dir: string): { text: string; warn: boolean }[] {
+  const raw = rawPrereqs(dir);
+  const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  return [...personRowFiles(dir)].map(([name, text]) => {
+    const t = triggers(raw).find((x) => `${x.name}.csv` === name);
+    const file = `${TEST_ROWS_DIR}/${oneLineOf(name)}`;
+    if (!t) return { text: `Your ${file} is not used: this plan has no trigger of that name with test rows`, warn: true };
+    const [header = [], ...body] = parseCsv(text.replace(/^\uFEFF/, ""));
+    const missing = triggerFields(plan, t.type).filter((x) => !header.some((h) => h.trim() === x));
+    const rows = Math.min(body.length, MAX_ROWS);
+    return { text: `Your ${file} (${rows} row${rows === 1 ? "" : "s"}) is what tests trigger ${t.name} (${t.type})${missing.length ? `, and it has no ${missing.join(", ")} column, which this plan reads` : ""}`, warn: missing.length > 0 };
+  });
+}
+
+/**
  * A CSV in test-rows/ is a person's word. One that changed while a stage ran is put back, and one that appeared is
  * set aside, never deleted: a person may have saved it at that moment.
  */
@@ -260,17 +280,34 @@ export function guardPersonRows(dir: string, before: ReadonlyMap<string, string>
   });
 }
 
-/** The dataset rows whose inputs are ones Greenware wrote, whatever origin Clay shows for them. */
-export function writtenByGreenware(dir: string, dataset: ReadonlyArray<{ id: string; inputs?: unknown }>): Set<string> {
+/** Every input Greenware invented for a play, under any of its plans: kept outside the play folder, where no stage writes. */
+const inventedPath = (f: Factory, ref: PlayRef) => join(f.root, ".greenware", "invented-rows", `${sha256([refString(ref)])}.json`);
+
+export function rememberedInvented(f: Factory, ref: PlayRef): Raw[] {
+  const p = inventedPath(f, ref);
+  return existsSync(p) ? (JSON.parse(readFileSync(p, "utf8")) as Raw[]) : [];
+}
+
+export function rememberInvented(f: Factory, ref: PlayRef, dir: string): void {
+  const before = rememberedInvented(f, ref);
+  const known = new Set(before.map((x) => canonical(x)));
+  const fresh = [...generatedRows(dir).values()].flat().map((r) => r.inputs).filter((x) => !known.has(canonical(x)));
+  if (!fresh.length) return;
+  mkdirSync(join(f.root, ".greenware", "invented-rows"), { recursive: true });
+  writeAtomic(inventedPath(f, ref), JSON.stringify([...before, ...fresh]));
+}
+
+/** The dataset rows whose inputs are ones Greenware wrote, for this plan or an earlier one (`earlier`), whatever origin Clay shows for them. */
+export function writtenByGreenware(dir: string, dataset: ReadonlyArray<{ id: string; inputs?: unknown }>, earlier: readonly Raw[] = []): Set<string> {
   // Clay may fill in inputs a row left out, and a CSV upload turns every value into text.
-  const wrote = [...generatedRows(dir).values()].flat().map((r) => r.inputs).filter((w) => Object.values(w).some((v) => v !== "" && v != null));
+  const wrote = [...[...generatedRows(dir).values()].flat().map((r) => r.inputs), ...earlier].filter((w) => Object.values(w).some((v) => v !== "" && v != null));
   const same = (have: unknown, want: unknown) => (typeof want === "object" && want !== null ? canonical(have ?? null) === canonical(want) : String(have ?? "") === String(want ?? ""));
   return new Set(dataset.filter((row) => isRecord(row.inputs) && wrote.some((w) => Object.entries(w).every(([k, v]) => same((row.inputs as Raw)[k], v)))).map((row) => row.id));
 }
 
 /** Passing verdicts that count a row Greenware invented because a CSV upload made Clay call it real. */
-export function inventedRows(dir: string, dataset: ReadonlyArray<{ id: string; origin?: string; inputs?: unknown }>, verdicts: ReadonlyArray<{ id: string; status: string; rowIds: readonly string[] }>): string[] {
-  const invented = writtenByGreenware(dir, dataset.filter((r) => r.origin === "csv"));
+export function inventedRows(dir: string, dataset: ReadonlyArray<{ id: string; origin?: string; inputs?: unknown }>, verdicts: ReadonlyArray<{ id: string; status: string; rowIds: readonly string[] }>, earlier: readonly Raw[] = []): string[] {
+  const invented = writtenByGreenware(dir, dataset.filter((r) => r.origin === "csv"), earlier);
   return verdicts.flatMap((v) => {
     const bad = v.status === "passed" ? v.rowIds.filter((id) => invented.has(id)) : [];
     return bad.length ? [`${v.id}: ${bad.join(", ")} ${bad.length === 1 ? "is a row" : "are rows"} Greenware wrote in ${TEST_ROWS_DIR}/, uploaded as a CSV. An invented row never counts as a real one: mark ${v.id} unverified, or pass it on real rows`] : [];

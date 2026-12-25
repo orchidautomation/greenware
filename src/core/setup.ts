@@ -14,8 +14,10 @@ import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDir
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
-import { type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
-import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
+import { ENGINE_SIGNAL_BY, forgetSignalClaim, readSignalClaim, signalNow, unsettledSignal } from "./engine-signals.ts";
+import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
+import { pipelineFor } from "./pipeline.ts";
+import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 /**
@@ -66,9 +68,85 @@ const asksOnlyToSave = (what: string, names: readonly string[]): boolean => {
   return words.includes("save") && words.every((w) => SAVE_WORDS.has(w) || names.includes(w));
 };
 
+type Recorded = SetupRecord["external"][number];
+type Asked = Pick<Prereqs["external"][number], "key" | "what">;
+
+/** What each of the plan's to-dos asks right now, for the Clay mode and workspace the play runs against. */
+function asksNow(f: Factory, ref: PlayRef): (x: Asked) => TodoAsks {
+  const raw = rawPrereqs(playDir(f, ref));
+  const open = openTodos(raw);
+  const signals = Array.isArray(raw?.signals) ? (raw.signals as Record<string, unknown>[]) : [];
+  const here = { mode: f.config.clay, workspace: loadClient(f, ref.client).clayWorkspaceId ?? "" };
+  return (x) => {
+    const todo = open.find((o) => o.key === x.key);
+    const signal = signals.find((s) => s?.key === x.key);
+    return {
+      ...here, required: todo?.required ?? true,
+      ...(todo?.reason ? { reason: todo.reason } : {}), ...(todo?.connection ? { connection: todo.connection } : {}),
+      ...(todo?.setting ? { setting: todo.setting } : {}), ...(signal ? { signal } : {}),
+    };
+  };
+}
+
+/**
+ * Whether what setup.json records for a to-do still answers it. `same`: nothing it asks has changed. `changed`: something
+ * has. `elsewhere`: it was recorded for another workspace, or for simulated Clay and not live. `unknown`: an older record,
+ * which doesn't say what it answered. A signal's to-do asks for one exact signal, however the plan words it.
+ */
+export type Standing = "same" | "changed" | "elsewhere" | "unknown";
+export function standing(b: Recorded, x: Asked, now: TodoAsks): Standing {
+  const sameWords = oneLineOf(b.what) === oneLineOf(x.what);
+  if (!b.asks) return sameWords || now.signal ? "unknown" : "changed";
+  if (b.asks.mode !== now.mode || b.asks.workspace !== now.workspace) return "elsewhere";
+  if (b.asks.signal || now.signal) return canonical(b.asks.signal ?? null) === canonical(now.signal ?? null) ? "same" : "changed";
+  return sameWords && canonical(b.asks) === canonical(now) ? "same" : "changed";
+}
+
+/** Whether Gate A's approval of the current plan wrote setup.json. Until then it holds what an earlier plan recorded. */
+function pastGateA(f: Factory, ref: PlayRef): boolean {
+  const play = loadPlay(f, ref);
+  const order = pipelineFor(play.deliverable).map((s) => s.id);
+  return order.indexOf(play.stage) > order.indexOf("gate_a");
+}
+
+/** A to-do a person recorded done for an earlier plan, or elsewhere, which this plan leaves open again. */
+export interface ReopenedTodo {
+  key: string;
+  what: string;
+  value: string | null;
+  at?: string;
+  /** What is different now. */
+  why: string;
+}
+
+function whyReopened(b: Recorded, x: Asked, now: TodoAsks, s: Standing): string {
+  const was = b.asks;
+  if (s === "unknown" || !was) return s === "changed" ? `it asked "${oneLineOf(b.what)}"` : "an older gw recorded it, without what the plan asked then";
+  if (s === "elsewhere") return was.mode === now.mode ? "it was recorded for another Clay workspace" : was.mode === "twin" ? "it was recorded on simulated Clay" : "it was recorded on live Clay";
+  const from = (what: string, a: string | undefined, z: string | undefined) => (a === z ? [] : [`${what} was ${a || "not given"} and is now ${z || "not given"}`]);
+  return [
+    ...(oneLineOf(b.what) === oneLineOf(x.what) ? [] : [`it asked "${oneLineOf(b.what)}"`]),
+    ...from("its setting", was.setting?.name, now.setting?.name), ...from("where to find it", was.setting?.where, now.setting?.where), ...from("its kind", was.setting?.kind, now.setting?.kind),
+    ...(was.required === now.required ? [] : [now.required ? "it was optional and is now needed" : "it was needed and is now optional"]),
+    ...from("its connection", was.connection, now.connection), ...from("its reason", was.reason, now.reason),
+  ].map(oneLineOf).join("; ");
+}
+
+/** What a replan opened again, for Gate A to show with the command that keeps it. Signals have their own lines there. */
+export function reopenedTodos(f: Factory, ref: PlayRef): ReopenedTodo[] {
+  if (pastGateA(f, ref)) return [];
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  const now = asksNow(f, ref);
+  return personTodos(f, ref).flatMap((x) => {
+    const b = recorded.find((r) => r.key === x.key && r.status === "done" && r.doneBy && r.doneBy !== CHECKED_BY);
+    if (!b || x.done || x.engine) return [];
+    return [{ key: x.key, what: x.what, value: b.value, ...(b.doneAt ? { at: b.doneAt } : {}), why: whyReopened(b, x, now(x), standing(b, x, now(x))) }];
+  });
+}
+
 /**
  * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
- * for the same key and wording (`gw todo done`; before ORCHID-739, approving Gate A confirmed a gate_a one); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine. The one other
+ * for what the plan asks now (`standing`: `gw todo done`; before ORCHID-739, approving Gate A confirmed a gate_a one); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine. The one other
  * way: a to-do about saving the plan's suppression lists is done once the engine finds them saved (`savedLists`), when it asks for nothing else.
  */
 export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
@@ -78,13 +156,23 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const raw = rawPrereqs(playDir(f, ref));
   const open = openTodos(raw);
   const lists = prereqs.external.some((x) => x.key.startsWith("suppression")) ? planListsMissing(f, ref) : { needed: [], missing: [] };
+  const recorded = setup?.external.filter((s) => s.status === "done") ?? [];
+  const now = recorded.length ? asksNow(f, ref) : null;
+  const past = !now || pastGateA(f, ref);
+  const answered = (x: Asked, engine: SignalPrereq | undefined): boolean => {
+    if (engine && !past) return signalNow(f, ref, engine).state === "same";
+    const b = recorded.find((s) => s.key === x.key);
+    const s = b && now ? standing(b, x, now(x)) : null;
+    // An older record says no more than its wording: it stands for the plan it was made under, not for a later one.
+    return s === "same" || (s === "unknown" && past);
+  };
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
     const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
     const savedLists = !todo.setting && asksOnlyToSave(x.what, lists.needed) ? listsSavedFor(x.key, lists) : null;
     const due = dueBy(todo, raw);
     const { reason, connection, setting, required } = todo;
-    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
+    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
   });
 }
 
@@ -99,7 +187,8 @@ export function pendingBuildTodos(f: Factory, ref: PlayRef): PersonTodo[] {
 
 /** Every value the play's plan leaves to a person, with what the signed setup.json records as supplied. */
 export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
-  return owedSettings(rawPrereqs(playDir(f, ref)), loadSetup(f, ref)?.external ?? []);
+  const done = new Set(personTodos(f, ref).filter((x) => x.done).map((x) => x.key));
+  return owedSettings(rawPrereqs(playDir(f, ref)), (loadSetup(f, ref)?.external ?? []).filter((x) => done.has(x.key)));
 }
 
 /**
@@ -213,6 +302,10 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     const bad = settingValueProblem(setting.kind, value);
     if (bad) throw new FactoryError(`${key}: ${bad}. ${setting.name} is ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
   }
+  // Recorded for what the plan asks now, which after a replan can differ from what this record was opened for.
+  const asked = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key);
+  const asks = asked ? asksNow(f, ref)(asked) : undefined;
+  if (asks?.signal && value === null) throw new FactoryError(`${key} stands for a signal, so it needs --value "<its sig_ id>": the workflow listens to that id. Nothing was recorded.`);
   const by = opts.by.trim() || "human";
   const at = nowIso();
   const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}) };
@@ -221,7 +314,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   withPlayLease(f, ref, () => {
     const current = readFileSync(p, "utf8");
     if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
-    const external = raw.external.map((x) => (x.key === key ? { ...x, status: "done", value, doneBy: by, doneAt: at } : x));
+    const external = raw.external.map((x) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at } : x));
     writeSignedRecord(f, p, "setup.json", { ...raw, external });
     appendEvent(f, ref, "note", { todoDone: done });
     refreshOwedDocs(f, ref);
@@ -561,6 +654,20 @@ export function applySetup(
     records[r.key] = r.recordId;
   }
 
+  const before = loadSetup(f, ref);
+  // A signal this play already has in Clay, which the plan now describes differently: the person settles it first, so
+  // nothing listens to one nobody approved and nothing is created twice.
+  const existingAudiences = planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "");
+  const notCreated = new Set<string>();
+  for (const s of prereqs.signals) {
+    const watched = { audiences: Object.fromEntries(saved), existingAudiences };
+    const { state } = signalNow(f, ref, s, watched);
+    if (state !== "same") notCreated.add(s.key);
+    const stop = unsettledSignal(f, ref, s, watched, call, (args) => clayx(args, o));
+    if (stop) throw new FactoryError(`Gate A: ${stop} Nothing was approved or created.`);
+    if (state === "changed" || state === "unknown") forgetSignalClaim(f, ref, s.key);
+  }
+
   for (const line of changes.flatMap((c) => c.lines)) consent.report?.(line);
 
   // Writes. A failure here leaves what was already created in the client's Clay, so name it; a replaced filter is put back.
@@ -657,8 +764,14 @@ export function applySetup(
     const raw = rawPrereqs(dir);
     const open = openTodos(raw);
     const due = (x: Prereqs["external"][number]) => dueBy(open.find((o) => o.key === x.key) ?? { ...x, required: true }, raw).neededBy;
-    // What a person recorded for the same to-do before a replan stays recorded: they supply a value once.
-    const before = loadSetup(f, ref)?.external ?? [];
+    // What a person recorded stays recorded while the plan asks the same: they supply a value once. What the engine
+    // recorded is read in Clay again instead: a connection, or through its claim a signal it created.
+    const now = asksNow(f, ref);
+    const keep = (x: Asked): Recorded | undefined => {
+      const b = before?.external.find((r) => r.key === x.key && r.status === "done" && r.doneBy && r.doneBy !== CHECKED_BY);
+      if (!b || notCreated.has(x.key) || standing(b, x, now(x)) !== "same") return undefined;
+      return b.doneBy === ENGINE_SIGNAL_BY && readSignalClaim(f, ref, x.key)?.triggerId ? undefined : b;
+    };
     const setup = SetupRecord.parse({
       appliedAt: nowIso(),
       mode: f.config.clay,
@@ -666,12 +779,12 @@ export function applySetup(
       fields,
       audiences,
       audienceFilters,
-      existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
+      existingAudiences,
       audienceCounts,
       records,
       external: prereqs.external.map((x) => {
-        const kept = before.find((b) => b.key === x.key && b.what === x.what && b.status === "done" && b.doneBy);
-        return kept ? { ...kept, neededBy: due(x) } : { key: x.key, what: x.what, neededBy: due(x), status: "pending" as const, value: null };
+        const kept = keep(x);
+        return kept ? { ...kept, what: x.what, neededBy: due(x) } : { key: x.key, what: x.what, neededBy: due(x), status: "pending" as const, value: null };
       }),
     });
     writeSignedRecord(f, join(dir, "setup.json"), "setup.json", setup as unknown as Record<string, unknown>);

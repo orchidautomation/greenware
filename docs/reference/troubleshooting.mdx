@@ -1362,6 +1362,19 @@ Signal not created paused: the create of signal.news failed without a clear answ
 
 Never mark the to-do done by editing `setup.json`. `next:` names `gw todo done` or `gw retry`, whichever comes first.
 
+### Gate A is refused: "you already have a signal in Clay for …"
+
+```txt
+gw: Gate A: you already have a signal in Clay for signal.news (sig_twin2, trigger td_twin1), and the plan has changed its config or the audience it watches since. …
+```
+
+An earlier approval of this play created the signal, or you recorded its id, and the plan now describes another one. `gw show <client>/<play>` has both configs. Nothing was approved or created. Do one of these, then approve again:
+
+- **Keep the old signal for this plan:** run the `gw todo done … --value "<sig_ id>"` command shown.
+- **Use the new one:** run the `gw action … -- signals delete <td_ id>` command shown. Approving reads in Clay that the old one is gone, and Greenware creates the new one paused.
+
+`nothing on file says which config it was made with` means an older `gw` recorded the id. If the signal is the one the plan describes, keep it.
+
 ### "setup.json failed signature verification (edited by hand?)"
 
 ```txt
