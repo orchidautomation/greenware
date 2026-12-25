@@ -182,7 +182,7 @@ export function signalCommand(s: Record<string, unknown>): string {
 export function settleSignal(ref: PlayRef, key: string, now: Extract<SignalNow, { id: string | null }>): { keep: string; replace: string } {
   return {
     keep: `gw todo done ${refString(ref)} ${key} --value ${now.id ? quoteArg(now.id) : '"<its sig_ id>"'}`,
-    replace: `gw action ${refString(ref)} --confirm -- signals delete ${now.trigger ?? "<its td_ id, from gw clay signals list>"}`,
+    replace: `gw action ${refString(ref)} --confirm -- signals delete ${now.trigger ?? '"<its td_ id, from gw clay signals list>"'}`,
   };
 }
 

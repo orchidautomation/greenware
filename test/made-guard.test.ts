@@ -693,6 +693,29 @@ describe("on simulated Clay", () => {
     expect(existsSync(seen)).toBe(true);
   });
 
+  test("a table whose columns the client's plan doesn't show is asked for once, not again after a wait", async () => {
+    const { play, wf } = await built("columns");
+    const table = draft({ check: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } }, wf);
+    const before = process.env.GW_CLAY_BIN;
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
+      `"workflows graph") echo '${JSON.stringify(table)}';;`,
+      `"workflows triggers") echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}';;`,
+      `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
+      `"tables columns") echo '{"error":{"code":"plan_upgrade_required","message":"Enterprise only"}}' >&2; exit 1;;`,
+      `"functions get") echo '{"id":"t_1"}';;`,
+      `"workflows test-data"|"workflows runs") echo '{"data":[]}';;`,
+      `"approvals get") echo '{"id":"aar_1","action":"workflows.runs.test","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":[{"domain":"northwind.example"}]}}}';;`,
+    ].join("\n"));
+    t.f.config.clay = "live";
+    try {
+      expect(refused(manageTestData(t.f, play, { operation: "run", approvalId: "aar_1", confirmed: true })).message).toContain("whose columns Greenware couldn't read in Clay");
+      expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((l) => l.startsWith("tables columns get"))).toHaveLength(1);
+    } finally {
+      if (before === undefined) delete process.env.GW_CLAY_BIN;
+      else process.env.GW_CLAY_BIN = before;
+    }
+  });
+
   test("a held run that carries its own inputs names no row, so a person's approval of one counts as an invented event", async () => {
     const { play, wf } = await built("held");
     expect(addMadeEvents(t.f, loadPlay(t.f, play))).toBeNull();

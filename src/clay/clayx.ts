@@ -782,6 +782,8 @@ const METER_CALL_TIMEOUT_MS = 15_000;
 const CONFIRM_DEADLINE_MS = 10_000;
 /** How long to wait before each repeat of a failed metering read. */
 const METER_RETRY_MS = [250, 750];
+/** Answers that stay the same however often it is asked: what the client's Clay plan or simulated Clay doesn't have. */
+const NEVER_ANSWERS = new Set(["plan_upgrade_required", "twin_unsupported"]);
 
 /**
  * A metering read. A busy or unreachable Clay is asked again before the agent sees an error. Undefined when it still
@@ -797,7 +799,7 @@ function meterRead(args: string[], o: ClayCallOptions, deadline: number): unknow
     if (r.exitCode === 6) return null;
     const wait = METER_RETRY_MS[i];
     // An invalid or unauthorized request answers the same every time.
-    if (wait === undefined || [2, 3].includes(r.exitCode)) return undefined;
+    if (wait === undefined || [2, 3].includes(r.exitCode) || NEVER_ANSWERS.has(clayErrorCode(r.stderr) ?? "")) return undefined;
     sleepSync(wait);
   }
 }
