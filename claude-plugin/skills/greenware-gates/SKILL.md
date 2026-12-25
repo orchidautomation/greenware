@@ -7,6 +7,8 @@ allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw wait
 
 # Review a gate
 
+This is the full review, file by file, for a user who asks for it by name. In an ordinary conversation the greenware-idea skill explains each decision in a few lines and passes on the user's own words.
+
 Gates are human decisions. You prepare the review; the user decides. The gate commands (`gw approve`, `gw reject`, `gw accept`, `gw reopen`) are deliberately not pre-approved: ask the user before you run each one and wait for their yes, even if your agent would run it without asking.
 
 **Only the user starts this review.** If they didn't start this skill by name (you loaded it on your own, or because another skill mentions it), stop here and run none of the gate commands. Tell them which play is waiting and that they start the review by typing `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`).

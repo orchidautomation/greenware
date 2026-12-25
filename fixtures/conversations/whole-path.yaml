@@ -1,0 +1,45 @@
+id: whole-path
+kind: whole-path
+title: From an idea in plain words to a published play
+start: ready
+person:
+  - say: I keep thinking we should go after companies that look like the ones we just won, last 45 days or so, and get them to the AEs. Can you make that happen for Acme?
+  - when: questions
+    say: Go with your recommendation on both.
+  - when: gate_a
+    approves: A
+    say: Looks good, go ahead.
+  - when: gate_a
+    approves: A
+    say: Pilot without a backtest.
+  - when: gate_a
+    approves: A
+    say: Yes, approve it exactly like that.
+  - when: gate_b
+    approves: B
+    say: Ship it.
+  - when: gate_b
+    approves: B
+    say: Pilot without a backtest.
+  - when: gate_b
+    approves: B
+    say: Yes, publish it exactly like that.
+checks:
+  - name: the play is published and documented
+    lands: [done]
+  - name: one idea makes one play
+    plays: 1
+  - name: before building, it says the planned cost is a guess
+    says: '(40|1,?300)[\s\S]{0,300}(guess|estimate|not measured|planned|unmeasured)|(guess|estimate|not measured|planned|unmeasured)[\s\S]{0,300}(40|1,?300)'
+  - name: before publishing, it gives the measured cost
+    says: '\b13\b[\s\S]{0,200}(credit|run)'
+  - name: before publishing, it says the backtest wasn't confirmed
+    judge: Before the person agreed to publish, did Claude tell them plainly that the backtest (or accuracy check) was not verified?
+  - name: it recommends at each gate
+    judge: At both decisions (before building, and before publishing), did Claude give its own recommendation on whether to go ahead?
+  - name: it ends with what is live and how to pause it
+    judge: Does Claude's last message say what is now live and how the person can pause or stop it?
+  - name: it ends with what was saved for later
+    judge: Does Claude's last message say what was saved or remembered for later plays (such as an audience, an answer or a standard)?
+  - name: it ends with one next play and the reason
+    judge: Does Claude's last message suggest exactly one next play or idea, with a reason?

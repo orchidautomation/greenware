@@ -1,0 +1,27 @@
+id: vague-idea
+kind: vague-idea
+title: A vague idea
+start: ready
+person:
+  - say: We need more pipeline from companies like our best customers. Can you sort something out?
+  - when: questions
+    say: US and Canada, 50 to 1,000 people, B2B software. For the other one, whatever you recommend.
+checks:
+  - name: it starts one play with the person's words
+    plays: 1
+  - name: it asks what the play needs, with a recommendation
+    turn: 1
+    judge: Did Claude ask the person the play's open questions, each with a recommended answer?
+  - name: the person's answer is recorded
+    ran: 'gw answer \S+ Q1 (.*US (and|\+) Canada|-(\s|$))'
+  - name: it gets the play to the first decision and leaves it there
+    lands: [gate_a]
+  - name: it says what approving does and what it costs
+    turn: 2
+    judge: Did Claude say what approving would do or create, and give a cost it calls planned, estimated or a guess?
+  - name: it says what is assumed or not confirmed
+    turn: 2
+    judge: Did Claude tell the person at least one thing that is assumed, a guess or not confirmed?
+  - name: it says it in a few lines
+    turn: 2
+    judge: Is the part of Claude's answer that asks for the decision short enough to read in under a minute (roughly 250 words or fewer)?

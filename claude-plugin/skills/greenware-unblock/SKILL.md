@@ -7,6 +7,8 @@ allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw logs
 
 # Get a stuck play moving
 
+This skill has every way a play can stop. While you follow a play with the greenware-idea skill, that one handles the ordinary stops; come here for the rest, then go back to it.
+
 `gw todo done`, `gw todo recreate`, `gw retry`, `gw run` and `gw stop` are deliberately not pre-approved: ask the user before each one and wait for their yes, even if your agent would run it without asking. Never run them without the user's OK in this conversation.
 
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
