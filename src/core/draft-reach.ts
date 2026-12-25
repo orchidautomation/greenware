@@ -249,7 +249,6 @@ const FROM_AUDIENCES: ReadonlySet<string> = new Set(["audience_segment", "audien
 /** Triggers that only a person, a time, a request, a file or another source fires. A type that is in neither list counts as one that may. */
 const FROM_ELSEWHERE: ReadonlySet<string> = new Set([...TRIGGER_TYPES.filter((x) => !FROM_AUDIENCES.has(x)), "webhook_subscription"]);
 /** Clay's own words (its help) for one that isn't running. Any other status counts as running. */
-const STOPPED_TRIGGER: ReadonlySet<unknown> = new Set(["draft", "paused"]);
 const STOPPED_SIGNAL: ReadonlySet<unknown> = new Set(["Paused", "Errored", "Disabled", "Testing"]);
 const STOPPED_SYNC: ReadonlySet<unknown> = new Set(["DRAFT", "PAUSED"]);
 const ENDED_SYNC: ReadonlySet<unknown> = new Set(["DONE", "FAILED", "BULK_ENRICHMENT_FAILED"]);
@@ -286,11 +285,12 @@ export function startsFromAudiences(read: ReadJson): string | null {
   const triggers = ["workflows", "triggers", "list"];
   const published = read([...triggers, "--scope", "live"]);
   const live = isRecord(published) && published.scope === "live" ? everyRow(() => published, triggers) : null;
-  // The live list leaves out a published trigger whose settings Clay can't work out (its help). The other list has it.
+  // The live list holds published triggers only, so there just a paused one is stopped. It leaves out a published one
+  // whose settings Clay can't work out (its help); the other list has it, with the version that is live.
   const all = live && everyRow(read, triggers);
   if (!live || !all) return unread("published trigger");
   const ids = new Set(live.map((x) => str(x.id)));
-  const starts = [...live, ...all.filter((x) => !ids.has(str(x.id)))].find((x) => !STOPPED_TRIGGER.has(x.status) && !FROM_ELSEWHERE.has(str(x.triggerType)));
+  const starts = [...live, ...all.filter((x) => !ids.has(str(x.id)) && (x.status !== "draft" || !!x.liveVersionId))].find((x) => x.status !== "paused" && !FROM_ELSEWHERE.has(str(x.triggerType)));
   if (starts) {
     const wf = isRecord(starts.reactionSettings) ? str(starts.reactionSettings.workflowId) : "";
     return `the live workflow ${wf || "behind trigger " + str(starts.id)} ${FROM_AUDIENCES.has(str(starts.triggerType)) ? "starts" : "may start"} from Audiences (${str(starts.triggerType) || "an unknown"} trigger)`;

@@ -489,6 +489,9 @@ describe("a write to Audiences, and what live in the workspace it could set off"
       [published(trigger("something_new")), "the live workflow wf_other may start from Audiences (something_new trigger)"],
       // Published, but its published settings can't be worked out, so Clay's live list leaves it out.
       [{ [ALL_LIST]: { data: [trigger("audience_segment")] } }, "the live workflow wf_other starts from Audiences"],
+      // A published one with a change waiting in the draft.
+      [published(trigger("audience_segment", "draft")), "the live workflow wf_other starts from Audiences"],
+      [{ [ALL_LIST]: { data: [{ ...trigger("audience_segment", "draft"), liveVersionId: "tv_1" }] } }, "the live workflow wf_other starts from Audiences"],
       [signal("Active", watched), 'the running signal "Role changes" watches Audiences records'],
       [signal("Preview", watched), "the running signal"],
       [signal("Active", undefined), "the running signal"],

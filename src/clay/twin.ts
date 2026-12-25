@@ -1597,7 +1597,7 @@ export class ClayTwin {
           reactionSettings: { workflowId: w.id },
           scope: "workflow",
           hasUnpublishedChanges: false,
-          liveVersionId: w.publishedSnapshotId,
+          liveVersionId: t.status === "draft" ? null : w.publishedSnapshotId,
           isSystemGenerated: false,
         });
         // The whole workspace's published triggers. ASSUMED: settings changed since then are shown as they are now.
