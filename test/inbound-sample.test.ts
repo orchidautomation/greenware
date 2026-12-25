@@ -6,7 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../src/clay/clayx.ts";
+import { answerOf, clayx } from "../src/clay/clayx.ts";
 import { draftFacts, draftWrites } from "../src/core/draft-reach.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
@@ -36,8 +36,7 @@ afterEach(() => {
 const scripted = new ScriptedRunner("inbound");
 const SETTINGS = 'def handler(context):\n    return {"task_release": "live"}';
 const read = (args: string[]): unknown => {
-  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
-  return r.exitCode === 0 ? r.json : undefined;
+  return answerOf(clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" }));
 };
 const done = (ref: ReturnType<typeof createPlay>, values: Record<string, string>) => Object.entries(values).forEach(([key, value]) => recordPersonTodoDone(t.f, ref, key, { by: "dana", value }));
 
