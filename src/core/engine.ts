@@ -16,8 +16,8 @@ export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { isHeld, movedTo, stoppedWhileHeld } from "./hold.ts";
-import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
+import { isHeld, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
+import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
@@ -58,7 +58,7 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
 import { requireSubstance } from "./reasons.ts";
-import { refuseSecrets, type Vouched } from "./secrets.ts";
+import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
@@ -1327,6 +1327,7 @@ function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
 function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
   let play = loadPlay(f, ref);
   assertNotRetired(play, "be retried");
+  refuseWhileMoving(f, play);
   const recovered = play.status === "running";
   play = recoverIfRunning(f, play, inspected);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
@@ -1503,19 +1504,19 @@ function recordStop(f: Factory, play: PlayState, by: string, comment: string): P
   return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${comment}`);
 }
 
-/** Refuses to move a play that isn't waiting for a person to say which client it is for. */
+/** Refuses to move a play that isn't waiting for a person to say which client it is for, unless its move was cut short. */
 export function assertHeld(f: Factory, play: PlayState): void {
+  if (isHeld(play) || unfinishedMove(f, play)) return;
   const name = refString(play);
-  const moved = isHeld(play) ? null : movedTo(f, play);
-  if (moved?.exists) throw new FactoryError(`${name} was moved to ${refString(moved.ref)} already, so nothing was started.\nnext: gw show ${refString(moved.ref)}`);
-  if (!isHeld(play)) throw new FactoryError(`--from takes a play that waits for you to say which client it is for, and ${name} isn't one, so nothing was started.\nnext: gw show ${name}`);
+  const why = play.status === "stopped" && play.statusMessage ? ` (${shownBack(play.statusMessage, 100)})` : "";
+  throw new FactoryError(`--from takes a play that waits for you to say which client it is for, and ${name} isn't one${why}, so nothing was started.\nnext: gw show ${name}`);
 }
 
 /**
  * `gw idea <client> --from <client>/<play>`: a person says a held play is for another client. Its words, as the engine
  * signed them, start a play there, then the held one is stopped. In that order, under its lease: when the new play can't
- * be created, the held one still waits and nothing is lost. Cut short in between, the same command finishes the move: the
- * play it had started is taken up, never made twice.
+ * be created, the held one still waits and nothing is lost. Cut short in between, only the same move goes on
+ * (unfinishedMove in hold.ts), and it takes up the play it had started. Once finished it is never looked at again.
  */
 export function moveHeld(f: Factory, ref: PlayRef, client: string, opts: { id?: string; by?: string } = {}): PlayState {
   refuseInStage("Which client an idea is for");
@@ -1523,15 +1524,16 @@ export function moveHeld(f: Factory, ref: PlayRef, client: string, opts: { id?: 
     const play = loadPlay(f, ref);
     const name = refString(play);
     assertHeld(f, play);
-    const begun = movedTo(f, play);
-    if (begun?.exists && !begun.finished && client !== begun.ref.client) {
-      throw new FactoryError(`${name} was being moved to ${refString(begun.ref)}, which has its words already, so nothing was started for ${client}.\nnext: gw idea ${begun.ref.client} --from ${name}`);
-    }
+    const begun = unfinishedMove(f, play);
+    if (begun && (client !== begun.to.client || (opts.id ?? begun.to.id) !== begun.to.id)) refuseWhileMoving(f, play);
     if (client === play.client) throw new FactoryError(`${name} is ${client}'s already, so nothing was moved.\nnext: gw run ${name}`);
     // Its words were checked, or cleared by a person, when they were saved. A known key is refused all the same.
-    const again = begun?.ref.client === client ? begun.ref.id : undefined;
-    const moved = begun?.exists && again ? loadPlay(f, begun.ref) : createPlay(f, client, play.idea, { id: opts.id ?? again, notASecret: true, movedFrom: ref });
-    recordStop(f, play, opts.by ?? process.env.USER ?? "human", `Moved to ${refString(moved)}`);
+    const words = { notASecret: true, movedFrom: ref };
+    const moved = begun?.copy ?? createPlay(f, client, play.idea, { ...words, id: opts.id ?? begun?.to.id });
+    if (!readEvents(f, moved).some((e) => e.type === "play.created")) recordCreated(f, moved, words);
+    // Cut short after the stop was saved, only its event is missing.
+    if (play.status === "stopped") setStatus(f, play, "stopped", play.statusMessage);
+    else recordStop(f, play, opts.by ?? process.env.USER ?? "human", `Moved to ${refString(moved)}`);
     return moved;
   });
 }

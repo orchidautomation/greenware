@@ -19,9 +19,14 @@ const DOCTOR = ["then the other fixes above", "then the other checks above"];
 /** `gw start` ends with the step it stopped at. */
 const START = "or run gw start again";
 
-/** Every comment gw prints with a command that does something. `client status` adds the name of the step (`domain`). */
+/**
+ * Every comment gw prints with a command that does something, under that command with its flags: "approve Gate B" says
+ * nothing about a command for Gate A. `client status` adds the name of the step (`domain`). A command that decides or
+ * keeps a person's words (idea, answer, client decide, client standard, approve, reject, reopen, accept) has none, so a #
+ * there is always the person's.
+ */
 const COMMENTS: Readonly<Record<string, readonly string[]>> = {
-  doctor: [
+  "doctor --fix": [
     ...DOCTOR,
     "marks the factory folder trusted",
     "collects it again from Clay",
@@ -31,62 +36,64 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
     "adds the missing lines at the end and changes nothing else",
     "finishes the Clay setup",
   ],
-  start: ["in your own terminal", "sets up the rest", "set up your own factory and first client", START],
+  start: ["in your own terminal", "sets up the rest", "set up your own factory and first client"],
   init: [...DOCTOR, "in the folder that will hold your clients and plays"],
   update: [...DOCTOR, "the newest release", "reinstalls Greenware"],
   "skills link": [...DOCTOR, "after you move or rename what is there"],
-  "herdr setup": [...DOCTOR, "to add them later"],
+  "herdr setup --chrome": ["to add them later"],
+  "herdr setup --toasts": ["to add them later"],
+  "herdr setup --chrome --toasts": ["to add them later"],
   "herdr open": ["its Herdr tab runs it", "its agent needs you"],
 
-  "client add": [...DOCTOR, START, "or gw start", "or gw start for a guided setup", "add a client first", "then gw client login"],
+  "client add --domain": [...DOCTOR, START, "or gw start", "or gw start for a guided setup", "add a client first", "then gw client login"],
   "client login": [...DOCTOR, START, "signs in to its Clay workspace and pins it", "the checklist is in gw client status", "clay workspace", "its Clay login expired: sign in again first"],
-  "client research": [...DOCTOR, START, "proposes them again", "once Claude Code is installed", "domain", "client context", "research brief", "workspace facts", "function shortlist", "standards", "field map"],
+  "client research": [...DOCTOR, START, "proposes them again", "once Claude Code is installed", "client context", "research brief", "workspace facts", "function shortlist", "standards"],
+  "client research --domain": [START, "domain"],
+  "client research --accept-proposal": [START, "client context", "field map"],
   "client refresh": [...DOCTOR, START, "collect audiences, filters and counts", "re-read audiences and counts", "workspace facts"],
   "client functions": [START, "function shortlist"],
-  "client standards": [START, "every play follows them from then on", "after reviewing the proposal", "standards"],
-  "client standard": [START, "add golden test records", "a core standard", "standards", "golden records"],
-  "client decide": [START, "decisions", "field map"],
-  "client suppression": [START, "suppression lists", "save the suppression list it needs"],
-  "client gold": [START, "holdouts"],
-  "client precedent": DOCTOR,
+  "client functions --accept-proposal": [START, "function shortlist"],
+  "client standards --accept": [START, "every play follows them from then on", "after reviewing the proposal", "standards"],
+  "client suppression --csv": [START, "suppression lists", "save the suppression list it needs"],
+  "client gold --audience": [START, "holdouts"],
+  "client gold --csv": [START, "holdouts"],
+  "client precedent --forget": DOCTOR,
   "client audience forget": ["drop a recipe no play should reuse"],
   check: ["find calls from plays published before Greenware recorded them", "after a re-publish: each caller whose function changed since Gate B"],
   "bench run": ["replay it on the twin"],
-  "blueprint promote": ["in your own terminal"],
+  "blueprint promote --accept": ["in your own terminal"],
+  "blueprint promote --accept --as": ["in your own terminal"],
 
-  idea: [START, "starts a play from an idea", "Decompose matches a blueprint from the ask", "and the same idea again", "the idea needs rewording"],
-  run: ["starts it in the background"],
-  answer: ["then answer the rest"],
-  approve: ["approve after your review", "approve Gate A after your review", "approve Gate B after your review", "or reject: see gw show", "rule on what the planner asked"],
-  reject: ["send it back with your changes", "replan it under this gw, with any rulings you have made", "or reject: see gw show", "rule on what the planner asked"],
-  reopen: ["reopen the gate with your ruling", "accept the findings or send them back", "have Build fix the findings", "rule on what the planner asked"],
-  accept: ["accept the findings or send them back", "have Build fix the findings", "rule on what the planner asked"],
+  "run --detach": ["starts it in the background"],
   retry: ["after your to-do is done", "after signing in with gw client login", "after fixing the cause", "recovers the run", "resumes a stopped play"],
-  "todo done": ["when it is done, with its value"],
+  "retry --from": ["after fixing the cause"],
+  "todo done --value": ["when it is done, with its value"],
 };
 
-/** `gw client login acme` → `client login`: the longest name either list has. */
-function nameOf(words: readonly string[]): string | null {
+/** `gw run acme/la-01 --detach` → `run --detach`: the longest name either list has, then the flags. */
+function keyOf(words: readonly string[]): { name: string; key: string } | null {
+  const flags = [...new Set(words.filter((w) => w.startsWith("--")).map((w) => w.split("=")[0]!))].sort();
   for (let n = Math.min(3, words.length); n > 0; n--) {
     const name = words.slice(0, n).join(" ");
-    if (READS.has(name) || Object.hasOwn(COMMENTS, name)) return name;
+    const key = [name, ...flags].join(" ");
+    if (READS.has(name) || Object.hasOwn(COMMENTS, key)) return { name, key };
   }
   return null;
 }
 
 /** Whether a command, as its words after `gw`, changes and keeps nothing. */
 export function onlyShows(words: readonly string[]): boolean {
-  const name = nameOf(words);
+  const name = keyOf(words)?.name;
   if (!name || !READS.has(name)) return false;
   if (name === "doctor") return !words.includes("--fix");
   if (name === "questions") return !words.some((w) => /^--asking(=|$)/.test(w));
   return name !== "inbox" || !words.some((w) => w === "ack" || w === "snooze");
 }
 
-/** Whether `comment` is exactly one gw prints with this command (its words after `gw`). */
+/** Whether `comment` is exactly one gw prints with this command and these flags (its words after `gw`). */
 export function isOwnComment(words: readonly string[], comment: string): boolean {
-  const name = nameOf(words);
-  return name !== null && Object.hasOwn(COMMENTS, name) && COMMENTS[name]!.includes(comment);
+  const key = keyOf(words)?.key;
+  return key !== undefined && Object.hasOwn(COMMENTS, key) && COMMENTS[key]!.includes(comment);
 }
 
 /** Every listed comment, for the test that pastes each one back. */

@@ -58,9 +58,9 @@ export function isPlaceholder(text: string): boolean {
   return /^\s*(?:<[^<>]*>|…|\.{3})\s*$/.test(text);
 }
 
-/** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message. */
-export function rejectPlaceholder(text: string | undefined, what: string): void {
-  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${text.trim()} with your reason.`);
+/** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */
+export function rejectPlaceholder(text: string | undefined, what: string, by = "your reason"): void {
+  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
 }
 
 /** Refuses a person's justification that is only an acknowledgement or an unfilled placeholder. `what` names the flag or field for the message. */

@@ -57,7 +57,7 @@ gw client login acme
 Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two clients can never share a session. Login opens Clay's device sign-in (the one link you click), then pins the workspace the login resolves to in `client.yaml`.
 
 - **Several workspaces signed in?** At a terminal you pick one by number. Without one, pass `--workspace <id>`. If the one you pick isn't active, the client's own login is switched to it.
-- **Name doesn't look like the client's?** A workspace whose name contains "personal" or shares no word with the client's name, id or domain is in doubt. A short name (`P&G`, `IBM`, `AB`) has to match the whole workspace name: `AB` in `AB Growth` is asked about too. Login warns and asks `[y/N]`. Only a person at a terminal can answer: without one, login refuses and prints the command to run, and `--yes` is refused too, so an agent can't confirm a workspace for you. A yes is recorded as `clayWorkspaceConfirmed: true`, so you're asked once.
+- **Name doesn't look like the client's?** A workspace whose name contains "personal" or shares no word with the client's name, id or domain is in doubt. When the client's name is short (`P&G`, `IBM`, `AB`), it has to match the whole workspace name: `AB` in `AB Growth` is asked about too. Login warns and asks `[y/N]`. Only a person at a terminal can answer: without one, login refuses and prints the command to run, and `--yes` is refused too, so an agent can't confirm a workspace for you. A yes is recorded as `clayWorkspaceConfirmed: true`, so you're asked once.
 - `gw client pin acme` re-pins whatever workspace the client's login now resolves to, with the same name check. `gw client research` and `gw idea` apply it too: none of them pins or uses a workspace that doesn't look like the client's until you've confirmed it with `gw client login`.
 
 - **One client per workspace.** A workspace another client in the factory already pins is refused: by login, by `gw client pin` and by `gw client add --workspace-id`, naming the client that has it. Two clients for one company share a client folder, not a workspace. This catches the usual copy mistake: a client folder copied to start a new client keeps the old `clayWorkspaceId` and the old login in `.clay/`.
@@ -69,12 +69,12 @@ Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two client
 
 Connect the client's other tools (the CRM, the sequencer) in that Clay workspace, never by pasting a key into gw. Ideas are saved in the factory and read by agents, so `gw idea` refuses text that holds a password, API key or token before it saves anything, and says which kind it found. Answers, client decisions and gate comments are checked the same way.
 
-A known key, a private key or a link with a login in it is always refused. A word like "password" with a value after it may be a mistake, so gw names the line and, when it holds no secret, lets you go on: at a terminal it asks (Enter is no), and elsewhere it prints the command.
+A known key, a private key or a link with a login in it is always refused. A word like "password" with a value after it may be a mistake, so gw names the line and, when it holds no secret, lets you go on: at a terminal it asks (only `y` or `yes` saves it), and elsewhere it prints the command.
 
 ```text
 $ gw idea acme "Subject line for IT directors - password: goodbye"
 gw: This idea looks like it holds a password on line 1, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login. If you have read it there and it is no secret, go on with --not-a-secret.
-next: gw idea acme - --not-a-secret   # and the same idea again
+next: gw idea acme - --not-a-secret
 ```
 
 From then on clayx asserts that workspace on every non-read Clay call. A mismatch stops the call. A client whose `client.yaml` was copied or edited onto another client's workspace can make no Clay call at all (`workspace_shared`, exit 78), and `gw doctor` names both clients.

@@ -188,7 +188,9 @@ gw: Everything after the # would be lost, so nothing was done: "but only after D
 next: gw approve acme/lookalikes-01 --gate A --comment "but only after Dana signs off"
 ```
 
-In an idea, an answer or a client decision the `#` and what follows are part of your text. A comment `gw` printed itself (`next: gw retry acme/lookalikes-01   # resumes a stopped play`) pastes back as it is, and commands that only show something ignore a comment.
+When the command has no place for the words, there is no `next:` line: run it again without them, or say them somewhere that keeps them.
+
+In an idea, an answer or a client decision the `#` and every word after it are part of your text. A comment `gw` printed itself (`next: gw retry acme/lookalikes-01   # resumes a stopped play`) pastes back as it is, but only on the command and flags it was printed with. Commands that only show something ignore a comment.
 
 ### `GW_CLAY must be one of live, twin` (exit 2)
 
@@ -248,11 +250,11 @@ The idea has something shaped like a password, an API key, a token, a private ke
 
 A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
-A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
+A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` or `yes` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
 
 ```text
 gw: This idea looks like it holds a password on line 1, so nothing was saved. …
-next: gw idea acme - --not-a-secret   # and the same idea again
+next: gw idea acme - --not-a-secret
 
 gw: This answer looks like it holds a password on line 1, so nothing was saved. …
 next: gw answer acme/lookalikes-01 Q1 "<the same words>" --not-a-secret
@@ -274,7 +276,19 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 ### "--from takes a play that waits for you to say which client it is for"
 
-`gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When its idea was moved before, gw says so instead ("… was moved to globex/lookalikes-01 already") and names the play that has it. "… was being moved to …" means an earlier move was cut short: the command in `next:` finishes it, with the play it had started. To start the same words for another client anyway, paste them into `gw idea <client> -`.
+`gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When it was stopped, the line says why: `Moved to globex/lookalikes-01` names the play that has its words. To start the same words for another client anyway, paste them into `gw idea <client> -`.
+
+### "The move of … was cut short; only finishing it goes on"
+
+`gw idea <client> --from <client>/<play>` was stopped partway, so its words may already be a play of the other client. Starting, retrying or moving the first play now could run the same idea twice, so gw refuses and changes nothing:
+
+```text
+$ gw run acme/lookalikes-01
+gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short; only finishing it goes on.
+next: gw idea globex --from acme/lookalikes-01
+```
+
+Run that command. It uses the play it had started, or makes it, and stops the first one. If the idea was for neither client, finish the move and stop the new play too.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 
@@ -1343,7 +1357,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea".
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 

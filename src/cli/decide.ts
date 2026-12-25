@@ -86,10 +86,9 @@ export function nextFor(play: PlayState, step: Next, width = termWidth()): strin
   const n = forReader(step);
   if (!n.command) return nextLine(`gw show ${refString(play)}`);
   const alts = (n.alternatives ?? []).filter((a) => a.command);
-  const hint = play.status === "gate" && !alts.length ? "or reject: see gw show" : undefined;
   const head = `${n.reason} → ${n.command}`;
   const out: string[] = [];
-  if (!alts.length && visibleLength(`next: ${head}`) <= width) return nextLine(head, hint);
+  if (!alts.length && visibleLength(`next: ${head}`) <= width) return nextLine(head);
   if (visibleLength(`next: ${head}`) <= width) out.push(nextLine(head));
   else {
     // The reason wraps under `next:`; the command is never cut, and breaks before a flag so it still pastes.

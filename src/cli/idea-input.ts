@@ -7,9 +7,8 @@ import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
 import { assertHeld, moveHeld } from "../core/engine.ts";
-import { commented } from "../core/comments.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { heldPlay, heldStep, waysOn } from "../core/hold.ts";
+import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
@@ -21,7 +20,6 @@ import { dim, green, termWidth, truncate, yellow } from "./format.ts";
 import { gwCommand, ideaCommandLine } from "./shell.ts";
 import { ttyAsker } from "./tty.ts";
 import { playLine } from "./views.ts";
-import { saidYes } from "./yes.ts";
 
 const ASK = '"<raw idea>"';
 
@@ -36,7 +34,7 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   let notASecret = p.bool("not-a-secret");
   const id = p.str("id");
   const flags = [...(id ? ['--id "<the same id>"'] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
-  const goOn = commented(`gw idea ${named ?? "<client>"} -${flags.map((x) => ` ${x}`).join("")} ${NOT_A_SECRET}`, "and the same idea again");
+  const goOn = `gw idea ${named ?? "<client>"} -${flags.map((x) => ` ${x}`).join("")} ${NOT_A_SECRET}`;
   const atTerminal = !io.json && process.stdin.isTTY === true && process.stdout.isTTY === true;
   // Before anything else: an error below may show the idea back in the command to run.
   if (!named || !atTerminal) refuseSecrets(p.positional.join(" "), "This idea", { notASecret, goOn });
@@ -66,7 +64,8 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
       try {
         if (doubt) {
           console.log(`This idea looks like it holds ${whatAndWhere(secrets)}. Everything in an idea reaches the agents, and git if you commit the play.`);
-          if (!saidYes(await asker.question("Is it safe to save as it is? [y/N] › "))) {
+          // "ok" and "k" can be said to the sentence above; only a yes answers this.
+          if (!/^\s*y(es)?\s*$/i.test((await asker.question("Is it safe to save as it is? [y/N] › ")) ?? "")) {
             io.print("Nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login.");
             return 1;
           }
@@ -133,7 +132,9 @@ async function moveCommand(f: Factory, p: Parsed, io: Io, from: PlayRef, opts: {
 
 /** Which of the clients a held play's idea names it is for. Asked at a terminal; elsewhere refused with one command for each. */
 async function targetClient(f: Factory, from: PlayRef, io: Io, asker: () => Asker): Promise<string | null> {
-  const { ref, clients } = heldPlay(f, loadPlay(f, from));
+  const play = loadPlay(f, from);
+  refuseWhileMoving(f, play);
+  const { ref, clients } = heldPlay(f, play);
   const all = clients.length ? clients : listClients(f).filter((id) => id !== from.client);
   if (io.json || process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
     const each = all.slice(0, 10).map((id) => `gw idea ${id} --from ${ref}`);

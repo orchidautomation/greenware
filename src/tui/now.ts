@@ -7,7 +7,7 @@ import { humanNext, statusSummary } from "../cli/views.ts";
 import { checkProblems, lastChecked, loadCheck, uncheckedPlays } from "../core/check.ts";
 import type { Factory } from "../core/factory.ts";
 import { loadClient } from "../core/factory.ts";
-import { heldPlay, isHeld, settleLines } from "../core/hold.ts";
+import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -108,10 +108,11 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
 function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLine[] {
   const ref = refString(play);
   if (isHeld(play)) {
+    const held = heldPlay(f, play);
     return [
-      { text: `? ${play.statusMessage ?? "Which client is it for?"} It hasn't started.`, tone: "warn" },
+      { text: `? ${heldFor(held, play)}`, tone: "warn" },
       { text: "" },
-      ...settleLines(heldPlay(f, play)).map((text): DetailLine => ({ text, tone: "id" })),
+      ...settleLines(held).map((text): DetailLine => ({ text, tone: "id" })),
     ];
   }
   if (play.stage === "plan") {

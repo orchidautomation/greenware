@@ -238,7 +238,8 @@ export function workspaceMismatch(client: ClientConfig, workspaceName: string | 
   if (/\bpersonal\b/i.test(workspaceName)) return `"${workspaceName}" looks like a personal workspace`;
   const flat = workspaceName.toLowerCase().replace(/[^a-z0-9]/g, "");
   const names = [client.name, client.id, ...(client.domain ? [client.domain.split(".")[0]!] : [])];
-  const [short, long] = [names.filter(isShort), names.filter((n) => !isShort(n))];
+  // An id or a domain is short because the client's name is. Initech's id "us" is an abbreviation, not what it is called.
+  const [short, long] = [isShort(client.name) ? names.filter(isShort) : [], names.filter((n) => !isShort(n))];
   if (long.flatMap(words).some((w) => flat.includes(w))) return null;
   const whole = wholeName(workspaceName);
   if (whole && short.some((n) => wholeName(n) === whole)) return null;

@@ -874,8 +874,8 @@ describe("a held idea never starts by accident", () => {
     expect(loadPlay(f, { client: "globex", id: "p-01" })).toMatchObject({ idea: words, status: "ready", stage: "decompose" });
     expect(readFileSync(join(playDir(f, { client: "globex", id: "p-01" }), "idea.md"), "utf8")).toBe(`# Idea\n\n${words}\n`);
     expect(loadPlay(f, held)).toMatchObject({ status: "stopped", statusMessage: expect.stringContaining("Moved to globex/p-01") });
-    // Pasted twice, it doesn't start a second one. A retry of the old play holds it again.
-    expect(gw(f.root, ["idea", "globex", "--from", "acme/held-01"])).toMatchObject({ code: 1, err: expect.stringContaining("acme/held-01 was moved to globex/p-01 already, so nothing was started.\nnext: gw show globex/p-01") });
+    // Pasted twice, it doesn't start a second one, and says where the words went. A retry of the old play holds it again.
+    expect(gw(f.root, ["idea", "globex", "--from", "acme/held-01"])).toMatchObject({ code: 1, err: expect.stringMatching(/acme\/held-01 isn't one \(Stopped by .*: Moved to globex\/p-01\), so nothing was started\.\nnext: gw show acme\/held-01/) });
     expect(listPlays(f)).toHaveLength(2);
     expect(isHeld(resetForRetry(f, held))).toBe(true);
   });
@@ -1003,7 +1003,7 @@ describe("a held idea never starts by accident", () => {
     expect(chromeState(play, { open: 0, total: 0, asking: null } as never).state).toBe("which client?");
     expect(maestroMessage(f, play, 0)!.text).toContain("Ask the user, and run only the command they choose.");
     const pane = renderPlay(f, play, { color: false, width: 100, height: 40 });
-    expect(pane).toContain("It hasn't started. gw show has both ways on.");
+    expect(pane).toContain("What it needs is in gw show.");
     expect(pane).toContain("next: gw show acme/held-01");
     expect(pane).not.toContain("question");
     const said: string[] = [];

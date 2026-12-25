@@ -17,7 +17,7 @@ import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
-import { heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLines } from "../core/hold.ts";
+import { heldFor, heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -589,10 +589,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       width,
     ),
   );
-  if (isHeld(play)) {
+  if (isHeld(play) || unfinishedMove(f, play)) {
     // It hasn't run, so there is nothing else to show: only whose it is, which a person says.
-    say(`\n${yellow(`${play.statusMessage ?? "Which client is it for?"} It hasn't started.`)}`);
-    for (const l of settleLines(heldPlay(f, play))) say(`  ${l}`);
+    const held = heldPlay(f, play);
+    say(`\n${yellow(heldFor(held, play))}`);
+    for (const l of settleLines(held)) say(`  ${l}`);
     return 0;
   }
   const orphaned = unreferencedBuildEvidence(f, ref);
@@ -792,6 +793,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   refuseSplitRef(cmd, rest);
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
   const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub, rest));
+  p.refuseBlanks();
   const need = needFor(p.command);
 
   if (cmd === "test-data") {
@@ -1254,7 +1256,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       console.log(dim("\nAdd your own as blueprints/<id>/blueprint.md in your factory."));
       const most = [...set].sort((x, y) => count(y.id) - count(x.id))[0]!;
       if (count(most.id)) console.log(nextLine(`gw blueprint show ${most.id}`, "the plays that used it"));
-      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`));
       return 0;
     }
     case "blueprint": {
@@ -1285,7 +1287,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (!plays.length) {
         console.log("No play has used it yet.");
         const client = listClients(f)[0] ?? "<client>";
-        console.log(nextLine(`gw idea ${client} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+        console.log(nextLine(`gw idea ${client} "<the raw ask>"`));
         return 0;
       }
       // One row per play (the owner's usageLine, in columns); the plan's declared deviations under it, dimmed.
@@ -1330,7 +1332,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         // An empty board says so, then how to start: a play for the client named (or the only one), else a client.
         const clients = client !== undefined ? [client] : listClients(f);
         console.log(client !== undefined ? `No plays for ${client} yet.` : "No plays yet.");
-        console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`, "starts a play from an idea") : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
+        console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`) : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
       }
       return damaged.length || unverified.length ? 1 : 0;
     }
@@ -1417,7 +1419,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print("");
       if (open.length) {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"`, hint: open.length > 1 ? "then answer the rest" : undefined }, width));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
       } else {
         const step = humanNext(play, nextStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -2147,7 +2149,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const adopted = acceptProposedStandards(f, cid);
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
-      console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>"), "add golden test records"));
+      console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));
       return 0;
     }
     const all = loadStandards(f, cid);
@@ -2172,8 +2174,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const missing = CORE_STANDARDS.find((k) => !all.some((x) => x.key === k));
     const bare = all.find((x) => !x.golden.length);
-    if (missing) console.log(nextCommand(`gw client standard ${cid} ${missing} --rule "…"`, "a core standard"));
-    else if (bare) console.log(nextCommand(golden(bare.key), "add golden test records"));
+    if (missing) console.log(nextCommand(`gw client standard ${cid} ${missing} --rule "…"`));
+    else if (bare) console.log(nextCommand(golden(bare.key)));
     return 0;
   }
   if (sub === "decide") {
@@ -2263,13 +2265,14 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "callers") {
-    const fn = need(p.positional[1], "function id (t_… or wf_…, from gw client functions)");
+    const typed = need(p.positional[1], "function id (t_… or wf_…, from gw client functions)");
+    const fn = shownBack(typed, Infinity);
     const { functionCallers } = await import("../core/function-records.ts");
     const { loadCheck } = await import("../core/check.ts");
     const check = loadCheck(f, cid);
-    const callers = functionCallers(f, cid, fn, check?.plays ?? [], check?.checkedAt ?? null);
+    const callers = functionCallers(f, cid, typed, check?.plays ?? [], check?.checkedAt ?? null);
     if (io.json) {
-      io.emit({ client: cid, function: shownBack(fn, Infinity), callers });
+      io.emit({ client: cid, function: fn, callers });
       return 0;
     }
     if (!callers.length) {

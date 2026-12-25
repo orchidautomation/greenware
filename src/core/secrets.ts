@@ -101,8 +101,12 @@ const CURL_LOGIN = /(?<![A-Za-z0-9])curl(?![A-Za-z0-9])(?:[^\n|]|\\\n){0,400}?\s
 
 /** Emphasis in pasted notes: `**API Key:** …`. */
 const STARS = "[*_`]{0,3}";
+/** `password #1: …`, `api key 2 is …`. */
+const NTH = "(?:[ \\t]{0,3}#?\\d{1,2}(?=[ \\t]{0,3}[:=]|[ \\t]{1,3}(?:is|was)[ \\t]))?";
+/** A # between "password:" and the value, as in a list or behind a comment sign. */
+const HASH = "(?:#[ \\t]{1,3})?";
 /** What may stand between the word and its value: `password (HubSpot): …`, `password for the CRM: …`. */
-const ASIDE = "(?:[ \\t]{0,3}\\([^)\\n]{1,60}\\))?(?:[ \\t]{1,3}(?:for|to|on|of|in|at|from)[ \\t][^\\n.:;=|]{1,40}?)?";
+const ASIDE = "(?:[ \\t]{0,3}\\([^)\\n]{1,60}\\))?(?:[ \\t]{1,3}(?:for|to|on|of|in|at|from)[ \\t][^\\n.:;=|]{1,40}?)?" + NTH;
 /** `password HubSpot: …`. */
 const WORDS = "(?:[ \\t]{1,3}\\p{L}[\\p{L}\\p{N}.-]{0,30}){1,3}";
 /** `… has been changed to …`. */
@@ -112,7 +116,7 @@ const COLON = "[ \\t]{0,3}(?::=|=>|[:=]-?)[ \\t]{0,3}";
 /** A dash with space around it, an arrow, a table's bar, a tab, or the next line. */
 const DASH = "[ \\t]{1,3}-{1,2}[ \\t]{1,3}|[ \\t]{0,3}(?:-{1,2}>|[→⇒➜➔»>|~])[ \\t|]{0,4}|[ \\t]{0,3}\\n[ \\t\\n]{0,8}|[ ]{0,3}\\t[ \\t]{0,3}";
 
-const KEY_GIVES = `${STARS}["']?(?:${SET_TO}|${IS}|${COLON}|${DASH}|[ \\t]{1,3})${STARS}\\s{0,8}["'“‘\`]?`;
+const KEY_GIVES = `${STARS}["']?(?:${SET_TO}|${IS}|${COLON}|${DASH}|[ \\t]{1,3})${STARS}\\s{0,8}${HASH}["'“‘\`]?`;
 const VALUE = "(?<value>[^\\s\"'”’`,;&|]{12,400})";
 
 /** `api key: …`, `HUBSPOT_API_KEY=…`, `client secret is …`, `security token …`. */
@@ -132,7 +136,7 @@ const PASSWORD_WORD = "(?:pass(?:word|wd|phrase|code)|pwd|pw)";
 /** What comes after a word for password: how the value is given, the value, and what follows it on the line. */
 const PASSWORD_VALUE =
   `${STARS}["']?(?:(?<set>${SET_TO})|(?<is>${IS})|(?<colon>${COLON})|(?<far>${WORDS}(?:[ \\t]{0,3}[:=][ \\t]{0,3}|[ \\t]{1,3}(?:is|was)[ \\t]{1,3}))|(?<dash>${DASH})|(?<beside>[ \\t]{1,3}))` +
-  `${STARS}[ \\t]{0,3}(?<newline>\\n[ \\t\\n]{0,8})?(?<quote>["'“‘«„])?(?<value>[^\\s"“”«»\`|]{1,200})(?=(?<after>[^\\n]{0,40}))`;
+  `${STARS}[ \\t]{0,3}(?<newline>\\n[ \\t\\n]{0,8})?${HASH}(?<quote>["'“‘«„])?(?<value>[^\\s"“”«»\`|]{1,200})(?=(?<after>[^\\n]{0,40}))`;
 const PASSWORD = new RegExp(`(?<![A-Za-z0-9])${PASSWORD_WORD}(?<plural>s)?${ASIDE}${PASSWORD_VALUE}`, "giu");
 
 /** The word for password in other languages. Its value must not be an ordinary word: the rest of the sentence isn't English either. */
@@ -142,6 +146,7 @@ const PASSWORD_ELSEWHERE_CUES = ["contrase", "mot de passe", "mdp", "passwort", 
 const PASSWORD_ELSEWHERE = new RegExp(
   `(?:(?<![\\p{L}\\p{N}])(?:${PASSWORD_ELSEWHERE_WORDS})|パスワード|密码|密碼|비밀번호)(?:[ \\t]{0,3}\\([^)\\n]{1,60}\\))?` +
     "(?:[ \\t]{1,3}(?:para|por|pour|für|von|vom|voor|van|för|til|zu|zum|zur|do|da|de|del|della|di|du|dla|для|от)[ \\t][^\\n.:;=]{1,40}?)?" +
+    NTH +
     PASSWORD_VALUE,
   "giu",
 );

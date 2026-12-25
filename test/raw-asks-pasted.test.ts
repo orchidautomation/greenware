@@ -299,11 +299,14 @@ describe("passwords as chat apps and documents write them", () => {
     ["a plain word, then the rest of the login", `password: ${j("sword", "fish")}, user: ops`],
     ["credentials with a colon", `credentials: ops:${V}`],
     ["an address, then the next line", `ops@acme.com\n${V}`],
+    ["a # before it", `password: # ${V}`],
+    ["numbered", `password #1: ${T}`],
+    ["numbered without a #", `password 2 is ${V}`],
   ];
   for (const [name, text] of pasted) test(name, () => expect(secretKinds(`Notes from the call.\n${text}\nThanks!`)).toEqual(["a password"]));
 
   test("an API key the same ways", () => {
-    for (const text of [`API key — ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
+    for (const text of [`API key — ${hex(32)}`, `API key #2: ${hex(32)}`, `api key: # ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
   });
 
   test("the saved idea keeps the characters the check reads past", () => {
@@ -341,6 +344,8 @@ describe("keys known by their shape", () => {
 describe("ideas about security, identity and IT are ideas", () => {
   // The first four are the review's; the rest are asks a security, identity or IT vendor's team would make.
   const ideas = [
+    "password: # of resets per month, by department",
+    "Password managers: #1 1Password, #2 LastPass. Password 1: weak, password 2: reused",
     "Passwords are dead. Find CISOs who just hired a Head of Identity.",
     "passwords are IT's #1 support ticket, target IT directors at 500+ companies",
     "password: CISO, IT director, Head of IAM",
@@ -422,7 +427,7 @@ describe("a wrong refusal is cheap", () => {
       const code = await atTerminal(() => ideaCommand(f, parseCommand("idea", ["acme", likely], () => new UsageError("sub")), { json: false, print: (l) => void lines.push(l), emit: () => {} }, { noRun: true, asker: () => asker }));
       return { code, asked: asked.join("\n"), out: lines.join("\n") };
     };
-    for (const answer of ["", "no", null]) expect(await ask(answer)).toMatchObject({ code: 1, out: expect.stringContaining("Nothing was saved") });
+    for (const answer of ["", "no", null, "ok", "k", "sure", "yes, but"]) expect(await ask(answer)).toMatchObject({ code: 1, out: expect.stringContaining("Nothing was saved") });
     expect(listPlays(f)).toEqual([]);
     const yes = await ask("y");
     expect(yes.asked).toContain("[y/N]");

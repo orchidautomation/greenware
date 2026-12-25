@@ -10,9 +10,9 @@
  * (`-n`, `-3`, `-`) is text too.
  *
  * gw prints `next: gw …   # why`, and an interactive zsh passes the comment on as arguments. Words after a lone `#` are
- * dropped only when they are exactly a comment gw prints with that command (src/core/comments.ts), or when the command
- * only shows things. In free text a `#` is a word like any other; everywhere else the command is refused with the words
- * in it, so nothing a person typed is lost. A flag's value and anything after `--` are never looked at.
+ * dropped only when they are exactly a comment gw prints with that command and its flags (src/core/comments.ts), or when
+ * the command only shows things. In free text a `#` is a word like any other; everywhere else the command is refused with
+ * the words in it, so nothing a person typed is lost. A flag's value and anything after `--` are never looked at.
  *
  * Long dashes and curly quotes that a chat app or a document put in place of `--` and `"` are named, with the command
  * as it should be, wherever they would otherwise be saved as text or refused without saying why.
@@ -25,6 +25,7 @@ import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
 import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
+import { rejectPlaceholder } from "../core/reasons.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -163,6 +164,8 @@ export interface Parsed {
   list(name: string): string[];
   /** The free-text positional and everything after it, joined with spaces ("" when absent). */
   text(): string;
+  /** Refuses a `<…>` or `…` that gw printed for a person to fill in. main.ts calls it for every command, so no command can miss one. */
+  refuseBlanks(): void;
 }
 
 const FLAG_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
@@ -227,7 +230,7 @@ export function withoutOwnComment(command: string, spec: CommandSpec, argv: read
       const after = argv.slice(i + 1).join(" ");
       // A lone - means "read it from the input" or "take the default", so more words would change what it is.
       const isText = spec.rest && n >= spec.positionals.length - 1 && !(text.length === 1 && text[0] === "-");
-      if (onlyShows(words) || isOwnComment(words, after) || (!after && !isText)) return argv.slice(0, i);
+      if (!isText && (!after || onlyShows(words) || isOwnComment([...command.split(" "), ...argv.slice(0, i)], after))) return argv.slice(0, i);
       if (!isText) throw lostWords(command, spec, argv, i);
     }
     const flag = /^--([A-Za-z0-9][\w-]*)(=)?/.exec(a);
@@ -249,16 +252,15 @@ function lostWords(command: string, spec: CommandSpec, argv: readonly string[], 
   // Read without the #, which can stand between "password:" and the password.
   const secret = holdsSecret([...before, after]);
   const hash = secret ? "" : "# ";
+  const lost = `Everything after the # would be lost, so nothing was done${secret ? "" : `: "${printable(after)}"`}.`;
+  // No command without the words: an agent may run what it is given, and drop the limit in them.
+  if (!flag) return new UsageError(`${lost} ${spec.rest ? "With a - there is no place for it; put it in the text itself." : `gw ${command} has no place for it.`}`);
   const kept = [...before];
-  if (flag) {
-    // Behind words they already gave, the # stays: it is how they wrote it. So does one that is a number's: "# 1 account".
-    const i = before.findIndex((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
-    if (i < 0) kept.push(`--${flag}`, /^\d/.test(after) ? `${hash}${after}` : after);
-    else kept[before[i] === `--${flag}` ? i + 1 : i] += ` ${hash}${after}`;
-  }
-  return new UsageError(
-    `Everything after the # would be lost, so nothing was done${secret ? "" : `: "${printable(after)}"`}. ${flag ? `--${flag} keeps it.` : spec.rest ? "With a - there is no place for it; put it in the text itself." : `gw ${command} has no place for it.`}\nnext: ${gwCommand([...command.split(" "), ...kept])}`,
-  );
+  // Behind words they already gave, the # stays: it is how they wrote it. So does one that is a number's: "# 1 account".
+  const i = before.findIndex((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
+  if (i < 0) kept.push(`--${flag}`, /^\d/.test(after) ? `${hash}${after}` : after);
+  else kept[before[i] === `--${flag}` ? i + 1 : i] += ` ${hash}${after}`;
+  return new UsageError(`${lost} --${flag} keeps it.\nnext: ${gwCommand([...command.split(" "), ...kept])}`);
 }
 
 /**
@@ -371,6 +373,18 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
   return {
     command,
     positional,
+    refuseBlanks: () => {
+      for (const [name, given] of values) {
+        const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
+        // Whole, or as one part of it: --comment "Q1: <your answer>".
+        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => part.includes("<"))]) rejectPlaceholder(x, `--${name}`, by);
+      }
+      const free = spec.rest ? spec.positionals.length - 1 : Infinity;
+      for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");
+      // In free text a blank can be one word of several: `lookalikes "<the same words>"`.
+      const text = positional.slice(free);
+      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<"))]) rejectPlaceholder(t, "The text", "your own words");
+    },
     bool: (name) => (check(name, ["boolean"]), bools.has(name)),
     str: (name) => (check(name, ["value"]), values.get(name)?.[0]),
     int: (name) => {

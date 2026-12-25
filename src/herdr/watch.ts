@@ -143,7 +143,7 @@ function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
     case "ready":
       return [`${title} is next. Nothing needed from you.`];
     case "waiting_human":
-      if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "It hasn't started. gw show has both ways on."];
+      if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
       return [`${open} question${open === 1 ? "" : "s"} only you can answer.`, ...(maestro ? ["The maestro on the left asks them one at a time."] : [])];
     case "gate": {

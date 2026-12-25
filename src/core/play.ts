@@ -6,8 +6,8 @@ import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, write
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
-import { commented } from "./comments.ts";
 import { listed, printable } from "./printable.ts";
+import { isPlaceholder } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
@@ -201,7 +201,8 @@ export function playSlug(idea: string, max = 40): string {
  * `notASecret`: a person says that what looks like one isn't; a known key is refused all the same.
  */
 export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
-  refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: commented(`gw idea ${client} - ${NOT_A_SECRET}`, "and the same idea again") });
+  refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}` });
+  if (isPlaceholder(idea)) throw new FactoryError(`${printable(idea)} is a blank to fill in, not an idea, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
   if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
@@ -249,8 +250,15 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   if (from) appendEvent(f, from, "note", { movingTo: refString(ref) });
   writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
-  appendEvent(f, ref, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(from ? { movedFrom: refString(from) } : {}) });
+  recordCreated(f, state, opts);
   return state;
+}
+
+/** The last write of a new play: where its idea came from. */
+export function recordCreated(f: Factory, play: PlayState, opts: Pick<NonNullable<Parameters<typeof createPlay>[3]>, "notASecret" | "namesClients" | "movedFrom">): void {
+  const { idea } = play;
+  const others = opts.namesClients ?? [];
+  appendEvent(f, play, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(opts.movedFrom ? { movedFrom: refString(opts.movedFrom) } : {}) });
 }
 
 /** A play folder listPlays couldn't read: the CLI warns about it on stderr instead of failing the board. */
