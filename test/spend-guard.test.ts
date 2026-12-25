@@ -88,8 +88,9 @@ function live(stage: "verify" | "build" | "document" = "verify") {
   };
   const workflow = (over: object = {}) => writeFileSync(at("workflow.json"), JSON.stringify({ id: "wf_mine", publishedSnapshotId: null, onNodeFailure: "fail_run", ...over }));
   const trigger = (over: object = {}) => writeFileSync(at("trigger.json"), JSON.stringify({ id: "trg_1", triggerType: "manual", ...over }));
+  // One step that writes nothing, so a typed row may run in it.
   const graph = (node: object = {}) =>
-    writeFileSync(at("graph.json"), JSON.stringify({ summary: { workflowId: "wf_mine", triggers: [{ id: "trg_1" }], edges: [] }, nodes: [{ id: "nd_1", nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "enrich-company" }], ...node }] }));
+    writeFileSync(at("graph.json"), JSON.stringify({ summary: { workflowId: "wf_mine", triggers: [{ id: "trg_1" }], edges: [] }, nodes: [{ id: "nd_1", name: "Score", nodeType: "code", ...node }] }));
   mkdirSync(at("next"));
   files();
   workflow();
@@ -494,7 +495,7 @@ test("the twin's own run: a paused test run no longer holds the next row, and co
   const json = (r: Result) => r.json as Record<string, any>;
   const wf: string = json(clayx(["workflows", "create", "--name", "Probe"], build)).id;
   const from = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
-  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "A", agentName: "A", agentPrompt: "x", incomingEdges: [{ sourceNode: from }] })], build);
+  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "A", agentName: "A", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: from }] })], build);
   const rows: string[] = json(clayx(["workflows", "test-data", "seed", wf], verify)).data.map((r: { id: string }) => r.id);
   setRunTicks(t.f.root, 1000);
   setRunCosts(t.f.root, [{ data: 7, action: 0 }]);

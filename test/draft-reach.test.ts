@@ -26,8 +26,8 @@ const published = (wf: string, id: string, graph: ReturnType<typeof draft>) => (
 const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined, ...over });
 /** What a person's word about `id` looks like, given while Clay answered as `read` does: for this play when Clay doesn't show it in full. */
 const word = (id: string, read: DraftFacts["read"], play = "p"): DraftFacts["readOnly"] => {
-  const { seen, whole } = whatClayShows(id, read);
-  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, ...(whole ? {} : { play }) }];
+  const { seen, showed, whole } = whatClayShows(id, read);
+  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, showed, ...(whole ? {} : { play }) }];
 };
 const whole = (graph: unknown, facts = factsOf()) => draftWrites(graph, null, facts);
 const pin = (key: string, from: string) => ({ properties: { [key]: { sourceNodeId: from, sourcePath: `$.${key}` } } });
@@ -39,84 +39,61 @@ const behind = (source: Body, key: string, value: unknown, operator?: string) =>
   task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
 });
 
-describe("a code step's fixed value", () => {
+describe("a settings step's fixed value", () => {
   const code = (body: string) => behind({ nodeType: "code", code: body }, "release", "off");
   const closed = (body: string) => whole(code(body)).length === 0;
+  const live = 'def handler(context):\n    return {"release": "live"}';
 
-  test("a body that is one return of an object written out closes a rule for another value", () => {
-    expect(closed('def main(context):\n    return {"owner": context.get_input("owner"), "release": "live"}')).toBe(true);
-    expect(closed("# the payload\ndef main(context):\n    # fixed until go-live\n    return {\n        'release': 'live',\n        'x': [1, {'a': 2}],\n    }\n")).toBe(true);
-    expect(closed('return {"note": "a } in, text", "deep": {"a": 1},\n  "release": "live"}  # done')).toBe(true);
+  // Clay's own shape is `def handler(context)` (fixtures/plays/inbound-routing).
+  test("a whole body that is one return of values written out closes a rule for another value", () => {
+    for (const body of [
+      live, live.replace("handler", "main"), `${live}\n`, live.replaceAll("\n", "\r\n"),
+      'def handler(context):\n    return {"owner": "005", "release": "live", "limit": -2.5, "on": True, "note": None, "a": [1, {"b": "x"}]}',
+      "# settings\n\ndef handler(context):\n    # fixed until go-live\n    return {\n        'release': 'live',  # golive.md\n        'note': 'a } in, # text',\n    }  # done\n",
+      'def handler(context): return {"release": "live"}',
+    ]) expect([body, closed(body)]).toEqual([body, true]);
   });
 
-  // Each of these passed for fixed once: a loop, another name, a method, a built key.
+  // Many of these passed for fixed once: a loop, another name, a method, a built key, one value read from the row.
   test("any other body leaves the rule open, however sure its text looks", () => {
+    const def = (body: string) => `def handler(context):\n${body.split("\n").map((l) => `    ${l}`).join("\n")}`;
     const out = 'out = {"release": "live"}\n';
     for (const body of [
-      `${out}for k in ["release"]:\n    out[k] = row["mode"]\nreturn out`,
-      `${out}for k, v in row.items(): out[k] = v\nreturn out`,
-      `${out}alias = out\nalias["release"] = row["mode"]\nreturn out`,
-      `${out}out.__setitem__("release", row["mode"])\nreturn out`,
-      `${out}out["rel" + "ease"] = row["mode"]\nreturn out`,
-      `${out}out["RELEASE".lower()] = row["mode"]\nreturn out`,
-      `${out}return out`,
-      'if x:\n    return {"release": "live"}\nreturn {"release": "live"}',
-      'def one(x):\n    return x\ndef main(context):\n    return {"release": "live"}',
-      'def main(context=late()):\n    return {"release": "live"}',
-      'return {"release": "live"}\nreturn row',
-      'return {"release": "live"}.get("x", row)',
-      'return {"release": "live", "release": row["mode"]}',
-      'return {"release": "live", "rel\\x65ase": row["mode"]}',
-      'return {"release": """live"""}',
-      'return {"release": f"{row}"}',
-      'return {"release": "{{mode}}" + x}',
-      'return {"release": "live" # , "x": 1\n}',
-    ]) expect([body, closed(body)]).toEqual([body, false]);
-    // Clay may keep the code twice.
-    expect(whole(behind({ nodeType: "code", code: 'return {"release": "live"}', nodeConfig: { code: "return row" } }, "release", "off"))).toHaveLength(1);
-  });
-
-  test("anything a row could change it through leaves the rule open", () => {
-    for (const body of [
-      'return {"release": "off"}',
-      'return {"release": context.get_input("release")}',
-      'return {"release": "live" if x else "off"}',
-      'x = {"release": "live"}\nif y:\n    x["release"] = "off"\nreturn x',
-      'return {"release": "live", **row}',
-      'x = {"release": "live"}\nx.update(row)\nreturn x',
-      'x = {"release": "live"}\nx[key] = value\nreturn x',
-      'x = {"release": "live"}\nfor k in row: x[k] = row[k]\nreturn x',
-      'x = {"release": "live"}\nreturn row',
-      'x = {"release": "live"}\nx = row\nreturn x',
-      'x = {"release": "live"}\nreturn x | row',
-      'return {"release": "live", key: value}',
-      'return {"release": "live", "rel" "ease": value}',
-      'return {"release": "live", "rel" + "ease": value}',
-      'x = {"release": "live"}\nreturn {k: v for k, v in row.items()}',
-      'x = {"release": "live"}\nreturn json.loads(row)',
-      '# "release": "live"\nreturn {"other": 1}["x"]\nreturn row',
-      'return {"release": "live"} if ok else row',
-      'x = {"release": "live"} if ok else row\nreturn x',
-      'y = {"release": "live"}\nreturn {"a": row}["a"]',
-      "",
+      'return {"release": "live"}', "", 'x = 1\n' + live, `${live}\nx = 1`, `${live}\n${live}`, `import os\n${live}`, `@late\n${live}`, `async ${live}`,
+      live.replace("handler", "helper"), live.replace("(context)", "(context=late())"), live.replace("def handler", "class A:\n  def handler"), live.replace("return", "yield"),
+      ...[
+        'return {"release": "live", "owner": context.get_input("owner")}', 'return {"release": "live", "n": 1 + 1}', 'return {"release": "live", "n": 1_000}', 'return {"release": "live", "n": x}', 'return {"release": "live", "n": Truely}',
+        `${out}for k in ["release"]:\n    out[k] = row["mode"]\nreturn out`, `${out}alias = out\nalias["release"] = row["mode"]\nreturn out`, `${out}out["rel" + "ease"] = row["mode"]\nreturn out`, `${out}return out`,
+        'if x:\n    return {"release": "live"}\nreturn {"release": "live"}', 'return {"release": "live"}\nreturn row', 'return {"release": "live"}.get("x", row)', 'return {"release": "live"} if ok else row', 'return {"release": "live"} | row',
+        'return {"release": "live", "release": row["mode"]}', 'return {"release": "live", "release": "live"}', 'return {"release": "live", "rel\\x65ase": "off"}', 'return {"release": """live"""}', 'return {"release": f"live"}', 'return {"release": "li" "ve"}', 'return {"release": "live", **row}',
+        'return {"release": "live", key: "x"}', 'return {"release": "live", "rel" "ease": "x"}', 'return {"release": "live" "x": 1}', 'return {"release": "live",, "x": 1}', 'return {"release": "{{mode}}"}', 'return ({"release": "live"})', 'return {"release": ["live"]}', 'return {"other": "live"}',
+        '"""notes"""\nreturn {"release": "live"}', 'print("x")\nreturn {"release": "live"}',
+      ].map(def),
     ]) expect([body, closed(body)]).toEqual([body, false]);
     expect(closed(undefined as unknown as string)).toBe(false);
+    // Clay may keep the code twice.
+    expect(whole(behind({ nodeType: "code", code: live, nodeConfig: { code: "return row" } }, "release", "off"))).toHaveLength(1);
   });
 
-  test("a step can fail and leave the field empty, so it opens nothing and closes no route that means 'not this'", () => {
-    const live = { nodeType: "code", code: 'return {"release": "live"}' };
-    expect(whole(behind(live, "release", "live"))).toHaveLength(1);
-    expect(whole(behind(live, "release", " LIVE"))).toHaveLength(1);
-    expect(whole(behind(live, "release", "live", "NotEqual"))).toHaveLength(1);
-    expect(whole(behind(live, "release", "", "Equal"))).toHaveLength(1);
+  // Python ends a comment at a lone carriage return, and a person reading the step doesn't see one.
+  test("a lone carriage return, or any other line break or character a person can't see, proves nothing", () => {
+    for (const c of ["\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\u200b", "\0"]) {
+      for (const body of [`# note${c}    return row\n${live}`, live.replace(":\n", `: # note${c}    return row\n`), live.replace(' "live"', `${c}"live"`), `${live}${c}`]) expect([c.codePointAt(0), closed(body)]).toEqual([c.codePointAt(0), false]);
+    }
+  });
+
+  test("a switch and a number close a rule too; a step can fail and leave the field empty, so nothing it says opens one", () => {
+    const at = (said: string, value: unknown, operator?: string) => whole(behind({ nodeType: "code", code: `def handler(context):\n    return {"release": ${said}}` }, "release", value, operator)).length;
+    expect([at("False", undefined, "True"), at('"off"', "on"), at("0", 1), at("None", "live")]).toEqual([0, 0, 0, 0]);
+    expect([at('"live"', "live"), at('"live"', " LIVE"), at('"live"', "live", "NotEqual"), at('"live"', ""), at("True", undefined, "False"), at("True", undefined, "True"), at("1", "1.0"), at('"live"', "off", "Contains")]).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
     // The default route behind a rule that seems always true.
-    const other = behind(live, "release", "live");
+    const other = behind({ nodeType: "code", code: live }, "release", "live");
     other.nodes[2]!.incomingEdges = [{ sourceNode: "gate", isDefaultRoute: true }];
     expect(whole(other)).toHaveLength(1);
   });
 
   test("a rule compared with a row's or an input's value is never closed", () => {
-    const g = behind({ nodeType: "code", code: 'return {"release": "live"}' }, "release", "off");
+    const g = behind({ nodeType: "code", code: live }, "release", "off");
     (g.nodes[1] as Record<string, unknown>).inputSchema = pin("release", "tn");
     expect(whole(g)).toHaveLength(1);
   });
@@ -161,7 +138,7 @@ describe("a value the draft seems to fix", () => {
     (g.nodes[1] as unknown as { rulesConditionalConfig: { rules: object[] } }).rulesConditionalConfig.rules.push({ id: "r_2", name: "Otherwise live", condition: { type: "BinOp", dataPath: ["tier"], operator: "Equal", value: "1" } });
     // The same connection again, with its route, a label that names none, or neither.
     for (const edge of [{ sourceNodeId: "gate", targetNodeId: "task", ruleId: "go" }, { sourceNodeId: "gate", targetNodeId: "task", routingCriteria: "go" }, { sourceNodeId: "gate", targetNodeId: "task", routingCriteria: "run_mode is live" }, { sourceNodeId: "gate", targetNodeId: "task" }]) expect(whole(add(edge))).toEqual([]);
-    for (const other of [{ isDefaultRoute: true }, { routingCriteria: "Default" }, { ruleId: "r_2" }, { routingCriteria: "r_2" }, { routingCriteria: "Otherwise live" }]) expect(whole(add({ sourceNodeId: "gate", targetNodeId: "task", ...other }))).toHaveLength(1);
+    for (const other of [{ isDefaultRoute: true }, { routingCriteria: "Default" }, { routingCriteria: "Else" }, { ruleId: "r_2" }, { routingCriteria: "r_2" }, { routingCriteria: "Otherwise live" }]) expect(whole(add({ sourceNodeId: "gate", targetNodeId: "task", ...other }))).toHaveLength(1);
     expect(whole({ ...g, summary: { ...g.summary, edges: [{ sourceNodeId: "gate", targetNodeId: "task" }, { sourceNodeId: "gate", targetNodeId: "task" }] } })).toHaveLength(1);
     expect(whole(add({ sourceNodeId: "source", targetNodeId: "task" }))).toHaveLength(1);
   });
@@ -210,7 +187,7 @@ describe("inside a table function", () => {
   const g = draft({ check: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
   const column = (name: string, type: string, actionKey?: string) => ({ id: `f_${name}`, name, type, settings: actionKey ? { actionPackageId: "pkg_clay", actionKey } : {} });
   const facts = (columns: unknown, declared = false) => {
-    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns : undefined);
+    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns ?? null : null);
     return factsOf({ readOnly: declared ? word("t_1", read) : [], read });
   };
 
@@ -248,6 +225,18 @@ describe("inside a table function", () => {
     }
   });
 
+  // Two that passed for shown in full: a formula with no settings, and a Use AI column that names its MCP servers.
+  test("a formula nobody can read, or an agent's connections, make the word hold for one play", () => {
+    const ai = (more: object) => ({ id: "f_ai", name: "Label", type: "action", settings: { actionPackageId: "pkg_clay", actionKey: "use-ai", inputsBinding: [{ name: "prompt", formulaText: "Label it" }], ...more } });
+    const shownWhole = (data: object[]) => whatClayShows("t_1", () => ({ data })).whole;
+    const web = http("GET").data[0]!;
+    expect([shownWhole([web, column("Domain", "basic")]), shownWhole([ai({})])]).toEqual([true, true]);
+    expect(shownWhole([web, { id: "f_2", name: "Score", type: "formula", settings: { formulaText: "{{a}} + 1" } }])).toBe(true);
+    for (const c of [{ id: "f_2", name: "Score", type: "formula", settings: {} }, { id: "f_2", name: "Score", type: "formula" }, { id: "f_2", name: "Score", type: "basic", dataType: "formula", settings: {} }, { id: "f_2", name: "Score", type: "basic" }, ai({ mcpServers: ["slack"] }), ai({ inputsBinding: [{ name: "mcp", formulaText: "slack" }] })]) expect([c, shownWhole([web, c])]).toEqual([c, false]);
+    expect(whole(g, facts({ data: [{ id: "f_2", name: "Score", type: "formula", settings: { formulaText: "1" } }] }))).toEqual([]);
+    expect(whole(g, facts({ data: [{ id: "f_2", name: "Score", type: "formula", settings: {} }] }))).toHaveLength(1);
+  });
+
   type Column = { id: string; name: string; type: string; updatedAt?: string; settings: object };
   const http = (method: string, more: Column[] = []): { data: Column[] } => ({ data: [{ id: "f_1", name: "Partner list", type: "action", updatedAt: "1", settings: { actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputsBinding: [{ name: "method", formulaText: method }] } }, ...more] });
   const now = (columns: unknown, readOnly: DraftFacts["readOnly"], play = "p") => whole(g, { ...facts(columns), readOnly, play }).map((w) => w.kind);
@@ -280,10 +269,18 @@ describe("inside a table function", () => {
   });
 
   test("what `functions get` shows counts too when the columns can't be read", () => {
-    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : undefined);
+    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : null);
     const said = word("t_1", read("GET"));
     expect(whole(g, factsOf({ readOnly: said, read: read("GET") }))).toEqual([]);
     expect(whole(g, factsOf({ readOnly: said, read: read("POST") }))).toHaveLength(1);
+  });
+
+  test("while a read fails, no word given earlier counts", () => {
+    const shows: DraftFacts["read"] = (a) => (a[0] === "functions" ? { id: "t_1" } : null);
+    const said = word("t_1", shows);
+    const down = (which: string): DraftFacts["read"] => (a) => (a[0] === which ? undefined : shows(a));
+    expect(whole(g, factsOf({ readOnly: said, read: shows }))).toEqual([]);
+    for (const which of ["tables", "functions"]) expect(whole(g, factsOf({ readOnly: said, read: down(which) }))).toHaveLength(1);
   });
 
   test("a write beside an unclear column still decides", () => {
@@ -294,7 +291,7 @@ describe("inside a table function", () => {
 describe("an agent", () => {
   const agent = (over: object = {}) => draft({ research: { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [], ...over } });
   const facts = (over: object | null, declared: boolean | DraftFacts["readOnly"] = false) => {
-    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : undefined);
+    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : null);
     return factsOf({ readOnly: Array.isArray(declared) ? declared : declared ? word("c_1", read) : [], read });
   };
   const kinds = (g: unknown, f: DraftFacts) => whole(g, f).map((w) => w.kind);

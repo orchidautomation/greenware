@@ -140,8 +140,9 @@ test("an edit that ends without a clear answer may still land: the next test wai
     expect([d.read("outside"), d.read("sent-args"), holders()]).toEqual(["", "", []]);
     d.t.cleanup();
   }
-  // Clay's clear no holds nothing: refused, not found, or held for a person.
-  for (const [exit, said] of [[2, network], [6, network], [1, '{"error":{"code":"approval_required","message":"held","details":{"actionApprovalRequestId":"aar_1"}}}']] as const) {
+  // Clay's clear no holds nothing: refused, not found, the draft has changed, or held for a person.
+  const conflict = '{"error":{"code":"conflict","message":"The target changed or its conditional branch is already occupied"}}';
+  for (const [exit, said] of [[2, network], [6, network], [1, conflict], [1, '{"error":{"code":"approval_required","message":"held","details":{"actionApprovalRequestId":"aar_1"}}}']] as const) {
     d = liveDraft({ update: `echo '${said}' >&2; exit ${exit}` });
     const edit = d.run(TO_SLACK);
     expect([edit.exitCode, edit.stderr.includes("may have gone through"), holders()]).toEqual([exit, false, []]);

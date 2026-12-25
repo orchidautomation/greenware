@@ -6,21 +6,23 @@ import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
-import { oneLine, rulingAnswers, visible } from "./reasons.ts";
+import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
-import { loadPrereqs, personTodos } from "./setup.ts";
+import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
+import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
-import { currentRulings } from "./rulings.ts";
+import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
+import { type DraftSteps, draftStepLines, draftSteps, madeEventRows, madeEventsNote, madeEventsText, NO_STEPS, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
+import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
@@ -62,6 +64,9 @@ export function plainText(text: string): string {
 }
 
 const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
+
+/** A to-do's text on one line, never cut: a condition at its end is what the person has to see. */
+const whole = (text: string) => text.replace(/\s+/g, " ").trim();
 
 function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -113,27 +118,58 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   // Signals the engine creates once Gate A is approved: approving is what authorizes the exact create shown, paused.
   if (prereqs.signals.length) {
     const ref = `${play.client}/${play.id}`;
-    lines.push({ text: `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : "these signals"} paused, once, before Build (prereqs.json signals):`, tone: "heading" });
+    const states = new Map(prereqs.signals.map((s) => [s.key, signalNow(f, play, s)]));
+    const creates = [...states.values()].filter((x) => x.state === "none").length;
+    lines.push({ text: creates ? `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : creates === prereqs.signals.length ? "these signals" : "the ones here that don't exist yet,"} paused, once, before Build (prereqs.json signals):` : "The signals this plan listens to (prereqs.json signals):", tone: "heading" });
     for (const s of prereqs.signals) {
-      const done = todos.find((x) => x.key === s.key)?.done;
+      const now = states.get(s.key)!;
+      const done = now.state === "same";
       const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
-      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : ""}`, tone: done ? "dim" : "warn" });
+      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "kept" ? " (not created: you kept another signal for it)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
       // Whole, never cut: this is exactly what approving authorizes (prereqs.json is hashed into the approval).
-      if (!done) lines.push({ text: `    clay signals create --type ${s.type} --name '${s.name}' --input '${JSON.stringify(s.input)}'${s.schedule ? ` --schedule ${s.schedule}` : ""}${s.filter ? ` --filter '${JSON.stringify(s.filter)}'` : ""}`, tone: "dim" });
+      if (now.state === "none") lines.push({ text: `    ${signalCommand(s)}`, tone: "dim" });
+      if (now.state === "unconfirmed") lines.push({ text: `    An earlier create of it may have reached Clay and was never confirmed, so approving doesn't send it again. Look in gw clay signals list; if it's there: gw todo done ${ref} ${s.key} --value "<its sig_ id>"`, tone: "warn" });
+      if (now.state === "kept") lines.push({ text: `    The workflow listens to the one you kept, not to the one above. ${keptLine(f, play, s.key, now)}`, tone: "warn" });
+      if (now.state !== "changed" && now.state !== "unknown") continue;
+      if (!now.id && !now.trigger) {
+        lines.push({ text: `    It is recorded done without a signal id, so gw can't tell whether you have one in Clay. If you don't, this clears that record, and approving creates it paused: ${recreateCommand(play, s.key)}`, tone: "warn" });
+        lines.push({ text: `    If you do, name it for this plan: ${settleSignal(play, s.key, now).keep}`, tone: "warn" });
+        continue;
+      }
+      const { keep, replace } = settleSignal(play, s.key, now);
+      lines.push({ text: `    was: ${now.was ? signalCommand(now.was) : "nothing on file says which config its signal was made with"}`, tone: "warn" });
+      lines.push({ text: `    now: ${signalCommand(s)}`, tone: "warn" });
+      lines.push({ text: `    The old signal${now.id || now.trigger ? ` (${[now.id, now.trigger].filter(Boolean).join(", trigger ")})` : ""} is still in Clay, unchanged: gw never updates or deletes one. Approving is refused until you settle it, so nothing is made twice:`, tone: "warn" });
+      lines.push({ text: `      keep the old one for this plan: ${keep}`, tone: "warn" });
+      lines.push({ text: `      or delete it, and approving creates the new one paused: ${replace}`, tone: "warn" });
     }
     lines.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
     lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
   }
+  for (const x of leftoverSignals(f, play, prereqs.signals)) {
+    const label = [x.id, x.trigger].filter(Boolean).join(", trigger ");
+    const drop = `gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger ?? '"<its td_ id, from gw clay signals list>"'}`;
+    lines.push({ text: `  ${x.beside ? `Another signal for ${x.key} (${label}) was made or recorded for this play, and the workflow doesn't listen to it.` : `An earlier plan's signal for ${x.key} (${label}) is not in this plan.`} If you haven't deleted it, it is still in Clay and stays as it is: ${drop}`, tone: "warn" });
+  }
+  const reopened = reopenedTodos(f, play);
+  if (reopened.length) {
+    lines.push({ text: `You recorded ${reopened.length === 1 ? "this" : "these"} for an earlier plan, and what ${reopened.length === 1 ? "it asks" : "they ask"} has changed, so ${reopened.length === 1 ? "it is" : "they are"} open again:`, tone: "heading" });
+    for (const x of reopened) {
+      lines.push({ text: `  ${x.key}: ${whole(x.what)}. Since then: ${whole(x.why)}`, tone: "warn" });
+      lines.push({ text: `    if what you recorded still holds: gw todo done ${play.client}/${play.id} ${x.key}${x.value === null ? "" : ` --value ${quoteArg(x.value)}`}`, tone: "dim" });
+    }
+  }
   const soon = todos.filter((x) => x.neededBy === "build" && !x.done && !x.engine);
   if (soon.length) {
     lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
-    for (const x of soon) lines.push({ text: `  ${x.key} (Build needs it: approve with --ack-todo ${x.key}): ${cut(x.what)}`, tone: "warn" });
+    for (const x of soon) lines.push({ text: `  ${x.key} (Build needs it: approve with --ack-todo ${x.key}): ${whole(x.what)}`, tone: "warn" });
   }
-  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${whole(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
   const moved = todos.filter((x) => x.readAsLaunch && !x.done);
   if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
-  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${whole(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${whole(x.setting.where)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of personRowUses(playDir(f, play))) lines.push({ text: `  ${x.text}`, tone: x.warn ? "warn" : "dim" });
   // A suggestion, never a stop: undeclared, it counts as a write, and what needs a test through it reaches Gate B unproven.
   const open = openDeclarations(f, play);
   if (open.length) {
@@ -143,6 +179,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
       // Until Clay was asked, it isn't known whether one play is all it can hold for.
       const every = x.shown?.whole === true;
       lines.push(
+        ...(x.ended ? [{ text: `  ${x.name === x.id ? "" : `${x.name}: `}${x.ended}.`, tone: "warn" as const }] : []),
         { text: `  ${x.name === x.id ? "" : `${x.name}: `}you'd vouch that ${x.shown?.vouch ?? "nothing in it sends or changes anything, as it is set up now"}. It holds ${every ? `for every play of ${play.client}, until it changes in Clay` : "for this play, until Clay shows a change"}:` },
         { text: `  ${readOnlyCommand(play.client, x.id, every ? undefined : play.id)}`, tone: "warn" as const },
       );
@@ -332,6 +369,8 @@ export interface GateBAssertion {
   rowIds: string[];
   fix?: string;
   needsHuman: boolean;
+  /** A person has ruled on it: on this very failure, or, once it passes, on the one they sent back. */
+  ruled?: boolean;
 }
 
 export interface GateAComment {
@@ -377,6 +416,8 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
+  /** Workflows: the steps no test of something invented ran through, and those that stay off after go-live. */
+  draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
   /** A person's rulings about this snapshot (see currentRulings): accepted, sent to Build and not yet confirmed, and confirmed fixed by a later passing run. */
@@ -401,7 +442,7 @@ export interface GateBReport {
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
   planGraph?: { source: "table"; differences: string[] };
   /** Steps that may send or write outside Clay, which no test ran for real, each with the reason (ORCHID-752). */
-  neverRun?: { name: string; why: string }[];
+  neverRun?: { id: string; name: string; why: string }[];
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
@@ -479,20 +520,26 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
   const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
   const auditValue = audit.value;
-  const neverRun = play ? neverRunForReal(f, play).map(({ name, why }) => ({ name, why })) : [];
+  const neverRun = play ? neverRunForReal(f, play).map(({ id, name, why }) => ({ id, name: oneLine(name).slice(0, 100), why })) : [];
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
     publishesSnapshotId: publishes,
-    assertions,
+    assertions: assertions.map((a) => {
+      // A failure counts as ruled on only in the words the person saw. One they sent back, and that passes now, is theirs whatever it says.
+      const on = [...rulings.accepted, ...rulings.sent, ...rulings.fixed].filter((x) => x.stage === "verify");
+      const ruled = a.status === "failed" ? on.some((x) => ruledOnFailure(x, a.id, a.fix ?? a.evidence)) : on.some((x) => x.finding === a.id);
+      return ruled ? { ...a, ruled } : a;
+    }),
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
+    ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
-    underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what}` })) : [],
+    underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
     gateAComments: gateAComments(f, ref, contract.value),
@@ -526,11 +573,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
-  if (r.neverRun) {
-    lines.push({ text: `Never run for real: ${r.neverRun.length} step${r.neverRun.length === 1 ? "" : "s"} that may send or write outside Clay. Tests stop before ${r.neverRun.length === 1 ? "it" : "them"}; after publishing, ops.md says how to try ${r.neverRun.length === 1 ? "it" : "them"} on a few records first`, tone: "warn" });
-    // Whole: the reason can end with the command that would let a test run it.
-    for (const s of r.neverRun) lines.push({ text: `  "${cut(s.name, 60)}": ${cut(s.why, 400)}`, tone: "warn" });
-  }
+  for (const x of draftStepLines(r.draftSteps ?? NO_STEPS, r.neverRun, !r.draftSteps)) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
@@ -540,7 +583,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });
     if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
-    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED and were accepted (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
+    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
       const why = [
         r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
@@ -550,8 +593,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
     }
     for (const a of r.assertions) {
-      const ruled = [...r.accepted, ...r.sentToBuild, ...r.fixed].some((x) => x.finding === a.id);
-      const disposition = ruled ? " (ruled on by a person)" : "";
+      const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";
       const yours = a.answers.length ? ` (tests your answer${a.answers.length === 1 ? "" : "s"} ${a.answers.join(", ")})` : "";
       const onMade = a.status === "passed" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (on events Greenware made)" : "";
       lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${onMade}${yours}${disposition}`, tone: TONE[a.status] });
@@ -572,7 +614,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     for (const x of r.audit.findings) lines.push({ text: `  ${x.severity === "blocker" ? "✗" : x.severity === "needs_human" ? "?" : "·"} ${x.id} ${x.severity} [${x.area}] ${cut(x.finding)}${x.fix ? ` → ${cut(x.fix, 100)}` : ""}`, tone: x.severity === "blocker" ? "bad" : x.severity === "needs_human" ? "warn" : "dim" });
   }
   for (const x of r.accepted) lines.push({ text: `accepted by a person: ${x.text}`, tone: "warn" });
-  for (const x of r.underRuling) lines.push({ text: `${x.finding} didn't stop the play, under your ruling ${cut(x.ruling, 160)}: ${cut(x.text)}`, tone: "warn" });
+  for (const x of r.underRuling) lines.push({ text: `${x.finding} didn't stop the play: ${cut(x.text)}`, tone: "warn" }, { text: `    under your earlier ruling ${cut(x.ruling, 400)}`, tone: "warn" });
   for (const x of r.sentToBuild) lines.push({ text: `sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${x.text}`, tone: "warn" });
   for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
   if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });

@@ -7,7 +7,7 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PL
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { ledgerPath, readLedger } from "../core/ledger.ts";
+import { type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
@@ -17,7 +17,7 @@ import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
-import { madeEventRefusal } from "../core/made-guard.ts";
+import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
@@ -88,6 +88,12 @@ const REFUSED_EXITS = new Set([2, 3, 4, 6]);
 export function definitelyNotAccepted(r: Pick<ClayCallResult, "exitCode" | "denied">): boolean {
   return r.exitCode !== 0 && (r.denied !== undefined || REFUSED_EXITS.has(r.exitCode) || (r.exitCode >= EXIT_DENIED && r.exitCode <= EXIT_TWIN_UNSUPPORTED));
 }
+
+/** Whether Clay said what was asked for doesn't exist. */
+export const notFound = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => r.exitCode === 6 || clayErrorCode(r.stderr.trim().split("\n").at(-1) ?? "") === "not_found";
+
+/** Whether a failed `whoami` says the login is gone. A rate limit, an outage or any other failure doesn't. */
+export const loginRejected = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => r.exitCode === 3 || (r.exitCode !== 0 && clayErrorCode(r.stderr)?.startsWith("auth_") === true);
 
 export interface ClayCallOptions {
   factory: Factory;
@@ -867,22 +873,37 @@ const METER_CALL_TIMEOUT_MS = 15_000;
 const CONFIRM_DEADLINE_MS = 10_000;
 /** How long to wait before each repeat of a failed metering read. */
 const METER_RETRY_MS = [250, 750];
+/** Answers that stay the same however often it is asked: what the client's Clay plan or simulated Clay doesn't have. */
+const NEVER_ANSWERS = new Set(["plan_upgrade_required", "twin_unsupported"]);
+
+/**
+ * Clay's own standing answer to a failed read, as a short text: there is no such thing, not on this plan, not for this
+ * login. Undefined when it only failed: no connection, no time, too many requests, an expired login.
+ */
+const clayNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): string | undefined => {
+  const code = clayErrorCode(r.stderr) ?? "";
+  return NEVER_ANSWERS.has(code) || code === "auth_forbidden" ? `not shown: ${code}` : r.exitCode === 6 ? "not shown: not_found" : undefined;
+};
+
+/** What a read of the draft found (ReadJson): the answer, Clay's own no as a text, undefined when it couldn't be read. */
+export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? (r.json && typeof r.json === "object" ? r.json : undefined) : clayNo(r));
 
 /**
  * A metering read. A busy or unreachable Clay is asked again before the agent sees an error. Undefined when it still
  * fails, null when Clay says there is no such thing.
  */
-function meterRead(args: string[], o: ClayCallOptions, deadline: number): unknown {
+function meterRead(args: string[], o: ClayCallOptions, deadline: number, asked?: { no?: string }): unknown {
   for (let i = 0; ; i++) {
     const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
     if (timeout <= 0) return undefined;
     const r = exec(args, o, timeout);
     const json = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
     if (json && typeof json === "object") return json;
+    if (asked) asked.no = clayNo(r);
     if (r.exitCode === 6) return null;
     const wait = METER_RETRY_MS[i];
     // An invalid or unauthorized request answers the same every time.
-    if (wait === undefined || [2, 3].includes(r.exitCode)) return undefined;
+    if (wait === undefined || [2, 3].includes(r.exitCode) || NEVER_ANSWERS.has(clayErrorCode(r.stderr) ?? "")) return undefined;
     sleepSync(wait);
   }
 }
@@ -1487,23 +1508,32 @@ interface HeldCall { test?: HeldTest; rows?: string[]; typed: boolean; sourceRun
 function outsideRefusal(o: ClayCallOptions, ref: PlayRef, args: string[], path: string[], workflowId: string | undefined, held: HeldCall | undefined, asked: (words: string[]) => void) {
   const deadline = Date.now() + METER_DEADLINE_MS;
   // The draft is read last too, whatever time the workspace's own lists took.
-  const live = (words: string[]) => meterRead(words, o, words[1] === "graph" ? Date.now() + METER_DEADLINE_MS : deadline);
+  const live = (words: string[]) => {
+    const said: { no?: string } = {};
+    return meterRead(words, o, words[1] === "graph" ? Date.now() + METER_DEADLINE_MS : deadline, said) ?? said.no;
+  };
   // The twin's ids start over when it is reset, so its versions are never kept.
   const answers = o.mode === "live" && o.client.clayWorkspaceId ? cachedSnapshots(o.factory, o.client.clayWorkspaceId, live) : live;
   const { given, positionals, flags } = argParts(args, path.length);
   const command = path.join(" ");
+  let leaves: LeavingStep[] | undefined;
   const invented = (read: ReadJson) => {
     const typed = flags.get("--inputs") ?? flags.get("--input");
     if (!workflowId || !(held || ["workflows test-data run", "workflows nodes test", "workflows runs test"].includes(command))) return null;
     const rows = held ? held.rows : flags.get("--rows")?.split(",").map((x) => x.trim()).filter(Boolean);
     const nodeId = held ? held.nodeId : command === "workflows nodes test" ? positionals[1] : undefined;
     const sourceRun = held ? held.sourceRun : flags.get("--source-run");
-    return madeEventRefusal(o.factory, ref, {
+    const test: MadeTestCall = {
       command, workflowId, human: o.stage === "human", typed: held ? held.typed : typed !== undefined || command === "workflows runs test", ...(rows ? { rows } : {}), ...(nodeId ? { nodeId } : {}),
       fromHere: args.includes("--from-here") || !!held?.sourceRun, ...(sourceRun ? { sourceRun } : {}),
-    }, (words) => read(words) ?? undefined);
+    };
+    // A bare `runs test` carries no row and no input of anyone's.
+    const refusal = held || command !== "workflows runs test" || typed !== undefined ? madeEventRefusal(o.factory, ref, test, read) : null;
+    // Kept with the run: Build may take a step out again, and Gate B still has to say that it ran.
+    if (!refusal) leaves = stepsThatLeave(o.factory, ref, test, read);
+    return refusal;
   };
-  return testRefusal({ command, workflowId, given, positionals, args, ...(held?.test ? { held: held.test } : {}) }, {
+  const refusal = testRefusal({ command, workflowId, given, positionals, args, ...(held?.test ? { held: held.test } : {}) }, {
     facts: (read) => draftFacts(o.factory, ref, read),
     also: invented,
     read: (words) => {
@@ -1523,6 +1553,7 @@ function outsideRefusal(o: ClayCallOptions, ref: PlayRef, args: string[], path: 
     },
     judged: (steps, refused, saves) => recordJudged(o.factory, ref, o.mode, steps, refused, saves),
   });
+  return { refusal, leaves };
 }
 
 const DRAFT_BUSY_HINT = "run the same command again in a moment, until it goes through. Nothing is wrong with the command or your artifact, so don't change either";
@@ -1534,9 +1565,9 @@ const DRAFT_BUSY_HINT = "run the same command again in a moment, until it goes t
  */
 const draftWait = (o: ClayCallOptions): number => o.draftWaitMs ?? (o.stage !== "human" && !process.env.GW_STAGE ? MAX_CALL_TIMEOUT_MS + 2 * METER_DEADLINE_MS : (SETTLE_S + 5) * 1000);
 
-/** Whether a call that failed may still change something in Clay: no answer that says it was refused, held for approval or not paid for. */
+/** Whether a call that failed may still change something in Clay: no answer that says it was refused, held for approval, not paid for, or made on a draft that has changed (`conflict`). */
 const mayStillLand = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean =>
-  r.exitCode !== 0 && !definitelyNotAccepted(r) && !heldApproval(r.stderr) && !UNPAID.has(clayErrorCode(r.stderr) ?? "");
+  r.exitCode !== 0 && !definitelyNotAccepted(r) && !heldApproval(r.stderr) && ![...UNPAID, "conflict"].includes(clayErrorCode(r.stderr) ?? "");
 
 /** An edit's error without a clear answer, with what to do about it. Clay's own "retry" would send the edit twice. */
 function editMayHaveLanded(stderr: string): string {
@@ -1958,7 +1989,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
         });
       }
       const authCode = clayErrorCode(who.stderr);
-      if (who.exitCode === 3 || authCode?.startsWith("auth_")) {
+      if (loginRejected(who)) {
         forgetWorkspaceCheck(o.factory, key);
         return deny(EXIT_WORKSPACE, "clay_session_expired", `Clay session expired or was rejected: client ${o.client.id}'s login is no longer valid (whoami exit ${who.exitCode}${authCode ? `, ${authCode}` : ""}); run \`gw client login ${o.client.id}\``, {
           retryable: false,
@@ -2142,11 +2173,12 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       done.push(got.release);
     }
     const read = new Set(workflowId ? [workflowId] : []);
-    const outside = outsideRefusal(o, o.play, args, classified.path, workflowId, approval ? { test: heldTest, rows: heldRows, typed: heldTyped, sourceRun, nodeId: testNode ?? nodeId } : undefined, (words) => words.forEach((w) => read.add(w)));
+    const { refusal: outside, leaves } = outsideRefusal(o, o.play, args, classified.path, workflowId, approval ? { test: heldTest, rows: heldRows, typed: heldTyped, sourceRun, nodeId: testNode ?? nodeId } : undefined, (words) => words.forEach((w) => read.add(w)));
     if (outside) {
       const { code, message, ...details } = outside;
       return deny(EXIT_DENIED, code, message, details);
     }
+    if (starts && leaves) starts = { ...starts, leaves };
     hold?.narrow([...read]);
   }
 
@@ -2412,7 +2444,7 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 const UNPAID = new Set(["quota_exceeded", "plan_upgrade_required"]);
 
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
-interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number }
+interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number; leaves?: LeavingStep[] }
 
 function runsStarted(raw: { exitCode: number; stderr: string }, r: ClayCallResult, { runs, seed }: SpendStart, receiptJson: unknown, resumed?: string): StartedRuns {
   if (raw.exitCode !== 0) return heldApproval(raw.stderr) || definitelyNotAccepted(r) || UNPAID.has(clayErrorCode(raw.stderr) ?? "") ? { started: [], notStarted: runs } : { started: null };
@@ -2470,7 +2502,8 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
     const command = signalEventCommand(o.play ? refString(o.play) : "<client>/<play>");
     result = { ...result, stderr: `${result.stderr.trimEnd()}\nA recordId row goes only on an ${RECORD_SAMPLE_TRIGGERS.join(" or ")} trigger. For an ${SIGNAL_EVENT_TRIGGER} trigger, a person adds signal events: ${command}\n` };
   }
-  record(o, args, result, human, receiptJson, callId, starts ? runsStarted(raw, result, starts, receiptJson, classified.path.join(" ") === "workflows runs resume" ? args[classified.path.length + 1] : undefined) : undefined);
+  const began = starts ? runsStarted(raw, result, starts, receiptJson, classified.path.join(" ") === "workflows runs resume" ? args[classified.path.length + 1] : undefined) : undefined;
+  record(o, args, result, human, receiptJson, callId, began && starts?.leaves ? { ...began, leaves: starts.leaves } : began);
   return result;
 }
 

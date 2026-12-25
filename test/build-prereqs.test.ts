@@ -87,6 +87,17 @@ test("approving Gate A is refused while a to-do Build needs isn't acknowledged, 
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
 });
 
+test("Gate A shows a to-do whole, however long: a condition at its end can't hide", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("long-todo");
+  const file = join(playDir(t.f, ref), "prereqs.json");
+  const long = `${"Load the champion list from the CRM export the client sent. ".repeat(12)}Don't approve until the client has signed the DPA.`;
+  writeJson(file, { ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.attio", what: long, neededBy: "build", reason: "connection_missing", connection: "attio" }, { key: "list.champions", what: long, neededBy: "launch" }, { key: "legal.dpa", what: long, neededBy: "after_launch" }] });
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).filter((l) => /crm\.attio|list\.champions|legal\.dpa/.test(l));
+  expect(shown).toHaveLength(3);
+  for (const line of shown) expect(line).toEndWith("Don't approve until the client has signed the DPA.");
+});
+
 test("an approval that lacks a ruling and an acknowledgement is refused once, with one command that settles both", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-and-ruling");
@@ -94,7 +105,7 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   const prereqs = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
   const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "later", action: "later", what: "Ask again next month" }] });
   writeJson(join(dir, "prereqs.json"), { ...prereqs, decisions: [decision("cap", "Keep the 25 cap per seed?", "Yes, 25"), decision("eu", "Include EU contacts?", "No, US only")] });
-  renderDecisions(dir);
+  renderDecisions(dir, null);
   const refusal = (d: { comment?: string; ackTodos?: string[] }) => {
     try {
       decideGate(t.f, ref, { gate: "A", decision: "approved", ...d });
@@ -229,7 +240,7 @@ test("a to-do already recorded done, or only gate_a and later to-dos, need no --
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-done");
   // The engine's signed record says it's done (as `gw todo done` writes it).
-  const external = [{ key: "crm.attio", what: TODO, neededBy: "build", status: "done", value: "sig_123" }];
+  const external = [{ key: "crm.attio", what: TODO, neededBy: "build", status: "done", value: "sig_123", doneBy: "dana", asks: { mode: "twin", workspace: "ws_demo", required: true, reason: "connection_missing", connection: "attio" } }];
   writeJson(join(playDir(t.f, ref), "setup.json"), signRecord(t.f.root, { appliedAt: "2026-12-01", mode: "twin", workspaceId: "ws_demo", fields: {}, audiences: {}, records: {}, external }));
   expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text)).toContain(`  done: crm.attio: ${TODO}`);
   expect(nextStep(t.f, loadPlay(t.f, ref)).command).not.toContain("--ack-todo");

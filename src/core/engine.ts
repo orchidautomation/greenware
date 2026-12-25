@@ -3,7 +3,7 @@ import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayBinEnv } from "../clay/bin.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
-import { clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayPinProblem, clayx, ClayUnavailableError, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { createRunner } from "../runner/index.ts";
 import { harnessProblem, sweepHarnessFiles } from "../runner/harness.ts";
 import { renderStagePrompt } from "../runner/prompt.ts";
@@ -61,16 +61,16 @@ import { requireSubstance } from "./reasons.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
-import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
-import { openPlanErrors, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
-import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
-import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
+import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
+import { leftOut, moveToDecisions, openPlanErrors, PLANNER_FILE, PLANNER_WROTE, rawPrereqs, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
+import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
+import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
+import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteDraftSteps, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
 import { draftFacts } from "./draft-reach.ts";
-import { listensToSignal, loadMadeEvents, ungatedWrites } from "./made-guard.ts";
+import { listensToSignal, loadMadeEvents, neverLiveErrors, ungatedWrites } from "./made-guard.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -275,7 +275,7 @@ function blockedStopRefusal(f: Factory, ref: PlayRef, play: PlayState, report: B
     if (early) return `blocked.json: ${early}`;
   }
   if (!artifactErrors.length) {
-    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so remove blocked.json and finish the stage`;
+    return `blocked.json was written, but ${stageDef(play.stage).title}'s artifacts are valid: a stage stops only when it cannot produce a valid artifact, so finish the stage. Leave blocked.json as it is: it counts only when an attempt writes it again`;
   }
   return null;
 }
@@ -563,7 +563,9 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const warning = gateCreditWarning(f, moved, "A");
     const prereqs = loadPrereqs(dir);
     const request = prereqs?.fieldBudgetRequest;
-    const signals = prereqs?.signals.map((s) => s.key) ?? [];
+    const signalStates = (prereqs?.signals ?? []).map((s) => ({ key: s.key, state: signalNow(f, moved, s).state }));
+    const signals = signalStates.filter((s) => s.state === "none").map((s) => s.key);
+    const unsettled = signalStates.filter((s) => s.state === "changed" || s.state === "unknown").map((s) => s.key);
     const assumed = assumedAnswers(loadQuestions(f, moved)).length;
     const todos = pendingBuildTodos(f, moved);
     const later = readAsLaunch(f, moved).filter((x) => !x.done);
@@ -579,6 +581,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
       prereqs?.fieldMapRequest?.length && `field-map exception requested for ${prereqs.fieldMapRequest.map((r) => r.field).join(", ")}. Approve to see the reasons and the exact --waive-field-map command.`,
       signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
+      unsettled.length && `${unsettled.join(", ")} already ${unsettled.length === 1 ? "has a signal" : "have signals"} in Clay made for another config: gw show has both and the command that settles it, and approving is refused until then`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
       later.length && `${later.length} to-do${later.length === 1 ? "" : "s"} this plan put before Build ${later.length === 1 ? "is" : "are"} read as due before go-live, so nothing waits for ${later.length === 1 ? "it" : "them"} now: ${later.map((x) => x.key).join(", ")}`,
       declare.length && `to test through ${declare.map((x) => x.name).join(", ")}, say that ${declare.length === 1 ? "it only reads" : "each only reads"} (gw show has the command; nothing waits for it)`,
@@ -631,7 +634,12 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
-  const failed = coverage.failedIds.length ? ` · ${coverage.failedIds.length} failed (accepted): ${coverage.failedIds.join(", ")}` : "";
+  const { accepted, earlier, neither } = failedRulings(f, play, coverage.failedIds);
+  const failed = [
+    accepted.length && ` · ${accepted.length} failed (accepted): ${accepted.join(", ")}`,
+    earlier.length && ` · ${earlier.length} failed (you accepted ${earlier.length === 1 ? "it" : "them"} on an earlier draft, in other words): ${earlier.join(", ")}`,
+    neither.length && ` · ${neither.length} failed: ${neither.join(", ")}`,
+  ].filter(Boolean).join("");
   const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
   const required = [
     coverage.requiresAcceptance && '--accept-unverified "<reason>"',
@@ -734,7 +742,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "verify") {
     play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
     applyVerification(f, play);
-    const ruled = carryRulings(f, play, humanFindings(f, play));
+    const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
     play = ruled.play;
     const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
     const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
@@ -746,7 +754,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "audit") {
     noteCreditFindings(f, play);
-    const ruled = carryRulings(f, play, humanFindings(f, play));
+    const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
     play = ruled.play;
     const open = openFindings(f, play, ruled.open);
     if (open.length) return stopForRuling(f, play, open, (p) => confirmFixes(f, p, "audit", () => true));
@@ -798,6 +806,7 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
+  noteDraftSteps(f, play);
   return moveOn(f, play);
 }
 
@@ -920,15 +929,18 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   );
   const entry = (x: HumanFinding) => `${title} ${findingLine(x)} (${by}: ${comment})`;
   // Rulings are keyed by the snapshot they were made on, and a --fix is only "sent to Build" until a later passing run confirms it.
-  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, snapshotId });
+  const approvedPlan = loadApproval(f, play, "A")?.artifactHash;
+  const plan = approvedPlan ? { plan: approvedPlan } : {};
+  const filed = (x: HumanFinding) => ({ ...(x.area ? { area: x.area } : {}), ...(x.severity ? { severity: x.severity } : {}) });
+  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, ...filed(x), said: comment, by, snapshotId, ...plan });
   // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
-  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId }];
+  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, said: comment, by, snapshotId, ...plan }];
   // What --fix left unruled is kept until a person rules on it; whatever was ruled on now leaves the list.
   const same = (x: HumanFinding, u: Unruled) => u.stage === play.stage && (play.stage === "verify" ? x.id === u.finding : x.text === u.findingText);
   const fresh = pending.filter((x) => !x.earlier);
   const unruled = [
     ...(play.unruled ?? []).filter((u) => ![...accepted, ...fixed, ...fresh].some((x) => same(x, u))),
-    ...fresh.map((x): Unruled => ({ finding: x.id, stage: play.stage as Unruled["stage"], findingText: x.text, snapshotId })),
+    ...fresh.map((x): Unruled => ({ finding: x.id, stage: play.stage as Unruled["stage"], findingText: x.text, ...filed(x), snapshotId })),
   ];
   const rulings = withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) });
   // Audit numbers its findings afresh each run, so a new F1 is another finding: accepting it leaves the old F1's ruling standing.
@@ -1009,6 +1021,13 @@ function repeatsLastFailure(play: PlayState, errors: string[]): number | null {
   return key(previous.errors) === key(errors) ? previous.attempt : null;
 }
 
+/** Write needs-ruling.md for the plan as it is now, and keep what the planner asked there itself. */
+function settleRulingFile(f: Factory, play: PlayState): { play: PlayState; found: { id: string; question: string; recommendation: string | null }[] } {
+  const { kept, found } = renderDecisions(playDir(f, play), play.planAsks);
+  if (found.length) appendEvent(f, play, "note", { message: `The planner wrote ${found.length === 1 ? "a question" : `${found.length} questions`} in needs-ruling.md itself; all it wrote is in ${PLANNER_FILE}` }, play.stage);
+  return { play: savePlay(f, { ...loadPlay(f, play), planAsks: kept }), found };
+}
+
 export interface RunStageOptions {
   runner?: Runner;
   onEvent?: StageContext["onEvent"];
@@ -1059,14 +1078,15 @@ function stageAddendum(f: Factory, play: PlayState): string {
   if (play.stage === "verify" || play.stage === "audit") {
     // A signal trigger's rows are the events the engine already added (made-events.ts); the agent adds the others.
     const signals = play.stage === "verify" && needsSignalEvents(f, play) ? (loadPrereqs(dir)?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name) : [];
-    const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
-    return rows + settledPrompt(settledItems(f, play), play.stage);
+    const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(testRowsFor(f, play).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
+    return rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
   }
   if (play.stage === "document") {
     const tested = testedOnMade(f, play);
     const owed = owedTodos(f, play);
     return [
       tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}.${tested.startsWith("not") ? "" : " Those events were made, not observed."} Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "",
+      keptSignalsPrompt(f, play),
       owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "",
     ].join("");
   }
@@ -1084,7 +1104,14 @@ function stageAddendum(f: Factory, play: PlayState): string {
   if (later.length) {
     parts.push(`\n\n## Not done yet, and not a reason to stop\n\nThe plan put these before Build, but they are due before go-live. Build without them: guess nothing, and end a row that needs one as held, with the reason.\n\n${later.map((x) => `- \`${x.key}\`: ${x.what}`).join("\n")}\n`);
   }
-  return parts.join("") + testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)), "build");
+  return parts.join("") + keptSignalsPrompt(f, play) + testRowsPrompt(testRowsFor(f, play), "build");
+}
+
+/** Write the play's test rows, and keep what Greenware invented on file: a replan writes others, and the old ones stay in Clay. */
+function testRowsFor(f: Factory, play: PlayState): TestRowFile[] {
+  const dir = playDir(f, play);
+  rememberInvented(f, play, dir);
+  return writeTestRows(dir, suppliedNames(f, play));
 }
 
 /** The engine's words for the made events Verify cited, or null when it cited none. */
@@ -1117,7 +1144,8 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
 
 /**
  * What Build left undone, read from the draft in Clay: every value a person owes is an empty, held setting
- * (settingsGraphErrors), and every step that writes or sends is held off in a test (ungatedWrites).
+ * (settingsGraphErrors), every step known to write or send is held off in a test (ungatedWrites), and golive.md opens
+ * every live-run gate (neverLiveErrors).
  */
 function draftErrors(f: Factory, play: PlayState): string[] {
   const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
@@ -1131,9 +1159,11 @@ function draftErrors(f: Factory, play: PlayState): string[] {
   }
   const facts = draftFacts(f, play, (args) => {
     const r = read(args);
-    return r.exitCode === 0 ? r.json : undefined;
+    return answerOf(r);
   });
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play))];
+  const edits = goLiveEdits(f, play);
+  const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
+  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
@@ -1141,7 +1171,7 @@ function inventedRowErrors(f: Factory, play: PlayState): string[] {
   const { verdicts } = readJson(join(playDir(f, play), "verification.json"), Verification);
   const uploaded = new Set([...verifyRows(f, play)].filter(([, origin]) => origin === "csv").map(([id]) => id));
   if (!verdicts.some((x) => x.status === "passed" && x.rowIds.some((id) => uploaded.has(id)))) return [];
-  return inventedRows(playDir(f, play), testDataset(f, play), verdicts);
+  return inventedRows(playDir(f, play), testDataset(f, play), verdicts, rememberedInvented(f, play));
 }
 
 /** Every test row in the draft with its inputs. */
@@ -1202,7 +1232,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
   const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
-  const previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
+  let previousErrors = lastRan?.outcome === "flawed" ? lastRan.errors : [];
   const runner = opts.runner ?? createRunner(f);
   const key: AttemptKey = { runId: run.runId, stage: play.stage, attempt };
   const attemptStartedAt = nowIso();
@@ -1253,6 +1283,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       play = finishAttempt(f, ref, run, key, "blocked", [problem]);
       return setStatus(f, play, "blocked", problem);
     }
+  }
+  if (play.stage === "plan" && !recheck) {
+    // What an attempt that never finished, or an older gw, left in needs-ruling.md is settled before the agent sees it.
+    // An older gw told the planner to delete the file, which it can't.
+    previousErrors = previousErrors.filter((e) => !/^needs-ruling\.md is(?:n't what| written by)/.test(e));
+    play = settleRulingFile(f, play).play;
+    const left = leftOut(rawPrereqs(playDir(f, play)), play.planAsks?.asked ?? []);
+    if (left.length && !previousErrors.some((e) => e.startsWith(PLANNER_WROTE))) previousErrors = [...previousErrors, moveToDecisions(left)];
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
@@ -1367,7 +1405,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows)];
-  if (play.stage === "plan" && result.ok) renderDecisions(ctx.dir);
+  let plannerAsked: string | null = null;
+  if (play.stage === "plan" && result.ok) {
+    const told = (play.planAsks?.asked.length ?? 0) > 0;
+    const { play: settled, found } = settleRulingFile(f, play);
+    play = settled;
+    // Said once, while an attempt is left to act on it. After that the person is asked as the planner put it.
+    const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
+    if (found.length && !told && !lastTry) plannerAsked = moveToDecisions(found);
+  }
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
@@ -1433,6 +1479,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...testCaseErrors(ctx.dir)];
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
+    // Beside whatever else is wrong, so one more attempt can settle all of it.
+    if (plannerAsked) errors = [...errors, plannerAsked];
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();

@@ -49,7 +49,7 @@ test("the sample play tests end to end, its suppression function included, and g
   const ref = await gateB();
   // Verify's runs read the function's columns, so it is known to stay inside Clay.
   expect(neverRunForReal(t.f, ref)).toEqual([]);
-  expect(lines(ref).join("\n")).not.toContain("Never run for real");
+  expect(lines(ref).join("\n")).not.toContain("Not proven by a test");
   // Without the guard's record it is listed: missing or edited evidence only ever adds lines.
   const evidence = join(t.f.root, ".greenware", "test-guard", "twin", "acme", "gates.json");
   const kept = readFileSync(evidence, "utf8");
@@ -101,8 +101,9 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
   const why = "is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play late";
-  expect(report(ref).neverRun).toEqual([{ name: "Partner check", why }]);
-  expect(lines(ref)).toContain(`  "Partner check": ${why}`);
+  expect(report(ref).neverRun).toEqual([{ id: expect.any(String), name: "Partner check", why }]);
+  // The gate Build put it behind isn't one golive.md opens.
+  expect(lines(ref)).toContain(`  "Partner check": ${why}. Nothing turns it on at go-live, so it won't act on real people`);
 });
 
 test("Gate B lists each step no test ran for real, one line each in the order they run, and ops.md says how a person tries them", async () => {
@@ -114,12 +115,12 @@ test("Gate B lists each step no test ran for real, one line each in the order th
     nd_code: { name: "Tidy", hash: "h3", nodeType: "code", tools: [], from: ["nd_tell"] },
   });
   expect(report(ref).neverRun).toEqual([
-    { name: "Create account task", why: "calls create-object, which can reach outside Clay" },
-    { name: "Tell the team", why: "calls send-message-to-channel-botname, which can reach outside Clay" },
+    { id: "nd_task", name: "Create account task", why: "calls create-object, which can reach outside Clay" },
+    { id: "nd_tell", name: "Tell the team", why: "calls send-message-to-channel-botname, which can reach outside Clay" },
   ]);
-  const at = lines(ref).findIndex((l) => l.startsWith("Never run for real"));
+  const at = lines(ref).findIndex((l) => l.startsWith("Not proven by a test"));
   expect(lines(ref).slice(at, at + 3)).toEqual([
-    "Never run for real: 2 steps that may send or write outside Clay. Tests stop before them; after publishing, ops.md says how to try them on a few records first",
+    "Not proven by a test: 2 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try what never ran on a few records first:",
     '  "Create account task": calls create-object, which can reach outside Clay',
     '  "Tell the team": calls send-message-to-channel-botname, which can reach outside Clay',
   ]);

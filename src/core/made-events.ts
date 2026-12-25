@@ -1,19 +1,21 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type ClayCallResult, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, type ClayCallResult, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
-import { signalCreateArgs } from "./engine-signals.ts";
+import { sleepSync } from "../clay/twin-store.ts";
+import { signalCreateArgs, signalNow } from "./engine-signals.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isRealOrigin } from "./coverage.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
-import { signalEventRowIds } from "./ledger.ts";
-import { draftFacts, type ReadJson, signalTriggers } from "./draft-reach.ts";
-import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
+import { type LeavingStep, readLedger, signalEventRowIds } from "./ledger.ts";
+import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { goLiveEdits, nodeReach } from "./golive.ts";
+import { digestOf, type EventRule, eventRule, type LiveStep, liveSteps, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, staysOff, stricter, type ToldStep, unjudged } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
-import { appendEvent, playDir, refString } from "./play.ts";
-import { Contract, type PlayState, Verification } from "./schemas.ts";
+import { appendEvent, playDir, readEvents, refString } from "./play.ts";
+import { Contract, type PlayState, type SignalPrereq, Verification } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { standardsIn } from "./standards.ts";
@@ -37,6 +39,8 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 export const MADE_EVENTS_STOP = "Verify couldn't add its test events: ";
 /** Clay's cap on one trigger's test dataset. */
 const MAX_ROWS = 50;
+/** How long to wait before each repeat of a read of the draft that failed. Verify then goes on without the events, so a moment's trouble shouldn't cost them. */
+const AGAIN_MS = [250, 750, 2_000];
 const MAX_BYTES = 100_000;
 const FULL = `The draft's test data is full (${MAX_ROWS} rows)`;
 
@@ -227,14 +231,19 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     return isRecord(r.json) ? r.json : {};
   };
   const tryRead: ReadJson = (args) => {
-    const r = send(args);
-    return r.exitCode === 0 ? r.json : undefined;
+    for (const wait of AGAIN_MS) {
+      const answer = answerOf(send(args));
+      if (answer !== undefined) return answer;
+      sleepSync(wait);
+    }
+    return answerOf(send(args));
   };
   const dir = playDir(f, play);
   /** What an event may be made from, for the draft as Clay returns it now. One that can't be read allows no real record. */
   const ruleNow = (ids: readonly string[][]): EventRule => {
     const now = tryRead(["workflows", "graph", "get", workflowId, "--mode", "full"]);
-    return ids.map((x) => eventRule(now, x, draftFacts(f, play, tryRead))).reduce(stricter, floor);
+    const facts = draftFacts(f, play, tryRead);
+    return ids.map((x) => eventRule(now, x, facts)).reduce(stricter, floor);
   };
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   const found = signalTriggers(graph, tryRead);
@@ -258,27 +267,34 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     if (before && (before.events.length || before.source === "none")) save(f, play, { ...before, source: before.source === "none" ? "sample" : before.source, events: [], earlier });
     return null;
   }
-  const rule = found.map((t) => eventRule(graph, t.ids, draftFacts(f, play, tryRead))).reduce(stricter, floor);
+  const facts = draftFacts(f, play, tryRead);
+  const rule = found.map((t) => eventRule(graph, t.ids, facts)).reduce(stricter, floor);
   const prereqs = loadPrereqs(dir);
   const cases = testCases(rawPrereqs(dir));
-  const signals = prereqs?.signals ?? [];
+  const signals = listenedTo(f, play).map((x) => x.signal);
   const paths = new Map(found.map((t) => [t.id, partsRead(graph, t.settings, "signal")]));
-  const key = digestOf({ use: rule.use, cases, signals, need: need - theirs, paths: triggers.map((id) => [id, [...paths.get(id)!].sort()]) });
+  const audience = watchedAudience(f, play, call);
+  const golden = goldenIn(dir);
+  // Whose events these are: another audience, another filter on it or another golden record means other people.
+  const people = digestOf([audience.watched, golden]);
+  const key = digestOf({ use: rule.use, cases, signals, need: need - theirs, paths: triggers.map((id) => [id, [...paths.get(id)!].sort()]), people });
   if (rule.use === "none") {
     save(f, play, { at: nowIso(), workflowId, key, source: "none", why: rule.why!, events: [], earlier });
     appendEvent(f, play, "note", { madeEvents: { count: 0, source: "none", why: rule.why } }, "verify");
     return null;
   }
   // Events a run already made, or may have made before Clay's answer was lost, are found again, never made twice. They
-  // also stay when the dataset has no room for new ones: older events are better than a stop.
-  if (before?.workflowId === workflowId && before.events.length && (rule.use === "records" || before.events.every((e) => e.recordId === null))) {
+  // also stay when the dataset has no room for new ones: older events are better than a stop, while they are about the
+  // people the signal still watches.
+  const samePeople = before?.people === people || !!before?.events.every((e) => e.recordId === null);
+  if (before?.workflowId === workflowId && before.events.length && samePeople && (rule.use === "records" || before.events.every((e) => e.recordId === null))) {
     const again = matchRows(before, datasets);
     const kept = again.events.filter((e) => e.rowId);
     const full = triggers.some((id) => MAX_ROWS - datasets.get(id)!.length < Math.max(3, cases.length + 1));
     if (kept.length && ((before.key === key && kept.length === again.events.length) || full)) return save(f, play, { ...again, events: kept }), null;
   }
 
-  const watched = rule.use === "sample" ? { records: [], why: rule.why } : watchedRecords(f, play, call, need);
+  const watched = rule.use === "sample" ? { records: [], why: rule.why } : watchedRecords(f, play, call, need, audience, golden);
   const setup = loadSetup(f, play);
   const names = (prereqs?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name);
   const tag = randomUUID().slice(0, 6);
@@ -304,7 +320,7 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     return null;
   }
   const rec: MadeEvents = {
-    at: nowIso(), workflowId, key, source: watched.records.length ? "records" : "sample", ...(watched.why ? { why: watched.why } : {}),
+    at: nowIso(), workflowId, key, people, source: watched.records.length ? "records" : "sample", ...(watched.why ? { why: watched.why } : {}),
     events: fresh.map((x) => ({ triggerId: x.triggerId, branch: x.made.branch, recordId: x.made.recordId, label: x.label, digest: digestOf(x.made.inputs), rowId: null })), earlier,
   };
   save(f, play, rec); // before the add, so one whose answer is lost is recognised on the retry
@@ -375,25 +391,60 @@ function refusal(play: PlayState, r: ClayCallResult, count: number, rows: readon
   return `${MADE_EVENTS_STOP}Clay ${r.exitCode === 81 ? "gave no answer to the add of" : "refused"} ${count} rows (${why}). Nothing ran and nothing was spent. gw retry ${ref} tries again; or add your own: ${signalEventCommand(ref)}`;
 }
 
-/** The records of the audience the signal watches: golden records first, then the first ones Clay lists. */
-function watchedRecords(f: Factory, play: PlayState, call: (args: string[]) => ClayCallResult, need: number): { records: WatchedRecord[]; why?: string } {
-  const dir = playDir(f, play);
+/** The plan's golden records, in one order. */
+const goldenIn = (dir: string) => standardsIn(dir).flatMap((s) => s.golden).map((g) => ({ entityType: g.entityType, recordId: g.recordId })).sort((a, b) => a.recordId - b.recordId || a.entityType.localeCompare(b.entityType));
+
+interface Watched {
+  /** The audience whose records the events are made from; empty when the plan names none. */
+  id: string;
+  /** Said when there is none. */
+  why: string;
+  entity: "people" | "companies";
+  /** Every audience the signals watch, as Clay has it now, and what the plan asks of them. */
+  watched: unknown;
+}
+
+/** The signals the draft listens to: the plan's, or the one the person kept instead, as it was made. */
+function listenedTo(f: Factory, play: PlayState): { signal: SignalPrereq; watches: string[] | null }[] {
   const setup = loadSetup(f, play);
-  const prereqs = loadPrereqs(dir);
-  const signal = prereqs?.signals[0];
-  const created = signal && setup ? signalCreateArgs(signal, setup) : null;
-  const input = Array.isArray(created) ? (JSON.parse(created[created.indexOf("--input") + 1]!) as { segmentIds?: unknown }) : null;
+  return (loadPrereqs(playDir(f, play))?.signals ?? []).map((s) => {
+    const now = signalNow(f, play, s);
+    if (now.state === "kept") return { signal: { ...s, ...now.was, key: s.key }, watches: now.watches ?? null };
+    const args = setup ? signalCreateArgs(s, setup) : "";
+    const ids = typeof args === "string" ? [] : (JSON.parse(args[args.indexOf("--input") + 1]!) as { segmentIds?: unknown }).segmentIds;
+    return { signal: s, watches: Array.isArray(ids) ? ids.map(text).filter(Boolean) : [] };
+  });
+}
+
+/** Which audience the play's signal watches, and who is in it by its own filter. */
+function watchedAudience(f: Factory, play: PlayState, call: (args: string[]) => ClayCallResult): Watched {
+  const setup = loadSetup(f, play);
+  const prereqs = loadPrereqs(playDir(f, play));
+  const signals = listenedTo(f, play);
+  const [first] = signals;
+  if (first?.watches === null) return { id: "", why: "Greenware has no record of who the signal you kept watches", entity: "people", watched: first.signal };
   const source = prereqs?.audiences.find((a) => a.role === "source");
-  const audience = (Array.isArray(input?.segmentIds) ? text(input.segmentIds[0]) : "") || (source && setup ? setup.audiences[`${source.entityType}:${source.name}`] ?? setup.audiences[source.name] ?? "" : "") || setup?.existingAudiences[0] || "";
-  if (!audience) return { records: [], why: "the plan names no audience the signal watches" };
-  const listed = call(["audiences", "get", audience]);
-  const kind = isRecord(listed.json) ? text(listed.json.entityType) : "";
-  const entity = kind === "people" || kind === "CONTACT" ? "people" : kind === "companies" || kind === "ACCOUNT" ? "companies" : signal?.input.entityType === "CONTACT" ? "people" : "companies";
+  const audience = first?.watches[0] || (source && setup ? setup.audiences[`${source.entityType}:${source.name}`] ?? setup.audiences[source.name] ?? "" : "") || setup?.existingAudiences[0] || "";
+  // Every audience a signal watches counts, whichever one the records come from.
+  const ids = [...new Set([...signals.flatMap((x) => x.watches ?? []), audience])].filter(Boolean).sort();
+  const answers = new Map(ids.map((id) => [id, call(["audiences", "get", id]).json]));
+  const own = answers.get(audience);
+  const kind = isRecord(own) ? text(own.entityType) : "";
+  const entity = kind === "people" || kind === "CONTACT" ? "people" : kind === "companies" || kind === "ACCOUNT" ? "companies" : first?.signal.input.entityType === "CONTACT" ? "people" : "companies";
+  return { id: audience, why: "the plan names no audience the signal watches", entity, watched: [prereqs?.audiences ?? [], ids.map((id) => [id, filterOf(answers.get(id))])] };
+}
+
+/** An audience's own filter as Clay gives it. Its name, its counts and its dates say nothing about who is in it by rule. */
+const filterOf = (audience: unknown): unknown => (isRecord(audience) ? audience.filter ?? null : null);
+
+/** The records of the audience the signal watches: golden records first, then the first ones Clay lists. */
+function watchedRecords(f: Factory, play: PlayState, call: (args: string[]) => ClayCallResult, need: number, { id: audience, why, entity }: Watched, goldens: ReturnType<typeof goldenIn>): { records: WatchedRecord[]; why?: string } {
+  if (!audience) return { records: [], why };
   const found = call(["audiences", "records", "search-ids", "--entity-type", entity, "--audience-id", audience, "--limit", String(Math.max(need, 10))]);
   // Exit 80: simulated Clay can't evaluate this filter. That is a limit of the simulation, not a failed read.
   if (found.exitCode === 80) return { records: [], why: `simulated Clay can't list audience ${audience}` };
   if (found.exitCode !== 0) throw new FactoryError(`${MADE_EVENTS_STOP}the audience the signal watches (${audience}) can't be read (exit ${found.exitCode}). gw retry ${refString(play)} tries again`);
-  const golden = new Set(standardsIn(dir).flatMap((s) => s.golden).filter((g) => g.entityType === entity).map((g) => g.recordId));
+  const golden = new Set(goldens.filter((g) => g.entityType === entity).map((g) => g.recordId));
   const members = isRecord(found.json) && Array.isArray(found.json.data) ? found.json.data.filter((x): x is number => typeof x === "number") : [];
   const ids = [...new Set([...golden, ...members])].slice(0, 50);
   if (!ids.length) return { records: [], why: `audience ${audience} holds no records` };
@@ -442,6 +493,232 @@ export function madeEventsNote(f: Factory, play: PlayState): string | null {
   if (!rec || rec.workflowId !== snapshotOf(f, play)?.workflowId) return null;
   if (rec.source === "none") return `Greenware sent no made-up signal event: ${rec.why}. What only such an event can show is not proven.`;
   return rec.source === "sample" && rec.events.length ? `The signal events Greenware made hold no real record: ${rec.why}.` : null;
+}
+
+/** What already ran through a step in this play's own tests. A test runs a step for real, so whatever it does, it did. */
+interface Ran {
+  /** Test rows whose run got to it. */
+  rows: number;
+  /** Tests that ran it without a test row: a test of one step, or a run on typed inputs. */
+  alone: number;
+}
+interface Told extends ToldStep {
+  ran?: Ran;
+  /** Known to send, when it ran. */
+  sends?: true;
+  /** It isn't in the draft any more. */
+  gone?: true;
+}
+export interface DraftSteps {
+  /** Greenware can't judge it, so nothing invented ran through it. */
+  unjudged: Told[];
+  /** The same, and only golive.md's edits turn it on: no test reaches it. */
+  gated: Told[];
+  /** A switch keeps it off after go-live too. */
+  off: Told[];
+  /** Ran in a test, and Build has taken it out, changed it or held it off since: what it sent then is still sent. */
+  before: Told[];
+  /** The same, in a test run Greenware can't see. */
+  maybe: Told[];
+  /** Every step that may write or send, with whether it runs once live. */
+  live: LiveStep[];
+  /** Test runs that hadn't finished, that Greenware couldn't read, or that Clay never named: they may have run a step above too. */
+  unknownRuns: number;
+}
+
+const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
+  const client = loadClient(f, play.client);
+  return (args) => {
+    try {
+      const r = clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay });
+      return answerOf(r);
+    } catch {
+      return undefined; // unread: the list then says so itself
+    }
+  };
+};
+
+/** Every test run this play started, whoever asked for it, with its test row when it had one and the steps it could run that may leave Clay; `unnamed` holds the calls that never said which runs they started. */
+function testRunsOf(f: Factory, play: PlayState): { runs: Map<string, TestRun>; unnamed: { leaves?: LeavingStep[] }[] } {
+  const ledger = readLedger(f, play.client);
+  const mine = (c: { play: string | null; mode: string }) => c.play === refString(play) && c.mode === f.config.clay;
+  const runs = new Map<string, TestRun>();
+  const unnamed: { leaves?: LeavingStep[] }[] = [];
+  for (const c of ledger.calls.filter(mine)) {
+    // Seeding rows spends and starts no run of the draft.
+    if (c.started === null && !/^workflows test-data seed /.test(c.args.join(" "))) unnamed.push({ leaves: c.leaves });
+    for (const id of c.started ?? []) if (!runs.has(id)) runs.set(id, { rowId: null, leaves: c.leaves });
+    for (const r of c.testRuns ?? []) runs.set(r.runId, { rowId: r.rowId, leaves: c.leaves ?? runs.get(r.runId)?.leaves });
+  }
+  for (const c of ledger.interrupted) if (mine(c) && /^workflows (?:test-data run|runs test|nodes test) /.test(c.args.join(" "))) unnamed.push({ leaves: c.starts?.leaves });
+  return { runs, unnamed };
+}
+interface TestRun { rowId: string | null; leaves?: LeavingStep[] }
+
+const SETTLED: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
+
+/**
+ * Which steps the play's tests ran, read from Clay's own record of the runs. `now` are the finished draft's, `ids` every
+ * step it has (null when it can't be read). `before`: steps that ran and aren't among them any more, because Build took
+ * them out, changed them or held them off since. `maybe`: the same, in a run nobody can see.
+ */
+function ranThrough(f: Factory, play: PlayState, now: readonly ToldStep[], ids: ReadonlySet<string> | null, read: ReadJson): { ran: Map<string, Ran>; before: Told[]; maybe: Told[]; unknownRuns: number; again: boolean } {
+  const listed = new Map(now.flatMap((x) => (x.id ? [[x.id, x] as const] : [])));
+  const ran = new Map<string, Ran>();
+  const past = new Map<string, Told>();
+  const maybe = new Map<string, Told>();
+  const { runs, unnamed } = testRunsOf(f, play);
+  const workflowId = snapshotOf(f, play)?.workflowId;
+  const rows = new Map<string, Set<string>>();
+  const told = (x: LeavingStep): Told => ({ ...x, ...(ids && !ids.has(x.id) ? { gone: true as const } : {}) });
+  // What was known to send when it ran is told as that, whatever it is now.
+  const isPast = (x: LeavingStep) => !listed.has(x.id) || !!x.sends;
+  const unseen = (leaves: readonly LeavingStep[] | undefined, reached?: ReadonlySet<string>) => {
+    for (const x of leaves ?? []) if (isPast(x) && !reached?.has(x.id)) maybe.set(x.id, told(x));
+  };
+  const matters = (leaves: readonly LeavingStep[] | undefined) => listed.size > 0 || !!leaves?.length;
+  let missed = 0;
+  for (const c of unnamed) if (matters(c.leaves)) missed++, unseen(c.leaves);
+  let unread = 0;
+  for (const [runId, { rowId, leaves }] of runs) {
+    if (leaves && !matters(leaves)) continue; // nothing it could run leaves Clay
+    const run = read(["workflows", "runs", "get", runId, "--nodes"]);
+    if (!isRecord(run) || !Array.isArray(run.nodes)) {
+      if (matters(leaves)) unread++, unseen(leaves);
+      continue;
+    }
+    // A test of an earlier draft counts for what was recorded of it then.
+    if (isRecord(run.workflow) && run.workflow.id !== workflowId && !leaves) continue;
+    // A failed step may have sent before it failed, and one that is still going may yet.
+    const nodes = new Map(run.nodes.flatMap((n) => (isRecord(n) && typeof n.nodeId === "string" && n.status !== "skipped" && n.status !== "pending" ? [[n.nodeId, n] as const] : [])));
+    const could = new Set([...listed.keys(), ...(leaves ?? []).map((x) => x.id)]);
+    const reached = new Set([...nodes.keys()].filter((id) => could.has(id)));
+    if (reached.size < could.size && !SETTLED.has(text(run.status))) unread++, unseen(leaves, reached);
+    for (const x of leaves ?? []) if (reached.has(x.id) && isPast(x) && !past.get(x.id)?.sends) past.set(x.id, told(x));
+    // An older gw kept nothing of what its tests could run. A step that isn't in the draft any more is all that can be said.
+    if (!leaves && ids) {
+      for (const [id, n] of nodes) {
+        if (ids.has(id) || nodeReach(text(n.nodeType), []).inside) continue;
+        reached.add(id);
+        if (!past.has(id)) past.set(id, { id, name: text(n.nodeName) || id, why: "", gone: true });
+      }
+    }
+    for (const id of reached) {
+      const was = ran.get(id) ?? { rows: 0, alone: 0 };
+      if (rowId === null) ran.set(id, { ...was, alone: was.alone + 1 });
+      else {
+        const all = (rows.get(id) ?? new Set<string>()).add(rowId);
+        rows.set(id, all);
+        ran.set(id, { ...was, rows: all.size });
+      }
+    }
+  }
+  return {
+    ran, before: [...past.values()].map((x) => ({ ...x, ran: ran.get(x.id!)! })), maybe: [...maybe.values()].filter((x) => !past.has(x.id!)), unknownRuns: missed + unread,
+    // A call that never named its runs won't name them later either.
+    again: unread > 0,
+  };
+}
+
+/** What the list below was read from: the draft, and the tests that had run on it. */
+function draftStepsKey(f: Factory, play: PlayState): string | null {
+  const snap = play.deliverable === "workflow" ? snapshotOf(f, play) : null;
+  if (!snap) return null;
+  const { runs, unnamed } = testRunsOf(f, play);
+  return `3:${snap.snapshotId}:${runs.size}:${unnamed.length}`;
+}
+
+/** Read the finished draft for what Gate B has to say about its steps. Called when a play reaches Gate B. */
+export function noteDraftSteps(f: Factory, play: PlayState): void {
+  const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
+  if (!workflowId) return;
+  const ask = readAsPerson(f, play);
+  let lost = false;
+  const read: ReadJson = (args) => {
+    const answer = ask(args);
+    lost ||= answer === undefined;
+    return answer;
+  };
+  const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
+  const facts = draftFacts(f, play, read);
+  const golive = goLiveEdits(f, play);
+  const edits = typeof golive === "string" ? [] : golive;
+  const { open, gated } = unjudged(graph, facts, edits);
+  const nodes = isRecord(graph) && Array.isArray(graph.nodes) ? graph.nodes.filter(isRecord) : null;
+  const { ran, before, maybe, unknownRuns, again } = ranThrough(f, play, [...open, ...gated], nodes && new Set(nodes.map((n) => text(n.id) || text(n.nodeId))), read);
+  const line = (x: Told): Told => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why) });
+  const told = (all: readonly ToldStep[]): Told[] => all.map((x) => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why), ...(x.id && ran.has(x.id) ? { ran: ran.get(x.id)! } : {}) }));
+  const steps: DraftSteps = { unjudged: told(open), gated: told(gated), off: told(staysOff(graph, facts, edits)), before: before.map(line), maybe: maybe.map(line), live: liveSteps(graph, facts, typeof golive === "string" ? null : golive).map((x) => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why) })), unknownRuns };
+  appendEvent(f, play, "note", { draftSteps: { ...steps, key: draftStepsKey(f, play), ...(!isRecord(graph) || again || lost ? { again: true } : {}) } });
+}
+
+/** How long a list that couldn't be read in full stands before Gate B asks Clay again. */
+const REREAD_MS = 5 * 60_000;
+
+/**
+ * What Gate B says about the finished draft's steps: what noteDraftSteps last found. A play that waits at Gate B with no
+ * list for this draft and its tests is read now: an older `gw` brought it there, or a person has tested since.
+ */
+export function draftSteps(f: Factory, play: PlayState): DraftSteps {
+  const last = () => readEvents(f, play).flatMap((e) => (e.type === "note" && isRecord((e.data as Raw).draftSteps) ? [{ at: e.ts, steps: (e.data as Raw).draftSteps as Raw }] : [])).at(-1);
+  let note = last();
+  if (play.stage === "gate_b" && play.status === "gate") {
+    const key = draftStepsKey(f, play);
+    const stale = note?.steps.key !== key || (note?.steps.again === true && Date.now() - Date.parse(note.at) > REREAD_MS);
+    if (key && stale) {
+      noteDraftSteps(f, play);
+      note = last();
+    }
+  }
+  const told = (v: unknown): Told[] => (Array.isArray(v) ? v.filter((x): x is Told => isRecord(x) && typeof x.name === "string" && typeof x.why === "string") : []);
+  const s = note?.steps;
+  return { unjudged: told(s?.unjudged), gated: told(s?.gated), off: told(s?.off), before: told(s?.before), maybe: told(s?.maybe), live: told(s?.live).map((x) => ({ ...x, live: (x as Partial<LiveStep>).live ?? null })), unknownRuns: typeof s?.unknownRuns === "number" ? s.unknownRuns : 0 };
+}
+
+const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const NO_STEPS: DraftSteps = { unjudged: [], gated: [], off: [], before: [], maybe: [], live: [], unknownRuns: 0 };
+
+/**
+ * Gate B's one list of the steps a person has to look at: each once, with the reason, whether it already ran, and
+ * whether it will act on real people once the play is live. Steps known to send, enroll or write come first, then those
+ * Greenware can't judge. `never` are the ones no test ran for real (first-live-check.ts), in the order they run.
+ */
+export function draftStepLines(d: DraftSteps, never: readonly ToldStep[] = [], isFunction = false): { text: string; warn: boolean; heading?: boolean }[] {
+  const by = <T extends ToldStep>(all: readonly T[]) => new Map(all.flatMap((x) => (x.id ? [[x.id, x] as const] : [])));
+  const [untold, off, live, before, maybe, unrun] = [by([...d.unjudged, ...d.gated]), by(d.off), by(d.live), by(d.before), by(d.maybe), by(never)];
+  // What has no id isn't a step: it says the draft itself couldn't be read.
+  const unread = d.unjudged.some((x) => !x.id);
+  const steps = [...new Set([...unrun.keys(), ...untold.keys(), ...off.keys(), ...before.keys(), ...maybe.keys()])].map((id) => {
+    const past = before.get(id) ?? maybe.get(id);
+    const now = untold.get(id) ?? unrun.get(id) ?? live.get(id);
+    return { id, now, past, ran: before.get(id)?.ran ?? untold.get(id)?.ran, name: (now ?? past ?? off.get(id))!.name, writes: !!past?.sends || !!live.get(id)?.writes || off.has(id) || (!untold.has(id) && !live.has(id) && unrun.has(id)) };
+  });
+  const lines: { text: string; warn: boolean; heading?: boolean }[] = [];
+  if (unread) lines.push({ text: "Greenware couldn't read all of the draft in Clay, so this list may leave out steps, or tests that already ran one. Look at the draft in Clay before you approve", warn: true });
+  if (steps.length) {
+    const n = steps.length;
+    lines.push({ text: `Not proven by a test: ${some(n, "step")} that ${n === 1 ? "sends or writes" : "send or write"}, or that Greenware can't judge. Check ${n === 1 ? "it" : "each"} before you approve${unrun.size ? "; after publishing, ops.md says how to try what never ran on a few records first" : ""}:`, warn: true, heading: true });
+  }
+  const names = steps.map((x) => x.name);
+  for (const { id, now, past, ran, name, writes } of [...steps.filter((x) => x.writes), ...steps.filter((x) => !x.writes)]) {
+    const hidden = live.get(id)?.live;
+    const gone = past?.gone && !now;
+    const said = [
+      ...(now ? [now.why] : []),
+      ...(ran ? [`Already ran in tests, for ${[...(ran.rows ? [some(ran.rows, "test row")] : []), ...(ran.alone ? [`${some(ran.alone, "test")} without a row`] : [])].join(" and ")}: ${past?.sends || (!past && writes) ? "whatever it sent has already gone out" : "if it sends or changes anything, that has already happened"}`] : maybe.has(id) ? ["May have run in a test Greenware can't see"] : []),
+      ...(past?.why && past.why !== now?.why ? [`As it was then, it ${past.why}`] : []),
+      gone ? `It isn't in the draft any more${past.why ? "" : ", and Greenware kept no record of what it did"}`
+        : off.has(id) ? `Stays off after go-live: ${off.get(id)!.why}, and golive.md doesn't change that`
+        : isFunction ? "It acts on real people whenever something live calls this function"
+        : hidden === false ? "Nothing turns it on at go-live, so it won't act on real people"
+        : hidden ? (writes ? "Once live, it acts on real people" : "Once live, it runs for real people, whatever it does")
+        : "Greenware couldn't read whether it runs once live, so count on it acting on real people",
+    ];
+    // Two steps with one name are told apart by the id Clay shows for each.
+    lines.push({ text: `  "${name}"${names.indexOf(name) !== names.lastIndexOf(name) ? ` (${id})` : ""}: ${said.join(". ")}`, warn: true });
+  }
+  if (d.unknownRuns) lines.push({ text: `  Greenware can't see all of ${some(d.unknownRuns, "test run")} (not finished, or Clay didn't show it), so ${steps.length === 1 ? "this step" : "these steps"} may have run there too`, warn: true });
+  return lines;
 }
 
 /** The assertions that passed on made events alone, with what they say. */
@@ -516,10 +793,11 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
   writeAtomic(file, `${rest}\n${block("Not yet seen on a real event", body)}\n`);
 }
 
+const unquoted = (why: string) => why.replace(/"[^"]*"/g, '""');
 /** The command that declares what stood in the way. A step's or a column's own name stands in quotes and is never read as one. */
-const declareCommand = (why: string) => /gw client read-only [\w-]+ [\w-]+(?: --play [\w-]+)?/.exec(why.replace(/"[^"]*"/g, '""'))?.[0];
+const declareCommand = (why: string) => /gw client read-only [\w-]+ [\w-]+(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
 /** How to have Greenware test what it couldn't, for the person at Gate B. */
-export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {

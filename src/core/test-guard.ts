@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type DraftFacts, draftWrites, everyStep, inATest, leavesClay, type ReadJson, snapshotGraph, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
+import { type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
@@ -86,7 +86,7 @@ export interface TestCall {
 export interface TestGuard {
   /** What one judgment reads a draft with (draft-reach.ts `draftFacts`). */
   facts: (read: ReadJson) => DraftFacts;
-  /** Reads Clay: null when Clay says there is no such thing, undefined when it couldn't be read. */
+  /** Reads Clay: the answer, Clay's own "I don't show this" as a text, undefined when it couldn't be read. */
   read: ReadJson;
   /** Whether a run was started by a test of this same play. */
   ownRun: (runId: string) => boolean;
@@ -152,7 +152,8 @@ export function testRefusal(call: TestCall, guard: TestGuard): TestRefusal | nul
   if (!before) return unverifiable("the draft's graph could not be read from Clay, so which steps this test would run is unknown");
   const writes = findings(before, scope, facts);
   if (!writes || writes.some((w) => !w.id)) return unverifiable("the draft's graph was read, but not all of its steps and connections could be, so which steps this test would run is unknown");
-  const outside = perStep(before, leaving(writes, facts));
+  const refusedNow = leaving(writes, facts);
+  const outside = perStep(before, refusedNow);
   const retry = missed;
   // Gate B lists what no test ran for real, with the reason. A step whose own test could leave Clay stays on that list,
   // whatever holds it off here. One that writes to Audiences leaves it once a run shows that it ran (recordRan).
@@ -167,7 +168,7 @@ export function testRefusal(call: TestCall, guard: TestGuard): TestRefusal | nul
     else if (own && writes.some((w) => w.id === idOf(n))) saves[nodeFingerprint(n)] = perStep(before, own)[0]!.why;
   }
   guard.judged?.(proven, refused, saves);
-  if (outside.length) return writesOutside(before, wf, scope, outside, call, retry);
+  if (outside.length) return writesOutside(before, wf, scope, outside, call, retry, refusedNow);
   const other = guard.also?.((args) => (args.join(" ") === graphOf(wf).join(" ") ? before : facts.read(args)));
   if (other) return other;
   const after = draftOf(guard.read, wf);
@@ -207,7 +208,7 @@ function findings(graph: Graph, scope: RunScope, facts: DraftFacts): WriteStep[]
 /** One entry for each step, in the order they run, with all it may do. */
 function perStep(graph: Graph, found: readonly WriteStep[]): OutsideStep[] {
   const steps = new Map<string, OutsideStep>();
-  for (const { id, name, why } of found) {
+  for (const { id = "", name, why } of found) {
     const had = steps.get(id);
     if (!had) steps.set(id, { id, name, why });
     else if (!had.why.includes(why)) had.why += `, and ${why}`;
@@ -301,7 +302,7 @@ const named = (steps: readonly OutsideStep[]) =>
 /** The most commands a refusal lists: a long draft's would bury the message. */
 const MAX_COMMANDS = 25;
 
-function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: OutsideStep[], call: TestCall, missed: boolean): TestRefusal {
+function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: OutsideStep[], call: TestCall, missed: boolean, found: readonly WriteStep[]): TestRefusal {
   const before = stepsLeadingTo(graph, outside.map((s) => s.id));
   const testInstead = [
     ...before.map((id) => `gw clay workflows nodes test ${wf} ${id} --inputs '<json>'`),
@@ -310,16 +311,18 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
   const what = call.held ? "approving this held test" : scope.kind === "step" && !scope.fromHere ? "this one-step test" : "this test";
   const how = `${before.length ? "test each step before it on its own, using the step before's output as its --inputs, then read" : "read"} the refused step with nodes get to see the message or record it would receive (testInstead lists the commands)`;
   // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
+  const sure = found.some((w) => isKnown(w) || w.kind === "spreads");
+  const lookup = found.some((w) => !isKnown(w) && w.kind !== "spreads") ? `. ${sure ? "A refused step" : "One"} that only looks something up needs no live-run check, so never add one to get it tested: it stays not tested, and Gate B lists it` : "";
   const route = scope.kind === "step"
     ? ". A test of one step skips the live-run check before a write, so never test the writing step itself: only a run of the whole draft ends at a check that is off"
     : scope.replay ? ". This request reuses another run, whose values may open any live-run check, so a check that is off proves nothing here: deny it in Clay and start the test again without a source run"
-    : ". To run the whole draft in one test, Build puts a live-run check right before the refused step: a rules step that goes on to it only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step. The check is off only when the draft itself fixes that value, not when the row or a workflow input decides it";
+    : !sure ? "" : ". To run the whole draft in one test, Build puts a live-run check right before each refused step that sends or writes: a rules step that goes on to it only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step. The check is off only when the draft itself fixes that value, not when the row or a workflow input decides it";
   return {
     code: "test_writes_outside",
     message: `${what} would run ${named(outside)}. Greenware never runs a step from a test unless it is proven to stay inside Clay`,
     // A function or Claygent Clay didn't answer for may be fine on the next try.
     retryable: missed,
-    hint: `${missed ? "Clay didn't answer one of the reads: retry once. Otherwise " : ""}${how}${route}. ${CONTINUE}`,
+    hint: `${missed ? "Clay didn't answer one of the reads: retry once. Otherwise " : ""}${how}${route}${lookup}. ${CONTINUE}`,
     outsideSteps: outside,
     testInstead,
   };

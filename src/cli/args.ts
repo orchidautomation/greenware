@@ -86,6 +86,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   accept: { value: ["comment", "fix"], boolean: [...ADVANCE], positionals: ["<client>/<play>"] },
   retry: { value: ["from"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
   "todo done": { value: ["value"], boolean: ["json"], positionals: ["<client>/<play>", "<key>"] },
+  "todo recreate": { boolean: ["json", "detach"], positionals: ["<client>/<play>", "<key>"] },
   stop: { value: ["comment"], boolean: ["force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },

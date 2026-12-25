@@ -20,9 +20,9 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
-import { SIGNAL_STOP } from "./engine-signals.ts";
+import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
-import { BUILD_BLOCKED } from "./blocked-build.ts";
+import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
  * The one next step for a play, for every view: the CLI prints it as `next: <reason> → <command>` when that
@@ -279,6 +279,27 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             review,
           };
         }
+        // A signal made for another config is the person's to settle first: approving is refused until then.
+        for (const s of loadPrereqs(playDir(f, play))?.signals ?? []) {
+          const now = signalNow(f, play, s);
+          if (now.state !== "changed" && now.state !== "unknown") continue;
+          const { keep, replace } = settleSignal(play, s.key, now);
+          if (!now.id && !now.trigger) {
+            return {
+              action: "record_todo", command: recreateCommand(play, s.key), needsHuman: true, review,
+              reason: `${s.key} is recorded done without a signal id: ask the user whether they have that signal in Clay. If not, this clears the record, and approving creates it paused`,
+              alternatives: [{ action: "record_todo", command: keep, needsHuman: true, reason: "if they have one: name it for this plan" }, reject],
+            };
+          }
+          return {
+            action: "record_todo",
+            command: keep,
+            needsHuman: true,
+            reason: `${s.key} already has a signal in Clay (${now.id ?? now.trigger ?? "no id recorded"}) ${now.state === "unknown" ? "and nothing on file says which config it was made with" : "made for another config"}: show the user both (gw show), and run this only if they keep the old one for this plan. To have the new one created instead, they delete the old one (${replace}) and approve`,
+            review,
+            alternatives: [{ action: "approve_gate", command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`, needsHuman: true, reason: "once the old signal is deleted" }, reject],
+          };
+        }
         const inSpec = pending.needsRuling ? [] : openDecisions(f, play, pending).filter((d) => isNumberName(d.name));
         if (hasPendingRulings(pending) || inSpec.length) {
           const what = [inSpec.length ? `the spec's open decisions (${inSpec.map((d) => d.name).join(", ")})` : "", pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
@@ -325,12 +346,14 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const noStd = gateBStandards(f, play).requiresAck;
       const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
       const free = owed.filter((x) => !x.needsValue);
+      const settled = [...settledIds(f, play)];
+      const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
       const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;
       return {
         action: "approve_gate",
         command: approve,
         needsHuman: true,
-        reason: `${owed.length ? `first tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : ""}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
+        reason: `${owed.length ? `first tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : ""}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every unverified assertion included${underNote}${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: gateReviewFiles(f, play, "B"),
         alternatives: [
           ...(free.length && free.length === owed.length ? [{ action: "approve_gate" as const, command: `${approve} ${free.map((x) => `--ack-todo ${x.key}`).join(" ")}`, needsHuman: true, reason: `only if the user says to publish without ${free.map((x) => x.key).join(", ")}` }] : []),
@@ -477,6 +500,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.status === "blocked" && play.stage === "build" && msg.startsWith(SIGNAL_STOP)) {
         const key = personTodos(f, play).find((x) => x.engine && msg.includes(` ${x.key} `))?.key ?? "<key>";
         const retry: Next = { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}. Retry once the user has done what it says (it never resends a create that may have reached Clay)`, review: existing(f, play, ["prereqs.json"]) };
+        const gone = msg.includes(recreateCommand(play, key));
+        if (gone) return { action: "record_todo", command: recreateCommand(play, key), needsHuman: true, reason: cut(msg.slice(SIGNAL_STOP.length), 300), review: retry.review, alternatives: [retry] };
         return /gw todo done/.test(msg)
           ? { action: "record_todo", command: `gw todo done ${ref} ${key} --value "<its sig_ id>"`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}`, review: retry.review, alternatives: [retry] }
           : retry;

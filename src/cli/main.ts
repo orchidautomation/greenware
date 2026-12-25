@@ -214,6 +214,10 @@ Decide
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
       reads them. A person's word: refused inside a play stage. Then gw retry
+  gw todo recreate <client>/<play> <key> [--detach] [--json]
+      have a signal you deleted in Clay created again, paused
+      (one the plan describes): refused unless Clay says it is gone. A Build
+      that stopped on it carries on; at Gate A, approve next
   gw stop <client>/<play> --comment "why" [--force] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -1578,6 +1582,33 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "todo": {
       // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
+      if (p.command === "todo recreate") {
+        // The person says a signal that is gone from Clay is to be created again. Where Build stopped on it, this carries on, as gw retry does.
+        const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
+        const key = need(p.positional[1], "<key> (a signal of the plan, e.g. signal.news)");
+        const { recreateSignal, SIGNAL_STOP } = await import("../core/engine-signals.ts");
+        const before = loadPlay(f, ref);
+        const t0 = nowIso();
+        let was: ReturnType<typeof recreateSignal>;
+        const stopped = before.stage === "build" && before.status === "blocked" && (before.statusMessage ?? "").startsWith(SIGNAL_STOP);
+        try {
+          was = recreateSignal(f, ref, key, process.env.USER ?? "human");
+          if (stopped) resetForRetry(f, ref);
+        } catch (e) {
+          return refused(f, io, ref, e);
+        }
+        const said = done(`${key} will be created again, paused${was.gone ? `: Clay no longer has ${was.gone}` : ""}`);
+        if (stopped) return carryOn(f, io, { command: "todo recreate", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
+        const play = loadPlay(f, ref);
+        const n = nextStep(f, play);
+        if (io.json) {
+          io.emit({ command: "todo recreate", ref: refString(ref), signal: was, play: playState(play), next: n });
+          return 0;
+        }
+        io.print(said);
+        for (const line of nextLines(f, play, n)) io.print(line);
+        return 0;
+      }
       if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
       const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
       const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
@@ -2145,26 +2176,25 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "read-only") {
-    const { declareReadOnly, loadReadOnly, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
+    const { declareReadOnly, loadReadOnly, overNow, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
     const given = p.positional[1];
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);
       if (io.json) io.emit({ command: "client read-only", client: cid, functions });
       else if (!functions.length) console.log(`${cid} has declared no table function or Claygent read-only.`);
-      else console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+      else {
+        console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.ended ? `over (${x.play ?? "every play"})` : x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+        for (const x of functions) if (x.ended) note(`${x.id}${x.play ? ` in ${x.play}` : ""}: ${overNow(x)}. A play that needs it asks again.`);
+      }
       return 0;
     }
     const revoke = p.bool("revoke");
     const named = p.str("play");
     const play = named === undefined ? undefined : loadPlay(f, parseRef(named.includes("/") ? named : `${cid}/${named}`));
     if (play && play.client !== cid) throw new UsageError(`${named} isn't a play of ${cid}`);
-    const { clayx } = await import("../clay/clayx.ts");
-    const read = (args: string[]): unknown => {
-      const answer = clayx(args, { factory: f, client: loadClient(f, cid), stage: "human", ...(play ? { play } : {}), mode: f.config.clay });
-      return answer.exitCode === 0 ? answer.json : undefined;
-    };
-    const r = declareReadOnly(f, cid, given, { read, note: p.str("note"), revoke, ...(play ? { play: play.id } : {}) });
+    const { readToDeclare } = await import("../core/declarations.ts");
+    const r = declareReadOnly(f, cid, given, { read: readToDeclare(f, cid, given, play), note: p.str("note"), revoke, ...(play ? { play: play.id } : {}) });
     if (io.json) {
       io.emit({ command: "client read-only", client: cid, id: r.id, readOnly: !revoke, changed: r.changed, ...(revoke ? {} : { play: r.play ?? null, vouched: r.vouch }) });
       return 0;

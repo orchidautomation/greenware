@@ -1,5 +1,5 @@
 import { userInfo } from "node:os";
-import { clayx, type ClayCallResult, errorEnvelope, reconcilePending, WorkspaceSharedError } from "../clay/clayx.ts";
+import { clayx, type ClayCallResult, errorEnvelope, notFound, reconcilePending, WorkspaceSharedError } from "../clay/clayx.ts";
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
 import { classify } from "../clay/classes.ts";
 import { markResourceRetired, workflowScope } from "../clay/resources.ts";
@@ -90,15 +90,6 @@ export function runPersonAction(f: Factory, ref: PlayRef, args: string[], confir
     lease.release();
   }
 }
-
-const notFound = (r: { exitCode: number; stderr: string }) => {
-  if (r.exitCode === 6) return true;
-  try {
-    return (JSON.parse(r.stderr.trim().split("\n").at(-1) ?? "") as { error?: { code?: string } }).error?.code === "not_found";
-  } catch {
-    return false;
-  }
-};
 
 /**
  * `gw retire`: preview, then (with --confirm) clean up every Clay resource the play's registry entries name.

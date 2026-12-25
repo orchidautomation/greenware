@@ -243,7 +243,7 @@ const nodeTest = (id: string, ...rest: string[]) => call("workflows nodes test",
 function guard(answers: Record<string, unknown>, { switches = [], readOnly = [], ...over }: Partial<TestGuard> & { switches?: DoorSwitch[]; readOnly?: string[] } = {}): TestGuard & { reads: string[] } {
   const reads: string[] = [];
   // Declared for this play, as Clay shows each here.
-  const declared = readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, (args) => answers[args.join(" ")] ?? null).seen }));
+  const declared = readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, (args) => answers[args.join(" ")] ?? null).seen, showed: "none of its columns" }));
   const left = new Map(Object.entries(answers).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
   return {
     reads, facts: (read: ReadJson): DraftFacts => ({ switches, readOnly: declared, client: "acme", play: "p", read }), ownRun: (id) => id === "wfr_own", inputs: (v) => { try { return JSON.parse(v); } catch { return undefined; } }, ...over,
@@ -569,7 +569,11 @@ describe("a write to Audiences, and what live in the workspace it could set off"
     for (const call_ of [nodeTest("f", "--inputs", "{}"), WHOLE]) {
       expect(testRefusal(call_, on_({ data: reads }))).toBeNull();
       expect(testRefusal(call_, on_({ data: [...reads, column("salesforce-create-task")] }))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("salesforce-create-task") });
-      expect(testRefusal(call_, on_(undefined))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining("gw client read-only acme t_1") });
+      expect(testRefusal(call_, on_("not shown: auth_forbidden"))).toMatchObject({ code: "test_writes_outside", retryable: false, message: expect.stringContaining("gw client read-only acme t_1") });
+      // No answer is no reason to ask a person anything: the same test may go through in a moment.
+      const unread = testRefusal(call_, on_(undefined));
+      expect(unread).toMatchObject({ code: "test_writes_outside", retryable: true });
+      expect(unread!.message).not.toContain("read-only");
     }
   });
 
@@ -790,11 +794,12 @@ describe("the shipped sample plans, as the drafts Build is told to leave", () =>
   const suppress = step("Check suppression", { tools: [{ toolType: "clay_function", tableId: "t_suppress", functionName: "suppression_check", inputMappingConfig: {} }] }, ["start"]);
   const task = (after: object) => ({ ...step("Create Salesforce Task", { tools: [action("create-task", {}, "pkg_salesforce")] }), incomingEdges: [after] });
 
-  // fixtures/plays/inbound-routing: the payload step always says "live", and the rule's own value is "off" until golive.md changes it.
+  // fixtures/plays/inbound-routing: a settings step always says "live", and the rule's own value is "off" until golive.md changes it.
   const inbound = (release = "off") => graph(
     suppress,
-    step("Build Task payload", { nodeType: "code", tools: undefined, code: 'def main(context):\n    return {"OwnerId": context.get_input("owner_id"), "task_release": "live"}' }, ["Check suppression"]),
-    conditional("Create Task now?", "task_release", release, "Build Task payload", { sourceNodeId: "Build Task payload" }),
+    step("Build Task payload", { nodeType: "code", tools: undefined, code: 'def main(context):\n    return {"OwnerId": context.get_input("owner_id")}' }, ["Release setting"]),
+    step("Release setting", { nodeType: "code", tools: undefined, code: 'def handler(context):\n    return {"task_release": "live"}' }, ["Check suppression"]),
+    conditional("Create Task now?", "task_release", release, "Release setting", { sourceNodeId: "Build Task payload" }),
     task(via("Create Task now?")),
   );
   // fixtures/plays/champion-change: a kill switch at "off", and status writes behind run_mode.

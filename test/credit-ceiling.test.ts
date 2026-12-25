@@ -35,7 +35,7 @@ function twinDraft() {
   let prev: string = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
   const nodes: string[] = [];
   for (const name of ["A", "B", "C"]) {
-    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name, agentName: name, agentPrompt: "x", incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
+    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name, agentName: name, agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
     nodes.push(prev);
   }
   const c = json(clayx(["workflows", "estimate-credits", wf], build)).estimatedCredits as { data: number; action: number };

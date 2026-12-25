@@ -109,8 +109,16 @@ export const Ruling = z.object({
   text: z.string(),
   /** The finding as the stage worded it when the person ruled: a later pass that raises the same id with the same words is carried under this ruling. */
   findingText: z.string().optional(),
+  /** What Audit filed it under and how serious it said it was: a later finding that cites this ruling has to match both (underRuling). */
+  area: z.string().optional(),
+  severity: z.string().optional(),
+  /** The person's own words, and who they are. */
+  said: z.string().optional(),
+  by: z.string().optional(),
   /** The snapshot the finding was raised on; null on a play recorded before rulings were keyed by snapshot. */
   snapshotId: z.string().nullable(),
+  /** The hash of the Gate A approval it was given under: a later plan's A3 is another assertion (settledItems). */
+  plan: z.string().optional(),
   /** `--fix` entries: "sent" to Build until a later run passes without raising the finding, then "fixed". */
   state: z.enum(["sent", "fixed"]).optional(),
   /** The snapshot a later passing run confirmed the fix on. */
@@ -125,6 +133,8 @@ export const Unruled = z.object({
   stage: z.enum(["verify", "audit"]),
   /** The finding as the stage worded it: a later run that raises the same words again lists it in its own report. */
   findingText: z.string(),
+  area: z.string().optional(),
+  severity: z.string().optional(),
   /** The snapshot it was raised on. */
   snapshotId: z.string().nullable(),
 });
@@ -158,6 +168,14 @@ export const PlayState = z.object({
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional() }).optional(),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
+  /**
+   * needs-ruling.md between Plan's attempts: hashes of the paragraphs Greenware wrote there last, and the questions the
+   * planner wrote there itself, which reach the person even when no decision asks them. Dropped once a person has answered.
+   */
+  planAsks: z.object({
+    wrote: z.array(z.string()),
+    asked: z.array(z.object({ id: z.string(), question: z.string(), recommendation: z.string().nullable(), quoted: z.literal(true).optional() })),
+  }).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
@@ -695,6 +713,32 @@ export const ClaySignals = z.object({ data: z.array(z.object({
 })) });
 
 /** The engine's record of an applied prereqs.json (setup.json). */
+/**
+ * What a to-do asked when it was recorded done, beside its wording: the record answers that and nothing else. A replan
+ * that changes any of it leaves the to-do open (standing, setup.ts).
+ */
+export const TodoAsks = z.object({
+  mode: z.enum(["live", "twin"]),
+  workspace: z.string(),
+  required: z.boolean(),
+  reason: z.string().optional(),
+  connection: z.string().optional(),
+  setting: z.object({ name: z.string(), where: z.string(), kind: z.string() }).optional(),
+  /** The prereqs.json `signals` entry the to-do stands for. */
+  signal: z.record(z.string(), z.unknown()).optional(),
+});
+export type TodoAsks = z.infer<typeof TodoAsks>;
+
+/** A signal already in Clay that a person kept for a plan describing another one (engine-signals.ts). */
+export const KeptSignal = z.object({
+  /** The prereqs.json entry it was made from, and the audience ids it watches. Absent when nothing on file says. */
+  config: z.record(z.string(), z.unknown()).optional(),
+  watches: z.array(z.string()).optional(),
+  /** The audience ids the plan's own signal would watch, from the approval it was kept for. Absent until Gate A is approved again. */
+  plan: z.array(z.string()).optional(),
+});
+export type KeptSignal = z.infer<typeof KeptSignal>;
+
 export const SetupRecord = z.object({
   appliedAt: z.string(),
   /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
@@ -718,7 +762,12 @@ export const SetupRecord = z.object({
     /** Who recorded a person's to-do done, and when (`gw todo done`); absent on gate_a ones and older records. */
     doneBy: z.string().optional(),
     doneAt: z.string().optional(),
+    /** What it asked when it was recorded done; absent on a record from before this was kept. */
+    asks: TodoAsks.optional(),
+    kept: KeptSignal.optional(),
   })),
+  /** Signals a person recorded that no to-do holds any more: still in Clay, as far as gw knows (leftoverSignals). */
+  oldSignals: z.array(z.object({ key: z.string(), id: z.string() })).optional(),
 });
 export type SetupRecord = z.infer<typeof SetupRecord>;
 

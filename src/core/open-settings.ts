@@ -2,9 +2,11 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
-import { writeAtomic } from "./fsutil.ts";
+import { sha256, writeAtomic } from "./fsutil.ts";
 import { GOLIVE_FILE, parseGoLive } from "./golive.ts";
+import { askedIn } from "./open-decisions.ts";
 import { edgeSource, edgeTarget, nodeKind, planGraph } from "./plan-graph.ts";
+import type { PlayState } from "./schemas.ts";
 
 /**
  * What a person still owes a play, and how the workflow is built without it (ORCHID-739).
@@ -398,6 +400,8 @@ export interface Decision {
   question: string;
   options: Array<{ id: string; action: string; what: string }>;
   recommended: string;
+  /** The planner's own questions it now asks, by the ids Greenware gave them (moveToDecisions). */
+  asked?: string[];
 }
 
 /** What each answer to a Gate A decision means for this version of the plan. */
@@ -418,6 +422,7 @@ const DecisionShape = z.object({
     what: z.string().trim().min(1),
   })).min(1),
   recommended: z.string().trim().min(1),
+  asked: z.array(z.string()).optional(),
 });
 
 export function decisions(raw: Raw | null): Decision[] {
@@ -447,29 +452,97 @@ export function decisionErrors(raw: Raw | null): string[] {
   });
 }
 
-const DECISIONS_TITLE = "# Decisions at Gate A\n";
+const DECISIONS_TITLE = "# Decisions at Gate A";
+const NEEDS_RULING = "needs-ruling.md";
+/** Where the engine puts what the planner wrote to needs-ruling.md itself. */
+export const PLANNER_FILE = "planner-questions.md";
+type PlanAsks = NonNullable<PlayState["planAsks"]>;
+type Asked = PlanAsks["asked"][number];
 
-/** needs-ruling.md, written from the decisions so the person reads exactly what the engine checked. */
-export function renderDecisions(dir: string): void {
-  const all = decisions(rawPrereqs(dir));
-  const file = join(dir, "needs-ruling.md");
-  if (!all.length) {
-    // One this wrote for an earlier attempt, whose decisions are gone.
-    if (existsSync(file) && readFileSync(file, "utf8").startsWith(DECISIONS_TITLE)) rmSync(file);
-    return;
-  }
-  const lines = all.map((d, i) => {
-    const pick = d.options.find((o) => o.id === d.recommended);
-    const rest = d.options.filter((o) => o !== pick);
-    return [
-      `${i + 1}. **${oneLineOf(d.question)}** (\`${d.id}\`)`,
-      ...rest.map((o) => `   ${o.action === "later" ? "Later, after go-live:" : o.action === "approve" ? "Or, in this version:" : "Instead, with a new plan:"} ${oneLineOf(o.what)}`),
-      // Last, because Gate A takes everything after it as the recommendation (open-decisions.ts).
-      ...(pick ? [`   **Recommended:** ${oneLineOf(pick.what)}`] : []),
-    ].join("\n");
-  });
-  writeAtomic(file, `${DECISIONS_TITLE}\n${lines.join("\n\n")}\n`);
+const sameWords = (a: string, b: string) => {
+  const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  return words(a) === words(b);
+};
+/** The planner's own questions that no decision of this plan asks: none names one (`asked`), and none has its words. */
+export const leftOut = (raw: Raw | null, asked: readonly Asked[]): Asked[] => {
+  const all = decisions(raw);
+  return asked.filter((q) => !all.some((d) => d.asked?.includes(q.id) || sameWords(d.question, q.question)));
+};
+
+/** needs-ruling.md's questions as this version of the plan makes them, each one paragraph, without its number. */
+function rulingBlocks(dir: string, asked: readonly Asked[]): string[] {
+  const raw = rawPrereqs(dir);
+  return [
+    ...decisions(raw).map((d) => {
+      const pick = d.options.find((o) => o.id === d.recommended);
+      const rest = d.options.filter((o) => o !== pick);
+      const first = asked.filter((q) => d.asked?.includes(q.id) && !sameWords(d.question, q.question));
+      return [
+        `**${oneLineOf(d.question)}** (\`${d.id}\`)`,
+        ...first.map((q) => `   The planner first asked: "${q.question.replaceAll('"', "'")}"`),
+        ...rest.map((o) => `   ${o.action === "later" ? "Later, after go-live:" : o.action === "approve" ? "Or, in this version:" : "Instead, with a new plan:"} ${oneLineOf(o.what)}`),
+        // Last, because Gate A takes everything after it as the recommendation (open-decisions.ts).
+        ...(pick ? [`   **Recommended:** ${oneLineOf(pick.what)}`] : []),
+      ].join("\n");
+    }),
+    ...leftOut(raw, asked).map((q) => [
+      `**${q.question}**`,
+      `   The planner asked this in words of its own, and none of the plan's decisions does. All it wrote: ${PLANNER_FILE}`,
+      ...(q.recommendation === null ? [] : [q.quoted ? `   ${q.recommendation}` : `   **Recommended:** ${q.recommendation}`]),
+    ].join("\n")),
+  ];
 }
+
+/** Its paragraphs, each without its number and Greenware's title. */
+const paragraphs = (text: string): string[] => text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/).map((x) => x.replace(/^\s+|\s+$/g, "")).filter((x) => x && x !== DECISIONS_TITLE);
+const bare = (paragraph: string) => paragraph.replace(/^\d+\. (?=\*\*)/, "");
+const hashOf = (block: string) => sha256([block]);
+/** A file that only says there is nothing to ask. */
+const ASKS_NOTHING = /^(?:#[^\n]*\n+)?\W*(?:none|nothing|n\/a|no (?:open |further )?(?:questions?|decisions?|rulings?)(?: (?:needed|required|open|to make|for (?:you|the person)))*)\W*$/i;
+
+/** What the file holds that Greenware didn't write, or "" when all of it is Greenware's. */
+function plannersOwn(dir: string, text: string, kept: PlanAsks | null | undefined): string {
+  const known = new Set([...(kept?.wrote ?? []), ...rulingBlocks(dir, kept?.asked ?? []).map(hashOf)]);
+  // A play from before gw kept what it wrote: Greenware's own shape, about a decision the plan still has.
+  const ids = kept || !text.startsWith(`${DECISIONS_TITLE}\n`) ? [] : decisions(rawPrereqs(dir)).map((d) => d.id);
+  const own = paragraphs(text).filter((x) => !known.has(hashOf(bare(x))) && !ids.some((id) => /^\d+\. \*\*/.test(x) && x.split("\n")[0]!.endsWith(`** (\`${id}\`)`))).join("\n\n");
+  return ASKS_NOTHING.test(own) ? "" : own;
+}
+
+/**
+ * Write needs-ruling.md from the plan's decisions, so the person reads exactly what the engine checked. `kept` says what
+ * Greenware wrote there last: that text is always replaced, however the plan has changed since. Any other text is the
+ * planner's own and may ask what no decision does. No agent can delete a file, so the engine puts it in PLANNER_FILE and
+ * keeps its questions: each stays in needs-ruling.md until a decision asks it. `found` are the ones that are new.
+ */
+export function renderDecisions(dir: string, kept?: PlanAsks | null): { kept: PlanAsks; found: Asked[] } {
+  const file = join(dir, NEEDS_RULING);
+  const now = existsSync(file) ? readFileSync(file, "utf8") : null;
+  const own = now === null ? "" : plannersOwn(dir, now, kept);
+  const asked = [...(kept?.asked ?? [])];
+  const found: Asked[] = [];
+  if (own) {
+    const aside = join(dir, PLANNER_FILE);
+    writeAtomic(aside, `${existsSync(aside) ? `${readFileSync(aside, "utf8").trimEnd()}\n\n---\n\n` : ""}${now!.trim()}\n`);
+    const planned = decisions(rawPrereqs(dir));
+    for (const q of askedIn(own)) {
+      const question = planned.some((d) => sameWords(d.question, q.title)) ? q.title : q.question;
+      if (asked.some((x) => sameWords(x.question, question))) continue;
+      const one = { id: `own-${asked.length + 1}`, question, recommendation: q.recommendation, ...(q.quoted ? { quoted: true as const } : {}) };
+      asked.push(one);
+      found.push(one);
+    }
+  }
+  const blocks = rulingBlocks(dir, asked);
+  if (blocks.length) writeAtomic(file, `${DECISIONS_TITLE}\n\n${blocks.map((x, i) => `${i + 1}. ${x}`).join("\n\n")}\n`);
+  else if (now !== null) rmSync(file);
+  return { kept: { wrote: blocks.map(hashOf), asked }, found };
+}
+
+export const PLANNER_WROTE = "you wrote needs-ruling.md yourself";
+/** What Plan is told about questions it wrote to needs-ruling.md itself. There is nothing for it to delete or undo. */
+export const moveToDecisions = (asked: readonly Asked[]): string =>
+  `${PLANNER_WROTE}. Greenware writes that file from prereqs.json "decisions", and has already put yours aside, so leave the file alone. Ask each of these in "decisions", with its id in "asked" and a recommended answer that works if the person approves: ${asked.map((q) => `${q.id}: ${JSON.stringify(q.question)}${q.recommendation === null ? "" : ` (${q.quoted ? "you wrote" : "you recommended"}: ${JSON.stringify(q.recommendation)})`}`).join("; ")}. One that no decision asks goes to the person at Gate A in these words. Example: ${DECISION_EXAMPLE.replace('"question"', `"asked":["${asked[0]?.id ?? "own-1"}"],"question"`)}`;
 
 const TODO_FIX = 'Set neededBy "launch". If the workflow needs a value from it, add "setting":{"name":"fallback_owner_id","where":"<where the person finds it>","kind":"id"}: Build leaves it empty and holds the rows that reach it';
 
@@ -518,9 +591,6 @@ export function openPlanErrors(dir: string): string[] {
   const raw = rawPrereqs(dir);
   if (!raw) return [];
   const errors = [...todoErrors(raw), ...decisionErrors(raw)];
-  if (!list(raw.decisions).length && existsSync(join(dir, "needs-ruling.md"))) {
-    errors.push(`needs-ruling.md is written by Greenware from prereqs.json "decisions". Delete it and put each question there, with a recommended answer that works if the person approves: ${DECISION_EXAMPLE}`);
-  }
   const owed = openTodos(raw).filter((x) => x.setting);
   if (owed.length && existsSync(join(dir, "plan.md"))) {
     const node = planGraph(dir)?.graph.nodes.find((n) => n.name === SETTINGS_NODE);
