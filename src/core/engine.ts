@@ -60,7 +60,7 @@ import { requireSubstance } from "./reasons.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
-import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
+import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { decisionsText, openPlanErrors, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { casesCoverSignal, guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
@@ -623,7 +623,12 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
-  const failed = coverage.failedIds.length ? ` · ${coverage.failedIds.length} failed (accepted): ${coverage.failedIds.join(", ")}` : "";
+  const { accepted, earlier, neither } = failedRulings(f, play, coverage.failedIds);
+  const failed = [
+    accepted.length && ` · ${accepted.length} failed (accepted): ${accepted.join(", ")}`,
+    earlier.length && ` · ${earlier.length} failed (you accepted ${earlier.length === 1 ? "it" : "them"} on an earlier draft, in other words): ${earlier.join(", ")}`,
+    neither.length && ` · ${neither.length} failed: ${neither.join(", ")}`,
+  ].filter(Boolean).join("");
   const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
   const required = [
     coverage.requiresAcceptance && '--accept-unverified "<reason>"',
@@ -726,7 +731,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "verify") {
     play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
     applyVerification(f, play);
-    const ruled = carryRulings(f, play, humanFindings(f, play));
+    const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
     play = ruled.play;
     const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
     const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
@@ -738,7 +743,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "audit") {
     noteCreditFindings(f, play);
-    const ruled = carryRulings(f, play, humanFindings(f, play));
+    const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
     play = ruled.play;
     const open = openFindings(f, play, ruled.open);
     if (open.length) return stopForRuling(f, play, open, (p) => confirmFixes(f, p, "audit", () => true));
@@ -914,15 +919,16 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   // Rulings are keyed by the snapshot they were made on, and a --fix is only "sent to Build" until a later passing run confirms it.
   const approvedPlan = loadApproval(f, play, "A")?.artifactHash;
   const plan = approvedPlan ? { plan: approvedPlan } : {};
-  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, snapshotId, ...plan });
+  const filed = (x: HumanFinding) => ({ ...(x.area ? { area: x.area } : {}), ...(x.severity ? { severity: x.severity } : {}) });
+  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, ...filed(x), said: comment, by, snapshotId, ...plan });
   // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
-  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId, ...plan }];
+  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, said: comment, by, snapshotId, ...plan }];
   // What --fix left unruled is kept until a person rules on it; whatever was ruled on now leaves the list.
   const same = (x: HumanFinding, u: Unruled) => u.stage === play.stage && (play.stage === "verify" ? x.id === u.finding : x.text === u.findingText);
   const fresh = pending.filter((x) => !x.earlier);
   const unruled = [
     ...(play.unruled ?? []).filter((u) => ![...accepted, ...fixed, ...fresh].some((x) => same(x, u))),
-    ...fresh.map((x): Unruled => ({ finding: x.id, stage: play.stage as Unruled["stage"], findingText: x.text, snapshotId })),
+    ...fresh.map((x): Unruled => ({ finding: x.id, stage: play.stage as Unruled["stage"], findingText: x.text, ...filed(x), snapshotId })),
   ];
   const rulings = withRulings(play, { accepted: acceptedNow, sent: fixed.map((x) => ({ ...rule(x), state: "sent" as const, fixedAt: null })) });
   // Audit numbers its findings afresh each run, so a new F1 is another finding: accepting it leaves the old F1's ruling standing.

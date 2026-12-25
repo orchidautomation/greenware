@@ -1,12 +1,12 @@
 /** What a person settled stays settled at Verify and Audit, and a new safety finding still stops the play (ORCHID-739). */
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { settledItems } from "../src/core/blocked-build.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { QUESTIONS_HEADING } from "../src/core/open-decisions.ts";
-import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -69,7 +69,7 @@ test("Verify and Audit are given every settled point by id; one Audit cites does
     expect(prompts[stage]).toContain('`gate-a`: their words at Gate A: "1: everyone, and keep the 25 cap"');
   }
   expect(play.statusMessage).toContain("1 finding under your earlier rulings");
-  expect(gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n")).toContain("F1 didn't stop the play, under your ruling decision.scope: Who is watched?");
+  expect(gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n")).toContain("F1 didn't stop the play: It watches everyone, not only champions\n    under your earlier ruling decision.scope: Who is watched?: everyone, and keep the 25 cap (");
 });
 
 test("a recommendation they took is named as what it says, and a ruling against it is never named as the recommendation", async () => {
@@ -225,4 +225,97 @@ test("what a person accepted of one assertion never covers another, or a failure
   expect(play.statusMessage).toContain("A2: Someone must grant access");
   resetForRetry(t.f, ref, "verify");
   expect(await advance(t.f, ref, { runner: failed({ needsHuman: false, fix: "Point the branch at the right step", ruling: "verify.A4" }), maxSteps: 1 })).toMatchObject({ stage: "build" });
+});
+
+describe("the ruling a finding cites is checked against what the person ruled on, never taken from the stage (ORCHID-739)", () => {
+  /** A play whose person accepted one style finding, sent back to Verify. */
+  const accepted = async (over: Finding = {}) => {
+    const ref = await approved();
+    await audit(ref, human({ area: "style", finding: "The step names are a bit long", ...over }));
+    acceptFindings(t.f, ref, { comment: "Our naming rules want them long", by: "dana" });
+    const id = settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id.startsWith("audit."))!.id;
+    decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "Run the checks again" });
+    return { ref, id };
+  };
+  const flawed = (ref: PlayRef) => loadPlay(t.f, ref).attempts.filter((a) => a.outcome === "flawed").length;
+  const a3 = (over: Finding) => runner({ verify: () => ({ id: "A3", status: "failed", needsHuman: true, evidence: "both rows were sent twice", fix: "Every contact gets two emails", ...over }) });
+
+  test("a new safety finding that needs a person stops the play", async () => {
+    const { ref, id } = await accepted();
+    const play = await audit(ref, human({ area: "safety", finding: "Every run emails the whole list twice", ruling: id }));
+    expect(play).toMatchObject({ stage: "audit", status: "manual", statusMessage: "Needs a human: F1: [safety] Every run emails the whole list twice" });
+    expect(flawed(ref)).toBe(0);
+  });
+
+  test("a new safety blocker goes back to Build", async () => {
+    const { ref, id } = await accepted();
+    const play = await advance(t.f, ref, { runner: runner({ audit: () => [human({ severity: "blocker", area: "safety", finding: "The suppression check is wired to nothing", ruling: id })] }), maxSteps: 2 });
+    expect([play.stage, play.statusMessage]).toEqual(["build", "Back to Build: 1 audit finding to fix"]);
+    expect(flawed(ref)).toBe(0);
+  });
+
+  test("a failed assertion stops for a person, or goes back to Build when Build can fix it", async () => {
+    const { ref, id } = await accepted();
+    for (const ruling of [id, "decision.scope", "gate-a", "gold-waived", "verify.A4"]) {
+      const play = await advance(t.f, ref, { runner: a3({ ruling }), maxSteps: 30 });
+      expect([ruling, play.stage, play.status, play.statusMessage]).toEqual([ruling, "verify", "manual", "Needs a human: A3: Every contact gets two emails"]);
+      resetForRetry(t.f, ref, "verify");
+    }
+    expect(await advance(t.f, ref, { runner: a3({ needsHuman: false, ruling: id }), maxSteps: 1 })).toMatchObject({ stage: "build", statusMessage: "Back to Build: 1 verify finding to fix" });
+    expect(flawed(ref)).toBe(0);
+  });
+
+  test("another Audit question is covered only in the same area, and never one filed under a word Audit made up", async () => {
+    const { ref, id } = await accepted();
+    for (const over of [{ area: "reliability", finding: "A failed lookup is never tried again" }, { area: "security", finding: "The key is in a step's text" }, { area: "Safety", finding: "It mails people who opted out" }, { area: "other", finding: "Something else" }]) {
+      const play = await audit(ref, human({ ...over, ruling: id }));
+      expect([over.area, play.stage, play.status]).toEqual([over.area, "audit", "manual"]);
+      resetForRetry(t.f, ref, "audit");
+      // What was said at Gate A covers none of these made-up areas either.
+      if (over.area === "reliability") continue;
+      expect([over.area, (await audit(ref, human({ ...over, ruling: "decision.scope" }))).status]).toEqual([over.area, "manual"]);
+      resetForRetry(t.f, ref, "audit");
+    }
+    const play = await audit(ref, human({ area: "style", finding: "The step names are too long to read", ruling: id }));
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    // The person's own words, next to the finding they are said to cover.
+    expect(gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n")).toContain(`F1 didn't stop the play: The step names are too long to read\n    under your earlier ruling ${id}: "Our naming rules want them long", said of [style] The step names are a bit long (dana)`);
+  });
+
+  test("a ruling from before its area was kept, and one on a whole stop, cover nothing but the very same finding", async () => {
+    const { ref, id } = await accepted();
+    const play = loadPlay(t.f, ref);
+    savePlay(t.f, { ...play, accepted: [...play.accepted!.map(({ area: _a, severity: _s, said: _d, by: _b, ...r }) => r), { finding: null, stage: "audit", text: "audit: good enough", snapshotId: null, plan: play.accepted![0]!.plan }] });
+    const whole = settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id.startsWith("audit.") && x.id !== id)!.id;
+    for (const ruling of [id, whole]) {
+      expect(await audit(ref, human({ area: "style", finding: "The step names are too long to read", ruling }))).toMatchObject({ stage: "audit", status: "manual" });
+      resetForRetry(t.f, ref, "audit");
+    }
+    // The same finding, in another place in the report: the play isn't stuck on an older ruling.
+    expect(await audit(ref, human({ severity: "suggestion", finding: "Shorter" }), human({ area: "style", finding: "The step names are a bit long", ruling: id }))).toMatchObject({ stage: "gate_b", status: "gate" });
+  });
+
+  test("the same words stop the play again once Audit says the facts changed", async () => {
+    const { ref, id } = await accepted();
+    const play = await audit(ref, human({ area: "style", finding: "The step names are a bit long", ruling: id, changed: "Clay now cuts names at 40 characters" }));
+    expect(play).toMatchObject({ stage: "audit", status: "manual" });
+    expect(play.statusMessage).toContain("What changed: Clay now cuts names at 40 characters");
+    // The person's new word stands from then on.
+    acceptFindings(t.f, ref, { comment: "Cut names are fine too", by: "dana" });
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
+  });
+
+  test("a plain yes at Gate A isn't a ruling a finding can cite", async () => {
+    const ref = await approved("1: everyone, and keep the 25 cap");
+    expect(settledItems(t.f, loadPlay(t.f, ref)).map((x) => x.id)).toContain("gate-a");
+    t.cleanup();
+    t = tempFactory();
+    const plain = createPlay(t.f, "acme", "lookalikes", { id: "p" });
+    const run: Runner = { name: "scripted", runStage: (ctx) => scripted.runStage(ctx) };
+    await advance(t.f, plain, { runner: run });
+    acceptAllDefaults(t.f, plain);
+    await advance(t.f, plain, { runner: run });
+    decideGate(t.f, plain, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment: "yes" });
+    expect(settledItems(t.f, loadPlay(t.f, plain)).map((x) => x.id)).toEqual(["gold-waived"]);
+  });
 });

@@ -109,6 +109,12 @@ export const Ruling = z.object({
   text: z.string(),
   /** The finding as the stage worded it when the person ruled: a later pass that raises the same id with the same words is carried under this ruling. */
   findingText: z.string().optional(),
+  /** What Audit filed it under and how serious it said it was: a later finding that cites this ruling has to match both (underRuling). */
+  area: z.string().optional(),
+  severity: z.string().optional(),
+  /** The person's own words, and who they are. */
+  said: z.string().optional(),
+  by: z.string().optional(),
   /** The snapshot the finding was raised on; null on a play recorded before rulings were keyed by snapshot. */
   snapshotId: z.string().nullable(),
   /** The hash of the Gate A approval it was given under: a later plan's A3 is another assertion (settledItems). */
@@ -127,6 +133,8 @@ export const Unruled = z.object({
   stage: z.enum(["verify", "audit"]),
   /** The finding as the stage worded it: a later run that raises the same words again lists it in its own report. */
   findingText: z.string(),
+  area: z.string().optional(),
+  severity: z.string().optional(),
   /** The snapshot it was raised on. */
   snapshotId: z.string().nullable(),
 });

@@ -453,6 +453,9 @@ export interface HumanFinding {
   /** Verify: the assertion id (A3). Audit: F<n>, the finding's place in audit.json (F1 first). */
   id: string;
   text: string;
+  /** Audit's own label and severity for it. */
+  area?: string;
+  severity?: string;
   /** Raised by an earlier run and left unruled by a `gw accept --fix` (play.unruled); this run didn't raise it again. */
   earlier?: true;
 }
@@ -472,7 +475,7 @@ export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
     taken = raised.map((x) => x.id);
   } else if (play.stage === "audit") {
     const findings = readAudit(f, play).findings;
-    raised = findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: auditFixLine(x) }] : []));
+    raised = findings.flatMap((x, i) => (x.severity === "needs_human" ? [{ id: `F${i + 1}`, text: auditFixLine(x), area: x.area, severity: x.severity }] : []));
     taken = findings.map((_, i) => `F${i + 1}`);
   } else return [];
   // Verify's ids are its assertions, so the same id is the same finding; Audit's are places in the file, so its words are.
@@ -486,7 +489,7 @@ export function humanFindings(f: Factory, play: PlayState): HumanFinding[] {
       do id = `F${++next}`;
       while (taken.includes(id) || out.some((x) => x.id === id));
     }
-    out.push({ id, text: u.findingText, earlier: true });
+    out.push({ id, text: u.findingText, ...(u.area ? { area: u.area } : {}), ...(u.severity ? { severity: u.severity } : {}), earlier: true });
   }
   return out;
 }
