@@ -382,3 +382,15 @@ export function rulingAnswers(comment: string): RulingAnswers {
   const named = [...comment.matchAll(/(?<![\p{L}\p{N}_])Q(\d+)(?![\p{L}\p{N}_])/giu)].map((m) => `Q${Number(m[1])}`);
   return { answers: [...found].map(([id, text]) => ({ id, text })), mentioned: [...new Set(named)].filter((id) => !found.has(id)) };
 }
+
+const SET_ASIDE = "Typed at the gate and set aside before approving: ";
+const ASIDE_BETWEEN = " / ";
+/** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
+export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(ASIDE_BETWEEN)}`;
+export const isSetAside = (line: string): boolean => line.startsWith(SET_ASIDE);
+/** That line with some of its words left out, and `instead` in their place. */
+export function setAsideWithout(line: string, out: (words: string) => boolean, instead: string): string {
+  const all = line.slice(SET_ASIDE.length).split(ASIDE_BETWEEN);
+  const kept = all.filter((w) => !out(w));
+  return kept.length === all.length ? line : `${SET_ASIDE}${[...kept, instead].join(ASIDE_BETWEEN)}`;
+}

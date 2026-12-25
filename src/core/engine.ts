@@ -74,7 +74,7 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
-import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt } from "./play-reps.ts";
+import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
 import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
@@ -1731,6 +1731,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
 
   if (play.stage === "plan" && play.deliverable === "workflow") {
     // The plan is good: what only the client can say about its reps goes to the person with it.
+    const unread = repsUnread(f, play);
+    if (unread) {
+      play = finishAttempt(f, ref, run, key, "blocked", [unread], result.sessionId);
+      return setStatus(f, play, "blocked", unread);
+    }
     await askForReps(f, play);
     leadPlan(f, play);
     play = settleRulingFile(f, play).play;

@@ -63,6 +63,50 @@ test("what a person writes about a rep", () => {
   expect(() => readRep("a b", "left")).toThrow("isn't a CRM owner ID");
 });
 
+test("someone described as gone, or in doubt, is never taken for an active rep", () => {
+  for (const words of ["Sam Idris (left), sam@acme.example", "Sam Idris has left, sam@acme.example", "Sam Idris left, sam@acme.example", "left in March, sam@acme.example", "inactive, sam@acme.example", "quit, sam@acme.example", "unsure, sam@acme.example", "former: Sam Idris, sam@acme.example", "Sam Idris - no longer here, sam@acme.example", "Sam Idris (left), sam@acme.example, active", "Sam Idris?, sam@acme.example", "Sam Idris left, sam@acme.example, active"]) {
+    expect(() => readRep(SAM, words)).toThrow();
+  }
+  for (const words of ["left, nobody takes over", "left, hold their accounts", "left"]) expect(readRep(SAM, words)).toMatchObject({ status: "left", next: null });
+  for (const name of ["Seán O’Brien", "Anne-Marie Noé", "José Leftwich", "J. R. Holden", "李 小龙"]) expect(readRep(SAM, `${name}, sam@acme.example`).name).toBe(name);
+});
+
+test("a surname that is such a word goes through in quotes, once gw has said how it reads", async () => {
+  const flag = (words: string) => clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${SAM} = ${words}`], by: "dana" });
+  await expect(flag("Jordan Left, jordan@acme.example, active")).rejects.toThrow(`put it in quotes: ${SAM} → "Jordan Left", jordan@acme.example, active`);
+  expect(reps()).toEqual([]);
+  await flag('"Jordan Left", jordan@acme.example, active');
+  expect(reps()).toMatchObject([{ name: "Jordan Left", status: "active" }]);
+});
+
+test("--rep and the sheet show how the words read, and save only words that say all of it", async () => {
+  const flag = (words: string) => clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${SAM} = ${words}`], by: "dana" });
+  // No word on any list gives these away: the reading does.
+  await expect(flag("Sam Idris moved on, sam@acme.example")).rejects.toThrow(`Nothing was saved yet. That reads as: ${SAM} → Sam Idris moved on, sam@acme.example, active. If that is right: gw client reps acme --rep "${SAM} = Sam Idris moved on, sam@acme.example, active"`);
+  await expect(flag("left")).rejects.toThrow(`${SAM} → left, nobody takes over`);
+  say([RILEY, "Riley Novak, riley@acme.example"], [SAM, "Sam Idris, sam@acme.example"]);
+  expect(() => repsPart.accept(t.f, "acme", { [RILEY]: "Pat Osei, pat@acme.example" }, "dana")).toThrow(`${RILEY} → Pat Osei, pat@acme.example, active`);
+  expect(reps().map((r) => r.name)).toEqual(["Riley Novak", "Sam Idris"]);
+  await flag("left, Riley Novak takes over");
+  expect(repOf(reps(), SAM)).toMatchObject({ status: "left", replacedBy: RILEY });
+});
+
+test("a name from Clay that says someone left, or isn't a name, is asked about and never proposed", () => {
+  const riley = { ownerId: RILEY, won: 1, open: 0, email: "riley@acme.example", from: "Clay's users" };
+  for (const name of ["Riley Novak (left)", "X".repeat(3000), "Former AE"]) {
+    const r = { reps: [], versions: [], found: { at: "2026-12-25T00:00:00.000Z", noOwner: 0, partial: false, owners: [{ ...riley, name }] } };
+    expect(proposedReps(r)).toEqual([]);
+    expect(unknownOwners(r)).toEqual([{ ownerId: RILEY, won: 1, open: 0 }]);
+  }
+});
+
+test("Salesforce IDs that differ only in case are two owners", () => {
+  say(["005SIM0000000aB", "Riley Novak, riley@acme.example"], [SAM, "Sam Idris, sam@acme.example"]);
+  expect(() => say([SAM, "left, 005SIM0000000Ab takes over"])).toThrow("isn't on the rep list");
+  say([SAM, "left, 005SIM0000000aBAAA takes over"]);
+  expect(repOf(reps(), SAM)!.replacedBy).toBe("005SIM0000000aB");
+});
+
 test("who takes over has to be on the list, active and someone else", () => {
   say([RILEY, "Riley Novak, riley@acme.example"], [PAT, "Pat Osei, pat@acme.example"], [LEE, "left"]);
   const before = reps();
@@ -97,7 +141,7 @@ test("when who took over leaves too, the accounts are held, not passed on again,
 });
 
 test("a name can't end the code it is written into", () => {
-  say([RILEY, `Riley "; import os\\ Novak, riley@acme.example`]);
+  saveReps(t.f, "acme", [{ ownerId: RILEY, name: `Riley "; import os\\ Novak`, email: "riley@acme.example", status: "active", next: null }], "dana");
   expect(step(reps(), RILEY)[0]!.rep_name).toBe(`Riley "; import os\\ Novak`);
 });
 
@@ -145,9 +189,12 @@ test("live reads: every page, one owner per ID however long, and a name only whe
   // Nothing Clay says counts until a person does.
   expect(v.record.reps).toEqual([]);
   expect(repsPart.section(t.f, "acme")!.facts.map((x) => x.state)).toEqual(["proposed", "gap"]);
-  expect(renderReps("acme", v)).toContain("gw client reps acme --accept");
+  const expectHash = /--expect (\S+)/.exec(renderReps("acme", v))![1]!;
+  // A yes to names nobody was shown, or to other names than those, saves nothing and shows them.
+  for (const expect_ of [undefined, "0000"]) await expect(clientReps(t.f, "acme", { refresh: false, accept: true, expect: expect_, rep: [], by: "dana" })).rejects.toThrow(`${RILEY} → Riley Novak, riley@acme.example, active`);
+  expect(reps()).toEqual([]);
 
-  const yes = await clientReps(t.f, "acme", { refresh: false, accept: true, rep: [`${SAM} = left, Riley Novak takes over`], by: "dana" });
+  const yes = await clientReps(t.f, "acme", { refresh: false, accept: true, expect: expectHash, rep: [`${SAM} = left, Riley Novak takes over`], by: "dana" });
   expect(yes.record.reps.map((r) => [r.ownerId, r.status, r.by])).toEqual([[RILEY, "active", "dana"], [SAM, "left", "dana"]]);
   expect(unknownOwners(yes.record)).toEqual([]);
   expect(repsJson("acme", yes).reps.map((r) => r.receives)).toEqual([RILEY, RILEY]);
@@ -177,7 +224,7 @@ test("the sheet: a yes confirms the proposals, a correction replaces one, and a 
   liveClay();
   await repsPart.collect(t.f, loadClient(t.f, "acme"));
   expect(() => repsPart.accept(t.f, "acme", { [PAT]: "left" }, "dana")).toThrow(`no owner ${PAT}`);
-  repsPart.accept(t.f, "acme", { [SAM]: "Sam Idris, sam@acme.example" }, "dana");
+  repsPart.accept(t.f, "acme", { [SAM]: "Sam Idris, sam@acme.example, active" }, "dana");
   expect(reps().map((r) => r.name)).toEqual(["Riley Novak", "Sam Idris"]);
   expect(repsPart.section(t.f, "acme")!.facts.every((x) => x.state === "confirmed")).toBe(true);
 });
