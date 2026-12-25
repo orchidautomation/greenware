@@ -9,6 +9,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
+import { goesOnUnasked } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { FactoryError } from "../core/fsutil.ts";
@@ -431,7 +432,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       }
     }
     if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
-    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
+    if (mayAdvance && driving && !advancing && goesOnUnasked(f, play) && !reloadFailed && !reloadWaits) {
       advancing = (o.advance ?? advance)(f, ref)
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.

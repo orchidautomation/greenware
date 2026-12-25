@@ -159,7 +159,7 @@ describe("keys act on where you are", () => {
     expect([loadPlay(t.f, p1!).stage, loadPlay(t.f, p2!).stage]).toEqual(["gate_a", "gate_a"]);
     const out = await printed(() => gatesPopup(t.f, { scope: keyScope(t.f, inP1), asker: asker([]) }));
     expect(out).toContain("Gate A · acme/p1");
-    expect(out).not.toContain("acme/p2");
+    expect(out).not.toContain("Gate A · acme/p2");
     // Opening the review (the key) decided nothing.
     expect(loadPlay(t.f, p1!).stage).toBe("gate_a");
   });

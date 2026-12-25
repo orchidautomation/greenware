@@ -9,6 +9,7 @@ import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
 import { reportHash } from "./verify-evidence.ts";
+import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -155,6 +156,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       review: existing(f, play, ["contract.json"]),
     };
   }
+
+  // A kill between a decision's record and the play's move left it half-way (pick-up.ts).
+  const pick = pickUpStep(f, play, run);
+  if (pick) return pick;
 
   // A golive.md planned as notes (before v0.15.0) stops the play before any stage runs; only a new plan fixes it.
   if ((play.status === "blocked" || play.status === "manual") && goLiveNeedsReplan(f, play)) {

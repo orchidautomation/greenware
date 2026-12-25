@@ -464,7 +464,7 @@ export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: 
   const runs = new Map<string, LeaseInfo>();
   for (const name of readdirSync(dir)) {
     const m = name.match(/^(.+?)--(.+?)(?:\.build-test)?\.lock$/);
-    if (!m) continue;
+    if (!m || m[2]!.startsWith(".")) continue; // a client's own lock (overlap.ts): the play that holds it has its own lease
     const lease = readLeaseFile(join(dir, name));
     if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);
   }

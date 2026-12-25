@@ -52,12 +52,12 @@ function triggerSources(triggers: unknown[]): string[] {
  * The client's published workflows, other than `workflowId`, that share its name or its trigger source.
  * Reads only. A read that fails throws: an unchecked Gate B must not read as "nothing else is live".
  */
-export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string): LiveSibling[] {
+export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string, otherwise = "Nothing was approved; fix it and try again."): LiveSibling[] {
   const o = { factory: f, client: loadClient(f, ref.client), stage: "human" as const, play: ref, mode: f.config.clay };
   const read = (args: string[]) => {
     const r = clayx(args, o);
     if (r.exitCode !== 0) {
-      throw new FactoryError(`Cannot check the client's other published workflows: \`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 200)}. Nothing was approved; fix it and try again.`);
+      throw new FactoryError(`Cannot check the client's other published workflows: \`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 200)}. ${otherwise}`);
     }
     return r.json;
   };

@@ -1807,9 +1807,35 @@ Its workflow is live, so it can't be answered, rejected, retried or reopened. A 
 
 Another terminal, popup or agent answered that question or decided that play while your cursor was on it. Your key did nothing. Press `j` or `k` to pick another row.
 
+### "Greenware was stopped before it applied your approval, and it no longer applies"
+
+```txt
+Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. …
+```
+
+Your approval was saved, `gw` stopped before the play moved, and one of the gate's checks fails now: usually a file you approved has changed. The approval isn't used. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
+
+### "Clay was unavailable while applying your approval"
+
+Your approval is saved and still stands, but Clay didn't answer while `gw` was finishing it. Nothing goes on by itself: run `gw run <client>/<play>` once Clay is back.
+
+### A gate says "records in both: not known", or "could not compare this play"
+
+Greenware couldn't tell how many records two of the client's plays share, so treat it as a possible overlap. The words after "because" say why. `they weren't counted since one of the two plans was written` means a plan changed after the count: the number is worked out again when either play next reaches a gate. "Could not compare" means a file of one of the plays couldn't be read; `gw doctor` names it. Neither refuses the approval. See [Other plays that could reach the same people](/guides/running-plays#other-plays-that-could-reach-the-same-people).
+
 ### "--from … would undo an approved gate"
 
 `gw retry --from` can't go back past an approved gate. Run the command the message ends with: `gw reopen` for a stopped, blocked or manual play.
+
+### "Not published: … is live now and wasn't when Gate B was approved"
+
+Another workflow of this client with the same name or the same trigger source went live after you approved this one. Nothing was published, and the play is back at Gate B. To run both, approve again with the `--ack-live <workflow id>` that `gw show` suggests. To run only this one, unpublish the other in Clay, then approve again.
+
+If the message says this play's go-live edits are already in the draft, the play is `blocked` at Publish instead. Unpublish the other workflow in Clay and `gw retry <client>/<play>`, or run the `gw reopen` it prints to decide again.
+
+### "Waiting for another play of … to finish publishing"
+
+One client's workflows publish one at a time, so that each sees what the last one put live. The play goes on by itself. After 10 minutes it stops as `blocked`, `another play of … has been publishing since …`, and names the process: once that one is done, or you have stopped it, run `gw retry <client>/<play>`. A process that died doesn't hold the others up.
 
 ### Publish failed: "the draft changed after Gate B"
 
