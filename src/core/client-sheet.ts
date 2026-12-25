@@ -12,7 +12,7 @@ import { fieldMapFingerprint, loadFieldMap } from "./fields.ts";
 import { appendJsonl, closest, nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { listPlays, refString } from "./play.ts";
-import { oneLine } from "./reasons.ts";
+import { isPlaceholder, oneLine } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { APPROVALS_FILE, type SheetApproval, sheetApprovals } from "./sheet-approvals.ts";
 import { confirmSaved, loadStandards, withClientLock } from "./standards.ts";
@@ -247,6 +247,7 @@ export function parseCorrections(sheet: ClientSheet, typed: readonly string[]): 
     const full = `${section}.${fact.key}`;
     const said = m[2]!.trim();
     if (!said) throw new CorrectionError(`${full} has no correction after the "=": say what is right`);
+    if (isPlaceholder(said)) throw new CorrectionError(`${full} still has the blank ${oneLine(said)} in it: put what is right there`);
     if (out.has(full)) throw new CorrectionError(`${full} is corrected twice; send one`);
     // A question's options are numbered on the sheet, so a long one needn't be typed out.
     const option = fact.ask && /^\d$/.test(said) ? fact.ask.options[Number(said) - 1] : undefined;

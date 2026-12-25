@@ -158,6 +158,62 @@ describe("what is saved is what was typed or kept", () => {
   });
 });
 
+describe("words gw refuses (ORCHID-757)", () => {
+  const secret = ["hunter", "22abc"].join("");
+  const key = ["sk-ant-", "api03-", "abcdefghijklmnopqrstuvwxyz0123456789"].join("");
+  const everyFile = () => readdirSync(clientDir(t.f, "acme")).filter((n) => n !== "standards.proposed.json" && n.includes(".")).map((n) => (n.startsWith(".") ? "" : readFileSync(file(n), "utf8"))).join("\n");
+
+  test("a proposed rule that looks like it holds a password is a gap: not shown, not saved, and the rest is approved", async () => {
+    await collectSheet(t.f, "acme");
+    propose({ key: "customer.definition", rule: `Log in with password: ${secret}` }, { key: "outreach.policy", rule: "Send it", implementation: `Use ${key}` }, { key: "persona.default", rule: "VP Finance" });
+    for (const all of [false, true]) {
+      expect(said(all)).toContain("Not set: who counts as a customer. Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it.");
+      for (const x of [secret, key]) expect(said(all) + JSON.stringify(sheet())).not.toContain(x);
+    }
+    expect(fact("rules.customer.definition")!.evidence).toContain("gw client standards acme --accept --not-a-secret");
+    expect(fact("rules.outreach.policy")!.evidence).not.toContain("--not-a-secret"); // a key's own shape is never let through
+    expect(yes().kind).toBe("approved");
+    expect(loadStandards(t.f, "acme").map((s) => s.key)).toEqual(["persona.default"]);
+    expect(JSON.parse(readFileSync(file("standards.proposed.json"), "utf8")).standards.map((s: { key: string }) => s.key)).toEqual(["customer.definition", "outreach.policy"]);
+    for (const x of [secret, key]) expect(everyFile()).not.toContain(x);
+    // A person's own words settle it.
+    expect(yes("customer.definition=Active accounts").kind).toBe("approved");
+    expect(standard("customer.definition").rule).toBe("Active accounts");
+    expect(readFileSync(file("standards.proposed.json"), "utf8")).not.toContain(secret);
+  });
+
+  test("a newer wording that looks like one isn't offered in place of the rule in force", async () => {
+    await collectSheet(t.f, "acme");
+    setStandard(t.f, "acme", { key: "persona.default", rule: "VP Finance" });
+    propose({ key: "persona.default", rule: `Log in with password: ${secret}` });
+    expect(fact("rules.persona.default")!.ask).toBeUndefined();
+    expect(said(true)).toContain("Research's newer wording looks like it holds a password");
+    expect(yes().kind).toBe("approved");
+    expect(standard("persona.default")).toMatchObject({ rule: "VP Finance", version: 1 });
+  });
+
+  test("a correction that holds one is refused, and --not-a-secret lets a person's own words through", async () => {
+    await collectSheet(t.f, "acme");
+    const words = "outreach.subject=The subject line is password: goodbye";
+    propose({ key: "outreach.subject", rule: "Short" });
+    const send = (correction: string, notASecret = false) => approveSheet(t.f, "acme", { expect: sheet().hash, corrections: [correction], by: "dana", vouched: { notASecret } });
+    expect(() => send(words)).toThrow("looks like it holds a password");
+    expect(() => send(`outreach.subject=Send with ${key}`, true)).toThrow("nothing was saved");
+    expect(loadStandards(t.f, "acme")).toEqual([]);
+    expect(send(words, true).kind).toBe("approved");
+    expect(standard("outreach.subject").rule).toBe("The subject line is password: goodbye");
+  });
+
+  test("a blank left in a printed command is no correction, in setup too", async () => {
+    await collectSheet(t.f, "acme");
+    const log: string[] = [];
+    const typed = ["persona.default=<what is right>", null];
+    expect(await reviewSheet(t.f, "acme", async () => typed.shift() ?? null, (l) => log.push(l))).toBe(false);
+    expect(log.join(" ").replace(/\s+/g, " ")).toContain("Not taken: rules.persona.default still has the blank <what is right> in it");
+    expect(() => yes("persona.default=“<what is right>”")).toThrow("still has the blank");
+  });
+});
+
 describe("everything a play will use is on the page and under its code", () => {
   test("a rule is never hidden or cut, whatever words it uses", () => {
     const rules = ["Avoid Globex and Initech", "Skip government", "No agencies", "Anyone but resellers"];

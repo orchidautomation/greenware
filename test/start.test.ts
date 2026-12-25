@@ -340,3 +340,26 @@ test("gw start opened in a play folder starts the first play from the factory fo
   expect(existsSync(marker)).toBe(false);
   expect(listPlays(f).map((p) => p.idea)).toContain("route inbound demo requests");
 }, 60_000);
+
+test("gw start: proposed standards that hold a password are not accepted, and it says what to do (ORCHID-757)", async () => {
+  process.env.GW_CLAY = "twin";
+  const secret = ["hunter", "22abc"].join("");
+  const rules = JSON.stringify({ standards: [{ key: "customer.definition", rule: `Log in with password: ${secret}` }] });
+  const home = tmp();
+  const log: string[] = [];
+  const code = await runStart({
+    asker: answers(["", join(home, "factory"), "acme.com", "", "", "", "", "1"]),
+    log: (l) => log.push(l),
+    hasClaude: () => true,
+    hasClay: () => true,
+    hasHerdr: () => false,
+    demo: async () => {},
+    research: async (f, id) => (await fakeResearch(f, id), writeFileSync(join(clientDir(f, id), "standards.proposed.json"), rules)),
+    startPlay: () => {},
+  });
+  const said = log.join("\n");
+  expect([code, said.replace(/\s+/g, " ")]).toEqual([0, expect.stringContaining("Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it")]);
+  expect(said.replace(/\s+/g, " ")).toContain("gw client standards acme --accept --not-a-secret");
+  expect(said).not.toContain(secret);
+  expect(existsSync(join(home, "factory", "clients", "acme", "standards.json"))).toBe(false);
+});

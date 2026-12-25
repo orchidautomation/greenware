@@ -2,7 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
-import { type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
+import { damageFrom, type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
-import { isHeld, movingFrom } from "../core/hold.ts";
+import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
@@ -21,11 +21,9 @@ import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
 import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
+import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
-
-/** Statuses where the play waits on someone; `waitingSince` is when it got there. */
-const WAITING = ["waiting_human", "gate", "manual", "blocked", "stopped"];
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
@@ -48,18 +46,6 @@ export function playExitCode(f: Factory, play: PlayState, run?: RunInspection): 
   if (play.status === "blocked" || play.status === "manual") return 3;
   if (play.status === "running" && (run ?? inspectRun(f, play)).state === "stale") return 3;
   return 0;
-}
-
-/** When the play reached its current waiting status (the first of the trailing status changes to it). */
-export function waitingSince(f: Factory, play: PlayState): string | undefined {
-  if (!WAITING.includes(play.status)) return undefined;
-  const changes = readEvents(f, play).filter((e) => e.type === "status.changed");
-  let since: string | undefined;
-  for (let i = changes.length - 1; i >= 0; i--) {
-    if (changes[i]!.data.to !== play.status) break;
-    since = changes[i]!.ts;
-  }
-  return since ?? play.updatedAt;
 }
 
 /** The run, as JSON: who runs it and since when (live), or why nobody does (stale). */
@@ -114,6 +100,14 @@ export function damagedStatusItem(d: PlayDamage, play?: PlayState) {
 export function statusItem(f: Factory, play: PlayState) {
   const damage = playDamage(f, play);
   if (damage) return damagedStatusItem(damage, play);
+  try {
+    return soundItem(f, play);
+  } catch (e) {
+    return damagedStatusItem(damageFrom(f, play, e), play); // a file only this item needs, such as the client's ledger
+  }
+}
+
+function soundItem(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const since = waitingSince(f, play);
   return {
@@ -377,7 +371,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
   if (!n.command) return null;
   const ref = refString(play);
   // Never the bare gw run: a person says which client first, and gw show has both commands.
-  if (isHeld(play)) return { command: `gw show ${ref}`, hint: movingFrom(play) ? "its move was cut short" : "say which client it is for" };
+  if (isHeld(play)) return { command: `gw show ${ref}`, hint: n.command.startsWith("gw run ") ? "say which client it is for" : "its move was cut short" };
   const gate = stageDef(play.stage).gate;
   if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: n.replan ? `Gate ${gate} needs a replan: see why, then reject` : gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
   // None for a command that decides or keeps a person's words: a # there is theirs (src/core/comments.ts).

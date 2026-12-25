@@ -445,6 +445,16 @@ export function inspectRun(f: Factory, play: PlayState): RunInspection {
 }
 
 /**
+ * A `ready` play whose run was cut short, with nothing running it: it says so, or it still has the lease of a process
+ * that is gone (killed between two stages). A play that is only waiting its turn has neither.
+ */
+export function cutShort(f: Factory, play: PlayState): boolean {
+  if (play.status !== "ready") return false;
+  const run = inspectRun(f, play);
+  return run.state === "idle" && (Boolean(run.lease) || Boolean(play.statusMessage?.startsWith("Interrupted: ")));
+}
+
+/**
  * Every play with a live run lease in this factory (a run holds one for its whole length, and a Build test holds a
  * second, short one), by play ref. Stale leases are left out: nothing is running behind them.
  */

@@ -6,10 +6,12 @@
 import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { offerSheetOnce } from "../core/client-sheet.ts";
-import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
+import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, lostClients, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
 import { assertHeld, moveHeld } from "../core/engine.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, refuseWhileMoving, waysOn } from "../core/hold.ts";
+import { clientInFront, otherClientsNamed, whichClient } from "../core/named-clients.ts";
+import { tellAboutWait } from "../core/notices.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
@@ -44,6 +46,7 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
 
   const piped = stdinIsPiped();
   if (!first) throw new UsageError(`Name the client, then the idea.\nnext: gw idea ${onlyClient(f) ?? "<client>"} ${piped ? "-" : ASK}`);
+  if (!named && lostClients(f).includes(first.toLowerCase())) loadClient(f, first.toLowerCase()); // says which file is missing
   if (!named) throw wrongClient(f, p.positional, piped && p.positional.length === 1);
   const typed = p.text();
   // Only a `-` reads stdin. In a loop over a file, an empty idea must not take the lines of the clients after it.
@@ -73,7 +76,7 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
           notASecret = true;
         }
         if (others.length) {
-          const picked = await whichClient(asker, named, others);
+          const picked = await whichClient((q) => asker.question(q), (l) => console.log(l), named, others);
           if (!picked) {
             io.print("Nothing was started.");
             return 1;
@@ -110,7 +113,9 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
   // An agent does what `next` says, so there it asks the person first instead of running the play.
   const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: heldStep(f, play) }) };
-  return carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
+  const code = await carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
+  await tellAboutWait(f, play); // nobody was at a terminal to ask
+  return code;
 }
 
 /** `gw idea globex --from acme/p-01`: the words of a held play start for the client a person names, and it stops. */
@@ -190,81 +195,6 @@ function sameIdea(f: Factory, client: string, idea: string): string | null {
   return twin ? refString(twin) : null;
 }
 
-interface NamedClient {
-  id: string;
-  /** The name as the idea writes it. */
-  name: string;
-}
-
-/** Every name of every client, the longest first, so "Initech EU" is found before the "Initech" inside it. */
-const everyName = (f: Factory) =>
-  listClients(f)
-    .flatMap((id) => clientNames(f, id).map((name) => ({ id, name })))
-    .sort((a, b) => nameKey(b.name).length - nameKey(a.name).length);
-
-/** `name` as a pattern: a space, a dash and an underscore match one another. */
-const spelled = (name: string) => name.normalize("NFKC").split(/[\s_\p{Pd}]+/u).filter(Boolean).map(escaped).join("[\\s_\\p{Pd}]{1,3}");
-
-/**
- * The factory's other clients that `idea` mentions by name, id or domain, as whole words. The longest name is taken out
- * first, whoever has it, so an idea about "Acme EU" doesn't also name acme. Clients that share a name are all named by
- * it, except that the one the command names has the first claim. A name of three letters or fewer must match its case:
- * a client called AE isn't in "routed to aes". With no client, every one the idea names.
- */
-function otherClientsNamed(f: Factory, client: string | null, idea: string): NamedClient[] {
-  let text = printable(idea.normalize("NFKC"));
-  const names = everyName(f);
-  const found = new Map<string, NamedClient>();
-  for (const { name } of names) {
-    const pattern = spelled(name);
-    if (!pattern) continue;
-    const word = new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, name.length > 3 ? "giu" : "gu");
-    const written = text.match(word)?.[0];
-    if (!written) continue;
-    text = text.replace(word, " · ");
-    const theirs = names.filter((n) => nameKey(n.name) === nameKey(name)).map((n) => n.id);
-    if (client && theirs.includes(client)) continue;
-    for (const id of theirs) if (!found.has(id)) found.set(id, { id, name: written });
-  }
-  return [...found.values()];
-}
-
-/** Which client the idea is for: Enter keeps the one typed, an id picks another. Null at the end of input. */
-async function whichClient(asker: Asker, named: string, others: NamedClient[]): Promise<string | null> {
-  const ids = [named, ...others.map((o) => o.id)];
-  console.log(`This idea names ${listed([...new Set(others.map((o) => o.name))], "and")}, ${others.length === 1 ? "another client" : "other clients"} here.`);
-  for (;;) {
-    const answer = await asker.question(`Which client is the play for: ${ids.join(" or ")}? [${named}] › `);
-    if (answer === null) {
-      console.log("");
-      return null;
-    }
-    const pick = nameKey(answer);
-    if (!pick) return named;
-    const hits = ids.filter((id) => nameKey(id) === pick);
-    if (!hits.length) hits.push(...others.filter((o) => nameKey(o.name) === pick).map((o) => o.id));
-    if (hits.length === 1) return hits[0]!;
-    console.log(`Type ${ids.join(" or ")}, or press Enter for ${named}.`);
-  }
-}
-
-/** The clients the words start with, and the words after: "acme: …", "for acme …", "Globex Corp - …". Several when they share the name. */
-function clientInFront(f: Factory, words: string): { clients: string[]; idea: string } | null {
-  const names = everyName(f);
-  for (const { name } of names) {
-    const pattern = spelled(name);
-    const front = pattern && words.match(new RegExp(`^(?:for\\s+)?${pattern}(?:\\s*[:,;]\\s*|\\s+\\p{Pd}\\s+|\\s+|$)`, "iu"))?.[0];
-    if (!front) continue;
-    const idea = words.slice(front.length);
-    // "Initech EU: …" with only initech here is about a client that isn't, not an idea that starts with "EU:".
-    if (/[^:,;]\s+$/.test(front) && !/\p{Pd}\s+$/u.test(front) && /^[\p{L}\p{N}]+(?:\s[\p{L}\p{N}]+)?\s*:/u.test(idea)) return null;
-    return { clients: [...new Set(names.filter((n) => nameKey(n.name) === nameKey(name)).map((n) => n.id))], idea };
-  }
-  return null;
-}
-
-const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
 function onlyClient(f: Factory): string | null {
   const ids = listClients(f);
   return ids.length === 1 ? ids[0]! : null;
@@ -313,7 +243,7 @@ export function clientArg(f: Factory, typed: string | undefined, argv: readonly 
   if (typed === undefined) return undefined;
   const id = findClient(f, typed);
   if (id) return loadClient(f, id).id;
-  const [near, ...more] = nearestClients(f, typed);
+  const [near, ...more] = lostClients(f).includes(typed.toLowerCase()) ? [] : nearestClients(f, typed);
   const at = argv.indexOf(typed);
   if (!near || more.length || at < 0) return resolveClient(f, typed);
   throw new NotFoundError(`Unknown client "${shownBack(typed)}". Did you mean ${near}?\nnext: ${gwCommand([...argv.slice(0, at), near, ...argv.slice(at + 1)])}`);

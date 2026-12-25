@@ -5,7 +5,7 @@ import { z } from "zod";
 import { clayText } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isSharedLedgerField } from "./field-budget.ts";
-import { nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
+import { nowIso, readFile, writeAtomic, zodIssues } from "./fsutil.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { FieldConcept, type Prereqs } from "./schemas.ts";
 import { conflictLine, confirmSaved, withClientLock } from "./standards.ts";
@@ -98,7 +98,7 @@ export function loadFieldMap(f: Factory, clientId: string): FieldMap {
 /** The map in a play's context snapshot. */
 export function fieldMapIn(dir: string): { map: FieldMap; problem: string | null } {
   const path = join(dir, ".greenware", "context", "client", "fields.yaml");
-  return existsSync(path) ? parseFieldMap(readFileSync(path, "utf8")) : { map: {}, problem: null };
+  return existsSync(path) ? parseFieldMap(readFile(path)) : { map: {}, problem: null };
 }
 
 export function saveFieldMap(f: Factory, clientId: string, map: FieldMap): void {
