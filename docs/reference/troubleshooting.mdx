@@ -651,19 +651,19 @@ A test runs every step for real, and this one held something nobody observed. Ju
 
 `made_event_unverifiable` is the same check when the draft or its rows couldn't be read: retry in a moment.
 
-The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function that only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
+The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
 
 ### Build fails: "nothing holds it off in a test"
 
 ```txt
-The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live
+The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off
 ```
 
-A test of this draft would really create the task. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. On a play that listens to a signal the check also covers writes to Audiences, and only a value the draft fixes counts; on other plays a gate that reads `run_mode` from the row is enough.
+A test of this draft would really create the task. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. Only a value the draft fixes holds a step off, on every play. A play built by an older `gw` whose gate reads `run_mode` from the row meets this error the next time Build runs, and the retry fixes it. On a play that listens to a signal the check also covers writes to Audiences.
 
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
-The file lists the table functions a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), and Greenware signs it. An edited one declares nothing, so those functions count as writes again. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each function again.
+The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
 
 ### Document fails: "must say the workflow was …"
 

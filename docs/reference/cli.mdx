@@ -456,19 +456,25 @@ The decisions in force.
 ### gw client read-only
 
 ```bash
-gw client read-only <id> [<function-id>] [--note "<text>"] [--revoke] [--json]
+gw client read-only <id> [<function-or-agent-id>] [--note "<text>"] [--revoke] [--json]
 ```
 
-Says that a table function only reads, once for every play of the client. Clay doesn't show what a table function's columns do, so Greenware counts one as a write, and [a made signal event isn't tested through it](/guides/running-plays#real-events-for-a-signal-trigger). Gate A lists the functions a signal play uses with this command.
+Says that a table function (`t_…`) or a saved Claygent (`c_…`) only reads, once for every play of the client. Greenware reads a table function's columns and a Claygent's tools in Clay. Where Clay doesn't show them in full, it counts the function or the agent as a write, and [a made signal event isn't tested through it](/guides/running-plays#real-events-for-a-signal-trigger). Gate A lists the ones a signal play needs, each with this command.
 
-The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. Greenware takes your word for it: check that no column of the table writes, sends or calls a web address. `--revoke` takes an answer back. Without a function id it lists them.
+A declaration is used only where Clay doesn't show the answer. It never overrides a column or a tool that Clay shows to write.
 
-It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, an id that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent.
+<Warning>
+A wrong declaration could let a test send something real. Before you declare one, check in Clay that nothing in it writes, sends or calls a web address.
+</Warning>
+
+The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes an answer back. Without an id it lists them.
+
+It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent.
 
 ```text
 $ gw client read-only acme t_suppress --note "looks up our partner list"
-✓ Suppression check (t_suppress) only reads: every play of acme may be tested through it. Greenware takes your word for this; it can't see the table's columns.
-If the table changes and starts to write: gw client read-only acme t_suppress --revoke
+✓ Suppression check (t_suppress) counts as read-only in every play of acme, wherever Clay doesn't show what it does. A column or a tool that Clay shows to write still counts as a write.
+Greenware takes your word for this: a wrong declaration could let a test send something real. If it changes and starts to write: gw client read-only acme t_suppress --revoke
 ```
 
 `--json`: `{command, client, id, readOnly, changed}`, or `{command, client, functions}` for the list.

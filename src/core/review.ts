@@ -22,7 +22,8 @@ import { underRuling } from "./blocked-build.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { readOnlyCommand, undeclaredFunctions } from "./read-only-functions.ts";
+import { openDeclarations } from "./declarations.ts";
+import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
@@ -132,6 +133,13 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
   for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  // A suggestion, never a stop: undeclared, it counts as a write, and what needs a made event reaches Gate B unproven.
+  const open = openDeclarations(f, play);
+  if (open.length) {
+    const one = open.length === 1;
+    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so, once for every play of ${play.client}. Clay doesn't show everything ${one ? "it does" : "they do"}, so Greenware counts ${one ? "it as a write and won't test a made event through it" : "them as writes and won't test a made event through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
+    for (const x of open) lines.push(...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "warn" as const });
+  }
   return lines;
 }
 
@@ -164,12 +172,6 @@ function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
     { text: `  ${required ? `To test on ${f.config.minRealRowsPerAssertion} or more events that really happened instead, add them after Build: ` : ""}${signalEventCommand(ref)}`, tone: required ? "dim" : undefined },
     { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
   ];
-  // A suggestion, never a stop: undeclared, the function counts as a write, and what needs a made event reaches Gate B unproven.
-  const unread = undeclaredFunctions(f, play);
-  if (unread.length) {
-    lines.push({ text: `Clay doesn't show what ${unread.length === 1 ? "this table function does" : "these table functions do"}, so Greenware counts ${unread.length === 1 ? "it as a write" : "them as writes"} and won't test a made event through ${unread.length === 1 ? "it" : "them"}. If one only reads, say so once, for every play of ${play.client}:` });
-    for (const x of unread) lines.push(...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "dim" });
-  }
   return lines;
 }
 

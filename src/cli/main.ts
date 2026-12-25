@@ -282,10 +282,12 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client read-only <id> [<function-id>] [--note "..."] [--revoke] [--json]
-      say that a table function only reads, once for every play of the client
-      (Clay doesn't show what one does, so it counts as a write until then);
-      without a function id, list the declared ones; --revoke takes one back
+  gw client read-only <id> [<function-or-agent-id>] [--note "..."] [--revoke] [--json]
+      say that a table function (t_...) or a saved Claygent (c_...) only
+      reads, once for every play of the client. Used only where Clay doesn't
+      show what it does: it never overrides a column or a tool that writes.
+      A wrong declaration could let a test send something real. Without an
+      id, list the declared ones; --revoke takes one back
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--json]
       record what a Clay call that never answered did, once you have
@@ -2125,14 +2127,14 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "read-only") {
-    const { declareReadOnly, loadReadOnly } = await import("../core/read-only-functions.ts");
+    const { declareReadOnly, loadReadOnly, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
     const given = p.positional[1];
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);
       if (io.json) io.emit({ command: "client read-only", client: cid, functions });
-      else if (!functions.length) console.log(`${cid} has declared no table function read-only.`);
-      else console.log(table(["FUNCTION", "NAME", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+      else if (!functions.length) console.log(`${cid} has declared no table function or Claygent read-only.`);
+      else console.log(table(["ID", "NAME", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
       return 0;
     }
     const revoke = p.bool("revoke");
@@ -2144,8 +2146,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const called = r.name ? `${r.name} (${r.id})` : r.id;
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
-      : r.changed ? `${green("✓")} ${called} only reads: every play of ${cid} may be tested through it. Greenware takes your word for this; it can't see the table's columns.` : `${called} is already declared read-only for ${cid}.`);
-    if (!revoke) note(`If the table changes and starts to write: gw client read-only ${cid} ${r.id} --revoke`);
+      : r.changed ? `${green("✓")} ${called} counts as read-only in every play of ${cid}, wherever Clay doesn't show what it does. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only for ${cid}.`);
+    if (!revoke) note(`Greenware takes your word for this: ${WRONG_DECLARATION}. If it changes and starts to write: gw client read-only ${cid} ${r.id} --revoke`);
     return 0;
   }
   if (sub === "resolve-call") {
