@@ -119,9 +119,10 @@ describe("an example that can't be offered", () => {
   for (const [what, over, said, record] of cases) {
     test(what, () => {
       t = tempFactory();
+      const play = playAt("spec", "my-play"); // first: a factory with a stray state.json and no signing key starts no play
       const dir = ownExample("my-play", over, record);
       expect(exampleProblems(dir).join("\n")).toMatch(said);
-      expect(goldenExample(t.f, playAt("spec", "my-play"))).toBeNull();
+      expect(goldenExample(t.f, play)).toBeNull();
     });
   }
   test("the control: the same files without any of it", () => {
