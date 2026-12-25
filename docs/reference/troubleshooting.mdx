@@ -1229,37 +1229,60 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Each question's recommended answer is what you get if you approve. Approve with your rulings, or reject to replan. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:
+The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
+
+`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or the planner recommends not approving. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
 
-### "Nothing was approved: … reads as a change"
+If the planner listed its questions without numbers, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
 
-Your approval comment asks for something the plan doesn't do ("yes but only US"), and approving would drop it. Nothing was approved or created. Run the `gw reject` command it prints to make the change. If the comment is only a remark, approve again with `note:` in front of it (`--comment "note: …"`): the plan is approved as it is, and Gate B quotes the note. A comment `gw` can't read (not in Latin script) is refused the same way. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+### "Nothing was approved: … isn't a plain yes"
 
-### "Nothing was approved: … reads as a reason to wait"
+Your approval comment says more than yes, and approving starts Build, publishes, saves the segment or runs the search at once. `gw` doesn't guess what you meant, so nothing was approved, started or spent. A mistyped yes, a question and an emoji it doesn't know are refused the same way. The message ends with two commands:
 
-Your approval comment says to hold off ("not yet", "wait for Bob") or ties the approval to a time or an "if" ("lgtm once legal signs", "ship it monday"). Approving Gate A starts Build at once, so `gw` can't keep the wait, and it approved nothing. To wait, do nothing: the play stays at the gate. To go ahead, run the `gw approve` command it prints. If the words are only a remark, put `note:` in front; if they answer an open question, put its number or key in front (`1: wait for enrichment before routing`).
+- `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
+- `gw reject … --comment "…"` sends the play back with your words, so the change is made.
 
-The same words given as a reason are refused too: `Nothing was approved: --accept-unverified says "not yet", which reads as a reason to wait`. Give the reason it is fine to go ahead, or leave the gate open.
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`).
 
-### "Nothing was approved or published: … reads as …"
+`… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
-Approving this gate can't be taken back: Gate B publishes right away, and Gate A of a segment or a one-off search saves it or runs it right away. So only a plain yes ("looks great", "ship it", "yes, go"), no comment, or a `note:` that doesn't say to wait goes through. Anything else approves nothing and publishes nothing, a question and a mistyped yes included. The message says how `gw` read the words and prints both commands: `gw approve` without the comment, to approve exactly what you reviewed, and `gw reject` with your words, to send it back. To wait, do nothing. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+### "Nothing was approved: … still needs your decision"
+
+A line of your comment starts with the number or key of an open decision and doesn't decide it, so nothing was approved, started or recorded. The message says which line, and why:
+
+- `… doesn't say what you decide`: it is empty, a question, "tbd", "ask the client", an emoji, or the `<your ruling>` placeholder still in the command.
+- `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
+- `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
+- `… takes a recommendation the planner didn't give` or `… not to approve`: "as recommended" has nothing an approval can follow. Say what you decide.
+- `… runs several numbers together`: in `1. yes 2. no`, the `2.` could belong to the first answer. Put `;` between them.
+- `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
+
+Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
+
+### "Nothing was approved: --… could mean a wait, a limit or a no"
+
+The reason you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+
+### "Nothing was approved or sent back: --approve covers the Plan limit line only"
+
+`gw reject … --approve` and `gw reopen … --approve` approve the replan before you see it, so they cover one line: `Plan limit: cap 25 -> 10`. Your comment says something else as well. Run the command it prints for the limit alone, or the one without `--approve`, which sends everything back and lets you review the replan. `--as-is` keeps `--approve` and leaves the other words on record; the replan is still approved only when nothing but the limit changed.
 
 ### "Nothing was approved: an audience cut has become empty since you were shown the counts"
 
-`gw` reads each audience's count from Clay when you approve. A source or suppression cut that had records when you were shown the plan matches none now, so running with none is your decision, and your comment was written before you could see it. The message names the cut. If your comment already says what to do, run the same command again: it is now recorded as your ruling. Otherwise approve with `--comment "<your ruling>"`, reject to replan, or wait until the records are back.
+`gw` reads each audience's count from Clay when you approve. A source or suppression cut that had records when you were shown the plan matches none now, so running with none is your decision, and your comment was written before you could see it. The message names the cut. If your comment already says what to do, run the same command again: it is now recorded as your ruling, as long as it starts with the cut's name. Otherwise approve with `--comment "<cut name>: <your ruling>"`, reject to replan, or wait until the records are back.
 
 ### "… is a person's to decide, so nothing was changed"
 
 `gw approve`, `gw reject`, `gw reopen`, `gw stop` and `gw answer` found `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` in their environment. The engine sets those for a stage's agent only, and an agent can't approve its own plan. If you are a person at your own shell, they are left over from an earlier session: `unset GW_STAGE GW_PLAY GW_STAGE_PROOF`, then run the command again. The board, the popups and the maestro's pane don't have them.
 
-### "Approved as planned. Your comment doesn't change the plan"
+### "Approved as shown. These words are on record and change nothing"
 
-The approval went through, and your comment says something `gw` didn't read as a change. The plan is built as approved: Build is shown the comment as a remark, and Gate B quotes it next to what was built. If you meant it as a change, run the two commands it prints (`gw stop`, then `gw reopen`). "Your comment goes to Build as your ruling" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+You approved with `--as-is`, or `as is` in the board or the popup. The gate went through as it was shown. No stage is given your words; Gate B quotes what you wrote at Gate A next to what was built. If you meant them as a change, run the two commands it prints (`gw stop`, then `gw reopen`). "Your ruling goes to Build" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
 ### "… doesn't say what to change" or "… doesn't say what was read wrong"
 
@@ -1300,10 +1323,10 @@ gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed
 ### "Gate A: Build needs a to-do only you can do"
 
 ```txt
-gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and approve with --ack-todo crm.hubspot to say you've seen it; if Build runs first, it stops on it and gw retry acme/crm runs it again once done.
+gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
 ```
 
-The workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). Nothing was approved or created. Do it, then approve with `--ack-todo <key>` for each to-do the error names. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
+The workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). Nothing was approved or created. Do it, then run the command the error prints: it keeps the comment you typed and has `--ack-todo <key>` for each to-do. When your approval also left a decision open, one message names both and its one command settles both, so read each to-do it names before you run it. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
 
 ### A play is `blocked` at Build: "Build stopped on your to-do"
 

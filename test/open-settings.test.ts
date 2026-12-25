@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { askedIn } from "../src/core/open-decisions.ts";
 import { decisionErrors, dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, renderDecisions, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
 import { testCaseErrors } from "../src/core/test-rows.ts";
 
@@ -166,7 +167,9 @@ describe("Gate A decisions", () => {
     const dir = play(decision("approve"));
     renderDecisions(dir);
     const text = readFileSync(join(dir, "needs-ruling.md"), "utf8");
-    expect(text).toContain("**Recommended, and what you get if you approve:** Load the list first");
+    expect(text).toContain("**Recommended:** Load the list first");
+    // Gate A reads each question and its recommendation back out of the file (open-decisions.ts).
+    expect(askedIn(text)).toEqual([expect.objectContaining({ name: "1", title: "Who is watched?", recommendation: "Load the list first", question: "Who is watched? (watch-scope) Or, in this version: Watch everyone" })]);
     expect(openPlanErrors(dir)).toEqual([]);
     writeFileSync(join(dir, "prereqs.json"), JSON.stringify({}));
     renderDecisions(dir);

@@ -3,7 +3,7 @@
 Read this before Spec and Plan. Each lesson cost a real build a full round-trip (replan → Gate A → Build → Verify) the first time. Design for these up front; don't rediscover them. Format: what happens → what to do. Source: first live play (B05 champion job change), 2026-11-27.
 
 ## Cost and budgets
-1. **Every paid step costs data credits *and* action credits** (about 1 action per billed call). A run's worst case is data + action, not data alone (~13.9 data → ~22 total per person on an 8-step paid path). → State per-run and per-month bounds in both, and size batches from the total.
+1. **Every paid step costs data credits *and* action credits** (about 1 action per billed call). A run's worst case is data + action, not data alone (~13.9 data → ~22 total per person on an 8-step paid path). → Put no figure in the plan: Verify measures both, one row first. Size live batches from the measured total.
 2. **Shared counters can't enforce a budget.** Concurrent runs in one batch read the same counter and overwrite each other. A "credit cap" node built on a read-then-write field fails Verify every time. → Bound spend by construction: a batch size and a schedule. `maxCreditsPerPlay` limits test spend; a live cap is a Clay budget a person assigns.
 3. **Pass rates through suppression are low on CRM-derived lists.** On champion job change, about 1 in 20 discovered people passed customer, open-opp and recent-ADR-activity checks. → Plan from a measured or conservative yield; expect weeks with zero output at small batches; don't promise end-to-end test evidence from a small sample.
 
@@ -14,7 +14,7 @@ Read this before Spec and Plan. Each lesson cost a real build a full round-trip 
 7. **Never add a throwaway `audience_manual` trigger** to load test rows: it holds no test dataset, can show as `live`, and `clayx` denies `workflows triggers delete` in Build (deleting a trigger requires person confirmation). → Use a segment trigger (`audience_segment` / `audience_scheduled`) or node tests instead.
 
 ## Testing and approvals
-8. **Test runs (`test-data run`, `nodes test`, `runs test`) can return `approval_required`** with an `aar_…` id. In Greenware, Verify never approves one: a person does (`gw test-data <client>/<play> run --approve <id>`, never `--always-allow`), and the run is priced against the play's hard credit ceiling. → Plan for the hold; Verify marks those assertions unverified until it is approved and Verify is retried.
+8. **Test runs (`test-data run`, `nodes test`, `runs test`) can return `approval_required`** with an `aar_…` id. In Greenware, Verify never approves one: a person does (`gw test-data <client>/<play> run --approve <id>`, never `--always-allow`), and the run counts against `maxCreditsPerPlay`. → Plan for the hold; Verify marks those assertions unverified until it is approved and Verify is retried.
 9. **Test runs can write to real records.** Overwriting the latest status would release a production hold or reset a cooldown. → Emit the test ledger in the run output with mode `test`, without writing the live shared fields. Verify both the output and the unchanged record.
 10. **Getting records deep into a funnel needs candidates that pass the early gates.** Free hints (name matches) pick poor candidates. → For end-to-end proof, plan a supervised first production batch with outbound OFF (held rows with payload previews) instead of burning test budget.
 

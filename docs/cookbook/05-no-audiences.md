@@ -88,7 +88,7 @@ Contact fields are dropped: `owner_email` in the sample doesn't reach `gold/clos
 
 On a practice run, the same questions as the Audiences version (hard ICP filters, competitor variant), with the closed-won definition and approver answered from the client's files. See [Closed-won lookalikes](01-closed-won-lookalikes.md#what-clarify-asks-and-good-answers).
 
-A real Clarify asks more, because the CSV replaces things Audiences would have told it: which columns the closed-won export has, what to suppress against, how AEs receive candidates (one export filterable by AE, or a CRM task each), who owns a lookalike, which personas, whether the play stops at AE review, and the credit ceiling. Save the suppression lists before the idea and Clarify can name them instead of asking.
+A real Clarify asks more, because the CSV replaces things Audiences would have told it: which columns the closed-won export has, what to suppress against, how AEs receive candidates (one export filterable by AE, or a CRM task each), who owns a lookalike, which personas, and whether the play stops at AE review. Save the suppression lists before the idea and Clarify can name them instead of asking.
 
 ## The plan waits for missing lists
 

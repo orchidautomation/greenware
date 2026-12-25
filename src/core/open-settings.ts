@@ -463,8 +463,9 @@ export function renderDecisions(dir: string): void {
     const rest = d.options.filter((o) => o !== pick);
     return [
       `${i + 1}. **${oneLineOf(d.question)}** (\`${d.id}\`)`,
-      ...(pick ? [`   **Recommended, and what you get if you approve:** ${oneLineOf(pick.what)}`] : []),
-      ...rest.map((o) => `   ${o.action === "later" ? "**Later, after go-live:**" : "**Instead, with a new plan:**"} ${oneLineOf(o.what)}`),
+      ...rest.map((o) => `   ${o.action === "later" ? "Later, after go-live:" : o.action === "approve" ? "Or, in this version:" : "Instead, with a new plan:"} ${oneLineOf(o.what)}`),
+      // Last, because Gate A takes everything after it as the recommendation (open-decisions.ts).
+      ...(pick ? [`   **Recommended:** ${oneLineOf(pick.what)}`] : []),
     ].join("\n");
   });
   writeAtomic(file, `${DECISIONS_TITLE}\n${lines.join("\n\n")}\n`);
