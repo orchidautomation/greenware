@@ -159,7 +159,7 @@ describe("the model's failures", () => {
     expect(play.statusMessage).toContain("stops for you after 4 h of waiting");
     expect(nextStep(t.f, play)).toMatchObject({ action: "run", needsHuman: false });
     expect(goesOnByItself(t.f, play)).toBe(false);
-    expect(goesOnByItself(t.f, play, undefined, Date.now() + 2 * MIN)).toBe(true);
+    expect(goesOnByItself(t.f, play, Date.now() + 2 * MIN)).toBe(true);
   });
 
   test("a wait that never helps ends after four hours, with the reason", async () => {

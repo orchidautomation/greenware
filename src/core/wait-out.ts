@@ -128,11 +128,13 @@ export function waiterAlive(w: PlayWait, now = Date.now()): boolean {
  * Whether a driver nobody told to may start this play now: a wait that is over, a login that works again, or a run
  * whose process died (carried on once: see `afterDeath`). A plain `ready` play isn't in it.
  */
-export function goesOnByItself(f: Factory, play: PlayState, run: RunInspection = inspectRun(f, play), now = Date.now()): boolean {
-  if (run.state === "live") return false;
-  if (play.status === "running") return run.state === "stale" && !diedLongAgo(play, run, now);
+export function goesOnByItself(f: Factory, play: PlayState, now = Date.now()): boolean {
   const w = pendingWait(play);
-  return w !== undefined && !waiterAlive(w, now) && isOver(f, play, w, now) && (w.kind !== "usage_limit" || nextTurn(f, now) <= now);
+  // Every open window asks this each second, so a play that has to wait longer costs no read.
+  if (play.status !== "running" && !(w && isOver(f, play, w, now))) return false;
+  const run = inspectRun(f, play, { ps: false });
+  if (!w) return run.state === "stale" && !diedLongAgo(play, run, now);
+  return run.state !== "live" && !waiterAlive(w, now) && (w.kind !== "usage_limit" || nextTurn(f, now) <= now);
 }
 
 /** Whether the wait is over: its time has come, or the Clay login works again. */
@@ -279,7 +281,7 @@ export function unknownWrite(f: Factory, play: PlayState, since: string, startsO
   };
   // Publish reads the workflow, and each go-live value, before it sends anything (runPublish, applyGoLive).
   const readFirst = (c: LedgerCall | LedgerStart, answered: boolean) =>
-    !(startsOver && startsRuns(c.args)) && (c.stage === "publish" && /^workflows (?:publish|nodes update|triggers update) /.test(`${c.args.join(" ")} `)) || readsBackFirst(c.args, answered);
+    !(startsOver && startsRuns(c.args)) && ((c.stage === "publish" && /^workflows (?:publish|nodes update|triggers update) /.test(`${c.args.join(" ")} `)) || readsBackFirst(c.args, answered));
   // Clay named what it refused: the result is known. A 5xx, a lost connection or a timeout leaves it open.
   const open = (c: LedgerCall) => c.exitCode !== 0 && !(startsRuns(c.args) && Array.isArray(c.started)) && !definitelyNotAccepted({ exitCode: c.exitCode, ...(c.denied ? { denied: c.denied } : {}) }) && (c.exitCode !== 1 || !c.code || c.code === "server_error");
   return [...interrupted, ...inFlight].find((c) => ours(c) && !readFirst(c, false)) ?? calls.find((c) => ours(c) && open(c) && !readFirst(c, true)) ?? null;
@@ -293,7 +295,7 @@ function heldPublish(f: Factory, play: PlayState, since: string): boolean {
   if (play.stage !== "publish") return false;
   const ref = refString(play);
   const ours = readLedger(f, play.client).calls.filter((c) => c.play === ref && c.stage === "publish" && Date.parse(c.ts) >= Date.parse(since) && !classify(c.args).help);
-  const held = ours.findLastIndex((c) => c.code === "approval_required");
+  const held = ours.map((c) => c.code).lastIndexOf("approval_required");
   return held >= 0 && !ours.slice(held + 1).some((c) => c.exitCode === 0 && c.args[0] === "approvals" && c.args[1] === "approve");
 }
 

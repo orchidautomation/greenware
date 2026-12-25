@@ -1,6 +1,6 @@
 import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
@@ -16,9 +16,12 @@ import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.t
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { goesOnByItself } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
-import { clientLines } from "./now.ts";
+import { Changes, seeBoard } from "../core/changes.ts";
+import { inspectRun } from "../core/lease.ts";
+import { keepItems, keepModel } from "./keep.ts";
+import { clientLines, detailLines, readBoard, readInbox, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -165,9 +168,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** Each play state the board started again by itself, so it starts one only once. */
   const carriedOn = new Set<string>();
-  /** Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died (wait-out.ts). */
+  /**
+   * Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died
+   * (wait-out.ts). None of them moves a file, so this looks every second. It draws nothing: the play's own change does.
+   */
   const carryOn = () => {
     for (const { ref, play } of model().rows) {
+      if (play.status !== "running" && !play.wait) continue;
       const key = `${ref} ${play.updatedAt}`;
       if (carriedOn.has(key) || !goesOnByItself(f, play)) continue;
       carriedOn.add(key);
@@ -178,17 +185,33 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       }
     }
   };
+  /** Why some play's row may be out of date, or "". */
+  let unread = "";
   const refresh = () => {
-    setModel(loadBoard(f, Date.now(), props.client));
+    const read = readBoard(f, props.client, model());
+    setModel((was) => keepModel(was, read.model));
     setTick((n) => n + 1);
     startCursors();
-    carryOn();
+    // Named once, where it stays until the next key; `a` names it again.
+    if (read.unread === unread) return;
+    if (notice() === unread) setNotice("");
+    unread = read.unread;
+    if (!notice()) setNotice(unread);
   };
-  const timer = setInterval(refresh, props.refreshMs ?? 1000);
+  /** Looks at the files' times every second, and reads and draws only when one moved. */
+  const inPanel = () => (view() === "client" ? null : shown());
+  // The client panel names runs whose process died, which moves no file.
+  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
+  const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => (view() === "client" ? runs() : inPanel() ? shownRef() : ""));
+  const look = () => {
+    carryOn();
+    if (changes.due()) refresh();
+  };
+  const timer = setInterval(look, props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const inbox = createMemo(() => (tick(), inboxItems(f, props.client)));
+  const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, readInbox(f, props.client))));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -220,6 +243,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return [{ text: `Can't be read: ${(e as Error).message.split("\n")[0]}`, tone: "bad" }, { text: "next: gw doctor", tone: "id" }];
     }
   });
+  const detailKept = createMemo((was: DetailLine[] | undefined) => keepItems(was, detail()));
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;
   let questionList: ScrollBoxRenderable | undefined;
@@ -230,6 +254,35 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     setFlash(msg);
     setTimeout(() => setFlash(""), 4000);
   };
+  /** The version of the review `a` is opening, until its prompt has been checked. */
+  let opening = "";
+  /** `a`: read everything again, with the play's review in the panel. False, with the reason, when that can't be read. */
+  const readAgain = (): boolean => {
+    refresh();
+    setNotice(unread);
+    if (shown()?.status !== "gate") return true;
+    if (view() === "client") setView("board");
+    setTab("Review");
+    const { version, problem } = reviewOnDisk(f, shown()!);
+    opening = version;
+    if (problem) setNotice(`Not opened. ${problem}`);
+    return !problem;
+  };
+  // `opening` was taken before the prompt's summary and its hash, which binds the approval. Everything is drawn again
+  // after them, and the files must still be that version: so all three are the same one, whenever a file is rewritten.
+  createEffect(
+    on(mode, (m) => {
+      const was = opening;
+      opening = "";
+      if (m.kind !== "approve" || !was) return;
+      refresh();
+      const [client, id] = m.ref.split("/") as [string, string];
+      const { version, problem } = reviewOnDisk(f, { client, id });
+      if (m.hash && version === was) return;
+      setMode({ kind: "normal" });
+      setNotice(`Not opened. ${problem || `${m.ref} changed just now: press a again.`}`);
+    }),
+  );
   /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
   const act = (fn: (report: (line: string) => void) => void, ok: string) => {
     const lines: string[] = [];
@@ -408,6 +461,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       if (acts) return ask({ kind: "answer", ref: item.ref, qid: item.question.id });
       return;
     }
+    // What a person is about to approve is read now, not when a file was last seen to move.
+    if (k === "a" && !readAgain()) return;
     const row = view() === "gates" ? gates()[plays.index()] : current();
     if (!row) return ["a", "x", "r"].includes(k) && (view() === "gates" ? gates() : rows()).length ? say(GONE) : undefined;
     const gate = gateOf(row.play);
@@ -606,7 +661,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
               <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
             </box>
             <scrollbox flexGrow={1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
-              <For each={detail()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
+              <For each={detailKept()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
             </scrollbox>
           </box>
         </Show>

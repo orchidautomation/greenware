@@ -5,6 +5,7 @@ import { mkdirSync, openSync } from "node:fs";
 import { basename, join } from "node:path";
 import { render, useRenderer } from "@opentui/solid";
 import { gwProcess, KEEP_WAITING } from "../cli/drive.ts";
+import { terminalGone } from "../cli/terminal-gone.ts";
 import { resetForRetry } from "../core/engine.ts";
 import { loadFactory, playConfigFile } from "../core/factory.ts";
 import { loadPlay, playDir, refString } from "../core/play.ts";
@@ -52,4 +53,5 @@ function Root() {
   return <App factory={f} actions={actions} client={process.env.GW_BOARD_CLIENT || undefined} />;
 }
 
+setInterval(() => terminalGone() && process.exit(0), 1000).unref();
 render(() => <Root />, { exitOnCtrlC: true });

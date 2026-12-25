@@ -133,7 +133,20 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
     },
   };
   let play = loadPlay(f, ref);
+  /** What the person set while the play waited holds for its next try. The play as it stops, when that can't be read. */
+  const settingsProblem = async (as: PlayState): Promise<PlayState | null> => {
+    try {
+      readSettingsAgain(f, ref);
+      return null;
+    } catch (e) {
+      return (await changePlay(f, ref, (p) => (sameWait(as, p) ? stopWaiting(f, p, (e as Error).message) : p))) ?? loadPlay(f, ref);
+    }
+  };
   const sits = o.keep && pendingWait(play) && !goesOnByItself(f, play);
+  if (o.mayGoOn && pendingWait(play)) {
+    const stopped = await settingsProblem(play); // gw run read them before it ran the plays ahead of this one
+    if (stopped) return stopped;
+  }
   if (!sits) play = await advance(f, ref, { ...opts, mayGoOn: o.keep ? stillGoesOn(f) : o.mayGoOn });
   for (;;) {
     const wait = pendingWait(play);
@@ -155,11 +168,8 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
       leaveWaiting(f, ref);
       return now;
     }
-    try {
-      readSettingsAgain(f, ref);
-    } catch (e) {
-      return (await changePlay(f, ref, (p) => (sameWait(now, p) ? stopWaiting(f, p, (e as Error).message) : p))) ?? loadPlay(f, ref);
-    }
+    const stopped = await settingsProblem(now);
+    if (stopped) return stopped;
     try {
       play = await advance(f, ref, { ...opts, mayGoOn: (p) => sameWait(now, p) });
     } catch (e) {

@@ -33,7 +33,7 @@ function clock(during: () => Promise<void>): Clock & { waits: number } {
   return c;
 }
 const stopped = (ref: PlayRef, over: Partial<PlayState>) => savePlay(t.f, { ...loadPlay(t.f, ref), ...over });
-const wait = (over: Partial<PlayWait>): PlayWait => ({ kind: "network", source: "clay", stage: "decompose", since: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString(), tries: 1, waitedMs: 60_000, resets: 0, paid: 0, ...over });
+const wait = (over: Partial<PlayWait>): PlayWait => ({ kind: "network", source: "clay", stage: "decompose", since: new Date().toISOString(), until: new Date(Date.now() + 60_000).toISOString(), tries: 1, waitedMs: 60_000, runs: 1, checks: 0, paid: 0, ...over });
 
 test("a play that waits out a failure is in no inbox and sends nothing; when the wait gives up, one notice goes out", async () => {
   const { ref, shown, machine } = setup();
