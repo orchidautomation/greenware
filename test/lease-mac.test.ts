@@ -4,7 +4,7 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { stopPlay } from "../src/core/engine.ts";
 import { type Factory } from "../src/core/factory.ts";
-import { bootId, inspectRun, leaseDoubt, type LeaseInfo, leaseExpiry, leasePath, machine, mayStillRun, onThisHost, pidAlive, procStartTime, readLease, rereadBoot, sameProcess, STALE_MS } from "../src/core/lease.ts";
+import { acquireLease, bootId, inspectRun, leaseDoubt, type LeaseInfo, leaseExpiry, leasePath, machine, mayStillRun, onThisHost, pidAlive, procStartTime, readLease, rereadBoot, sameProcess, STALE_MS } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { tempFactory } from "./helpers.ts";
@@ -240,4 +240,44 @@ test("this machine's own ps gives the state and start gw reads, in one locale an
   expect(procStartTime(process.pid)).toBe(start);
   for (const [k, v] of Object.entries(before)) v === undefined ? delete process.env[k] : (process.env[k] = v);
   expect(hostname()).toBe(machine.hostname());
+});
+
+test("the look every second (ps: false) starts no ps, and judges a run as a full one does except where only ps can say", () => {
+  let asked = 0;
+  const answer = machine.ps;
+  machine.ps = (pid, fixed) => (asked++, answer(pid, fixed));
+  const dead = Bun.spawnSync(["true"]).pid;
+  const now = lease();
+  const stale = ago(STALE_MS + 60_000);
+  const alike: Record<string, LeaseInfo> = {
+    "live": now,
+    "live and silent": lease({ heartbeatAt: stale }),
+    "live, from an older gw": lease({ bootId: "boot-1766650000", pidStart: ps.local }),
+    "live, with no start recorded": lease({ pidStart: null }),
+    "live, before the network changed the name": lease({ host: "studio.lan" }),
+    "gone": lease({ pid: dead }),
+    "from an earlier boot": lease({ bootId: "session-00000000-1111-2222-3333-444455556666" }),
+    "another machine's": lease({ host: "other", bootId: undefined }),
+    "another machine's, silent": lease({ host: "other", bootId: undefined, heartbeatAt: stale }),
+  };
+  for (const [what, l] of Object.entries(alike)) {
+    const full = leaseExpiry(l);
+    asked = 0;
+    expect([what, leaseExpiry(l, Date.now(), false)]).toEqual([what, full]);
+    expect([what, asked]).toEqual([what, 0]);
+  }
+  // Its pid is another process's by now: only a full look can see it, and the cheap one never calls it dead by guessing.
+  const reused = lease({ pidStart: "utc Thu Dec 24 09:00:00 2026" });
+  expect(leaseExpiry(reused)).toContain("another process");
+  expect(leaseExpiry(reused, Date.now(), false)).toBeNull();
+
+  const t = tempFactory();
+  const play = { ...createPlay(t.f, "acme", "lookalikes off closed-won"), status: "ready" as const };
+  const l = acquireLease(t.f, play, "run-1");
+  if ("busy" in l) throw new Error("busy");
+  asked = 0;
+  expect(inspectRun(t.f, play, { ps: false })).toMatchObject({ state: "live" });
+  expect(asked).toBe(0);
+  l.release();
+  t.cleanup();
 });

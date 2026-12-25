@@ -208,7 +208,7 @@ const FIXED = "utc ";
  * pid: Linux's `starttime` ticks since boot, else `ps`'s start stamp. Null where neither is readable, which makes
  * the process unidentifiable, so nothing recorded with it is ever signalled.
  */
-export function procStartTime(pid: number): string | null {
+export function procStartTime(pid: number, ps = true): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
     const stat = readFileSync(`${machine.proc}/${pid}/stat`, "utf8");
@@ -218,6 +218,7 @@ export function procStartTime(pid: number): string | null {
   } catch {
     /* no /proc: try ps */
   }
+  if (!ps) return null;
   const start = PS_FIXED.exec(machine.ps(pid, true) ?? "")?.[1];
   return start ? `${FIXED}${start}` : null;
 }
@@ -235,12 +236,13 @@ const PS_ZOMBIE = /^Z[+<>AELNSsVWX]*(\s+(-|\S.*\d\d:\d\d:\d\d \d{4}))?$/;
 /**
  * Whether the live process `pid` is the one a start time was recorded for. "unmatched" when an older gw wrote the
  * stamp and it isn't this shell's: another process, or the same one seen from another locale or time zone. "unknown"
- * when this machine can't say: `ps` is missing, refused (a sandbox) or slow, or answers in a shape gw doesn't know.
+ * when this machine can't say: `ps` is missing, refused (a sandbox) or slow, answers in a shape gw doesn't know, or
+ * was not to be asked (`ps` false).
  */
-function identity(pid: number, start: string): "same" | "other" | "unmatched" | "unknown" {
+function identity(pid: number, start: string, ps = true): "same" | "other" | "unmatched" | "unknown" {
   // Without /proc only ps can tell a dead child its parent hasn't reaped yet from a live process.
-  if (!existsSync(join(machine.proc, "self/stat")) && PS_ZOMBIE.test(machine.ps(pid, true) ?? "")) return "other";
-  const now = procStartTime(pid);
+  if (ps && !existsSync(join(machine.proc, "self/stat")) && PS_ZOMBIE.test(machine.ps(pid, true) ?? "")) return "other";
+  const now = procStartTime(pid, ps);
   if (now === null) return "unknown";
   if (now === start) return "same";
   if (!now.startsWith(FIXED) || start.startsWith(FIXED)) return "other";
@@ -271,9 +273,9 @@ export function sameProcess(rec: ProcessRef | undefined): boolean {
 }
 
 /** Whether a process recorded on this host may still be running: false only when its boot, pid or start time says it isn't. */
-export function mayStillRun(rec: ProcessRef): boolean {
+export function mayStillRun(rec: ProcessRef, ps = true): boolean {
   if (rec.bootId && comparable(rec.bootId, bootId()) && rec.bootId !== bootId()) return false;
-  return pidAlive(rec.pid) && (!rec.start || identity(rec.pid, rec.start) !== "other");
+  return pidAlive(rec.pid) && (!rec.start || identity(rec.pid, rec.start, ps) !== "other");
 }
 
 /**
@@ -414,7 +416,7 @@ function parseLease(text: string): LeaseInfo | null {
 }
 
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
-export function leaseExpiry(lease: LeaseInfo, now = Date.now()): string | null {
+export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): string | null {
   const beat = Date.parse(lease.heartbeatAt);
   const silent = !Number.isFinite(beat) || now - beat > STALE_MS;
   // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
@@ -426,14 +428,14 @@ export function leaseExpiry(lease: LeaseInfo, now = Date.now()): string | null {
     if (id ? id !== bootId() : !lease.pidStart && recordedBeforeBoot(seen, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
     if (!pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
     if (!lease.pidStart) return null;
-    const is = identity(lease.pid, lease.pidStart);
+    const is = identity(lease.pid, lease.pidStart, ps);
     if (is === "other") return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
     // Something has that pid and nothing says it isn't the run: only an older gw's lease nobody refreshes is given up,
     // and only when ps answered.
     if (is === "unmatched" && silent) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
     return null;
   }
-  if (silent && !(mayBeThisHost(lease) && mayStillRun({ ...lease, start: lease.pidStart }))) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
+  if (silent && !(mayBeThisHost(lease) && mayStillRun({ ...lease, start: lease.pidStart }, ps))) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
   return null;
 }
 
@@ -752,8 +754,8 @@ export interface RunInspection {
 }
 
 /** A lease's doubt, to follow "pid N on host …", or nothing. */
-export function unsure(lease: LeaseInfo): string {
-  const doubt = leaseDoubt(lease);
+export function unsure(lease: LeaseInfo, ps = true): string {
+  const doubt = ps ? leaseDoubt(lease) : null;
   return doubt ? `, as far as gw can tell: ${doubt}` : "";
 }
 
@@ -761,13 +763,14 @@ export function unsure(lease: LeaseInfo): string {
  * Whether a play's run is live, stale or idle. Stale = the play is `running` and there is no lease, or the lease's
  * process is gone, belongs to an earlier boot, or has had its pid reused (same host), or (another host) its
  * heartbeat is older than STALE_MS, or it belongs to a different run than the open attempt. A fresh lease on another
- * host is always live: this never guesses about a process it can't see.
+ * host is always live: this never guesses about a process it can't see. `ps: false` is for a look every second: where
+ * there is no /proc (macOS) it starts no `ps`, so it sees that a process is gone, but not that its pid was reused, nor what gw can't tell about it.
  */
-export function inspectRun(f: Factory, play: PlayState): RunInspection {
+export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
   const lease = readLease(f, play) ?? undefined;
-  const expiry = lease ? leaseExpiry(lease) : null;
+  const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
-    if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it${unsure(lease)}` };
+    if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it${unsure(lease, ps)}` };
     return { state: "idle", lease, reason: `${play.status}; no run in progress` };
   }
   if (!lease) return { state: "stale", reason: "no process holds its run lease" };
@@ -776,7 +779,7 @@ export function inspectRun(f: Factory, play: PlayState): RunInspection {
   if (open?.runId && open.runId !== lease.runId) {
     return { state: "stale", lease, reason: `its open attempt belongs to run ${open.runId}, but the lease is ${lease.runId}` };
   }
-  return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it${unsure(lease)}` };
+  return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it${unsure(lease, ps)}` };
 }
 
 /**

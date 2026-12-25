@@ -1,4 +1,6 @@
 import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board.ts";
+import { terminalGone } from "../cli/terminal-gone.ts";
+import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
 import { gateReplan } from "../core/gate-replan.ts";
@@ -405,11 +407,19 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
   // Why the updated code can't load yet (ORCHID-720). Until it can, this driver starts no stage: the play waits, as it is.
   let reloadWaits: { file: string; why: string } | null = null;
+  const waitsOn = () => reloadWaits?.file;
   let driverError: Error | null = null; // an advance() that failed outside the engine's own handling stops the driver
+  let shown: PlayState | null = null; // as last read
+  let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
+  // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
+  const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
+  // The pane's size too: the view is fitted to it.
+  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()}`);
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
     const play = loadPlay(f, ref);
+    shown = play;
     const open = openQuestions(loadQuestions(f, play)).length;
     tellMaestro(play, open);
     const priced = creditEstimate(f, play);
@@ -430,7 +440,6 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         /* Herdr unreachable: the pane stays until the next tick or the next stage */
       }
     }
-    if (mayAdvance && driving && play.status === "running" && !advancing) recoverIfStale(f, ref);
     if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
       advancing = (o.advance ?? advance)(f, ref)
         .catch((e) => {
@@ -444,6 +453,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         .then(() => tellAboutWait(f, ref))
         .finally(() => {
           advancing = null;
+          again = true;
         });
     }
   };
@@ -494,9 +504,18 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
   for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
     // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
-    await tick(n > 0 || !wantMaestro, n);
-    if (driverError) break;
+    const mayAdvance = n > 0 || !wantMaestro;
+    const read = changes.due() || again || pendingMaestro !== null;
+    if (read) {
+      again = false;
+      await tick(mayAdvance, n);
+    } else chrome?.idle(n);
+    // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
+    if (mayAdvance && driving && !advancing && (read || run() === "stale")) recoverIfStale(f, ref);
+    if (driverError || terminalGone()) break;
+    const waited = waitsOn();
     if (n > 0 && reloadIfUpdated()) return;
+    if (waitsOn() !== waited) again = true;
     if (n === 0 && wantMaestro) {
       try {
         maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
@@ -505,11 +524,13 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         maestro = null; // the play runs without one: stages split off the viewer as before
         appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
       }
+      again = true;
       continue;
     }
     await Bun.sleep(o.intervalMs ?? 1000);
   }
-  if (advancing) await advancing; // advance() releases the run lease itself
+  // A closed window too: the run goes on, stage after stage, until the play needs a person. advance() releases the lease.
+  if (advancing) await advancing;
   if (driverError) {
     const name = refString(ref);
     const line = (driverError as Error).message.split("\n")[0]!.slice(0, 300);
