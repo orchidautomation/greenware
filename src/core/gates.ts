@@ -17,8 +17,8 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { decisions, leftOut, rawPrereqs } from "./open-settings.ts";
-import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, QUESTIONS_HEADING, short } from "./open-decisions.ts";
+import { decisions, PLANNER_FILE, quotedAside, rawPrereqs, rulingParts } from "./open-settings.ts";
+import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
@@ -401,8 +401,11 @@ export interface PendingRulings {
 export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
   const dir = playDir(f, ref);
   const p = join(dir, NEEDS_RULING);
+  const play = loadPlay(f, ref);
   const text = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
-  return { needsRuling: text || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(loadPlay(f, ref).blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
+  const { decided, item } = rulingParts(dir, text, play.planAsks?.aside);
+  const needsRuling = item && !text.endsWith(item.block) ? `${decided}\n\n${item.block}`.trim() : text;
+  return { needsRuling: needsRuling || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(play.blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
 }
 
 /** Something Gate A left open, with what a ruling on it starts with. */
@@ -413,6 +416,8 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   alsoBy?: string;
   /** The id of the plan's decision it is, when it is known to be one. */
   decision?: string;
+  /** It is about all the planner wrote itself (`planAsks.aside`), so a bare no doesn't say what should happen. */
+  planners?: true;
   /** The recommendation as needs-ruling.md reads, where `recommendation` is the plan's own. */
   inFile?: string | null;
 }
@@ -422,7 +427,10 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
  * empty audience cuts, and a function's or routine's open decisions. An approval has to answer all of them.
  */
 export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings = pendingRulings(f, ref)): OpenDecision[] {
-  const questions = asPlanned(playDir(f, ref), pending.needsRuling ? askedIn(pending.needsRuling) : [], loadPlay(f, ref).planAsks?.asked ?? []);
+  const { decided, item } = rulingParts(playDir(f, ref), pending.needsRuling ?? "", loadPlay(f, ref).planAsks?.aside);
+  const questions: ReturnType<typeof asPlanned> = asPlanned(playDir(f, ref), decided ? askedIn(decided) : []);
+  // Never read for questions: one answer of the person's own, whatever it says.
+  if (item) questions.push({ name: item.name, question: item.question, recommendation: null, follow: false, title: "", stated: false, planners: true });
   const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
   const blocked = pending.blocked.map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
   const keys = [
@@ -437,7 +445,7 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
   return [
     ...[...questions, ...(inSpec as typeof questions)].map((q) => {
       const titled = blocked.filter((b) => b.by === q);
-      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, decision: q.decision, inFile: q.inFile, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, planners: q.planners, decision: q.decision, inFile: q.inFile, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
     }),
     ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
   ];
@@ -446,24 +454,17 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
 /**
  * The questions read out of needs-ruling.md, with their text and recommendation from the plan's own `decisions` where the
  * file is theirs: a question or an option that says "recommend" or "suggest" would else be cut in the wrong place, and
- * shown, or passed on as a ruling, as something nobody wrote. The planner's own questions that no decision asks (`own`)
- * follow them. When the two don't match one for one, the file's text stands
+ * shown, or passed on as a ruling, as something nobody wrote. When the two don't match one for one, the file's text stands
  * and no decision is named, so nothing is passed on as a ruling on it (settledItems).
  *
  * The title stays the file's: it says which blocked requirement a question answers, and the whole question would claim one
  * it only mentions.
  */
-function asPlanned(dir: string, questions: Decision[], own: NonNullable<PlayState["planAsks"]>["asked"]): (Decision & { decision?: string; inFile?: string | null })[] {
-  const raw = rawPrereqs(dir);
-  const planned = decisions(raw);
-  const left = leftOut(raw, own);
-  if (!(planned.length + left.length) || planned.length + left.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
+function asPlanned(dir: string, questions: Decision[]): (Decision & { decision?: string; inFile?: string | null; planners?: true })[] {
+  const planned = decisions(rawPrereqs(dir));
+  if (!planned.length || planned.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
   return questions.map((q, i) => {
-    const d = planned[i];
-    if (!d) {
-      const { question, recommendation, quoted } = left[i - planned.length]!;
-      return { ...q, question, recommendation, quoted, follow: q.follow && !!recommendation && followable(recommendation, !!quoted) };
-    }
+    const d = planned[i]!;
     const what = d.options.find((o) => o.id === d.recommended && o.action === "approve")?.what;
     const said = what === undefined ? null : oneLine(what);
     return { ...q, inFile: q.recommendation, decision: d.id, question: short(oneLine(d.question)), recommendation: said && short(said), quoted: undefined, follow: q.follow && !!said && followable(said, /\brecommend/i.test(said)) };
@@ -719,9 +720,11 @@ interface Unsettled {
   name: string;
   /** The open decisions that is. */
   names: string[];
-  why: "open" | "script" | "stop" | "clock" | "joined" | "twice" | "none" | "against";
+  why: "open" | "script" | "stop" | "clock" | "joined" | "twice" | "none" | "against" | "unsaid";
 }
 
+/** An answer that something isn't settled, without what to do about it. */
+const BARE_NO = /^\W*(?:no|nope|nah|not (?:all|all of it|everything|yet|settled|really))\W*$/i;
 /** What follows the number or key in a ruling: `: <answer>`, `= <answer>` or `as recommended`. */
 const ANSWER = String.raw`\s*(?:[:=]\s*(.*)|(as recommended\.?))$`;
 /** A question's number as a person types it: `1`, `01`, `Q2`, and `D-1`, `1.2`, `b`, which gw reads only to pass them on, on its own or as `(1)`, `[1]`, `#1`, `Question 1`. */
@@ -839,6 +842,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
         : joined(text, said.answer).length ? "joined"
         // The file has two of each number: "1: yes; 2: no; 1: 25" can be both sections' answers, or a change of mind.
         : said.names.some((n) => byName.get(n)!.numberedBy === "repeated" && holder.has(n) && given[holder.get(n)!]?.answer !== said.answer) ? "twice"
+        : said.names.some((n) => byName.get(n)!.planners) && BARE_NO.test(said.answer) ? "unsaid"
         : !takes || !/[\p{L}]/u.test(said.answer) ? unsettled(said.answer)
         : said.names.some((n) => byName.get(n)!.recommendation === null) ? "none"
         : said.names.some((n) => !byName.get(n)!.follow) ? "against" : null;
@@ -953,6 +957,7 @@ const UNSETTLED: Record<Unsettled["why"], string> = {
   twice: "is a second answer to a number the file uses more than once",
   none: "takes a recommendation the planner didn't give",
   against: "takes a recommendation that says no, waits or sets a condition",
+  unsaid: "doesn't say what should happen instead",
 };
 
 /** The refusal of words that aren't a yes or a ruling, or of rulings that leave something open: what gw read, what still needs an answer, and the commands to choose from. */
@@ -1064,9 +1069,15 @@ export function ruledAtGateA(f: Factory, state: PlayState): Map<string, string> 
   const pending = pendingRulings(f, state);
   const open = openDecisions(f, state, pending);
   const { answers } = sortWords(state, words, pending, open, true);
-  const byId = new Map(open.flatMap((d) => (d.decision ? [[d.name, `decision.${d.decision}`] as const] : [])));
+  const byId = new Map(open.flatMap((d): [string, string][] => (d.planners ? [[d.name, PLANNERS_TEXT]] : d.decision ? [[d.name, `decision.${d.decision}`]] : [])));
   return new Map(ruledOn({ open, answers }).flatMap((r) => [[r.name, r.ruling] as const, ...(byId.has(r.name) ? [[byId.get(r.name)!, r.ruling] as const] : [])]));
 }
+
+/** The id of the person's answer about what the planner wrote itself (ruledAtGateA, settledItems). */
+export const PLANNERS_TEXT = "planner-text";
+
+/** What the planner wrote itself, at the end of a feedback file: beside the person's words and never among them (personsWords). */
+const plannersText = (aside: string | undefined, about: string): string => (aside ? `\n${PLANNER_HEADING}\n\n${about} It is the planner's text, not a ruling.\n\n${quotedAside(aside)}\n` : "");
 
 /** For Build, which question each number is, when the numbers are gw's and not the file's. The planner's words, so readers of the person's own cut them off (personsWords). */
 function questionsByNumber(open: OpenDecision[]): string {
@@ -1508,17 +1519,22 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const answering = answers.length ? `which answer ${answers.join(" and ")}` : "which answer the open decisions in the spec";
     writeAtomic(
       join(playDir(f, ref), "feedback", `gate-A-rulings-${Date.now()}.md`),
-      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec.\n\n${rulings.join("\n")}\n${questionsByNumber(read?.open ?? [])}`,
+      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec.\n\n${rulings.join("\n")}\n${questionsByNumber(read?.open ?? [])}${plannersText(state.planAsks?.aside, `Ruling ${read?.open.find((o) => o.planners)?.name ?? ""} above answers this.`)}`,
     );
   }
 
   if (d.decision === "rejected") {
     const feedback = join(playDir(f, ref), "feedback", `gate-${d.gate}-${Date.now()}.md`);
-    writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${d.comment!.trim()}\n`);
+    // What the planner wrote itself stays open until the person has answered it: "watch only three accounts" says nothing of it.
+    const own = d.gate === "A" && state.planAsks?.aside ? openDecisions(f, state, pending) : [];
+    const item = own.find((x) => x.planners);
+    const answered = item && sortWords(state, d.comment!, pending, own, true).answers.has(item.name);
+    const stillOpen = item && !answered ? state.planAsks?.aside : undefined;
+    writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${d.comment!.trim()}\n${answered ? plannersText(state.planAsks?.aside, `Ruling ${item.name} above answers this.`) : ""}`);
     const back = (d.to as StageId | undefined) ?? (d.approveReplan ? undefined : answersStage(state, d.gate, d.comment!, pending.needsRuling)) ?? revisionStage(state.deliverable, d.gate);
     // The planner's old questions are answered by this feedback; a replan that still needs one writes it again.
     if (d.gate === "A" || back === "plan") {
-      rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
+      for (const name of stillOpen ? [NEEDS_RULING] : [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
       if (d.gate === "B") rmSync(approvalPath(f, ref, "A"), { force: true });
     }
     // A Gate B rejection takes a build loop while one is left; with none left it still goes back, but the play stops for a person to start a fresh budget.
@@ -1552,7 +1568,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       goLive: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
-      ...(d.gate === "A" || back === "plan" ? { planAsks: undefined } : {}),
+      ...(d.gate === "A" || back === "plan" ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
       buildLoops: loops,
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
@@ -1707,7 +1723,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     if (rulings.length) d.answered?.(rulings);
   }
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
-  rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
+  for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
   setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
