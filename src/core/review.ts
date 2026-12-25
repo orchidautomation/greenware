@@ -12,7 +12,7 @@ import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
-import { leftoverSignals, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
+import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
@@ -120,11 +120,17 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
       const now = states.get(s.key)!;
       const done = now.state === "same";
       const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
-      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
+      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "kept" ? " (not created: you kept another signal for it)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
       // Whole, never cut: this is exactly what approving authorizes (prereqs.json is hashed into the approval).
       if (now.state === "none") lines.push({ text: `    ${signalCommand(s)}`, tone: "dim" });
       if (now.state === "unconfirmed") lines.push({ text: `    An earlier create of it may have reached Clay and was never confirmed, so approving doesn't send it again. Look in gw clay signals list; if it's there: gw todo done ${ref} ${s.key} --value "<its sig_ id>"`, tone: "warn" });
+      if (now.state === "kept") lines.push({ text: `    The workflow listens to the one you kept, not to the one above. ${keptLine(f, play, s.key, now)}`, tone: "warn" });
       if (now.state !== "changed" && now.state !== "unknown") continue;
+      if (!now.id && !now.trigger) {
+        lines.push({ text: `    It is recorded done without a signal id, so gw can't tell whether you have one in Clay. If you don't, this clears that record, and approving creates it paused: ${recreateCommand(play, s.key)}`, tone: "warn" });
+        lines.push({ text: `    If you do, name it for this plan: ${settleSignal(play, s.key, now).keep}`, tone: "warn" });
+        continue;
+      }
       const { keep, replace } = settleSignal(play, s.key, now);
       lines.push({ text: `    was: ${now.was ? signalCommand(now.was) : "nothing on file says which config its signal was made with"}`, tone: "warn" });
       lines.push({ text: `    now: ${signalCommand(s)}`, tone: "warn" });
@@ -136,7 +142,9 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
   }
   for (const x of leftoverSignals(f, play, prereqs.signals)) {
-    lines.push({ text: `  An earlier plan's signal for ${x.key} (${[x.id, x.trigger].filter(Boolean).join(", trigger ")}) is not in this plan. If you haven't deleted it, it is still in Clay and stays as it is: gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger}`, tone: "warn" });
+    const label = [x.id, x.trigger].filter(Boolean).join(", trigger ");
+    const drop = `gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger ?? '"<its td_ id, from gw clay signals list>"'}`;
+    lines.push({ text: `  ${x.beside ? `Another signal for ${x.key} (${label}) was made or recorded for this play, and the workflow doesn't listen to it.` : `An earlier plan's signal for ${x.key} (${label}) is not in this plan.`} If you haven't deleted it, it is still in Clay and stays as it is: ${drop}`, tone: "warn" });
   }
   const reopened = reopenedTodos(f, play);
   if (reopened.length) {

@@ -63,7 +63,7 @@ import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSetting
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { decisionsText, openPlanErrors, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { casesCoverSignal, guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
-import { createApprovedSignals, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
+import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { missingSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
@@ -1057,11 +1057,11 @@ function stageAddendum(f: Factory, play: PlayState): string {
   const dir = playDir(f, play);
   if (play.stage === "verify" || play.stage === "audit") {
     const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(testRowsFor(f, play), "verify") : "";
-    return rows + settledPrompt(settledItems(f, play), play.stage);
+    return rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
   }
   if (play.stage === "document") {
     const owed = owedTodos(f, play);
-    return owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "";
+    return keptSignalsPrompt(f, play) + (owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "");
   }
   if (play.stage !== "build" || play.deliverable !== "workflow") return "";
   const settings = playSettings(f, play);
@@ -1077,7 +1077,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
   if (later.length) {
     parts.push(`\n\n## Not done yet, and not a reason to stop\n\nThe plan put these before Build, but they are due before go-live. Build without them: guess nothing, and end a row that needs one as held, with the reason.\n\n${later.map((x) => `- \`${x.key}\`: ${x.what}`).join("\n")}\n`);
   }
-  return parts.join("") + testRowsPrompt(testRowsFor(f, play), "build");
+  return parts.join("") + keptSignalsPrompt(f, play) + testRowsPrompt(testRowsFor(f, play), "build");
 }
 
 /** Write the play's test rows, and keep what Greenware invented on file: a replan writes others, and the old ones stay in Clay. */

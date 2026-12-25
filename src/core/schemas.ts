@@ -721,6 +721,16 @@ export const TodoAsks = z.object({
 });
 export type TodoAsks = z.infer<typeof TodoAsks>;
 
+/** A signal already in Clay that a person kept for a plan describing another one (engine-signals.ts). */
+export const KeptSignal = z.object({
+  /** The prereqs.json entry it was made from, and the audience ids it watches. Absent when nothing on file says. */
+  config: z.record(z.string(), z.unknown()).optional(),
+  watches: z.array(z.string()).optional(),
+  /** The audience ids the plan's own signal would watch, from the approval it was kept for. Absent until Gate A is approved again. */
+  plan: z.array(z.string()).optional(),
+});
+export type KeptSignal = z.infer<typeof KeptSignal>;
+
 export const SetupRecord = z.object({
   appliedAt: z.string(),
   /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
@@ -746,7 +756,10 @@ export const SetupRecord = z.object({
     doneAt: z.string().optional(),
     /** What it asked when it was recorded done; absent on a record from before this was kept. */
     asks: TodoAsks.optional(),
+    kept: KeptSignal.optional(),
   })),
+  /** Signals a person recorded that no to-do holds any more: still in Clay, as far as gw knows (leftoverSignals). */
+  oldSignals: z.array(z.object({ key: z.string(), id: z.string() })).optional(),
 });
 export type SetupRecord = z.infer<typeof SetupRecord>;
 
