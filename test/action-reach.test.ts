@@ -189,8 +189,8 @@ describe("what a test run would reach outside Clay, for the guard", () => {
 
   test("the whole graph: every step that can send or write, by the name a person gave it", () => {
     expect(outsideSteps(nodes, [])).toEqual([
-      { id: "n_crm", name: "Update the deal", kind: "sends", why: "writes or sends outside Clay (hubspot-update-object)" },
-      { id: "n_slack", name: "Tell the AE", kind: "sends", why: "writes or sends outside Clay (send-message-to-channel-botname)" },
+      { id: "n_crm", name: "Update the deal", kind: "sends", what: '"hubspot-update-object"', why: "writes or sends outside Clay (hubspot-update-object)" },
+      { id: "n_slack", name: "Tell the AE", kind: "sends", what: '"send-message-to-channel-botname"', why: "writes or sends outside Clay (send-message-to-channel-botname)" },
     ]);
   });
 

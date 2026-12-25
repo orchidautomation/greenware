@@ -13,6 +13,10 @@ const ADDRESS = /^(?:http|request|api|endpoint|base|full)?[\s_-]*(?:url|uri|endp
 /** A header or a parameter some servers take for the method, whatever the request itself says. */
 const OVERRIDE = /x[-_](?:http[-_])?method(?:[-_]?override)?$|method[-_]?override|^_method$|[?&;"'\s{,]_method\b/i;
 const MENTIONS = /method|verb\b/i;
+/** A call written out as a command: `curl -X POST …`. */
+const COMMAND = /\bcurl\b|(?:^|\s)(?:-X|--request)[\s=]*[A-Za-z]/;
+/** What an input's description holds that fixes no value. */
+const DESCRIBES: ReadonlySet<string> = new Set(["type", "description", "title", "name", "format", "examples", "required", "nullable", "const", "default"]);
 /** Settings that go out with the call, beside its address. */
 const SENT = /header|query|param|body|payload/i;
 /** Says something of a step or an input, and nothing of the call. */
@@ -45,6 +49,9 @@ function decoded(s: string): string {
 }
 const fromRow = (v: unknown): boolean => (typeof v === "string" ? v.includes("{{") : Array.isArray(v) ? v.some(fromRow) : isRecord(v) && ((typeof v.type === "string" && v.type !== "static" && ("expression" in v || "candidates" in v)) || typeof v.sourceNodeId === "string" || Object.values(v).some(fromRow)));
 
+/** Whether an entry is this action, or has it anywhere inside. */
+const holds = (v: unknown, action: string): boolean => (Array.isArray(v) ? v.some((x) => holds(x, action)) : isRecord(v) && (v.actionKey === action || Object.values(v).some((x) => holds(x, action))));
+
 /** The call an HTTP action makes, from the whole step: Clay may keep a setting on the tool entry, on the step or under `nodeConfig`. */
 export function httpCall(step: unknown, action: string): HttpCall {
   const methods = new Set<string>();
@@ -54,7 +61,13 @@ export function httpCall(step: unknown, action: string): HttpCall {
   const method = (v: unknown, described = false): void => {
     if (v === undefined || v === null || v === "") return;
     // An input's description says nothing of its value, unless it pins where that comes from.
-    if (described && isRecord(v) && v.sourceNodeId === undefined && v.sourcePath === undefined) return [v.const, v.default].forEach((x) => method(x));
+    if (described && isRecord(v) && v.sourceNodeId === undefined && v.sourcePath === undefined) {
+      [v.const, v.default].forEach((x) => method(x));
+      // A value, a list of choices, an expression: whether Clay sends it isn't known, unless it is GET all the same.
+      const get = (x: unknown): boolean => (Array.isArray(x) ? x.length > 0 && x.every(get) : READS.test((fixed(x) ?? "").trim()));
+      if (Object.entries(v).some(([k, x]) => !DESCRIBES.has(k) && x !== null && x !== undefined && !get(x))) unclear = true;
+      return;
+    }
     // GET, and something else beside it: which of the two counts isn't known.
     if (fixed(v) === undefined && isRecord(v) && v.type === "static" && READS.test(text(v.value).trim())) return void (unclear = true);
     const name = decoded(fixed(v) ?? "").trim();
@@ -89,7 +102,7 @@ export function httpCall(step: unknown, action: string): HttpCall {
         } catch {
           unclear = true;
         }
-      } else if (MENTIONS.test(s) && !PROSE.has(under)) unclear = true;
+      } else if ((MENTIONS.test(s) || COMMAND.test(s)) && !PROSE.has(under)) unclear = true;
       return;
     }
     if (Array.isArray(v)) return v.forEach((x) => walk(x, under));
@@ -105,8 +118,8 @@ export function httpCall(step: unknown, action: string): HttpCall {
     if (named !== undefined && held !== undefined) setting(named, held, under);
     for (const [k, x] of Object.entries(v)) if (!(PROSE.has(k) && typeof x === "string")) setting(k, x, under);
   };
-  // What another action of the same step holds isn't this one's: it is judged for itself.
-  walk(isRecord(step) && Array.isArray(step.tools) ? { ...step, tools: step.tools.filter((x) => !isRecord(x) || typeof x.actionKey !== "string" || x.actionKey === action) } : step, "");
+  // What another action of the same step holds isn't this one's: it is judged for itself, unless this one is inside it.
+  walk(isRecord(step) && Array.isArray(step.tools) ? { ...step, tools: step.tools.filter((x) => !isRecord(x) || typeof x.actionKey !== "string" || holds(x, action)) } : step, "");
   const does = !entries || gets < entries || other || overridden ? "sends" : unclear ? "unclear" : "reads";
   const said = [...methods].join(" or ");
   const how = does === "reads" ? said : overridden ? `${said ? `${said}, or another method` : "a method"} its settings bring:` : does === "unclear" ? "a method Greenware can't tell for sure:" : said && (other || !entries) ? said : "no method given:";

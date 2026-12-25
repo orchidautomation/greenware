@@ -488,7 +488,19 @@ def handler(context):
 
 A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
 
-**Greenware looks inside functions and agents.** It reads a workflow function's published steps, a table function's columns and a saved Claygent's tools in Clay. A column that writes or sends counts as a write. So does an agent's tool, unless it searches the web or reads documents.
+**Greenware looks inside functions and agents.** It reads a workflow function's published steps, a table function's columns and a saved Claygent's tools in Clay. A column that writes or sends counts as a write. An agent's tools are judged one by one, like a step's: searching the web, reading documents, a lookup from Clay's list of actions and a function that only reads are fine, and a tool that writes or sends counts as a write. A function that an agent can call by itself is judged for any inputs, because the agent chooses them: a `run_mode` fixed at `test` by another step that calls the same function holds nothing off there. With an MCP server, a browser or a tool Greenware doesn't know, Build passes, no test runs through the agent, and Gate B lists it with the tool's name:
+
+```txt
+  "Research the account": is an agent (c_research) that can use the MCP server "notion", and Greenware can't tell what that does, so it counts as a write. If it only reads, say so with gw client read-only acme c_research --play lookalikes-01. …
+```
+
+The line names each tool that sends or that Greenware can't judge, what is known to send first:
+
+```txt
+  "Tell the AE": is an agent (c_notify) that can use "slack-send-message-to-dm", which writes or sends outside Clay (slack-send-message-to-dm), and is an agent (c_notify) that can use the MCP server "notion", and Greenware can't tell what that does, so it counts as a write. Once live, it acts on real people
+```
+
+With more than five of them the first four are described in full, and the rest follow by name: `It may also write or send through "hubspot", t_104 and t_105`. After 60 names the line says how many more there are.
 
 **What Greenware can't see counts as a write until you say it only reads.** Reading a table's columns needs a Clay Enterprise plan, some columns don't say what they do, and Clay shows only the current version of a Claygent. When a play reaches Gate A, Greenware asks Clay first and lists only what it couldn't settle:
 
@@ -987,7 +999,7 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
-On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs.
+On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
 
 ### Gate B records the cuts as recipes
 
@@ -1098,8 +1110,8 @@ If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 3
 ```
 
 - **With `--expect <hash>`** only that review counts. The hash you read before doesn't work again while Clay shows something else.
-- **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. When nobody opened one, it is about the list the play reached Gate B with, and it is refused once, to show you the review, if that list held news: a step that began to send since it was tested, or something Clay gave no answer about. A script that runs `gw approve` with no hash still works while Clay shows the same.
-- **When Clay gives no answer**, Greenware asks once more. If there is still none, the review names the part it couldn't read and has a hash of its own. Approving it means you approve without knowing what that part does, so a Clay that stays silent never leaves a play stuck.
+- **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. When nobody opened one, it is about the list the play reached Gate B with, and it is refused once, to show you the review, if that list held news: a step that began to send since it was tested, or something Clay gave no answer about. A script that runs `gw approve` with no hash still works while Clay shows the same. The answer then says which review the approval covered and when it was shown: `This approval covers the Gate B review shown at 2026-08-14 09:12 UTC, hash 3849f2a4…`. The play's `approvals/B.json` keeps both.
+- **When Clay gives no answer**, Greenware asks again after a short wait, up to four times and for about 10 seconds in all. If there is still none, the review names the part it couldn't read and has a hash of its own. Approving it means you approve without knowing what that part does, so a Clay that stays silent never leaves a play stuck.
 
 [What to do when it is refused](/reference/troubleshooting#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review).
 
@@ -1366,7 +1378,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
 | Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
-| Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
+| Gate B | the verdicts, the unverified count, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
 | Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, quiet) or stale briefs, each with its command | green |

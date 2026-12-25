@@ -22,6 +22,9 @@ import { refuseSecrets, type Vouched } from "./secrets.ts";
  * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
 
+/** The data a held test runs on, as Greenware's own receipt of the held call says (src/clay/held.ts): test rows, another run's data, or typed inputs. Without that receipt it counts as typed. */
+export interface HeldData { rows?: string[]; sourceRun?: string; typed?: true }
+
 /** A step a test could run that sends or writes outside Clay, or may: as the draft was when the test started (ORCHID-739). */
 export interface LeavingStep {
   id: string;
@@ -75,6 +78,8 @@ export interface LedgerCall {
   changedRows?: boolean;
   /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
   started?: string[] | null;
+  /** On the approval of a held test: what it runs on. Absent from an older gw. */
+  held?: HeldData;
   /** On a test: the steps it could run that may leave Clay, as the draft was then. Absent when the draft couldn't be read, and from an older gw. */
   leaves?: LeavingStep[];
   /** On a test, refused ones too: what those steps were then. */

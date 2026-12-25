@@ -863,6 +863,8 @@ export const Approval = z.object({
   maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
+  /** Gate B: the review of the draft's steps this approval covers, and when it was shown. Without a hash it is what the play reached the gate with. */
+  review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
   /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
   fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),

@@ -607,6 +607,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
+  let reviewed: string | undefined;
+  /** An approval of Gate B names the review printed here: without its hash it is about whichever was opened last. */
+  const withHash = (command: string) => (reviewed && command.startsWith("gw approve ") ? `${command} --expect ${reviewed}` : command);
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
@@ -687,6 +690,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
     const { hash, steps } = openGateReview(f, ref, "B");
     if (hash) {
+      reviewed = hash;
       say(dim(`gate B hash ${hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
@@ -708,11 +712,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${withHash(forPerson(a.command))}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "show");
-  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext({ ...step, command: withHash(step.command) }, width)}`);
   return 0;
 }
 
