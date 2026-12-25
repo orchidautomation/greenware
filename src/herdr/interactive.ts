@@ -629,7 +629,7 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => unknown, 
     }
     const tab = open(play);
     say(`${green("✓")} Created ${refString(play)}.`);
-    if (tab === false) console.log(nextLine(`gw run ${refString(play)}`, "starts it"));
+    if (tab === false) console.log(nextLine(`gw run ${refString(play)} --detach`, "starts it in the background"));
     else say(`It is in the workspace gw:${play.client}, in the tab ${play.id}.`);
     await r.question(dim("Enter to close › ")); // the pane closes when this returns
     return 0;

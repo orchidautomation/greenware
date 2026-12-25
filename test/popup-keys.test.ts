@@ -129,7 +129,7 @@ for (const [name, paste] of PASTES) {
     await p.says("raw idea › ");
     p.type(`${paste(idea)}\r`);
     await p.says("Enter to close › ");
-    expect(p.shown()).toContain(`next: gw run acme/${listPlays(t.f)[0]!.id}`); // no Herdr here, so no tab has it
+    expect(p.shown()).toContain(`next: gw run acme/${listPlays(t.f)[0]!.id} --detach   # starts it in the background`); // no Herdr here, so no tab has it
     p.type("\r");
     expect(await p.ended()).toBe(0);
     expect(listPlays(t.f).map((x) => x.idea)).toEqual([idea]);
