@@ -7,7 +7,7 @@ import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
-import { postBuildChecks } from "../src/core/checks.ts";
+import { postBuildChecks, runPublish } from "../src/core/checks.ts";
 import { toldRows } from "../src/core/verify-evidence.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { loadClient } from "../src/core/factory.ts";
@@ -429,4 +429,6 @@ test("ORCHID-248: changing a suppression list after Build flags Gate B, blocks a
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nlatecustomer.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
   expect(isGateApproved(t.f, ref, "B")).toBe(false);
+  // And Publish itself puts nothing live on the old list.
+  expect(runPublish(t.f, loadPlay(t.f, ref))).toMatchObject({ ok: false, error: expect.stringContaining("Suppression list changed after Build (customers)") });
 }, 60_000);

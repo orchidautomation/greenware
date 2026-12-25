@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { workflowOwner } from "../clay/actions.ts";
@@ -9,17 +9,15 @@ import { nowIso, sha256 } from "./fsutil.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
 import { canonical } from "./integrity.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
-import { isUnread, livePlays, pauseTarget, type PauseTarget, targetOf } from "./live-plays.ts";
+import { pauseTarget, type PauseTarget } from "./live-plays.ts";
 import { type Caller, callersOf, clean, count, type FoundSchedule, otherStarts, pages, publishedVersion, reachedFrom, readMap, Reads, readSchedules, readStarts, reason, savedSchedule, scheduleOwners, startName, strings, type Touched, workflowUrl } from "./live-starts.ts";
 import { graphChanges, readLiveState, readSnapshotGraph, readTriggers, snapshotGraph, stateChanges } from "./live-state.ts";
-import { updateListCommand } from "./opt-outs.ts";
+import { type Block, ListGuard, type WouldRun } from "./live-lists.ts";
 import { loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
-import { listPlaysWithProblems, loadPlay, playDir, type PlayRef, refString } from "./play.ts";
-import { quoted, shellArg } from "./printable.ts";
+import { loadPlay, type PlayRef, refString } from "./play.ts";
+import { shellArg } from "./printable.ts";
 import { refuseInStage } from "./questions.ts";
 import { oneLine, visible } from "./reasons.ts";
-import { snapshotOf } from "./snapshot.ts";
-import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 
 export { startName } from "./live-starts.ts";
 
@@ -267,8 +265,8 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
       const found = readStarts(s, caller);
       await offer(workflowAlso(s, w, found.filter((x) => x.ours)), found);
     }
-    for (const { start: x, saved } of readSchedules(s, touched, owners).filter((y) => !y.start.own)) {
-      await offer({ kind: "schedule", id: x.id, name: x.label, play: owners.get(x.id) ?? null, starts: x.ours ? [x] : [], stops: `It names "${x.workflowName}"; whatever else it was told to do stops too.` }, [x], [saved]);
+    for (const { start: x, saved, unnamed } of readSchedules(s, touched, owners).filter((y) => !y.start.own)) {
+      await offer({ kind: "schedule", id: x.id, name: x.label, play: owners.get(x.id) ?? null, starts: x.ours ? [x] : [], stops: unnamed ? "resources.json lists it as this play's, but its instructions don't name the play's workflow: whatever it was told to do stops." : `It names "${x.workflowName}"; whatever else it was told to do stops too.` }, [x], [saved]);
     }
     result.unused = [...named].filter((id) => !seen.has(id));
     const declined = new Set(result.also.flatMap((x) => x.starts.map((y) => y.id)));
@@ -370,15 +368,6 @@ function stillGoing(s: Session, touched: Touched[], own: Touched, graph: { nodes
   }
 }
 
-/** Why nothing may start: a list that changed, or one nobody can date. There is no override. */
-export interface Block {
-  /** The play it is about. */
-  ref: string;
-  why: string;
-  /** The command that puts it right. */
-  next: string | null;
-}
-
 export interface ResumePreview {
   ref: string;
   record: PauseRecord;
@@ -390,6 +379,8 @@ export interface ResumePreview {
   changes: string[];
   /** Any of these, and resume starts nothing. */
   blocked: Block[];
+  /** What would run and whose lists nobody can check here: said, and a person is asked, `--yes` or not. */
+  unchecked: string[];
   /** What stays stopped: runs and sequences Clay paused along with it. */
   stays: string[];
   /** Fingerprint of everything above, so a yes covers only what was shown. */
@@ -414,46 +405,6 @@ function scheduleChanges(was: SavedSchedule | undefined, now: SavedSchedule): st
     ...(canonical(was.scheduleConfig ?? null) !== canonical(now.scheduleConfig ?? null) ? [`${who} runs at other times: ${around(canonical(was.scheduleConfig ?? null), canonical(now.scheduleConfig ?? null))}`] : []),
     ...(was.permissionMode !== now.permissionMode ? [`${who} may do something else without asking: ${was.permissionMode || "(unset)"} → ${now.permissionMode || "(unset)"}`] : []),
   ];
-}
-
-/**
- * Every play that would run again, against the opt-out lists saved now. `ids` is everything a start reaches, so a
- * caller that is a play, and a play it calls in turn, are held to it too.
- */
-function optOutBlocks(f: Factory, ref: PlayRef, ids: ReadonlySet<string>, own: string): Block[] {
-  const entries = livePlays(f, ref.client);
-  const plays = new Map([[refString(ref), { play: loadPlay(f, ref), id: own }]]);
-  for (const x of entries) {
-    const live = targetOf(x);
-    if (live && ids.has(live.workflowId)) plays.set(x.ref, { play: x.play, id: live.workflowId });
-  }
-  const out: Block[] = [];
-  for (const [who, { play }] of plays) {
-    const rebuild = `gw idea ${play.client} ${quoted(`change ${who}: rebuild it with the current opt-out lists`)}`;
-    try {
-      const snap = snapshotOf(f, play);
-      const old = suppressionListDrift(f, play, snap?.suppressionHashes);
-      if (old.length) {
-        out.push({ ref: who, why: `${old.length === 1 ? "an opt-out list" : "opt-out lists"} changed since it went live (${old.map((x) => `"${x}"`).join(", ")}), and it still holds the old one: starting it contacts people on the new list`, next: updateListCommand(play.client, who, old[0]!) });
-        continue;
-      }
-      if (snap?.suppressionHashes) continue;
-      const file = (name: string) => existsSync(join(playDir(f, play), name));
-      const lists = Object.keys(planSuppressionHashes(f, play));
-      if (!snap && file("snapshot.json")) out.push({ ref: who, why: "its snapshot.json isn't as this factory signed it, so nobody can tell which opt-out lists it holds", next: rebuild });
-      else if (lists.length) out.push({ ref: who, why: `no record says which version of ${lists.map((x) => `"${x}"`).join(", ")} it holds`, next: updateListCommand(play.client, who, lists[0]!) });
-      else if (!file("plan.md")) out.push({ ref: who, why: "its plan.md is missing, so nobody can tell which opt-out lists it uses", next: rebuild });
-    } catch (e) {
-      out.push({ ref: who, why: `which opt-out lists it holds couldn't be read: ${(e as Error).message}`, next: rebuild });
-    }
-  }
-  // A workflow no readable play claims may be the one a damaged record is about.
-  const known = new Set([...plays.values()].map((x) => x.id));
-  if ([...ids].some((id) => !known.has(id))) {
-    const lost = [...entries.flatMap((x) => (isUnread(x) && !x.live ? [{ ref: x.ref, why: x.problem }] : [])), ...listPlaysWithProblems(f, ref.client).problems.filter((x) => existsSync(join(playDir(f, x.ref), "published.json"))).map((x) => ({ ref: refString(x.ref), why: "its state.json can't be read" }))];
-    out.push(...lost.map((x) => ({ ref: x.ref, why: `it may start too, and nobody can tell which opt-out lists it holds: ${x.why}`, next: "gw doctor" })));
-  }
-  return out;
 }
 
 export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePreview> {
@@ -486,29 +437,37 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   for (const x of wanted.filter((y) => y.kind === "schedule" && schedules.has(y.id))) changes.push(...scheduleChanges(record.schedules.find((y) => y.id === x.id), savedSchedule(schedules.get(x.id)!)));
 
   const map = await readMap(s);
+  const guard = new ListGuard(f, ref.client, map);
+  const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
   const others = otherPauses(f, ref);
   const starts: Start[] = [];
   const left: ResumePreview["left"] = [];
-  const reached = new Set<string>();
-  const unread = new Set<string>();
+  let run: WouldRun | undefined;
   for (const x of wanted) {
     const status = x.kind === "schedule" ? schedules.get(x.id)?.status : states.get(x.workflowId!)?.triggers.find((t) => t.id === x.id)?.status;
-    const runs = reachedFrom(map, x.workflowId!);
+    // A schedule runs whatever its instructions name now, not only the workflow it was paused for.
+    const told = schedules.get(x.id);
+    const seeds = [x.workflowId!, ...(told ? guard.named(String(told.prompt ?? "")).ids : [])];
+    const runs = new Set(seeds.flatMap((id) => [...reachedFrom(map, id).ids]));
     // Another play a person paused stays paused, whether its own pause found this start or this start only leads to it.
-    const shared = others.find((o) => o.record.starts.some((y) => y.id === x.id) || runs.ids.has(o.record.workflowId));
+    const shared = others.find((o) => o.record.starts.some((y) => y.id === x.id) || runs.has(o.record.workflowId));
     if (status === undefined) left.push({ start: x, why: "it no longer exists in Clay" });
     else if (status !== "paused") left.push({ start: x, why: status === "live" || status === "active" ? "it already runs again in Clay" : `it is "${String(status)}" in Clay now` });
     else if (x.sent) left.push({ start: x, why: "an earlier gw resume started it and couldn't read it back, so someone may have paused it since. Start it in Clay if it should run" });
     else if (shared) left.push({ start: x, why: `it also starts ${refString(shared.ref)}, which is still paused; gw resume ${refString(shared.ref)} starts it`, keptFor: shared.ref });
+    else if (retired && x.kind === "trigger" && x.own) left.push({ start: x, why: "the play is retired and unpublished, so its own trigger stays paused" });
     else {
       starts.push(x);
-      runs.ids.forEach((id) => reached.add(id));
-      runs.unread.forEach((name) => unread.add(name));
+      run = guard.reach(x.kind === "trigger" ? [x.workflowId!] : [], run);
+      if (told) run = guard.schedule(savedSchedule(told), run);
+      // Whatever its instructions say now, it was stopped because it starts this one.
+      if (x.kind === "schedule") for (const id of reachedFrom(map, x.workflowId!, [record.workflowId]).ids) run.ids.add(id);
     }
   }
-  const blocked = !starts.length ? [] : [
-    ...optOutBlocks(f, ref, reached, record.workflowId),
-    ...[...unread].map((name) => ({ ref: s.ref, why: `the steps of the live workflow "${name}", which would run too, couldn't be read, so nobody can tell which plays start with it. Try again in a minute`, next: null })),
+  const lists = run ? guard.check(run) : { blocked: [], unchecked: [] };
+  const blocked = !run ? [] : [
+    ...lists.blocked,
+    ...[...run.unread].map((name) => ({ ref: s.ref, why: `the steps of the live workflow "${name}", which would run too, couldn't be read, so nobody can tell which plays start with it. Try again in a minute`, next: null })),
     ...(map.whole ? [] : [{ ref: s.ref, why: `which plays would start with it couldn't be read: ${s.unread[0]}. Try again in a minute`, next: null }]),
   ];
   const stays = [
@@ -518,8 +477,8 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
       return paused.rows.length ? [`${paused.more ? "at least " : ""}${paused.rows.length} paused run${paused.rows.length === 1 ? "" : "s"} of "${w.name}" stay${paused.rows.length === 1 ? "s" : ""} paused: resume or cancel ${paused.rows.length === 1 ? "it" : "them"} in Clay (${workflowUrl(w.workflowId)})`] : [];
     }),
   ];
-  const shown = sha256([canonical({ starts: starts.map((x) => x.id), left: left.map((x) => [x.start.id, x.why]), changes, blocked, live: [...states.values()], schedules: wanted.flatMap((x) => (schedules.has(x.id) ? [savedSchedule(schedules.get(x.id)!)] : [])) })]);
-  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, stays }), shown };
+  const shown = sha256([canonical({ starts: starts.map((x) => x.id), left: left.map((x) => [x.start.id, x.why]), changes, blocked, unchecked: lists.unchecked, live: [...states.values()], schedules: wanted.flatMap((x) => (schedules.has(x.id) ? [savedSchedule(schedules.get(x.id)!)] : [])) })]);
+  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), stays }), shown };
 }
 
 function versionChanges(s: Session, was: LiveState, now: LiveState): string[] {

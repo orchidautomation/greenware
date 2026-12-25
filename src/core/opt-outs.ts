@@ -2,12 +2,12 @@ import { checkedItems, loadCheck } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { nodeReach } from "./golive.ts";
 import type { InboxItem } from "./inbox.ts";
+import { updateListCommand } from "./live-lists.ts";
 import { type LivePlay, livePlays, targetOf } from "./live-plays.ts";
 import { sharedMap, startsNow } from "./live-starts.ts";
 import { provenPause } from "./pause-record.ts";
-import { quoted } from "./printable.ts";
 import type { SnapshotRecord } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { playSnapshot } from "./snapshot.ts";
 import { planSuppressionHashes, suppressionListDrift, suppressionListHash, suppressionListSince } from "./suppression.ts";
 
 /**
@@ -33,6 +33,8 @@ export interface ListNow extends OldList {
   stopped: boolean;
   /** Why Greenware can't say it is stopped, though it saw nothing live. It counts as sending. */
   doubt?: string;
+  /** Clay says it isn't published, and `doubt` is what could start it all the same. */
+  unpublished?: true;
 }
 
 const sends = (snap: SnapshotRecord | null) => {
@@ -44,7 +46,7 @@ export function oldLists(f: Factory, client?: string): OldList[] {
   return livePlays(f, client).flatMap((entry) => {
     const live = targetOf(entry);
     if (!live) return []; // gw check names a play whose publish record can't be read
-    const snap = snapshotOf(f, live.play);
+    const { snap } = playSnapshot(f, live.play, live.kind === "workflow" ? live.workflowId : undefined);
     const lists = suppressionListDrift(f, live.play, snap?.suppressionHashes);
     const unknown = snap?.suppressionHashes ? [] : Object.keys(planSuppressionHashes(f, live.play));
     return lists.length || unknown.length ? [{ live, ref: live.ref, lists, unknown, sends: sends(snap) }] : [];
@@ -62,15 +64,12 @@ export function listsNow(f: Factory, client: string, who = "gw client suppressio
       const stopped = !now.live.length && !now.problems.length;
       // A retired play was unpublished first: it is worth a line only when something can start it after all.
       if (stopped && x.live.play.status === "retired") return [];
-      return [{ ...x, stopped, ...(!now.live.length && now.problems.length ? { doubt: now.problems[0]! } : {}) }];
+      return [{ ...x, stopped, ...(!now.live.length && now.problems.length ? { doubt: now.problems.join("; "), ...(now.unpublished && !now.unread.length ? { unpublished: true as const } : {}) } : {}) }];
     } catch (e) {
       return [{ ...x, stopped: false, doubt: (e as Error).message }];
     }
   });
 }
-
-/** The play that brings a live workflow's list up to date: a change to a live play is a new play, approved like any other. */
-export const updateListCommand = (client: string, ref: string, list: string) => `gw idea ${client} ${quoted(`change ${ref}: use the updated ${list} suppression list`)}`;
 
 const named = (names: string[]) => names.map((x) => `"${x}"`).join(", ");
 const day = (iso: string) => iso.slice(0, 10);
@@ -87,19 +86,22 @@ function lastSeenStopped(f: Factory, live: LivePlay, checked: readonly InboxItem
 
 /** One item per live play that holds an old list, or one nobody can date. A play last seen stopped is still listed: only a read made now can say it is. */
 export function optOutItems(f: Factory, client: string | undefined, checked: readonly InboxItem[]): InboxItem[] {
-  return oldLists(f, client).filter((x) => x.live.play.status !== "retired").map((x) => {
+  const about = (ref: string) => checked.filter((x) => x.play === ref);
+  // A retired play was turned off on purpose: it is worth an item once gw check finds that something may start it.
+  return oldLists(f, client).filter((x) => x.live.play.status !== "retired" || about(x.ref).some((y) => !y.stopped)).map((x) => {
     const client = x.live.play.client;
     const known = x.lists.length > 0;
     const lists = known ? x.lists : x.unknown;
     const seen = lastSeenStopped(f, x.live, checked);
     const since = lists.flatMap((name) => suppressionListSince(f, client, name) ?? []).sort().at(-1);
+    const maybe = !known || about(x.ref).some((y) => y.kind === "off" && !y.stopped);
     const holds = known ? `it still holds the old ${named(lists)} list${lists.length === 1 ? "" : "s"}` : `no record says which version of ${named(lists)} it holds`;
     return {
       key: `opt-out:${x.ref}`, kind: "opt-out" as const, client, play: x.ref,
-      title: seen ? `${holds.replace(/^it /, "")}; ${seen}` : !x.sends ? `${holds.replace(/^it /, "")}; it sends nothing outside Clay` : `${known ? "contacting" : "may be contacting"} people on the new list: ${holds}`,
+      title: seen ? `${holds.replace(/^it /, "")}; ${seen}` : !x.sends ? `${holds.replace(/^it /, "")}; it sends nothing outside Clay` : `${maybe ? "may be contacting" : "contacting"} people on the new list: ${holds}`,
       ...(since ? { since } : {}),
       facts: lists.map((name) => `${known ? "" : "unknown:"}${name}:${suppressionListHash(f, client, name) ?? "missing"}`).join(","),
-      next: updateListCommand(client, x.ref, lists[0]!),
+      next: x.live.play.status === "retired" ? `gw pause ${x.ref}` : updateListCommand(client, x.ref, lists[0]!),
       detail: `${known ? "Its live workflow was built with the earlier list." : "Treat it as holding an earlier list."} gw pause ${x.ref} stops it now; the updated play replaces it once it is published and this one is turned off.`,
       ...(seen ? { stopped: true as const } : {}),
     };

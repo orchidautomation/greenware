@@ -2254,9 +2254,25 @@ The workflow, its triggers or an opt-out list changed between what `gw resume` s
 
 An opt-out list changed since a play that would start again went live, so starting it could contact someone who opted out. The line names the play, and `fix it:` is the command that starts its update. There is no override, and `--yes` doesn't skip it.
 
-- **`isn't as this factory signed it`**: restore the play's `snapshot.json` from git.
+- **`isn't as this factory signed it`**, **`not its own`**, **`is of the workflow …`** or **`is of the version …`**: the play's `snapshot.json` was edited or replaced. Restore it from git.
 - **`no record says which version of … it holds`**: an older Greenware built it. Update it with the command.
 - **`couldn't be read`**: Clay didn't answer for a workflow that would run too. Try again in a minute.
+
+### "Opt-out lists not checked" (`gw resume`, `gw action`)
+
+Something that would start isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, answer `y` to `gw resume`, or repeat the `gw action` with the `--acknowledge-unowned <id>` it prints.
+
+### "still holds the old one … No action was performed" (`gw action`)
+
+The schedule, routine, function or signal would run a play built with an opt-out list you have saved again since. Start the play that updates it with the command in the message. There is no override. "nobody can tell which opt-out lists would be used" means Clay couldn't be read: try again in a minute.
+
+### "unpublished; not confirmed that its live trigger can't start it" (`gw check`, `gw client suppression`)
+
+Clay says the workflow isn't published, and still shows a trigger of it as live. Whether that starts anything hasn't been confirmed, so the play isn't called stopped. `gw pause <client>/<play>` pauses the trigger and settles it. `not confirmed that nothing can start it` is the same for a routine or another workflow, named in the detail.
+
+### "Couldn't check whether … holds the old … list" (`gw client suppression`)
+
+The play published something, and its record of it is damaged. Treat it as contacting people on the new list, restore `published.json` or `state.json` from git, then run `gw check <client>`.
 
 ### "only published.json says which workflow … runs" (`gw pause`)
 
