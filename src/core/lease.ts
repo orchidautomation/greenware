@@ -124,7 +124,7 @@ function recordedBeforeBoot(iso: string, now = Date.now()): boolean {
  * pid: Linux's `starttime` ticks since boot, else `ps`'s start stamp. Null where neither is readable, which makes
  * the process unidentifiable, so nothing recorded with it is ever signalled.
  */
-export function procStartTime(pid: number): string | null {
+export function procStartTime(pid: number, ps = true): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
@@ -134,6 +134,7 @@ export function procStartTime(pid: number): string | null {
   } catch {
     /* no /proc: try ps */
   }
+  if (!ps) return null;
   try {
     const r = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", timeout: 5_000 });
     return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
@@ -271,13 +272,14 @@ function readLeaseFile(path: string): LeaseInfo | null {
 }
 
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
-export function leaseExpiry(lease: LeaseInfo, now = Date.now()): string | null {
+export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): string | null {
   // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
   // boot, or one whose pid now belongs to another process, protects nothing.
   if (lease.host === hostName()) {
     if (lease.bootId ? lease.bootId !== bootId() : recordedBeforeBoot(lease.startedAt, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
     if (!pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
-    if (lease.pidStart && procStartTime(lease.pid) !== lease.pidStart) return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
+    const start = lease.pidStart ? procStartTime(lease.pid, ps) : null;
+    if (lease.pidStart && start !== lease.pidStart && (ps || start !== null)) return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
     return null;
   }
   const beat = Date.parse(lease.heartbeatAt);
@@ -426,11 +428,12 @@ export interface RunInspection {
  * Whether a play's run is live, stale or idle. Stale = the play is `running` and there is no lease, or the lease's
  * process is gone, belongs to an earlier boot, or has had its pid reused (same host), or (another host) its
  * heartbeat is older than STALE_MS, or it belongs to a different run than the open attempt. A fresh lease on another
- * host is always live: this never guesses about a process it can't see.
+ * host is always live: this never guesses about a process it can't see. `ps: false` is for a look every second: where
+ * there is no /proc (macOS) it starts no `ps`, so it sees that a process is gone, but not that its pid was reused.
  */
-export function inspectRun(f: Factory, play: PlayState): RunInspection {
+export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
   const lease = readLease(f, play) ?? undefined;
-  const expiry = lease ? leaseExpiry(lease) : null;
+  const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
     if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it` };
     return { state: "idle", lease, reason: `${play.status}; no run in progress` };
@@ -442,6 +445,16 @@ export function inspectRun(f: Factory, play: PlayState): RunInspection {
     return { state: "stale", lease, reason: `its open attempt belongs to run ${open.runId}, but the lease is ${lease.runId}` };
   }
   return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it` };
+}
+
+/**
+ * A `ready` play whose run was cut short, with nothing running it: it says so, or it still has the lease of a process
+ * that is gone (killed between two stages). A play that is only waiting its turn has neither.
+ */
+export function cutShort(f: Factory, play: PlayState): boolean {
+  if (play.status !== "ready") return false;
+  const run = inspectRun(f, play);
+  return run.state === "idle" && (Boolean(run.lease) || Boolean(play.statusMessage?.startsWith("Interrupted: ")));
 }
 
 /**

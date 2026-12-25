@@ -14,10 +14,11 @@ import { invalidOption as invalidOptionOf, PINNED_CLAY_VERSION, type ParsedArgs,
 import pinnedCatalog from "./commands.json" with { type: "json" };
 import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAccountAgent, SOURCES, syncClaygent, upgradeToAccountAgent } from "./twin-agents.ts";
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
-import { assertFilter, DEAL_FIELDS, deals, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
+import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
+import { DEFAULT_WORKSPACE, REALISTIC, startingState, statePath, wantedWorkspace, worldOf, worldRead } from "./twin-world/index.ts";
 
 /**
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
@@ -34,7 +35,8 @@ import { outputProblem, schemaOf } from "./twin-simulate.ts";
  *   pinned CLI unless built with another recorded `cliVersion` (tests of a release before the pin moves to it)
  * - search counts and id pages are computed from the filter, over a small set of records (twin-records.ts): companies,
  *   people, and deals linked to companies; a field the workspace doesn't have is refused by name
- * - a workspace starts empty (no audiences, no ledger fields) unless GW_TWIN_WORKSPACE=seeded
+ * - a workspace starts empty (no audiences, no ledger fields) unless GW_TWIN_WORKSPACE=seeded, or =realistic for the
+ *   large invented client of twin-world/, whose records then answer every read
  * - a run follows the graph and records each step (twin-runs.ts): conditions, references, Repeat and Python code nodes
  *   are computed; enrichment, AI and searches answer fixed values marked as simulated; a write changes no record
  * Commands it does not simulate fall back to recorded fixtures (see clayx).
@@ -78,7 +80,7 @@ const Field = Resource.extend({ dataType: z.string(), hidden: z.boolean() });
 const Audience = Resource.extend({ filter: Filter, description: z.string().nullable(), createdAt: z.string(), updatedAt: z.string() });
 const FunctionApproval = z.object({ id: z.string(), workflowId: z.string(), nodeGroupId: z.string(), functionId: z.string().optional() });
 const State = z.object({
-  workspace: z.enum(["empty", "seeded"]).default("empty"),
+  workspace: z.enum(["empty", "seeded", REALISTIC]).default("empty"),
   seq: z.number().default(0), edgeSeq: z.number().default(0), workflows: z.record(z.string(), Workflow).default({}), runs: z.record(z.string(), Run).default({}),
   fields: z.array(Field.nullable()).default([]), audiences: z.array(Audience.nullable()).default([]),
   functionApprovals: z.record(z.string(), FunctionApproval).default({}),
@@ -247,7 +249,7 @@ export interface TwinResult {
   stderr: string;
 }
 
-const DEFAULT_WS = { id: "ws_demo", name: "Demo Workspace (twin)" } as const;
+const DEFAULT_WS = { id: DEFAULT_WORKSPACE, name: "Demo Workspace (twin)" } as const;
 interface TwinWorkspace { id: string; name: string }
 /** The workspace the current call's login resolves to; `ok` stamps it on every response. */
 let activeWorkspace: TwinWorkspace = { ...DEFAULT_WS };
@@ -602,16 +604,20 @@ export class ClayTwin {
     return registry[key ?? "default"]!;
   }
 
-  /** One state file per workspace, so a resource created under one login never exists for another. */
   private statePath(): string {
-    return activeWorkspace.id === DEFAULT_WS.id
-      ? join(this.root, ".greenware", "twin", "state.json")
-      : join(this.root, ".greenware", "twin", `state.${activeWorkspace.id}.json`);
+    return statePath(this.root, activeWorkspace.id);
   }
 
-  /** A new twin state starts empty unless GW_TWIN_WORKSPACE=seeded; a saved state keeps the workspace it began with. */
+  /** A new twin state starts empty unless GW_TWIN_WORKSPACE is seeded or realistic; a saved state keeps the workspace it began with. */
   private load(): State {
-    return existsSync(this.statePath()) ? readJson(this.statePath(), State) : State.parse({ workspace: process.env.GW_TWIN_WORKSPACE === "seeded" ? "seeded" : "empty" });
+    if (existsSync(this.statePath())) return readJson(this.statePath(), State);
+    const workspace = this.workspaceKind();
+    return State.parse({ workspace, ...startingState(workspace) });
+  }
+  /** Which workspace this login's calls answer from, without reading the rest of its state. */
+  private workspaceKind(): State["workspace"] {
+    const wanted = wantedWorkspace(this.statePath());
+    return (["seeded", REALISTIC] as const).find((w) => w === wanted) ?? "empty";
   }
   private save(s: State) {
     writeJson(this.statePath(), s);
@@ -758,9 +764,10 @@ export class ClayTwin {
       try {
         matchFilter(saved, filter, (e) => this.fieldTypes(s, e));
       } catch (e) {
-        // A filter the twin can't evaluate is still saved; counting it answers exit 80. A field that doesn't exist is refused here.
+        // A filter the twin can't evaluate is refused now, with what counting it would say, not first at Gate A's count.
         if (e instanceof InvalidScope) return invalid(`--filter: ${e.message}`);
-        if (!(e instanceof UnmodelledScope)) throw e;
+        if (e instanceof UnmodelledScope) return unsupported(e.message);
+        throw e;
       }
     }
     if (!filter) return invalid("--filter is required");
@@ -1003,13 +1010,16 @@ export class ClayTwin {
       const previousVersion = activeCliVersion;
       activeWorkspace = ws;
       activeCliVersion = this.options.cliVersion ?? PINNED_CLAY_VERSION;
+      let leaveWorld = () => {};
       try {
+        leaveWorld = enterWorld(worldOf(this.workspaceKind()));
         return this.guarded(args, cwd, scenario);
       } catch (e) {
         if (!(e instanceof CodeUnavailable)) throw e;
         // The same answer as any command the twin has no model of (clayx), and nothing was saved.
         return { exitCode: 80, stdout: "", stderr: `${JSON.stringify({ error: { code: "twin_unsupported", message: `Simulated Clay does not model ${e.message}`, retryable: false, hint: e.hint } })}\n` };
       } finally {
+        leaveWorld();
         activeWorkspace = previous;
         activeCliVersion = previousVersion;
       }
@@ -1252,6 +1262,8 @@ export class ClayTwin {
     if (parsed && "error" in parsed) return fail(2, "validation_error", parsed.error);
     // A command a later CLI added is answered only by a twin of a version whose recording has it.
     if (!parsed && (ADDED_IN_1_32.has(key) || RECORDED_ONLY.has(key))) return null;
+    const own = this.workspaceKind() === REALISTIC && scenario !== "no-audiences" ? worldRead(key, { flag: (name) => flag(args, name), audiences: () => this.load().audiences }) : undefined;
+    if (own) return ok(own);
     if (Object.hasOwn(resourceCommands, key)) return this.resource(key, args.slice(path.length), cwd, resourceCommands[key]!);
     if (LIFECYCLE_COMMANDS.has(key)) return this.lifecycle(key, args, path.length, cwd);
     const cat = twinCatalog();

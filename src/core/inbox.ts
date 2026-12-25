@@ -9,18 +9,19 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
-import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireClient } from "./gate-replan.ts";
+import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { inspectRun } from "./lease.ts";
-import { heldFor, heldPlay, isHeld, waysOn } from "./hold.ts";
+import { cutShort, inspectRun } from "./lease.ts";
+import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
+import { waitOf } from "./waits.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
 export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
@@ -55,7 +56,7 @@ export interface InboxItem {
 /** What stops gw from showing this play (its own files, or its client's), or null when it reads whole. */
 export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
   try {
-    requireClient(f, play);
+    requireFiles(f, play);
     nextStep(f, play);
     return null;
   } catch (e) {
@@ -66,7 +67,7 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
 /** Every damaged play: a state.json that can't be read, then plays another unreadable file stops. */
 export function damagedPlays(f: Factory, client?: string): PlayDamage[] {
   const { plays, problems } = listPlaysWithProblems(f, client);
-  return [...problems.map((p) => damageFrom(f, p.ref, p.message, p.path)), ...plays.flatMap((p) => playDamage(f, p) ?? [])];
+  return [...problems.map((p) => damageFrom(f, p.ref, p.message, p.path)), ...inOnePass(f, () => plays.flatMap((p) => playDamage(f, p) ?? []))];
 }
 
 function damagedItem(d: PlayDamage): InboxItem {
@@ -75,8 +76,13 @@ function damagedItem(d: PlayDamage): InboxItem {
 
 /** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
 export function playItems(f: Factory, play: PlayState): InboxItem[] {
+  const items = unfinishedItems(f, play);
+  return items.length ? items.map((x) => ({ ...x, since: waitOf(f, play).since })) : [];
+}
+
+function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
-  const base = { client: play.client, play: ref, since: play.updatedAt };
+  const base = { client: play.client, play: ref };
   const step = nextStep(f, play);
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
@@ -105,6 +111,8 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
       const run = inspectRun(f, play);
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
+    case "ready":
+      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
     default:
       return [];
   }
@@ -134,14 +142,14 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
  */
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
   const { plays, problems } = listPlaysWithProblems(f, opts.client);
-  const fromPlays = plays.flatMap((p) => {
+  const fromPlays = inOnePass(f, () => plays.flatMap((p) => {
     try {
-      requireClient(f, p);
+      requireFiles(f, p);
       return [...playItems(f, p), ...staleItems(f, p)];
     } catch (e) {
       return [damagedItem(damageFrom(f, p, e))];
     }
-  });
+  }));
   const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client)];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {

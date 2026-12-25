@@ -176,7 +176,17 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
-`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+
+### "No gw command removes a client"
+
+You asked `gw` to delete a client. Taking one out of the factory is for a person to do, not an agent: its folders hold the client's plays, history and Clay login.
+
+1. Run `gw status acme`. Stop what still runs with `gw stop <client>/<play> --comment "<why>"`.
+2. Move `clients/acme` and `plays/acme` out of the factory, both of them, to a place you keep. `clients/acme/.clay` is the login and isn't in git.
+3. Run `gw doctor`.
+
+Its workflows in Clay stay as they are. Turn them off in Clay if they should stop.
 
 ### "Everything after the # would be lost, so nothing was done"
 
@@ -278,19 +288,20 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 `gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When it was stopped, the line says why: `Moved to globex/lookalikes-01` names the play that has its words. To start the same words for another client anyway, paste them into `gw idea <client> -`.
 
-### "The move of … was cut short; only finishing it goes on"
+### "The move of … was cut short"
 
 `gw idea <client> --from <client>/<play>` was stopped partway. The other client's play may be there already, but it can't run until the move is finished, so nothing runs twice. Starting, retrying or moving either play is refused and changes nothing:
 
 ```text
 $ gw run acme/lookalikes-01
-gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short; only finishing it goes on.
+gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short, and neither play can start until it is finished.
 next: gw idea globex --from acme/lookalikes-01
+  or, to drop the idea: gw stop acme/lookalikes-01 --comment "<why>"
 ```
 
-Run that command to finish the move. To drop the idea instead, run `gw stop acme/lookalikes-01 --comment "<why>"`: it stops both plays.
+The first command finishes the move. The second stops both plays.
 
-"The move of … was dropped, so … can't start" means the first play was retired, or its client removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
+"… no longer waits for it, so … can't start" means the first play was retired, started or moved somewhere else, or its client was removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 
@@ -799,10 +810,10 @@ A play already waiting at Gate A with such a plan shows [replan needed](#a-play-
 These never stop a plan. Each is one line about the plan's lookups and messages:
 
 - **`You answered "Signed rather than Closed Won"; the query of Find won deals looks for StageName 'Closed Won'.`**: your answer names another value than the query uses. `You answered "Closed Won" to "Which Salesforce stage should we leave out?"; …` means the query looks for what you asked to leave out. Reject to Plan if the query is wrong: `gw reject <client>/<play> --gate A --to plan --comment "the won stage is Signed"`.
-- **`Guess: nothing confirms for this client's Salesforce …`**: a field, record type, stage or fixed ID in a query that nobody has confirmed. Two things confirm one: your own answer to a question about that field, when it gives the value and says little else (`Closed Won`, `Yes, New_Business`, `Closed Won, not Closed Lost`, or `Yes` to a question that offers the one value), or a lookup in the client's Salesforce that Research cites with what it brought back and that this play's Clay log shows. Either counts only for the object it is about: a case's status says nothing about a lead's. A longer answer keeps the line, because Greenware can't tell what it means, and so does an answer to a question about what to leave out, about lost deals, or that mentions Clay. A question that names neither Salesforce nor opportunities settles a stage only when it is as plain as `Which stage means won?`. A lookup that found nothing or failed doesn't confirm a value, and neither does a value read from Clay's synced fields or on simulated Clay. If it is wrong, the lookup finds nothing or fails. Check it with whoever runs their Salesforce, then approve, or reject with the right value: `gw reject <client>/<play> --gate A --to plan --comment "their record type is Net_New"`.
-- **`Not checked in the plan's Salesforce queries: …`**: a query the plan doesn't write out, an object or a related record's field Greenware has no list for, such as `Owner.UserRole.Name` (check its name and its value), or a part of a query the check can't judge: something a step fills in, a value with no quotes (text fails without them), a function in `WHERE`, `HAVING`, or a form Salesforce's own pages don't settle. Approve and let Build try it, or reject to Plan to have it written out.
+- **`Guess: nothing confirms for this client's Salesforce …`**: a field, record type, stage or fixed ID in a query that nobody has confirmed. Two things confirm one: your own answer to a question about that field, when it gives the value and says little else (`Closed Won`, `Yes, New_Business`, `Closed Won, not Closed Lost`, or `Yes` to a question that offers the one value), or a lookup in the client's Salesforce that Research cites with what it brought back and that this play's Clay log shows. Either counts only for the object it is about: a case's status says nothing about a lead's. A longer answer keeps the line, because Greenware can't tell what it means, and so does an answer to a question about what to leave out, about lost deals, or that mentions Clay. A question that names neither Salesforce nor opportunities settles a stage only when it is as plain as `Which stage means won?`. A lookup that found nothing or failed doesn't confirm a value, and neither does a value read from Clay's synced fields or on simulated Clay. The line says what happens if it is wrong. A value the query looks for: the lookup finds nothing or fails, and you see it. **A value the query leaves out**, after `!=` or `NOT`, or inside `NOT IN (SELECT …)`: `nothing is left out, so records meant to be excluded, such as customers, stay on the list`, and no step fails. Settle that one before you approve. A value after `!=` inside `NOT IN (SELECT …)` leaves out too much instead. Check it with whoever runs their Salesforce, then approve, or reject with the right value: `gw reject <client>/<play> --gate A --to plan --comment "their record type is Net_New"`.
+- **`Not checked in the plan's Salesforce queries: …`**: a query the plan doesn't write out, an object or a related record's field Greenware has no list for, such as `Owner.UserRole.Name` (check its name and its value), or a part of a query the check can't judge: something a step fills in, a value with no quotes (text fails without them), a function in `WHERE`, `HAVING`, two IDs that can never match, such as a lead's `OwnerId` and a contact, or a form Salesforce's own pages don't settle. Approve and let Build try it, or reject to Plan to have it written out.
 - **`Values put into a Salesforce query: nothing says {{company}} is escaped …`**: an apostrophe or a backslash in the value, as in O'Neil, can break the query or change what it finds. The plan should have a code step that escapes it and returns `company_soql`. The same line says when the plan doesn't say what an empty value does: in a `LIKE` search it matches every record.
-- **`May not work, and Build will show it: …`**: something that looks wrong but may be right, such as an owner ID that comes from a value named `owner_email`, a Slack message with no `recipientType`, or a query that can find nothing, such as one with `LIMIT 0` or two date limits that may leave no day. It names another way to write the dates only when that surely means the same.
+- **`May not work, and Build will show it: …`**: something that looks wrong but may be right, such as an owner ID that comes from a value named `owner_email`, a Slack message with no `recipientType`, or a query that can find nothing, such as one with `LIMIT 0` or two date limits that may leave no day. Inside `NOT IN (SELECT …)`, such limits leave nothing out, so customers stay on the list. Build doesn't show that, and the line starts with `May not work:` alone. It names another way to write the dates only when that surely means the same.
 - **`Simulated Clay can't answer …`**: only on simulated Clay. Salesforce takes the query, but Build here can't test it and will stop. Reject to Plan for another form, or run the play on live Clay. A play on live Clay never shows this.
 
 ### Plan fails on `neededBy`
@@ -1039,7 +1050,7 @@ It refuses a difference of two or more (`DSL count X differs from AST count Y`),
 
 ### "Gate A won't change a saved audience without your consent"
 
-The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. Either approve again with the `--update-audience <id>` it names, which changes that audience's filter as you approve ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)), or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
+The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. To change that audience's filter as you approve, run the command printed after `→`: the approval you typed, with `--update-audience <id>` for each such audience ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)). Or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
 
 ### "--update-audience …: the plan of … names no saved audience with that id"
 
@@ -1087,15 +1098,25 @@ The same message can end differently:
 
 A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory can live inside a TypeScript project.
 
+### `audience "…" filters on "…", a boolean field, with "maybe"`
+
+Plan failed on a held, staging or output audience written the short way, `"filter":"field:<field name>=<value>"`: the value can't be one of the field's type, so no saved filter could hold it. The message ends with a value that works. `boolean` takes `true` or `false` (`yes`, `no`, `1` and `0` are read as those), `number` takes up to 15 digits, with a decimal point or without (a longer one could be saved as another number, so give a long id a `text` field), and `date` takes a day such as `2026-12-25`, which means that whole day in UTC, or a timestamp with its time zone. A `text`, `email` or `url` field takes anything.
+
+Gate A writes the filter in the field's own type. An audience saved by an older Greenware with text for such a value shows as a changed filter (`the same cut, which an older Greenware saved with its value as text`). Run the approval printed after `→`, which names the audience with `--update-audience <id>`; the plan stays as it is.
+
 ### `twin_unsupported`
 
 The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
 
-Five messages have a fix or a reason worth knowing:
+These messages have a fix or a reason worth knowing:
 
-- **`Simulated Clay does not model GROUP BY in a SOQL query`** (or another form, object or field): simulated Salesforce holds seven objects and reads `WHERE`, `ORDER BY`, date literals, brackets and related fields, but no functions, `GROUP BY` or subqueries. The query may be fine on real Clay. Gate A says so before you approve: see [Plan fails on a Salesforce query](#plan-fails-salesforce-would-refuse-or-never-match-the-query-of).
-- **`MALFORMED_QUERY: … Salesforce refuses this query, or never matches it`** (or `INVALID_FIELD`, `INVALID_TYPE`, `INVALID_QUERY_FILTER_OPERATOR`, `NUMBER_OUTSIDE_VALID_RANGE`): the query is wrong on real Clay too. Use the form after `Instead:`.
+- **`Simulated Clay does not model GROUP BY in a SOQL query`** (or another form, object or field): simulated Salesforce holds seven objects and reads `WHERE`, `ORDER BY`, date literals, brackets, related fields and up to two of `Id IN (SELECT …)` or `Id NOT IN (SELECT …)`, but no functions, `GROUP BY` or subquery in `SELECT`. The query may be fine on real Clay. Gate A says so before you approve: see [Plan fails on a Salesforce query](#plan-fails-salesforce-would-refuse-or-never-match-the-query-of).
+- **`MALFORMED_QUERY: … Salesforce refuses this query, or never matches it`** (or `INVALID_FIELD`, `INVALID_TYPE`, `INVALID_QUERY_FILTER_OPERATOR`, `NUMBER_OUTSIDE_VALID_RANGE`): the query is wrong on real Clay too. Use the form after `Instead:`. `the query is empty` or `the query starts with …, where SELECT belongs` means the step was sent no query, or one with quotes or other text around it.
+- **`email is given {"value":"…"}, an object, where hubspot-find-owner takes one value`** (or another input, or a list of objects): the step is bound to a whole record. Bind the field inside it.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
+- **`Simulated Clay does not model a negative condition on a blank value: "loss_reason" is blank on some records, …`**: nobody has recorded whether Clay counts a blank as different from a value, and here it changes the answer. Say which you mean. In a query, `(loss_reason is_null or loss_reason != "Company closed down")` keeps the blanks and `(loss_reason is_not_null and loss_reason != "Company closed down")` leaves them out, inside the same `exists(…)` for a deal field. In a saved filter, put `Empty` beside the condition in an `Or` group, or `NotEmpty` beside it in the `And` group.
+- **`Simulated Clay does not model comparing the number field "employees" with "100". Drop the quotes: 100`**: the value isn't of the field's type, and Clay's answer to that isn't recorded. The message says how to write it, for dates and yes/no fields too.
+- **Either of these, or another `Simulated Clay does not model …`, from `audiences create` or `update`**: the filter could be saved, but no later count of it could be answered, so it is refused before Gate A. Change the filter as the message says.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
 - **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
 - **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
@@ -1215,16 +1236,36 @@ next: gw run acme/good --detach   # starts it in the background
 next: gw doctor   # 1 damaged play: which file, and how to put it back
 ```
 
-One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
 
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
+- A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
+- The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
 - For a renamed client folder, rename it back: the folder's name is the client's id.
-- Not worth saving: move the play's folder out of `plays/`.
+- Not worth saving: move the play's folder out of `plays/`. For a whole client, see ["No gw command removes a client"](#no-gw-command-removes-a-client).
 
-A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way.
+A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way, and the full-screen board names damaged plays in a red line above the list. `gw run` with no play named starts the others and says which one it left:
+
+```txt
+acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse error: Unexpected EOF). To see how to put it back: gw doctor
+```
+
+If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+
+`gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
+
+### The board says "Can't read …" or "Not opened"
+
+```text
+Can't read plays/acme/p-02/plan.md. next: gw doctor
+```
+
+A file went bad while the board was open. The board goes on showing every play's state and you can still approve the others; only the waiting times and credit totals may be out of date. `gw doctor` says how to put the file back.
+
+`Not opened. Can't read …` means `a` was pressed on the play whose own file can't be read, so there is no review to approve. `Not opened. acme/p-01 changed just now: press a again.` means a file of that play was rewritten while its prompt opened. The panel already shows the new version: read it, then press `a` again.
 
 ### A play says `interrupted` or "stopped partway"
 
@@ -1237,6 +1278,10 @@ Plan stopped on an engine error: …/contract.json doesn't match its schema (ass
 ```
 
 Greenware itself hit an error while running a stage or moving the play to the next one: a file a gate reads that doesn't match its schema, an answer from Clay it didn't expect, or a bug. The play stops `blocked` at the stage it had reached, with the first line of the error; `gw logs <client>/<play>` has the whole error and its stack (a `note` event). Fix what the line names (for a bad file, the stage that wrote it usually needs a re-run: `gw retry <client>/<play> --from <stage>`), then `gw retry <client>/<play>`. If the cause isn't yours to fix, report the `gw logs` entry.
+
+### `gw inbox` says a play "was interrupted, and nothing is running it"
+
+Its run was stopped (Ctrl-C, a closed terminal, a killed process) and the play is `ready`, so it goes on only when something runs it. Run the command under the line: `gw run <client>/<play> --detach`, or with Herdr `gw herdr open <client>/<play>`. The stage that was cut short runs again; finished stages don't. A play that is `ready` because you approved with `--no-run`, or that hasn't started yet, is waiting its turn and isn't listed.
 
 ### A play says `ready · Interrupted: …` and `gw retry` refused it
 
@@ -1417,7 +1462,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea".
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -1587,6 +1632,20 @@ That is the expected line for a play that creates a signal, not an error: see [G
 ### `gw inbox` says "not checked yet" or "couldn't check"
 
 `gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
+
+### "The notice about … did not reach Slack" (or the desktop)
+
+`gw inbox --notify` couldn't deliver a [notice](/guides/running-plays#notices-when-a-play-needs-you). The play is as it was, and `gw inbox` lists it. The line says why:
+
+- `GW_SLACK_WEBHOOK_URL isn't an https address`: copy the whole address from Slack again.
+- `Slack answered 403` or `404`: the webhook was revoked or its channel is gone. Make a new one.
+- `Slack could not be reached` or `no answer in 5 seconds`: the network, or Slack itself.
+- `osascript exited 1` or `notify-send exited 1`: the system refused it. On a Mac, allow notifications for Script Editor in System Settings. On Linux, no notification service is running; `notices.desktop: false` in `factory.yaml` turns desktop notices off.
+- `nothing was sent: .greenware/notices could not be written`: that play's folder in there is read-only, or something else is in its place. Every play it happened to is named, and the others got their notices.
+
+The same notice isn't sent again: the next reminder (4 or 24 hours into the wait) tries again. `gw run` says nothing when its notice fails. A play whose record couldn't be written is tried again on every run. Every failure is one line in `.greenware/notices/failed.jsonl`.
+
+No notice and no error? The machine has no desktop that `gw` can see (cron on Linux never has one), the factory is `runner: scripted`, or the play already had its notice.
 
 ### `gw brief` says a brief is stale
 

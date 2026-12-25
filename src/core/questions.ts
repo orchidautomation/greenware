@@ -10,6 +10,7 @@ import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectPlaceholder, rul
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
 import { PlayBusyError, withPlayLease } from "./lease.ts";
+import { goOnWords, type TypedFlag } from "./typed-flags.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
@@ -135,23 +136,24 @@ function readAnswer(f: Factory, ref: PlayRef, q: Question, typed: string): { ans
 /**
  * The command that lets a person change this play now, wherever it is, ending every refusal that would otherwise only
  * say no. `words` is what they typed, put in the command so nothing has to be typed twice; `answers` says the words
- * are `Qn: …` lines, which only Research and earlier read.
+ * are `Qn: …` lines, which only Research and earlier read. `typed` are the flags they typed them with.
  */
-export function changeCommand(play: PlayState, words = "<what to change>", opts: { answers?: boolean; running?: boolean } = {}): string {
+export function changeCommand(play: PlayState, words = "<what to change>", opts: { answers?: boolean; running?: boolean; typed?: readonly TypedFlag[] } = {}): string {
   const ref = refString(play);
+  const kept = goOnWords(opts.typed, words);
   const comment = `--comment ${quoteArg(oneLine(words))}`;
-  if (play.status === "done") return `This play is finished; to change it, start a new one: gw idea ${play.client} ${quoteArg(`change ${ref}: ${oneLine(words)}`)}`;
+  if (play.status === "done") return `This play is finished; to change it, start a new one: gw idea ${play.client}${kept} ${quoteArg(`change ${ref}: ${oneLine(words)}`)}`;
   const order = pipelineFor(play.deliverable).map((s) => s.id);
   const gateA = order.indexOf("gate_a");
   const past = gateA >= 0 && order.indexOf(play.stage) > gateA;
   const stop = `gw stop ${ref}${play.status === "running" || opts.running ? " --force" : ""} --comment "changing the plan"`;
   if (past) {
-    const reopen = `gw reopen ${ref} --gate A ${comment}`;
+    const reopen = `gw reopen ${ref} --gate A${kept} ${comment}`;
     if (!opts.running && ["stopped", "blocked", "manual"].includes(play.status)) return `To change it: ${reopen}`;
-    if (!opts.running && play.status === "gate" && !opts.answers) return `To change it: gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to plan" : ""} ${comment}`;
+    if (!opts.running && play.status === "gate" && !opts.answers) return `To change it: gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to plan" : ""}${kept} ${comment}`;
     return `${play.status === "running" || opts.running ? "Stop it first" : "To change it, stop it first"}: ${stop} && ${reopen}`;
   }
-  const reject = `gw reject ${ref} --gate A${opts.answers && order.includes("research") ? " --to research" : ""} ${comment}`;
+  const reject = `gw reject ${ref} --gate A${opts.answers && order.includes("research") ? " --to research" : ""}${kept} ${comment}`;
   if (play.stage === "gate_a" && play.status === "gate") return `To change it: ${reject}`;
   if (play.stage === "gate_a" && play.status === "stopped") return `Put it back at the gate first: gw retry ${ref} && ${reject}`;
   // Before Gate A the person's answers are what a new Research reads; anything else they type is Gate A's to take.
@@ -174,7 +176,7 @@ export function refuseInStage(what: string): void {
 }
 
 /** `fn` under the play's lease; when another process runs the play, the refusal says to stop it first, and what to run then. */
-export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean }, fn: () => T): T {
+export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[] }, fn: () => T): T {
   try {
     return withPlayLease(f, ref, fn);
   } catch (e) {
@@ -275,7 +277,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
   refuseInStage("An answer");
   refuseSecrets(answer, "This answer", opts.vouched);
   const words = answer?.trim() ? `${id}: ${answer.trim()}` : `${id}: <your answer>`;
-  return withLeaseToChange(f, ref, words, { answers: true }, () => {
+  return withLeaseToChange(f, ref, words, { answers: true, typed: opts.vouched?.typed }, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
@@ -284,7 +286,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     if (!item) throw new FactoryError(`No question ${shownBack(id)}`);
     if (!answerWindow(play)) {
       const state = item.status === "open" ? `${id} wasn't answered: answers are taken while Clarify waits for them, and ${refString(play)} is at ${play.stage} · ${play.status}` : `${id} is already ${item.status}`;
-      throw new FactoryError(`${state}. ${changeCommand(play, words, { answers: true })}`);
+      throw new FactoryError(`${state}. ${changeCommand(play, words, { answers: true, typed: opts.vouched?.typed })}`);
     }
     if (answer !== null && !answer.trim()) throw new FactoryError("Answer is empty");
     const read = answer === null ? { answer: null } : readAnswer(f, ref, item, answer);

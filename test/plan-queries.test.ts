@@ -37,6 +37,12 @@ test("what Salesforce refuses is refused by its kind of error, with a form that 
     ["SELECT Id FROM Account LIMIT 5 ORDER BY Name", "MALFORMED_QUERY", "the order is SELECT, FROM, WHERE"], ["SELECT * FROM Account", "MALFORMED_QUERY", "no SELECT *"], ["SELECT DISTINCT Name FROM Account", "MALFORMED_QUERY", "no DISTINCT"], ["SELECT Id Name FROM Account", "MALFORMED_QUERY", "comma"], ["SELECT Id FROM Account a JOIN Contact c ON a.Id = c.AccountId", "MALFORMED_QUERY", "no JOIN"], ["SELECT COUNT(*) FROM Account", "MALFORMED_QUERY", "COUNT()"], ["SELECT Id FROM Account WHERE Name NOT LIKE 'a%'", "MALFORMED_QUERY", "(NOT Name LIKE"], ["SELECT Id FROM Account WHERE Name = 'a')", "MALFORMED_QUERY", "no opening one"], ["SELECT Id FROM Account WHERE LOWER(Name) = 'a'", "MALFORMED_QUERY", "no function LOWER()"], ["SELECT Id, Id FROM Account", "INVALID_FIELD", "twice"], ["SELECT Id FROM Opportunities", "INVALID_TYPE", "FROM Opportunity"],
     ["SELECT Id FROM Account WHERE Name IN ()", "MALFORMED_QUERY", "holds no values"], ["SELECT Id FROM Account WHERE (Name = 'a'", "MALFORMED_QUERY", "not closed"], ["SELECT MAX(CreatedDate) FROM Account LIMIT 1", "MALFORMED_QUERY", "without GROUP BY"], ["SELECT Id FROM Account ORDER BY Name OFFSET 2001", "NUMBER_OUTSIDE_VALID_RANGE", "2,000"],
     ["SELECT Id FROM Account WHERE Id IN (SELECT ParentId FROM Account WHERE Name = 'myaccount')", "MALFORMED_QUERY", "Parent.Name"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact LIMIT 5)", "MALFORMED_QUERY", "takes no ORDER BY"],
+    // The reference's rules for a subquery in WHERE: how many, where, on which fields, and of which objects.
+    [`SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact) AND Id NOT IN (SELECT AccountId FROM Opportunity) AND Id NOT IN (SELECT AccountId FROM Case)`, "MALFORMED_QUERY", "at most two"], ["SELECT Id FROM Account WHERE Name = 'a' OR Id IN (SELECT AccountId FROM Contact)", "MALFORMED_QUERY", "can't be used with OR"],
+    ["SELECT Id FROM Account WHERE (Name LIKE 'a%' AND (Id IN (SELECT AccountId FROM Contact))) OR Name = 'b'", "MALFORMED_QUERY", "can't be used with OR"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Id NOT IN (SELECT ContactId FROM Case))", "MALFORMED_QUERY", "can't hold another one"],
+    ["SELECT Id FROM Contact WHERE Email IN (SELECT Email FROM Lead)", "MALFORMED_QUERY", "Email IN (SELECT …) compares a field that holds no ID"], ["SELECT Id FROM Account WHERE Id IN (SELECT Name FROM Opportunity)", "MALFORMED_QUERY", "Name on Opportunity holds none"], ["SELECT Id FROM Contact WHERE Account.Id IN (SELECT AccountId FROM Case)", "MALFORMED_QUERY", "AccountId IN (SELECT …)"],
+    ["SELECT Id FROM Account WHERE Id NOT IN (SELECT Id FROM Opportunity)", "MALFORMED_QUERY", "Id holds the ID of one Account, and the subquery's Id the ID of one Opportunity"], ["SELECT Id FROM Account WHERE Id IN (SELECT OwnerId FROM Opportunity)", "MALFORMED_QUERY", "the ID of one User"],
+    ["SELECT Id FROM Lead WHERE Id NOT IN (SELECT WhoId FROM Task)", "MALFORMED_QUERY", "can't read Task"], ["SELECT Id FROM Account WHERE Id IN (SELECT ItemId FROM AccountTag)", "MALFORMED_QUERY", "can't read AccountTag"], ["SELECT Id FROM Account WHERE Id IN (SELECT COUNT() FROM Contact)", "MALFORMED_QUERY", "COUNT()"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact FOR UPDATE)", "MALFORMED_QUERY", "FOR UPDATE"],
     // Values: quotes, escapes, and what each field holds.
     ["SELECT Id FROM Account WHERE Name = Acme", "MALFORMED_QUERY", "not in quotes"], ['SELECT Id FROM Account WHERE Name = "Acme"', "MALFORMED_QUERY", "single quotes"], ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY", "O\\'Brien"], ["SELECT Id FROM Account WHERE Name = 'a\\d'", "MALFORMED_QUERY", "not an escape"], ["SELECT Id FROM Account WHERE Name = '50\\%'", "MALFORMED_QUERY", "only in a LIKE"], ["SELECT Id FROM Account WHERE Name = 5", "INVALID_FIELD", "not in quotes"],
     ["SELECT Id FROM Opportunity WHERE IsWon = 'true'", "INVALID_FIELD", "IsWon = true"], ["SELECT Id FROM Opportunity WHERE Amount > '500'", "INVALID_FIELD", "holds a number"], ["SELECT Id FROM Opportunity WHERE Description LIKE '%x%'", "INVALID_FIELD", "can't filter by Description"],
@@ -358,8 +364,68 @@ test("a person's answer settles a value only when nothing but plain words is lef
   const both = plan([lookup(won()), "Tool (clay_action): Find deals, `hubspot-lookup-object`; inputs: `objectTypeId: 0-3`"]).dir;
   writeFileSync(join(both, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question: "Which stage means won?", why: "x", default: "x", source: "human", priority: "P0", status: "answered", answer: "Closed Won", answeredBy: "human" }] }));
   expect(planQueryNotes(both, "live").guesses).toContain("Closed Won");
+  // A field's name, too: Clay's own fields may be called the same.
+  const tier = "SELECT Id, Tier__c FROM Account";
+  expect(["Which Salesforce field holds the tier?", "Which Clay field holds the tier?"].map((q) => answered(q, "Tier__c", tier).guesses)).toEqual([undefined, expect.stringContaining("the field Tier__c")]);
   // An answer the agent filled in is no person's.
   expect(answered(STAGE, "Closed Won", won(), "default").guesses).toContain("Closed Won");
+});
+
+const STAYS = "nothing is left out, so records meant to be excluded, such as customers, stay on the list";
+const notesOn = (...queries: string[]) => planQueryNotes(plan(queries.map((q) => lookup(q))).dir, "live");
+const customers = (where: string) => `SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE AccountId != null AND ${where})`;
+
+test("a guess inside NOT IN (SELECT …) says nothing is left out if it is wrong", () => {
+  const { guesses } = notesOn(customers("StageName = 'Won'"));
+  expect(guesses).toBe(`Guess: nothing confirms for this client's Salesforce StageName 'Won' (Find won deals). If it differs, ${STAYS}: check it with whoever runs their Salesforce`);
+  // A field that isn't there fails the lookup instead.
+  expect(notesOn(customers("Live__c = true")).guesses).toContain(`the field Live__c (Find won deals). If it differs, ${STAYS}, or the lookup fails`);
+  // A NOT before the brackets does the same, and two of them look for the records again.
+  expect(notesOn("SELECT Id FROM Account WHERE NOT Id IN (SELECT AccountId FROM Opportunity WHERE StageName = 'Won')").guesses).toContain(STAYS);
+  expect(notesOn("SELECT Id FROM Account WHERE NOT Id NOT IN (SELECT AccountId FROM Opportunity WHERE StageName = 'Won')").guesses).toContain("the lookup finds nothing or fails");
+  // One turned down inside the brackets leaves out more instead.
+  expect(notesOn(customers("StageName != 'Lost'")).guesses).toContain("StageName 'Lost' (Find won deals). If it differs, more is left out than meant");
+});
+
+test("a guess after != or NOT says nothing is left out if it is wrong, and one looked for keeps its own words", () => {
+  for (const where of ["StageName != 'Won'", "StageName NOT IN ('Won')", "(NOT StageName = 'Won')"]) expect([where, notesOn(`SELECT Id FROM Opportunity WHERE ${where}`).guesses]).toEqual([where, expect.stringContaining(`StageName 'Won' (Find won deals). If it differs, ${STAYS}: check`)]);
+  // The same value looked for and left out is said both ways, the one that keeps customers first.
+  expect(notesOn("SELECT Id FROM Opportunity WHERE StageName = 'Won'", customers("StageName = 'Won'")).guesses).toBe(`Guess: nothing confirms for this client's Salesforce StageName 'Won' (Find won deals). If it differs, ${STAYS}. Nor does anything confirm StageName 'Won' (Find won deals). If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce`);
+});
+
+test("limits that can't both be true inside NOT IN (SELECT …) say nothing is left out", () => {
+  const never = "CloseDate > 2026-06-01 AND CloseDate < 2026-01-01";
+  expect(notesOn(customers(never)).suspects).toBe(`May not work: ${never.replace("AND", "and")} can't be true together: ${STAYS}, in Find won deals`);
+  expect(notesOn(customers("CloseDate > LAST_N_DAYS:30 AND CloseDate <= TODAY")).suspects).toContain(`may find nothing; use CloseDate = LAST_N_DAYS:30. If so, ${STAYS}`);
+  expect(notesOn(`SELECT Id FROM Opportunity WHERE ${never}`).suspects).toBe(`May not work, and Build will show it: ${never.replace("AND", "and")} can't be true together, so the query finds nothing, in Find won deals`);
+});
+
+test("IDs that can never match, and a subquery the reference may rule out, are lines and no errors", () => {
+  for (const [query, says] of [
+    ["SELECT Id FROM Lead WHERE OwnerId NOT IN (SELECT Id FROM Contact)", `OwnerId on Lead never holds the ID of one Contact: ${STAYS}`], ["SELECT Id FROM Task WHERE WhoId IN (SELECT Id FROM Account)", "WhoId on Task never holds the ID of one Account: the query finds nothing"],
+    ["SELECT Id FROM Task WHERE WhatId NOT IN (SELECT Id FROM Lead)", "WhatId on Task never holds the ID of one Lead"], ["SELECT Id FROM Contact WHERE Id NOT IN (SELECT OwnerId FROM Lead)", "OwnerId on Lead never holds the ID of one Contact"],
+    ["SELECT Id, (SELECT Id FROM Contacts WHERE Id IN (SELECT ContactId FROM Case)) FROM Account", "in the WHERE of a subquery in SELECT"],
+  ] as const) {
+    const { dir } = plan([lookup(query)]);
+    expect([query, planQueryErrors(dir), planQueryNotes(dir, "live").unchecked]).toEqual([query, [], expect.stringContaining(says)]);
+  }
+  for (const query of ["SELECT Id FROM Lead WHERE OwnerId NOT IN (SELECT Id FROM User WHERE IsActive = false)", "SELECT Id FROM Task WHERE WhoId IN (SELECT Id FROM Lead)", "SELECT Id FROM Task WHERE WhatId IN (SELECT Id FROM Opportunity)"]) expect([query, notesOn(query).unchecked]).toEqual([query, undefined]);
+});
+
+test("the form a refused subquery is told to use is one that passes", () => {
+  const says = (query: string) => planQueryErrors(plan([lookup(query)]).dir).join("\n");
+  for (const [query, instead] of [
+    ["SELECT Id FROM Account WHERE Id IN (SELECT Name FROM Opportunity)", "SELECT AccountId FROM Opportunity"], ["SELECT Id FROM Account WHERE Id NOT IN (SELECT Id FROM Contact)", "SELECT AccountId FROM Contact"], ["SELECT Id FROM Contact WHERE AccountId IN (SELECT Name FROM Account)", "SELECT Id FROM Account"], ["SELECT Id FROM Account WHERE Id IN (SELECT Id, AccountId FROM Contact)", "SELECT AccountId FROM Contact"],
+  ] as const) {
+    expect([query, says(query)]).toEqual([query, expect.stringContaining(`Instead: ${instead}`)]);
+    expect(says(query.replace(/SELECT (?:Name|Id|Id, AccountId) FROM \w+\)/, `${instead})`))).toBe("");
+  }
+  // No form of these is sure to pass, so none is given.
+  expect(says("SELECT Id FROM Lead WHERE Email IN (SELECT Email FROM Contact)")).not.toMatch(/Instead: [^\n]*SELECT/);
+  expect(says("SELECT Id FROM Lead WHERE Id IN (SELECT Name FROM Opportunity)")).not.toContain("Instead:");
+  expect(says("SELECT Id FROM Contact WHERE Account.Owner.Id IN (SELECT Id FROM User)")).not.toContain("Instead:");
+  // LIMIT and ORDER BY are refused in one whatever a step fills in.
+  for (const tail of ["LIMIT 5", "LIMIT {{n}}", "ORDER BY {{field}}", "OFFSET {{n}}"]) expect([tail, says(`SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact ${tail})`)]).toEqual([tail, expect.stringContaining("takes no ORDER BY, LIMIT")]);
 });
 
 test("a value confirmed on one object is a guess on another", () => {
@@ -398,6 +464,9 @@ test("an answer that names another value than the query looks for is a line near
   expect(answered(OUT, "Closed Won", won()).answered).toBe(`You answered "Closed Won" to "${OUT}"; the query of Find won deals looks for StageName 'Closed Won'.`);
   expect(answered("Should we skip the Salesforce stage Closed Won?", "Yes", won()).answered).toContain('You answered "Yes" to "Should we skip');
   for (const [answer, query] of [["Signed", won()], ["Closed Won", "SELECT Id FROM Opportunity WHERE StageName != 'Closed Won'"], ["Closed Won", "SELECT Id FROM Opportunity WHERE StageName NOT IN ('Closed Won')"]] as const) expect([answer, query, answered(OUT, answer, query).answered]).toEqual([answer, query, undefined]);
+  // Salesforce's page rules out a NOT before a subquery, and says what it does: a line, not an error.
+  const under = answered(OUT, "Closed Won", "SELECT Id FROM Account WHERE NOT Id IN (SELECT AccountId FROM Opportunity WHERE IsWon = true)");
+  expect([planQueryErrors(playDir(t.f, under.ref)), under.unchecked]).toEqual([[], expect.stringContaining("to write as NOT IN (SELECT …)")]);
   // Nor when the records of a query inside it are the ones left out, which is how customers are.
   const inside = "(SELECT AccountId FROM Opportunity WHERE StageName = 'Closed Won')";
   const customers = (where: string) => `SELECT Id FROM Account WHERE ${where}`;

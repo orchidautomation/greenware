@@ -131,6 +131,17 @@ Used when `runner: herdr`. See [Herdr](/guides/herdr).
 | `herdr.stageTimeoutMs` | `2700000` (45 min) | How long a stage agent may run before the runner gives up |
 | `herdr.maestro` | `true` | A [maestro](/concepts#the-maestro) pane in every play tab |
 
+### notices
+
+`gw init` leaves this out, and a channel you don't set is on. See [notices](/guides/running-plays#notices-when-a-play-needs-you).
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `notices.desktop` | on | A desktop notice when a play waits for you or stops (`osascript` on macOS, `notify-send` on Linux) |
+| `notices.slack` | on | The same in Slack, once `GW_SLACK_WEBHOOK_URL` is set |
+
+A factory with `runner: scripted` replays recorded plays, so both are off there until you set them to `true`. An older `gw` refuses a `factory.yaml` with this key, so update every machine first.
+
 ## client.yaml
 
 Each client has `clients/<id>/client.yaml`, written by `gw client add` and `gw client login`. Its `id` must equal the folder name: a folder copied from another client keeps the original's id, and every command refuses it (`gw doctor` lists the folder) rather than acting in the original client's Clay workspace.
@@ -164,7 +175,7 @@ clayConfigHome: .clay
 | `GW_CLAY` | Override `clay` for this command: `live` or `twin`; any other value is an error (exit 2) |
 | `GW_SCENARIO` | The twin and scripted scenario (default `lookalikes`; also `no-audiences`) |
 | `GW_TWIN_RUN_TICKS` | Twin only: how many later reads a new workflow run stays pending or running for (default 0, runs finish at once). The `runTicks` setting in `.greenware/twin/config.json` wins |
-| `GW_TWIN_WORKSPACE` | `seeded` makes a new twin workspace start with one saved audience (`audseg_closedwon45d`) and the Active Customer field, which the scripted `lookalikes` scenario and `gw demo` expect. By default a twin workspace starts empty, like a fresh Clay one |
+| `GW_TWIN_WORKSPACE` | `seeded` makes a new twin workspace start with one saved audience (`audseg_closedwon45d`) and the Active Customer field, which the scripted `lookalikes` scenario and `gw demo` expect. `realistic` starts it with a large invented client (see [a realistic workspace](/concepts#a-realistic-workspace)). By default a twin workspace starts empty, like a fresh Clay one. A twin workspace keeps the one it began with, so set this before the client's first `gw client login` or other Clay call |
 | `GW_TWIN_WORKSPACE_NAME` | The workspace name the twin reports (default `<client name> (twin)`). Set it to another company's name to see the workspace-name check refuse it |
 | `GW_CLIENT` | The client `gw clay` uses when run by a person outside a play, if `--client` isn't given. With several clients and neither set, `gw clay` refuses to guess. Stage agents and Herdr panes get their play's client here whatever your shell exported, so an exported `GW_CLIENT` never reaches them |
 | `GW_DEBUG` | Set to `1` to print the stack trace of an internal error instead of the one-line `gw: internal error: …` |
@@ -173,6 +184,8 @@ clayConfigHome: .clay
 | `GW_CLAY_BIN` | The Clay CLI binary (default: Greenware's own pinned launcher, `~/.greenware/clay-cli/bin/clay`). Give an absolute path |
 | `HERDR_SESSION` | The Herdr session when `herdr.session` is unset |
 | `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |
+| `GW_SLACK_WEBHOOK_URL` | Your Slack incoming webhook: [notices](/guides/running-plays#in-slack-too) go there too. It is a password for that channel, so gw never writes it down or shows it, and starts its agents without it. One exception: a `~/.zshenv`, or a file `BASH_ENV` points to, that exports it reaches the `gw` process an agent starts, though the agent can't read it. Export it in `~/.zshrc` or `~/.bashrc` instead, or for cron on a line of its own in the crontab |
+| `GW_NO_NOTICES` | Set to anything to send no notices at all |
 | `GW_WAIT_IDLE_MS` | How long `gw wait` watches a ready play that nothing runs before it reports it (default `10000`, in milliseconds). The test suite shortens it |
 | `GW_PLUGIN_PAUSE` | How long a Herdr popup keeps a Greenware launch error on screen before it closes (default `3`, in seconds). The test suite shortens it |
 | `CLAUDE_CONFIG_DIR` | Where Claude Code keeps its config; folder trust reads and writes `.claude.json` there |
