@@ -449,15 +449,10 @@ export function decisionErrors(raw: Raw | null): string[] {
 
 const DECISIONS_TITLE = "# Decisions at Gate A\n";
 
-/** needs-ruling.md, written from the decisions so the person reads exactly what the engine checked. */
-export function renderDecisions(dir: string): void {
+/** needs-ruling.md as the plan's decisions make it, or null when it has none. */
+export function decisionsText(dir: string): string | null {
   const all = decisions(rawPrereqs(dir));
-  const file = join(dir, "needs-ruling.md");
-  if (!all.length) {
-    // One this wrote for an earlier attempt, whose decisions are gone.
-    if (existsSync(file) && readFileSync(file, "utf8").startsWith(DECISIONS_TITLE)) rmSync(file);
-    return;
-  }
+  if (!all.length) return null;
   const lines = all.map((d, i) => {
     const pick = d.options.find((o) => o.id === d.recommended);
     const rest = d.options.filter((o) => o !== pick);
@@ -468,7 +463,22 @@ export function renderDecisions(dir: string): void {
       ...(pick ? [`   **Recommended:** ${oneLineOf(pick.what)}`] : []),
     ].join("\n");
   });
-  writeAtomic(file, `${DECISIONS_TITLE}\n${lines.join("\n\n")}\n`);
+  return `# Decisions at Gate A\n\n${lines.join("\n\n")}\n`;
+}
+
+/**
+ * Write needs-ruling.md from the decisions, so the person reads exactly what the engine checked. `before` is what the
+ * decisions made it when the stage started: any other text is the planner's own, and may ask what no decision does, so
+ * it is never replaced or removed. It stays, with the error to send back.
+ */
+export function renderDecisions(dir: string, before: string | null): string[] {
+  const file = join(dir, "needs-ruling.md");
+  const text = decisionsText(dir);
+  const now = existsSync(file) ? readFileSync(file, "utf8") : null;
+  if (now !== null && now !== before && now !== text) return text === null ? [] : [`needs-ruling.md isn't what prereqs.json "decisions" says: Greenware writes that file. Put every question it asks in "decisions", then delete it`];
+  if (text !== null) writeAtomic(file, text);
+  else if (now !== null) rmSync(file);
+  return [];
 }
 
 const TODO_FIX = 'Set neededBy "launch". If the workflow needs a value from it, add "setting":{"name":"fallback_owner_id","where":"<where the person finds it>","kind":"id"}: Build leaves it empty and holds the rows that reach it';

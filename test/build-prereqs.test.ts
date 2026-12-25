@@ -105,7 +105,7 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   const prereqs = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
   const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "later", action: "later", what: "Ask again next month" }] });
   writeJson(join(dir, "prereqs.json"), { ...prereqs, decisions: [decision("cap", "Keep the 25 cap per seed?", "Yes, 25"), decision("eu", "Include EU contacts?", "No, US only")] });
-  renderDecisions(dir);
+  renderDecisions(dir, null);
   const refusal = (d: { comment?: string; ackTodos?: string[] }) => {
     try {
       decideGate(t.f, ref, { gate: "A", decision: "approved", ...d });
