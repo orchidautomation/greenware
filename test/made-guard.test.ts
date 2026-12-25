@@ -3,7 +3,7 @@
  * again before Clay runs one, and a write it can't rule out keeps real people out of the test.
  */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -20,7 +20,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
-import { readLedger } from "../src/core/ledger.ts";
+import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { readToDeclare } from "../src/core/declarations.ts";
 import { declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -1086,6 +1086,8 @@ describe("a play that listens to no signal", () => {
         const config = loadTwinConfig(t.f.root);
         config.requests[id] = { args: ["workflows", "nodes", "test", x.wf, save, "--source-run", run], cwd: t.f.root, action: "workflows.nodes.test", workflowId: x.wf, decision: null };
         saveTwinConfig(t.f.root, config);
+        // What gw keeps when Clay holds a call: an approval runs that one.
+        appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: new Date().toISOString(), play: `acme/${x.play.id}`, stage: "build", mode: "twin", args: config.requests[id]!.args, class: "spend", exitCode: 1, denied: null, heldRequest: id })}\n`);
         return id;
       };
       const approve = (id: string) => clayx(["approvals", "approve", id], { factory: t.f, client: loadClient(t.f, "acme"), play: x.play, stage: "build", mode: "twin" });
