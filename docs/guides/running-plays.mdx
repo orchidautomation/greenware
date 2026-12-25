@@ -936,14 +936,14 @@ Rule on it in your words, naming the question: `gw approve … --gate A --commen
 When a query is certain to fail in Salesforce, Plan fails on it and the planner fixes it before you see the plan. What the check can't settle is a line at Gate A:
 
 ```txt
-Guess: nothing confirms for this client's Salesforce StageName 'Won' (Find accounts to work). If it differs, nothing is left out, so records meant to be excluded, such as customers, stay on the list. Nor does anything confirm RecordType.DeveloperName 'New_Business' (Find won deals). If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce
+Guess: nothing confirms for this client's Salesforce StageName 'Won' (Find accounts to work). If it differs, nothing is left out, so records meant to be excluded, such as customers, stay on the list. Nor does anything confirm RecordType.DeveloperName 'New_Business' (Find won deals). If it differs, the lookup finds nothing or fails, and if a later step leaves out what it finds, nothing is left out: check it with whoever runs their Salesforce
 Not checked in the plan's Salesforce queries: the query of Find accounts, which the plan doesn't write out
 Values put into a Salesforce query: nothing says {{company}} (Find leads) is escaped, so an apostrophe or a backslash in it can break the query or change what it finds
 ```
 
 The first guess is a value the query leaves records out by, and those always come first. Settle it before you approve: if it is wrong, no step fails, and the play works customers as if they were prospects.
 
-A value Research read from Clay's synced deals, such as `rt_new_business`, doesn't count as confirmed: Salesforce may store the deal type under another name. Neither does a value read on simulated Clay, whose Salesforce is made up. [What each line means and what to do](/reference/troubleshooting#plan-fails-salesforce-would-refuse-or-never-match-the-query-of).
+A value Research read from Clay's synced deals, such as the label `New Business`, doesn't count as confirmed: that field holds whatever the client mapped to it, and Salesforce calls the record type `New_Business` or something else. Neither does a value read on simulated Clay, whose Salesforce is made up. [What each line means and what to do](/reference/troubleshooting#plan-fails-salesforce-would-refuse-or-never-match-the-query-of).
 
 ### After you update Greenware
 

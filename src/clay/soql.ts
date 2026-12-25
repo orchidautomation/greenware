@@ -1045,7 +1045,10 @@ function checkTest(q: SoqlQuery, t: SoqlTest, f: SoqlField, must: boolean, say: 
   if (t.subquery) {
     // select_comparisonoperators, "Considerations for Semi-Join and Anti-Join Queries".
     const s = t.subquery;
-    if (t.field.length > 1) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) goes through a related record`, t.field.length === 2 && upper(t.field[1]) === "ID" ? `${t.field[0]}Id ${t.op} (SELECT …)` : "");
+    // The field that holds the ID: `Account__c` for `Account__r.Id`, `AccountId` for `Account.Id`.
+    const relation = t.field[0]!;
+    const holder = /__r$/i.test(relation) ? relation.replace(/r$/i, "c") : `${relation}Id`;
+    if (t.field.length > 1) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) goes through a related record`, t.field.length === 2 && upper(t.field[1]) === "ID" ? `${holder} ${t.op} (SELECT …)` : "");
     const isId = (type: FieldType | null) => !type || type === "id" || type === "ref";
     const [column] = s.fields;
     const holds = pointsTo(q.object, t.field);

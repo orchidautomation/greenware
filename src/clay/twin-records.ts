@@ -1,3 +1,5 @@
+import { EXPANSION, NEW_BUSINESS } from "./twin-record-types.ts";
+
 export type EntityType = "people" | "companies";
 type Value = string | number | boolean | null;
 export interface TwinRecord {
@@ -56,9 +58,9 @@ const midnight = (now: number) => Math.floor(now / DAY) * DAY;
 function smallDeals(now: number): Deal[] {
   const ago = (days: number) => new Date(midnight(now) - days * DAY).toISOString().slice(0, 10);
   return [
-    { id: 301, companyId: 101, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: OWNER_ID, close_date: ago(26), amount: 48000, is_closed: true, is_won: true } },
-    { id: 302, companyId: 102, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: OWNER_ID, close_date: ago(26), amount: 12000, is_closed: true, is_won: true } },
-    { id: 303, companyId: 101, fields: { stage: "Rejected", opportunity_type: "rt_expansion", owner_id: null, close_date: ago(25), amount: 9000, is_closed: true, is_won: false } },
+    { id: 301, companyId: 101, fields: { stage: "Closed Won", opportunity_type: NEW_BUSINESS, owner_id: OWNER_ID, close_date: ago(26), amount: 48000, is_closed: true, is_won: true } },
+    { id: 302, companyId: 102, fields: { stage: "Closed Won", opportunity_type: NEW_BUSINESS, owner_id: OWNER_ID, close_date: ago(26), amount: 12000, is_closed: true, is_won: true } },
+    { id: 303, companyId: 101, fields: { stage: "Rejected", opportunity_type: EXPANSION, owner_id: null, close_date: ago(25), amount: 9000, is_closed: true, is_won: false } },
   ];
 }
 

@@ -1,5 +1,5 @@
 import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "./soql.ts";
-import { RECORD_TYPES, recordTypeId } from "./twin-record-types.ts";
+import { RECORD_TYPES } from "./twin-record-types.ts";
 import { crmTables, deals, OWNER_ID, RECORDS } from "./twin-records.ts";
 import { isObject, simulatedId } from "./twin-simulate.ts";
 import { answerSoql, named, type Row, sameId, soqlAssumed, soqlGaps, type Tables } from "./twin-soql.ts";
@@ -39,7 +39,9 @@ const lead = (n: number, Company: string, site: string, OwnerId: string): Row =>
 const contact = (n: number, Email: string, AccountId: string | null): Row => ({ Id: id("003", n), FirstName: null, LastName: "Unknown", Name: "Unknown", Email, Title: null, AccountId, OwnerId: REP.Id });
 /** More accounts whose website holds "arc.example" than a lookup's LIMIT 50, all listed before the one that is arc.example. */
 const CROWD = 60;
-const account = (n: number, Name: string, Website: string | null, OwnerId: string | null): Row => ({ Id: id("001", n), Name, Website, OwnerId });
+const account = (n: number, Name: string, Website: string | null, OwnerId: string | null, NumberOfEmployees: number | null = null, Industry: string | null = null, BillingCountry: string | null = null): Row => ({ Id: id("001", n), Name, Website, OwnerId, NumberOfEmployees, Industry, BillingCountry });
+/** `Opportunity.Type` is filled in by hand: nobody chose one for Globex's won deal, whose record type still says what it is. */
+const DEAL_TYPE = new Map<number, string | null>([[301, "New Business"], [302, null], [303, "Expansion"]]);
 
 /**
  * What a duplicate or ownership check has to find. Initech has no account. Fernwood has no account but an open lead, and
@@ -47,20 +49,22 @@ const account = (n: number, Name: string, Website: string | null, OwnerId: strin
  * - A longer domain that contains another: bolt.example finds only Thunderbolt; kite.example finds Redkite first, then itself.
  * - Bakery and Other Association share only an ending, or a site builder, with acme.asso.fr and acme.weebly.com.
  * - Cobalt has no website. Its contact, and the others below, are all that says the CRM knows a company.
+ * - Size, industry and country are blank on many accounts, as in a real CRM; where Audiences holds the company, the two agree.
+ * - Thunderbolt, Redkite and Kite Labs are in the same industry as Globex, so lookalikes of a customer include accounts a rep already owns.
  * - Pinecrest has two accounts, Harbor no owner, and arc.example more near matches than a query should trust.
  */
 const SMALL: Record<string, () => Row[]> = {
   User: () => [REP, LEFT],
   Account: () => [
-    { Id: NORTHWIND, Name: "Northwind", Website: "https://www.northwind.example", OwnerId: REP.Id },
-    { Id: GLOBEX, Name: "Globex", Website: "https://www.globex.example", OwnerId: LEFT.Id },
-    { Id: LARKSPUR, Name: "Larkspur Supply", Website: "https://www.larkspur.example", OwnerId: REP.Id },
-    account(4, "Thunderbolt", "https://www.thunderbolt.example", REP.Id),
-    account(5, "Redkite", "https://www.redkite.example", LEFT.Id),
-    account(6, "Kite Labs", "http://kite.example/en", REP.Id),
-    account(7, "Pinecrest", "https://www.pinecrest.example", REP.Id),
+    account(1, "Northwind", "https://www.northwind.example", REP.Id, 180, "Financial Services", "United States"),
+    account(2, "Globex", "https://www.globex.example", LEFT.Id, 420, "Software Development", "Canada"),
+    account(3, "Larkspur Supply", "https://www.larkspur.example", REP.Id, 240, "Wholesale", "United States"),
+    account(4, "Thunderbolt", "https://www.thunderbolt.example", REP.Id, 510, "Software Development", "United States"),
+    account(5, "Redkite", "https://www.redkite.example", LEFT.Id, 95, "Software Development", "Canada"),
+    account(6, "Kite Labs", "http://kite.example/en", REP.Id, 130, "Software Development"),
+    account(7, "Pinecrest", "https://www.pinecrest.example", REP.Id, 1200, "Construction", "United States"),
     account(8, "Pinecrest Europe", "eu.pinecrest.example", LEFT.Id),
-    account(9, "Harbor Goods", "https://harbor.example", null),
+    account(9, "Harbor Goods", "https://harbor.example", null, 60, "Retail", "United States"),
     account(11, "Bakery", "https://bakery.weebly.com", REP.Id),
     account(12, "Other Association", "https://www.other.asso.fr", REP.Id),
     account(13, "Cobalt", null, REP.Id),
@@ -80,13 +84,15 @@ const SMALL: Record<string, () => Row[]> = {
     { Id: id("00T", 2), Subject: "Lookalike review: tidewater.example", Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: null, WhoId: id("00Q", 2), OwnerId: REP.Id },
   ],
   Opportunity: () => deals().map((d) => ({
-    Id: id("006", d.id), Name: `${d.companyId === 101 ? "Northwind" : "Globex"} ${d.id}`, AccountId: d.companyId === 101 ? NORTHWIND : GLOBEX, OwnerId: d.fields.owner_id!, StageName: d.fields.stage!,
+    Id: id("006", d.id), Name: `${d.companyId === 101 ? "Northwind" : "Globex"} ${d.id}`, AccountId: d.companyId === 101 ? NORTHWIND : GLOBEX, OwnerId: d.fields.owner_id!, StageName: d.fields.stage!, Type: DEAL_TYPE.get(d.id) ?? null,
     IsClosed: d.fields.is_closed!, IsWon: d.fields.is_won!, Amount: d.fields.amount!, CloseDate: d.fields.close_date!,
-    RecordTypeId: recordTypeId(d.fields.opportunity_type), CreatedDate: `${new Date(Date.parse(String(d.fields.close_date)) - 60 * 86_400_000).toISOString().slice(0, 10)}T15:00:00.000+0000`,
+    RecordTypeId: d.fields.opportunity_type!, CreatedDate: `${new Date(Date.parse(String(d.fields.close_date)) - 60 * 86_400_000).toISOString().slice(0, 10)}T15:00:00.000+0000`,
   })),
   RecordType: () => RECORD_TYPES.map((r) => ({ ...r })),
 };
 const tables = (): Tables => crmTables() ?? SMALL;
+/** The accounts, for the steps that look a company up outside Salesforce (twin-directory.ts). */
+export const crmAccounts = (): Row[] => tables().Account!();
 const users = () => tables().User!() as (typeof REP)[];
 
 /** A missing input, or a step set up in a way that can't work. */

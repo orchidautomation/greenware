@@ -15,6 +15,7 @@ import { invalidOption as invalidOptionOf, PINNED_CLAY_VERSION, type ParsedArgs,
 import pinnedCatalog from "./commands.json" with { type: "json" };
 import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAccountAgent, SOURCES, syncClaygent, upgradeToAccountAgent } from "./twin-agents.ts";
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
+import { SEARCH_RECORDS } from "./twin-directory.ts";
 import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
@@ -39,7 +40,8 @@ import { DEFAULT_WORKSPACE, REALISTIC, startingState, statePath, wantedWorkspace
  * - a workspace starts empty (no audiences, no ledger fields) unless GW_TWIN_WORKSPACE=seeded, or =realistic for the
  *   large invented client of twin-world/, whose records then answer every read
  * - a run follows the graph and records each step (twin-runs.ts): conditions, references, Repeat and Python code nodes
- *   are computed; enrichment, AI and searches answer fixed values marked as simulated; a write changes no record
+ *   are computed; searches and enrichment answer from the workspace's own companies and people (twin-directory.ts), AI
+ *   answers fixed values, both marked as simulated; a write changes no record
  * Commands it does not simulate fall back to recorded fixtures (see clayx).
  */
 
@@ -108,18 +110,6 @@ const State = z.object({
   lifecycles: Lifecycles.default(emptyLifecycles),
 });
 
-/** Net-new records the twin's Clay Search returns, in a fixed order. */
-const SEARCH_RECORDS = {
-  companies: [
-    { clay_company_id: 9101, name: "Northwind Pay", domain: "northwindpay.example", industry: "Financial Services", size: "51-200 employees", country: "United States", location: "Austin, TX", type: "Privately Held", description: "Payments for clinics", linkedin_url: null, annual_revenue: null, total_funding_amount_range_usd: null },
-    { clay_company_id: 9102, name: "Lumen Ledger", domain: "lumenledger.example", industry: "Financial Services", size: "11-50 employees", country: "United States", location: "Denver, CO", type: "Privately Held", description: "Bookkeeping automation", linkedin_url: null, annual_revenue: null, total_funding_amount_range_usd: null },
-    { clay_company_id: 9103, name: "Fernwood Capital Tools", domain: "fernwood.example", industry: "Financial Services", size: "201-500 employees", country: "Canada", location: "Toronto, ON", type: "Privately Held", description: "Treasury software", linkedin_url: null, annual_revenue: null, total_funding_amount_range_usd: null },
-  ],
-  people: [
-    { clay_profile_id: 7101, name: "Ada Park", first_name: "Ada", last_name: "Park", linkedin_url: null, location: { name: "Austin, TX", city: "Austin", state_or_province: "TX" }, matched_experiences: [{ company: "Northwind Pay", company_domain: "northwindpay.example", is_current: true, title: "VP Finance", location: null, start_date: null, end_date: null }] },
-    { clay_profile_id: 7102, name: "Ravi Moss", first_name: "Ravi", last_name: "Moss", linkedin_url: null, location: { name: "Denver, CO", city: "Denver", state_or_province: "CO" }, matched_experiences: [{ company: "Lumen Ledger", company_domain: "lumenledger.example", is_current: true, title: "Controller", location: null, start_date: null, end_date: null }] },
-  ],
-};
 const SEARCH_QUOTA = 1000;
 const RUN_STATUSES = ["pending", "running", "paused", "waiting", "completed", "failed", "cancelled"];
 type State = z.infer<typeof State>;

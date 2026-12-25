@@ -14,7 +14,7 @@ For a play that starts from won deals: which account, when it closed, and who ow
 SELECT Id, Name, AccountId, Account.Name, Account.Website, CloseDate, Owner.Id, Owner.Name, Owner.Email, Owner.IsActive FROM Opportunity WHERE IsWon = true AND RecordType.DeveloperName = 'New_Business' AND CloseDate = LAST_N_DAYS:45 ORDER BY CloseDate DESC, Id LIMIT 500
 ```
 
-- **`New_Business` is a guess until someone confirms it.** Each Salesforce names its own record types, and some mark new business in `Type` or in a field of their own. `rt_new_business` in Clay's synced deals is Clay's value, not Salesforce's. `RecordTypeId` takes only an ID. To see the names: `SELECT DeveloperName, Name FROM RecordType WHERE SobjectType = 'Opportunity' AND IsActive = true`.
+- **`New_Business` is a guess until someone confirms it.** Each Salesforce names its own record types, and some mark new business in `Type` or in a field of their own. The deal type in Clay's synced deals (`opportunity_type`) is whatever the client mapped: a record type's ID, its label, or `Type`. An ID (`012…`) goes in `RecordTypeId = '…'`, which takes nothing else; a label such as `New Business` is no `DeveloperName`. To see the names: `SELECT DeveloperName, Name FROM RecordType WHERE SobjectType = 'Opportunity' AND IsActive = true`.
 - `LAST_N_DAYS:45` counts today, and `CloseDate` takes no quotes.
 - An empty answer means no such deal or a wrong name, so check it against the won deals Clay has synced before reading it as "no wins".
 
