@@ -18,7 +18,7 @@ export { ENGINE_OWNED_PLAY_FILES } from "./stage-policy.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
-export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "WebFetch", "WebSearch"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "Bash(gw pause *)", "Bash(gw resume *)", "WebFetch", "WebSearch"];
 
 /**
  * One stage's deny rules in Claude Code's form: the shell and web denials every stage shares, then the stage's path

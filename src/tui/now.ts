@@ -53,7 +53,7 @@ function nextLines(f: Factory, play: PlayState): DetailLine[] {
   return n ? [{ text: `next: ${n.command}`, tone: "id" }] : [];
 }
 
-const KIND_TONE: Record<InboxItem["kind"], DetailLine["tone"]> = { broken: "bad", off: "bad", drift: "warn", spend: "warn", quiet: "warn", stopped: "bad", waiting: "warn", stale: "warn" };
+const KIND_TONE: Record<InboxItem["kind"], DetailLine["tone"]> = { "opt-out": "bad", broken: "bad", off: "bad", drift: "warn", spend: "warn", overlap: "warn", quiet: "warn", stopped: "bad", waiting: "warn", stale: "warn" };
 
 /** An inbox item as two or three panel lines: what, why, the command. */
 export function inboxItemLines(x: InboxItem, withRef = false): DetailLine[] {

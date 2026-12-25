@@ -72,15 +72,16 @@ GW_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every 2 hours in working hours: pick up what you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
-# Every hour: check published workflows in Clay (read-only, no credits), so gw inbox is current.
-15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --json > /dev/null
-# Every 15 minutes: one Slack notice for each play that starts to wait for you, and reminders after 4 and 24 hours.
+# Every hour: check everything live in Clay (read-only, no credits), so the notices below and gw inbox are current.
+15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --quiet > /dev/null
+# Every 15 minutes: one Slack notice for each play that starts to wait for you and each live play that needs you, and
+# reminders after 4 and 24 hours.
 */15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw inbox --notify > /dev/null
 # Weekdays 09:00: a digest of what's waiting on you.
 0 9 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/inbox-digest.sh
 ```
 
-`gw check --all` only reads: it never spends credits and logs each call in the client's ledger. It exits `1` when a workflow couldn't be read, so cron's mail tells you; `gw inbox` shows what it found (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
+`gw check --all --quiet` only reads: it never spends credits and logs each call in the client's ledger. While every live play is fine it prints nothing. When one needs a person or couldn't be read (exit `1`), it prints what and the command to run; `gw inbox` shows the same. The line above throws that output away because the notices tell you once. If you'd rather have cron mail it to you every hour, drop `> /dev/null` and leave out the notices line (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
 
 `gw inbox --notify` sends each notice once, whatever else runs, and exits `1` with the reason when one didn't arrive. `GW_SLACK_WEBHOOK_URL` at the top reaches every job below it, so `advance-plays.sh` sends first notices too, and `inbox-digest.sh` posts there. Don't put it on a job's own line: cron logs that line, and `ps` shows it. Use this name and no other: `gw` keeps this variable from its agents, and only this one. See [Notices](/guides/running-plays#notices-when-a-play-needs-you).
 

@@ -9,6 +9,7 @@ import { collectFunctions, contractLines } from "../src/core/functions.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, playDir, savePlay } from "../src/core/play.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { liveSnapshot } from "./twin-post-publish.ts";
 
 // Workflow-function contract drift (ORCHID-293, GitHub #147). The comparison runs through its public functions on
 // hand-written graphs; `gw check` and the catalog run against a fake live `clay` that answers from fixture files.
@@ -108,6 +109,8 @@ function liveFactory(replies: Record<string, unknown>) {
   const play = createPlay(t.f, "acme", "route accounts to owners", { id: "route-01" });
   savePlay(t.f, { ...play, status: "done" });
   writeFileSync(join(playDir(t.f, play), "published.json"), JSON.stringify({ workflowId: "wf_play", publishedSnapshotId: "snap_1", publishedAt: new Date().toISOString() }));
+  // Gate B binds a workflow play to its signed snapshot, so a published one always has it.
+  liveSnapshot(t.f, play, "wf_play", "snap_1");
   // What Gate B recorded (ORCHID-294): the same contract the fake serves, so only the workflow comparison speaks.
   const fn = { id: "wf_fn", kind: "workflow_function", name: "route_to_owner", inputs: [], outputs: ["a", "b"], hash: contractHash([], ["a", "b"]), version: null };
   writeFileSync(join(playDir(t.f, play), FUNCTION_RECORD), JSON.stringify({ workflowId: "wf_play", recordedAt: new Date().toISOString(), functions: [fn] }));

@@ -102,25 +102,28 @@ Run and watch
   gw inbox [--client <id>] [--all] [--json] [--line]
       everything that needs a person, worst first, oldest first in each kind
       each item with its next command: plays waiting on you or stopped (and for
-      how long), and published workflows the last gw check found failing, off,
-      edited in Clay, overspending or not running. --all also lists hidden
-      items; --line: one summary for Herdr's tab bar
+      how long), and live plays that hold an old opt-out list, or that the last
+      gw check found failing, off, changed in Clay, overspending or not
+      running. --all also lists hidden items; --line: one summary for Herdr's
+      tab bar
   gw inbox --notify [--client <id>] [--json]
       send the notices that are due, for cron
-      one on this desktop and in Slack for each play that waits or stopped, then
-      a reminder after 4 and 24 hours, never twice. Exit 1 when one didn't
-      arrive
+      one on this desktop and in Slack for each play that waits or stopped, and
+      each live play that needs you, then a reminder after 4 and 24 hours,
+      never twice. Exit 1 when one didn't arrive
   gw inbox --hook
       internal: the Claude Code plugin's line at session start
   gw inbox ack|snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
       --for (h, d or w; default 1d). Keys: gw inbox --json
-  gw check --all | <client> [--json]
-      check published workflows in Clay, read-only
-      failing runs, unpublished or paused, edited since Gate B, over the
-      estimate, a schedule that stopped; cached for gw inbox. No credits spent;
-      every call goes to the client's ledger. Exit 1 when one couldn't be read
+  gw check --all | <client> [--quiet | --json]
+      check everything live in Clay, read-only
+      failing runs, unpublished or paused, anything changed since Gate B, over
+      the estimate, two plays writing to one place, a schedule that stopped;
+      cached for gw inbox. --quiet: print only when a live play needs a person,
+      for cron. No credits spent; every call goes to the client's ledger. Exit 1
+      when one couldn't be read
   gw show <client>/<play> [--json]
       one play in full, with its next step
       (state, artifacts, questions, gate, the gate hash for --expect,
@@ -254,6 +257,20 @@ Decide
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
       that stopped on it carries on; at Gate A, approve next
+  gw pause <client>/<play> [--also <id>]... [--workflow <id>] [--json]
+      stop a live play in Clay, now
+      pauses its own triggers and schedules and reads each one back. Then it
+      names each other live workflow or schedule that can still start it, says
+      what else stops with it, and asks. --also: yes to that one, by its id;
+      without a terminal the rest is left running. Says what still runs (runs
+      under way, people already in a sequence) and how to stop it. Exit 1 when
+      something could still start it. --workflow: the play's own workflow, when
+      no signed record names it. A person's: refused inside a stage
+  gw resume <client>/<play> [--yes] [--json]
+      start again what gw pause stopped, and nothing else
+      shows what changed in Clay since, then asks. Refused while a play that
+      would start holds an old opt-out list. --yes answers the prompt, at a
+      terminal only
   gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -1153,10 +1170,6 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;
     }
-    case "resume": {
-      const { resumeCommand } = await import("./resume.ts");
-      return resumeCommand(f, io, p.bool("detach"));
-    }
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
       return waitFor(f, io, ref, p.int("timeout") ?? 540);
@@ -1238,36 +1251,45 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "check": {
       // The post-publish check (ORCHID-280): read-only Clay calls, cached for gw inbox.
-      const { checkAll, checkClient } = await import("../core/check.ts");
+      const { checkAll, checkClient, couldNotCheck } = await import("../core/check.ts");
       const target = clientArg(f, p.positional[0], argv);
       if (target !== undefined && p.bool("all")) throw new UsageError("gw check takes a client or --all, not both");
       if (target === undefined && !p.bool("all")) throw new UsageError(`gw check needs a client or --all: gw check --all, or gw check <client> (${listClients(f).join(", ") || "no clients yet"})`);
+      if (p.bool("quiet") && io.json) throw new UsageError("gw check takes --quiet or --json, not both: --json always prints");
       const results = target !== undefined ? [checkClient(f, target)] : checkAll(f);
+      if (p.bool("quiet")) {
+        const { quietLines } = await import("./check-quiet.ts");
+        // Cron mails this, so no line is cut to a terminal's width.
+        for (const l of quietLines(f, target, results, process.stdout.isTTY ? termWidth() : 1000)) io.print(l);
+        return results.some((r) => r.plays.some((x) => couldNotCheck(x).length)) ? 1 : 0;
+      }
       if (io.json) {
         io.emit(results);
-        return results.some((r) => r.plays.some((x) => x.error)) ? 1 : 0;
+        return results.some((r) => r.plays.some((x) => couldNotCheck(x).length)) ? 1 : 0;
       }
       const { dim, green, nextLine, red, truncate } = await import("./format.ts");
       const width = termWidth();
       let failed = false;
       for (const r of results) {
         const found = r.plays.flatMap((x) => x.items);
-        const errors = r.plays.filter((x) => x.error);
+        const errors = r.plays.flatMap((x) => couldNotCheck(x).map((why) => ({ play: x.play, why })));
         failed ||= errors.length > 0;
         const { INBOX_KINDS } = await import("../core/inbox.ts");
         const counts = INBOX_KINDS.filter((k) => found.some((x) => x.kind === k)).map((k) => `${found.filter((x) => x.kind === k).length} ${k}`).join(", ");
         const n = r.plays.length;
-        const notes = r.plays.flatMap((x) => (x.notes ?? []).map((note) => `${x.play}: ${note}`));
-        const fine = notes.length ? `, nothing wrong found; ${notes.length} thing${notes.length === 1 ? "" : "s"} couldn't be compared` : ", all fine";
+        const stopped = r.plays.filter((x) => x.paused).length;
+        const notes = r.plays.flatMap((x) => (x.notes ?? []).filter((note) => !x.unread?.includes(note)).map((note) => `${x.play}: ${note}`));
+        const fine = errors.length ? "" : notes.length ? `, nothing wrong found; ${notes.length} thing${notes.length === 1 ? "" : "s"} couldn't be compared` : stopped === n ? ", paused" : ", all fine";
         io.print(n === 0 ? dim(`${r.client}: no published workflows to check`)
           : `${errors.length ? red("✗") : green("✓")} ${r.client}: checked ${n} published workflow${n === 1 ? "" : "s"}${counts ? `: ${counts}` : fine}`);
-        for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.error}`, width)));
+        for (const e of errors) io.print(red(truncate(`  couldn't check ${e.play}: ${e.why}`, width)));
         // A called function's drift or change since Gate B names the fields and the fix here, not only in the inbox.
         for (const x of found.filter((i) => /:fn(-changed)?:/.test(i.key))) io.print(`  ${x.play}: ${x.title}`);
         for (const note of notes) io.print(dim(`  ${note}`));
+        for (const x of r.plays) if (x.paused) io.print(dim(`  ${x.play}: ${x.paused}`));
       }
       io.print(dim("Read-only: no credits spent; every call is in the client's ledger."));
-      if (results.some((r) => r.plays.some((x) => x.items.length || x.error))) io.print(nextLine(target ? `gw inbox --client ${target}` : "gw inbox"));
+      if (results.some((r) => r.plays.some((x) => x.items.length || couldNotCheck(x).length))) io.print(nextLine(target ? `gw inbox --client ${target}` : "gw inbox"));
       return failed ? 1 : 0;
     }
     case "models": {
@@ -1571,6 +1593,23 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
       const lines = then ? [said, then] : [said];
       return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
+    }
+    case "pause": {
+      const { pauseCommand } = await import("./pause.ts");
+      const { ttyAsker } = await import("./tty.ts");
+      return pauseCommand(f, io, existingPlay(f, need(p.positional[0], "play")), { also: p.list("also"), workflow: p.str("workflow"), ...(process.stdin.isTTY === true ? { ask: ttyAsker } : {}) });
+    }
+    case "resume": {
+      // Two commands by one name: every play whose run died, or, with a play named, what gw pause stopped in Clay.
+      if (p.positional[0] === undefined) {
+        if (p.bool("yes")) throw new UsageError("--yes goes with gw resume <client>/<play>, which starts a paused live play again");
+        const { resumeCommand } = await import("./resume.ts");
+        return resumeCommand(f, io, p.bool("detach"));
+      }
+      if (p.bool("detach")) throw new UsageError("--detach goes with gw resume alone, which goes on with every play whose run died. For one play: gw retry <client>/<play> --detach");
+      const { resumeCommand } = await import("./pause.ts");
+      const { ttyAsker } = await import("./tty.ts");
+      return resumeCommand(f, io, existingPlay(f, need(p.positional[0], "play")), { yes: p.bool("yes"), tty: process.stdin.isTTY === true, ask: ttyAsker });
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
@@ -2527,9 +2566,21 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
     const { snapshotOf } = await import("../core/snapshot.ts");
     const { suppressionListDrift } = await import("../core/suppression.ts");
-    const { renderListSaved } = await import("./suppression-save.ts");
-    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
+    const { liveListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
+    const { listsNow, oldLists } = await import("../core/opt-outs.ts");
+    const live = new Set(oldLists(f, cid).map((x) => x.ref));
+    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
     console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
+    // Only what Clay shows now says whether one of them is stopped, never an earlier pause or check.
+    const old = listsNow(f, cid);
+    const sending = sendingNow(list.name, old);
+    const ask = sending.length > 0 && process.stdin.isTTY === true;
+    for (const l of liveListLines(list.name, old, termWidth(), ask)) console.log(l);
+    if (ask) {
+      const { pauseCommand, pauseThese } = await import("./pause.ts");
+      const { ttyAsker } = await import("./tty.ts");
+      return pauseThese(sending.map((x) => x.live.play), ttyAsker, (ref) => pauseCommand(f, { json: false, print: (l) => console.log(l), emit: () => {} }, ref, { ask: ttyAsker }));
+    }
     return 0;
   }
   throw unknownSubcommand("client", sub);

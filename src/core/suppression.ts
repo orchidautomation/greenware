@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
@@ -168,7 +168,11 @@ export function saveSuppressionList(f: Factory, clientId: string, list: Suppress
   // Client data: ignored by git even in factories made before gw init's .gitignore listed this folder.
   writeAtomic(join(dir, ".gitignore"), "*\n");
   writeAtomic(csv, `${list.kind}\n${list.values.join("\n")}\n`);
-  writeAtomic(code, suppressionCode(list));
+  // The first line names the CSV it came from. The same list under another file name is not a new list, so it must not
+  // read as one to the plays that hold it (suppressionListHash).
+  const next = suppressionCode(list);
+  const body = (text: string) => text.slice(text.indexOf("\n"));
+  if (!existsSync(code) || body(readFileSync(code, "utf8")) !== body(next)) writeAtomic(code, next);
   writeAtomic(join(dir, `${list.name}.json`), `${JSON.stringify({ name: list.name, kind: list.kind, entries: list.values.length, skipped: list.skipped, source: list.source, by, at: nowIso() }, null, 2)}\n`);
   return { csv, code };
 }
@@ -223,6 +227,15 @@ function suppressionListHash(f: Factory, clientId: string, name: string, like?: 
   if (!path) return null;
   const text = readFileSync(path, "utf8");
   return like !== undefined && !isKeyed(like) ? sha256([text]) : fingerprintOf(f.root, text);
+}
+
+/** When a saved list last changed, or undefined when it isn't there: the same list saved again leaves its code as it was. */
+export function suppressionListSince(f: Factory, clientId: string, name: string): string | undefined {
+  try {
+    return statSync(join(clientDir(f, clientId), "suppression", `${name}.py`)).mtime.toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Current hashes of every factory suppression list a play's plan applies (empty when it uses none), each in the form `recorded` has it. */

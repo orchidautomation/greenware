@@ -90,7 +90,6 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 
   idea: { value: ["id", "from"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
-  resume: { boolean: ["json", "detach"], positionals: [] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   recheck: { boolean: ["json"], positionals: [] },
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },
@@ -105,6 +104,9 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "todo recreate": { boolean: ["json", "detach"], positionals: ["<client>/<play>", "<key>"] },
   stop: { value: ["comment"], boolean: ["not-a-secret", "force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
+  pause: { value: ["workflow"], repeatable: ["also"], boolean: ["json"], positionals: ["<client>/<play>"] },
+  // Without a play: every play whose run died. With one: what `gw pause` stopped.
+  resume: { boolean: ["yes", "json", "detach"], positionals: ["<client>/<play>"] },
   retire: { boolean: ["confirm"], positionals: ["<client>/<play>"] },
   logs: { int: ["n"], short: { n: "n" }, boolean: ["json", "errors"], positionals: ["<client>/<play>"] },
   export: { value: ["status", "table"], positionals: ["<client>/<play>"] },
@@ -116,7 +118,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
   "bench list": { boolean: ["json"], positionals: [] },
   inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
-  check: { boolean: ["all", "json"], positionals: ["<client>"] },
+  check: { boolean: ["all", "json", "quiet"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
   "blueprint promote": { value: ["as"], boolean: ["accept", "json"], positionals: ["<client>/<play>"] },

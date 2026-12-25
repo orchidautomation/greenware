@@ -517,7 +517,7 @@ Clay returns trigger ids as UUIDs (for example `79ed23f4-2816-4452-99f1-833d58bf
 
 ### `stage_permission_denied` when changing a trigger's status
 
-Pausing or resuming a trigger is a person's decision, like publishing. Greenware classifies any `workflows triggers update` whose `--input` names `status` (inline or in a file) or that passes `--resume-paused-runs` as `gated`, so no stage and no terminal `gw clay` call can do it. Pause or resume the trigger in the Clay UI: there is no `gw action` for a trigger. A settings or graph edit (`scheduleConfig`, `batchProcessing`, an input schema) is still a Build draft edit.
+Pausing or resuming a trigger is a person's decision, like publishing. Greenware classifies any `workflows triggers update` whose `--input` names `status` (inline or in a file) or that passes `--resume-paused-runs` as `gated`, so no stage and no terminal `gw clay` call can do it. A person stops a live play with [`gw pause`](/reference/cli#gw-pause) and starts it with `gw resume`, or changes one trigger in the Clay UI. A settings or graph edit (`scheduleConfig`, `batchProcessing`, an input schema) is still a Build draft edit.
 
 ### `Couldn't read <client>'s Audiences` or `plan_upgrade_required`
 
@@ -2135,7 +2135,67 @@ That is the expected line for a play that creates a signal, not an error: see [G
 
 ### `gw inbox` says "not checked yet" or "couldn't check"
 
-`gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
+`gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit) or a file of the play isn't as Greenware signed it (`snapshot.json isn't as this factory signed it`: restore it from git): the item stays in the inbox rather than counting as fine, and `gw check --quiet` prints it. `gw client login <client>` if the login expired, then `gw check <client>` again.
+
+### "… is not proven stopped" (`gw pause`)
+
+Something could still start the play, or Greenware couldn't read whether it can. What it could pause is paused. Go through the list under `Could still start it:`
+
+- **`is still live and can start it`**: another live workflow calls it, or a Clay schedule names it, and `gw pause` doesn't stop one without your yes. The `next:` line stops it too (`--also <id>`). Everything else that workflow does stops with it.
+- **`Clay refused to pause it`**, or it is still live: pause that trigger in Clay with the link.
+- **`Clay holds the pause for approval (aar_…)`**: approve it in Clay.
+- **`is a function`** or **`is registered as a Clay routine`**: Clay has no command to pause either. Unpublish it in Clay, or stop what calls it. If you know nothing does, hide the item with `gw inbox ack drift:<client>/<play>:unproven --reason "<why>"`.
+- **`couldn't read …`**: usually a rate limit or an expired login (`gw client login <client>`).
+
+Then run `gw pause <client>/<play>` again. It is safe to repeat.
+
+### "… wasn't paused by gw pause, so there is nothing for gw resume to start"
+
+`gw resume <client>/<play>` starts only what `gw pause` stopped on this machine. To go on with a play whose run died, use `gw retry <client>/<play>`, or `gw resume` without a play for all of them. If someone paused the trigger in Clay, or `gw pause` ran on another machine, resume it in Clay.
+
+### "… changed in Clay while you were deciding, so nothing was started"
+
+The workflow, its triggers or an opt-out list changed between what `gw resume` showed you and your yes. Run it again and read what is different.
+
+### "the pause record of … can't be trusted" (or can't be read)
+
+`.greenware/pause/<client>/<play>.json` was edited, cut short, or signed by another factory's secret, so Greenware won't start anything from it. `gw pause <client>/<play>` still works: it sets that record aside, says where it is kept, and starts a new one. What the old record had stopped is no longer known to be Greenware's to start, so `gw resume` leaves it. Look at the play's triggers in Clay and start the ones that should run.
+
+### "… can't be resumed yet" or "can't be resumed:" (`gw resume`)
+
+An opt-out list changed since a play that would start again went live, so starting it could contact someone who opted out. The line names the play, and `fix it:` is the command that starts its update. There is no override, and `--yes` doesn't skip it.
+
+- **`isn't as this factory signed it`**: restore the play's `snapshot.json` from git.
+- **`no record says which version of … it holds`**: an older Greenware built it. Update it with the command.
+- **`couldn't be read`**: Clay didn't answer for a workflow that would run too. Try again in a minute.
+
+### "only published.json says which workflow … runs" (`gw pause`)
+
+An older Greenware published the play, or its signed `snapshot.json` is gone or was edited. `published.json` alone isn't enough to stop something in Clay, because anyone can edit it. Open the link and look at the workflow. If it is this play's, run the command in the message, with `--workflow <id>`. If it isn't, restore the play's files from git.
+
+### "… hasn't published anything that runs in Clay, so there is nothing to pause"
+
+`gw pause` is for a live play. To take an unfinished one off the board, use `gw stop <client>/<play> --comment "<why>"`.
+
+### "published.json names …, but the signed snapshot names …" (or "Publish's receipt")
+
+The play's publish record and the build you approved name different workflows, so `gw pause` can't tell which is live, and it changed nothing. Pause the right one in Clay, then run `gw show <client>/<play>`, and restore `published.json` from git.
+
+### "its publish record can't be read", "names no live workflow", "is missing" or "is still to come" (`gw check`)
+
+The play published, so something of it may be running in Clay, but its `published.json` is damaged, missing, or dated in the future. Restore it from git. Until then, look at the workflow in Clay yourself.
+
+### "contacting people on the new list" (`gw inbox`, `gw client suppression`)
+
+You saved an opt-out list again, and a live play was built with the earlier one. People on the new list can still be contacted by it. `gw pause <client>/<play>` stops it now; the item's `next:` starts the play that updates it. `may be contacting` means no record says which version it holds: treat it as an old one. See [When someone opts out](/guides/live-plays#when-someone-opts-out).
+
+### "can't be compared with what Gate B approved" (`gw check`)
+
+No record says what was approved for part of this live play: an older Greenware published it, or its signed `snapshot.json` is missing. Greenware can't see a change there. Restore the file from git if it was lost. Otherwise look at the workflow in Clay once, then hide the item with `gw inbox ack drift:<client>/<play>:uncompared --reason "<why>"`.
+
+### "writes to the same place as …" (`gw check`)
+
+Two live plays add to the same campaign, sequence or list, or write the same field. Pause the one that shouldn't run (`next:` names the older one). If both should, say so with `gw inbox ack overlap:<client>/<play>:<other play> --reason "<why>"`. Greenware compares fixed values only: two plays that work out the campaign at run time aren't found.
 
 ### "The notice about … did not reach Slack" (or the desktop)
 
