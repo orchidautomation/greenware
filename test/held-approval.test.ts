@@ -99,7 +99,7 @@ describe("a held step test and what can leave Clay (ORCHID-752)", () => {
   const change = (step: string, body: object) => d.twin("workflows", "nodes", "update", d.wf, step, "--input", JSON.stringify(body));
   const action = (actionPackageId: string, actionKey: string, inputs: object = {}) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId, actionKey, inputMappingConfig: inputs }] });
   const SLACK = action("pkg_clay", "send-message-to-channel-botname");
-  const AI = action("67ba01e9-1898-4e7d-afe7-7ebe24819a57", "use-ai", { useCase: { type: "static", value: "general" }, prompt: { type: "static", value: "Sort this account" } });
+  const AI = action("67ba01e9-1898-4e7d-afe7-7ebe24819a57", "use-ai", { useCase: { type: "static", value: "decision" }, prompt: { type: "static", value: "Sort this account" } });
 
   for (const shows of SHOWN) test(`the run it reuses counts though Clay doesn't show it, and so do the steps after it (Clay shows ${shows ?? "no inputs"})`, () => {
     const run = d.ran(real);
