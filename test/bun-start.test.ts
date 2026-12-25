@@ -429,12 +429,13 @@ const OTHER_PROGRAMS: Record<string, string> = {
   "src/herdr/cli.ts: Bun.spawn(args)": "herdr",
   "src/herdr/herdr-config.ts: spawnSync(bin)": "herdr",
   "src/herdr/maestro-settings.ts: spawnSync(herdrBin())": "herdr",
+  'src/herdr/pane-use.ts: spawnSync("pgrep")': "pgrep, where there is no /proc: a pane's shell has something running in it",
   "src/herdr/version.ts: spawnSync(bin)": "herdr",
   "src/runner/headless.ts: spawnSync(bin)": "claude",
   "src/runner/headless.ts: spawn(bin)": "claude, in the play folder it works in",
 };
 
-const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 3 };
+const TIMES: Record<string, number> = { "src/herdr/cli.ts: spawnSync(this.bin)": 4 };
 
 /** Each program start in one source file: a call to a node:child_process function (under any name it is given), Bun.spawn, Bun.$ or process.execve. */
 function programStarts(file: string, text: string): { key: string; cwd: string | null }[] {

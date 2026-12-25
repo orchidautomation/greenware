@@ -203,20 +203,32 @@ describe("keys act on where you are", () => {
     ]);
   });
 
-  test("the board key in a client's workspace brings up its board tab; without one it opens the factory board", async () => {
+  test("the board key in a client's workspace brings up its board; when its tab was closed, in a new one there", async () => {
     await plays();
     const log = join(t.f.root, "herdr-calls.log");
     writeFileSync(log, "");
-    const tabs = [{ tab_id: "w1:t2", number: 2, label: "p1" }, { tab_id: "w1:t1", number: 1, label: "acme" }];
-    Object.assign(process.env, { HERDR_BIN_PATH: FAKE, FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: JSON.stringify({ tabList: tabs }), HERDR_PLUGIN_CONTEXT_JSON: JSON.stringify({ workspace_id: "w1", workspace_label: "gw:acme", tab_id: "w1:t2", tab_label: "p1" }) });
-    const calls = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]).filter((c) => c[0] !== "status" && c[1] !== "list");
+    const tabs = [{ tab_id: "w1:t2", number: 2, label: "p1" }, { tab_id: "w1:t1", number: 1, label: "board" }];
+    Object.assign(process.env, { HERDR_BIN_PATH: FAKE, FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: JSON.stringify({ tabList: tabs, restored: { "w1:p1": { tab: "w1:t1" } } }), HERDR_PLUGIN_CONTEXT_JSON: JSON.stringify({ workspace_id: "w1", workspace_label: "gw:acme", tab_id: "w1:t2", tab_label: "p1" }) });
+    const calls = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]).filter((c) => c[0] !== "status" && !["list", "get", "process-info"].includes(c[1]!));
     await herdrCommand(t.f, "open-pane", ["board"]);
     expect(calls()).toEqual([["workspace", "focus", "w1"], ["tab", "focus", "w1:t1"]]);
-    // Only play tabs left (the board tab was closed): the factory board opens instead.
+    // Only play tabs left (the board tab was closed): a new one opens, with the client's board in it, in front.
     writeFileSync(log, "");
-    process.env.FAKE_HERDR_SCRIPT = JSON.stringify({ tabList: tabs.slice(0, 1) });
+    process.env.FAKE_HERDR_SCRIPT = JSON.stringify({ tabList: tabs.slice(0, 1), gonePanes: ["w1:p1"] });
     await herdrCommand(t.f, "open-pane", ["board"]);
-    expect(calls()).toEqual([["plugin", "pane", "open", "--plugin", "greenware", "--entrypoint", "board"]]);
+    const made = calls();
+    expect(made.map((c) => c.slice(0, 2).join(" "))).toEqual(["tab create", "pane run", "workspace focus", "tab focus"]);
+    expect(made[1]![3]).toEndWith("board --client 'acme'");
+  });
+
+  test("the board and client keys open their tab in front of the person; a popup needs no telling (ORCHID-781)", async () => {
+    await plays();
+    const log = join(t.f.root, "herdr-calls.log");
+    writeFileSync(log, "");
+    Object.assign(process.env, { HERDR_BIN_PATH: FAKE, FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: "{}", HERDR_PLUGIN_CONTEXT_JSON: JSON.stringify({ workspace_id: "w7", workspace_label: "scratch", tab_id: "w7:t1" }) });
+    for (const entry of ["board", "client", "inbox"]) await herdrCommand(t.f, "open-pane", [entry]);
+    const open = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]).filter((c) => c[2] === "open");
+    expect(open.map((c) => [c[6], c.includes("--focus")])).toEqual([["board", true], ["client", true], ["inbox", false]]);
   });
 
   test("a popup's scope: typed after it, else GW_HERDR_SCOPE; a play that's gone covers the factory and says so", async () => {

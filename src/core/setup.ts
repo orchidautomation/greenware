@@ -16,6 +16,7 @@ import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
+import type { GateDecision } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
@@ -429,7 +430,25 @@ const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataTy
 
 const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
 
-export class FieldBudgetError extends FactoryError {}
+/** One thing an approval needs the person to take on, given by typing its word, or a reason when there is no word. */
+export interface ApprovalStep {
+  key: string;
+  /** What it means for them, before they are asked. */
+  lines: string[];
+  ask: string;
+  word: string | null;
+  /** What it adds to the approval. */
+  gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "ackLive" | "ackNoStandards">;
+}
+
+/** An approval refused for want of something only a read of Clay shows. The popup and the board ask `step` and approve again. */
+export class StepNeeded extends FactoryError {
+  constructor(message: string, readonly step?: ApprovalStep) {
+    super(message);
+  }
+}
+
+export class FieldBudgetError extends StepNeeded {}
 
 /** A saved audience whose filter differs from the one the play's plan reviewed. */
 interface AudienceChange {
@@ -602,7 +621,13 @@ export function applySetup(
     if (!prereqs.fieldBudgetRequest) throw new FieldBudgetError(`${why} Reject and replan: reuse fields or include a fieldBudgetRequest in prereqs.json. No prerequisites were created.`);
     const token = sha256([refString(ref), client.clayWorkspaceId ?? "", artifactHash, JSON.stringify({ limit, total })]);
     if (waiveFieldBudget !== token) {
-      throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`);
+      throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`, {
+        key: "field-budget",
+        lines: [`This play would have ${total.length} new fields in Clay (${total.join(", ")}); the limit is ${limit} a play. The plan's reason: ${prereqs.fieldBudgetRequest}`],
+        ask: `Type over limit to create ${total.length} fields`,
+        word: "over limit",
+        gives: () => ({ waiveFieldBudget: token }),
+      });
     }
     waiver = { limit, newFields: total, playFields: total, token };
   } else if (waiveFieldBudget !== undefined) {
@@ -643,7 +668,13 @@ export function applySetup(
     return { ...c, savedCount, reviewedCount, lines };
   });
   if (changes.some((c) => !consented.has(c.id))) {
-    throw new FactoryError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`);
+    throw new StepNeeded(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`, {
+      key: "audiences",
+      lines: ["Approving changes the filter of a saved audience in Clay:", ...changes.flatMap((c) => c.lines)],
+      ask: `Type update to change ${changes.length === 1 ? "it" : `these ${changes.length}`}`,
+      word: "update",
+      gives: () => ({ updateAudiences: changes.map((c) => c.id) }),
+    });
   }
 
   // Existing tables.

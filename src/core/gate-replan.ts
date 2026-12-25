@@ -82,6 +82,20 @@ export function replanSummary(r: GateReplan): string {
   return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
 }
 
+/** Said where a person would otherwise be asked to approve: why they can't, and what to do instead. `press` is that view's way to reject. */
+export function replanLines(play: PlayState, r: GateReplan, press: string): string[] {
+  const to = stageDef(r.to, play.deliverable).title;
+  return [
+    `${refString(play)} can't be approved at Gate ${r.gate} as it is: ${replanSummary(r)}.`,
+    ...r.checks.slice(0, 3).map((c) => `- ${c}`),
+    ...(r.checks.length > 3 ? [`- and ${r.checks.length - 3} more: gw show ${refString(play)}`] : []),
+    `${press} and say what to change, or that it should be planned again. It goes back to ${to} with your words, and you review the new version ${r.gate === "A" ? "here" : "at Gate A"}.`,
+  ];
+}
+
+/** Where that rejection goes: a native deliverable's gate has the one way back. */
+export const replanTo = (play: PlayState, r: GateReplan): string | undefined => (play.deliverable === "workflow" ? r.to : undefined);
+
 /** A play one unreadable file stops gw from showing: in its own folder, or in its client's. Named, never repaired or hidden. */
 export interface PlayDamage {
   ref: string;

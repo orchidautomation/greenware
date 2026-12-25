@@ -12,7 +12,7 @@ import { damagedPlays } from "../src/core/inbox.ts";
 import { acquireLease, inspectRun } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
-import { paneFocused } from "../src/herdr/socket.ts";
+import { paneFocus } from "../src/herdr/socket.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { App } from "../src/tui/App.tsx";
 import { keepItems, keepModel } from "../src/tui/keep.ts";
@@ -241,6 +241,34 @@ test("so does the board's client panel", async () => {
   }
 });
 
+test("so does the board itself: its row, its counts and its inbox say stopped, and r retries it (ORCHID-781)", async () => {
+  t = await factoryAtGateA();
+  const die = runElsewhere();
+  const retried: string[] = [];
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} }} />, { width: 180, height: 44 }));
+  try {
+    expect(await frameNow()).toContain("◐ 1 running");
+    s.mockInput.pressKey("r"); // it runs: nothing to retry
+    await die();
+    await Bun.sleep(100);
+    const frame = await frameNow();
+    expect(frame).toContain("◐ 0 running");
+    expect(frame).toContain("✗ 1 stopped");
+    expect(frame).toContain("Inbox (1)");
+    expect(frame).toContain("interrupted · Gate A stopped partway"); // its row
+    expect(frame).toContain("Gate A stopped partway: "); // its panel
+    expect(frame).not.toContain("is running");
+    s.mockInput.pressKey("2");
+    expect(await frameNow()).toContain("next: gw retry acme/p-01");
+    s.mockInput.pressKey("1");
+    s.mockInput.pressKey("r");
+    await frameNow();
+    expect(retried).toEqual(["p-01"]);
+  } finally {
+    await die();
+  }
+});
+
 /** The board on p-01 at Gate A, looked at once; `change` happens on disk, then the person presses a. A folder in a file's place can't be read, by root either. */
 async function pressA(change: () => void, before: () => void = () => {}, width = 180): Promise<string> {
   t = await factoryAtGateA();
@@ -350,6 +378,24 @@ test("a play the board leaves out for its plan or its client's ledger is one gw 
   expect(left()).toEqual([["acme/p-01", "acme/p-02"], ["acme/p-01", "acme/p-02"]]);
 });
 
+test("while a play's file can't be read, the header's credits say they leave it out, whatever is pressed (ORCHID-781)", async () => {
+  t = await factoryAtGateA();
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
+  fs.copyFileSync(file("p-01", "plan.md"), file("p-02", "plan.md"));
+  const s = await board(20);
+  expect(await frameNow()).not.toContain("without the damaged plays");
+  unreadable(file("p-02", "plan.md"));
+  newPlan();
+  for (const key of ["j", "k", "l"]) {
+    s.mockInput.pressKey(key);
+    const frame = await frameNow();
+    expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
+    expect(frame).toContain("without the damaged plays: ~777 cr/run");
+  }
+  fs.rmdirSync(file("p-02", "plan.md"));
+  expect(await frameNow()).not.toContain("without the damaged plays");
+});
+
 test("whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen", async () => {
   for (const damaged of [false, true]) {
     t = await factoryAtGateA();
@@ -417,7 +463,7 @@ test("a file of this play that can't be read never leads to an approval; once it
   const s = setup!;
   const plan = fs.readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
   fs.rmdirSync(file("p-01", "plan.md"));
-  fs.writeFileSync(file("p-01", "plan.md"), plan.replace(/^Estimate: \d+/m, "Estimate: 888"));
+  fs.writeFileSync(file("p-01", "plan.md"), plan.replaceAll("{{ledgerPlay}}", "p-01").replace(/^Estimate: \d+/m, "Estimate: 888"));
   s.mockInput.pressKey("a");
   await Bun.sleep(100);
   for (let i = 0; i < 3; i++) await s.renderOnce();
@@ -482,12 +528,12 @@ test("a Herdr socket that answers about another pane, or without end, is no answ
   await new Promise<void>((r) => server.listen(sock, r));
   process.env.HERDR_SOCKET_PATH = sock;
   try {
-    await expect(paneFocused(sock, "w1:p1")).rejects.toThrow("about another pane");
-    expect(await paneFocused(sock, "w1:p2")).toBe(true);
+    await expect(paneFocus(sock, "w1:p1")).rejects.toThrow("about another pane");
+    expect((await paneFocus(sock, "w1:p2")).focused).toBe(true);
     await watch(4, {}, { herdr: new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") }), paneId: "w1:p1" });
     expect(fs.readFileSync(log, "utf8")).toContain('["pane","get","w1:p1"]');
     answer = "x".repeat(3_000_000);
-    await expect(paneFocused(sock, "w1:p1")).rejects.toThrow("too long");
+    await expect(paneFocus(sock, "w1:p1")).rejects.toThrow("too long");
   } finally {
     delete process.env.HERDR_SOCKET_PATH;
     server.close();
