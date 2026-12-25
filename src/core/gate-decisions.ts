@@ -118,10 +118,12 @@ export const bare = (text: string): string => text.normalize("NFKC").replace(EDG
 /** An id without case or punctuation: `dont-ship`, `Dont_Ship` and "don't ship" are one. */
 export const bareId = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
-/** The option a person picked: what they typed is its id, and nothing else but what stands around it. */
+/** The option a person picked: what they typed is its id, or all of its text, and nothing else but what stands around it. */
 export const optionNamed = (options: readonly DecisionOption[], typed: string): DecisionOption | undefined => {
   const said = bare(typed).toLowerCase();
-  return said ? options.find((o) => o.id !== null && bare(o.id).toLowerCase() === said) : undefined;
+  if (!said) return undefined;
+  const same = options.filter((o) => bare(oneLine(o.what)).toLowerCase() === said);
+  return options.find((o) => o.id !== null && bare(o.id).toLowerCase() === said) ?? (same.length === 1 ? same[0] : undefined);
 };
 
 /** The options whose id is somewhere in a person's words, as whole words: "dont-ship please", "please don't ship". */

@@ -137,8 +137,10 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   const ruled = refusal({ comment: "1: no; rest as recommended", asIs: true });
   expect(ruled).toStartWith("Gate A: Build needs a to-do only you can do");
   expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
-  // Words that aren't a yes print two commands; the approving one settles the to-do too.
-  expect(refusal({ comment: "yes, but slowly" })).toContain("--ack-todo crm.attio --as-is");
+  // Words that aren't an answer print two commands; the approving one settles the to-do too, and says what it leaves out.
+  const unclear = refusal({ comment: "yes, but slowly" });
+  expect(unclear).toContain('--comment "all as recommended" --ack-todo crm.attio. It leaves out "yes, but slowly".');
+  expect(unclear).not.toContain("--as-is");
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(refusal({ comment: "all as recommended", ackTodos: ["crm.attio"] })).toBe("");
   expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", acknowledgedTodos: ["crm.attio"] });

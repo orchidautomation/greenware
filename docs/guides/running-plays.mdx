@@ -78,7 +78,7 @@ acme/p-01 was not started: its idea names globex too. If it is for acme: gw run 
 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 
-- `--id <play-id>` names the play (otherwise one is made from the idea).
+- `--id <play-id>` names the play (otherwise one is made from the idea, usually without the email addresses and phone numbers in it).
 - `--no-run` creates it without starting it. `gw run` starts every ready play later (never one whose idea names another client), or `gw run <client>/<play>` one.
 - `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).
@@ -727,9 +727,20 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 ```
 
 - To finish quickly, rule on what you want changed and take the rest: `1: named; rest as recommended`. `all as recommended` takes every recommendation.
-- `1: no`, `01: no`, `1. no`, `1) no` and `(1) no` are the same. `Q1:` is one of Clarify's questions, not question 1.
+- Answer the way you'd say it. `1: no`, `1 no`, `1 - no`, `01: no`, `1. no`, `1) no` and `(1) no` are the same, and so is the name a question is printed with (`seed-scope: named`, `seed-scope - named`). Several can stand on one line, and "Approve it." may end it:
+
+  ```txt
+  $ gw approve acme/lookalikes-01 --gate A --comment "1 yes, 2 yes, 3 America/New_York. Approve it."
+  Build follows, on each open decision:
+    1. icp-or-wins: Seed from the ICP or from closed-won? → yes
+    2. skip-personal: Skip personal emails? → yes
+    3. send-zone: Which time zone? → America/New_York
+  ```
+- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" doesn't cover a decision whose recommendation is a no, or where the plan says a yes means another option: it could mean either, so that one is asked for.
+- A number that could count something isn't taken for a question's: `2 weeks is too long` is refused, and `2: weeks` is an answer.
+- `Q1:` is one of Clarify's questions, not question 1.
 - A plan made by an older Greenware has its questions only in `needs-ruling.md`, which `gw` still reads. When that file uses a number twice, or gives a question none, `gw` numbers the questions itself. `gw show`, the popup and the board list them with those numbers; use them. Build gets the list too, so it can't mix two questions up.
-- A file numbered in a way `gw` doesn't read, such as `(1)` or `D1.`, counts as one question. Answer all of it: a ruling on a number `gw` doesn't know is refused, and the command it prints sends it to Build as you typed it.
+- A file numbered in a way `gw` doesn't read, such as `(1)` or `D1.`, counts as one question. Answer all of it: a ruling on a number `gw` doesn't know is refused, and the command it prints puts everything you typed under the one number it has. When there are more questions, the command leaves that ruling out, says so, and asks for the ones still open.
 - A requirement is named by its key (`consent.eu`), an audience cut with no records by its name (`[GREENWARE] Deal cut: run on the empty cut`), and an open question by its number. When a question starts with a blocked requirement's key, answering it answers both.
 - A function's or routine's decisions work the same way: `1: return null when nothing matches`. They are in `contract.json`, and your approval is bound to them: a later stage that changes one gets it put back and has to run again.
 - Give each decision one answer. Two different ones in the same comment are refused, with `--as-is` too, because `gw` doesn't choose between them. `all as recommended` counts as an answer to every decision; to change one, use `rest as recommended`:
@@ -750,11 +761,11 @@ Sometimes the planner writes to `needs-ruling.md` itself instead of putting its 
 
 Read it and answer: `2: yes` when the decisions above settle all of it, or what should happen in your own words (`2: leave out anyone who opted out`), which `gw` shows back first like any other. There is no recommendation to take, so `all as recommended` doesn't cover it. A very long text is cut, with the name of the file that has all of it: `planner-questions.md`. Your answer goes to Build, Verify and Audit, or to the next plan when you reject, with the planner's text next to it. If you reject without answering it, the next Gate A asks again.
 
-If you leave one out, nothing is approved. The message lists what is still open with its recommendation, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
+If you leave one out, nothing is approved. The message lists what is still open with its recommendation, gives one answer that works, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment "1: closed-won"
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 2. Mail EU contacts? (recommended: no); 3. Post to Slack? (recommended: yes). To approve, keeping your rulings and taking the recommendation where you gave no ruling: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won; rest as recommended" --expect 4bdb7d13…. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>".
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 2. Mail EU contacts? (recommended: no); 3. Post to Slack? (recommended: yes). Answer each by its number or name, for example "2: as recommended". To approve, keeping your rulings and taking the recommendation where you gave no ruling: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won; rest as recommended" --expect 4bdb7d13…. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>".
 ```
 
 After you approve, `gw` prints each decision with the ruling Build follows. Read it: if one isn't what you meant, stop the play and change it with the two commands under it.
@@ -781,13 +792,13 @@ In the popup and the board you can type the rulings one at a time. They add up, 
 Nothing is approved yet. Type approve on its own to approve; your ruling goes along: "1: yes". That is: 1. Pause when they reply? → as recommended: Pause the sequence when they reply.
 ```
 
-- A line that names nothing the gate asks about is refused, like any comment that isn't a yes. So are "ok", "yes" and "fine" while something is open: say what you decide.
+- A line that names nothing the gate asks about is refused, like any comment that isn't a yes. While a decision is open, the command leaves that line out and says so; to have it acted on, use the `gw reject` command. So are "ok", "yes" and "fine" while something is open: say what you decide.
 - A ruling that asks for a wait ("1: yes, once legal signs") is refused too, because Build starts right away.
 - A ruling that decides nothing is refused, with `--as-is` as well: "?", "tbd", "ask the client", a question, an emoji other than a yes, an unfilled `<your ruling>`, a clock time such as `10:00 Monday` while question 10 is open, or a no to the whole play ("cancel this play"). So is one in a script `gw` can't read, such as Japanese or Cyrillic (a plain yes like はい is fine). The play stays at the gate, and the message names what is still open:
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: ask the client"
-gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
+gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). Answer it by its number or name, for example "2: as recommended". To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
 ```
 
 What is open is decided from the audience counts Clay gives at that moment. When a cut has become empty since you were shown the counts, the approval is refused once and shows it, so a comment written before that can't pass as your ruling on it.
@@ -1209,7 +1220,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
   - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.
   - **Graph** draws the workflow in box characters when the drawing fits the pane, top to bottom with wrapped labels if left to right is too wide. A graph that doesn't fit either way (or has many branches joining) shows as an outline: each step, then where it goes, with each branch's label. No label is cut off.
 - **The cursor stays on the play or question you chose** when the list changes under it. If that row was decided somewhere else, keys do nothing until you move with `j` or `k`. Approving is bound to the review you opened: if a file changed meanwhile, nothing is approved and the board names the file.
-- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea, `q` quits.
+- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea (one that names another of your clients asks which client it is for first; `esc` starts nothing), `q` quits.
 
 **Now** is the tab the board opens on. It changes with the play's state and ends with the action, as a key and as the command:
 
@@ -1377,6 +1388,74 @@ In Herdr, this is the first tab of every client workspace, named `board`.
 
 `gw watch <client>/<play>` renders one play live; `--drive` also runs its engine. That's what the Herdr viewer pane runs. Its header is the board's progress strip with the current stage in words (`✓✓✓✓✓⛨······ Gate A · 6 of 12`) and the legend under it when the pane is wide enough; questions and activity wrap to the pane, and commands are never cut.
 
+## Notices when a play needs you
+
+When a play starts to wait for you, or stops, Greenware tells you once, also when no window is open. It's on by default. On a Mac, or a Linux desktop with `notify-send`, a notice looks like this:
+
+```txt
+acme/lookalikes-01 needs you
+Gate A: review the plan, then approve or reject. Run: gw show acme/lookalikes-01
+```
+
+It names the play, what it needs and the one command to run:
+
+| The play | The notice |
+|---|---|
+| has questions | `3 questions are waiting for your answers. Run: gw questions acme/lookalikes-01` |
+| is at Gate A | `Gate A: review the plan, then approve or reject. Run: gw show acme/lookalikes-01` |
+| is at Gate B | `Gate B: review what was built and tested, then publish or reject. Run: gw show acme/lookalikes-01` |
+| is at a gate that needs a [replan](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed) | `Gate A: it can't be approved as it is, and needs a replan. Run: gw show acme/lookalikes-01` |
+| is at a gate and the Clay login expired | `Gate A: sign in to Clay again, then review and decide. Run: gw client login acme` |
+| needs a suppression list | `The plan needs a suppression list that only you can save. Run: gw show acme/lookalikes-01` |
+| names another client in its idea | `Its idea may be for another client: say which one it is for. Run: gw show acme/lookalikes-01` |
+| needs a ruling on a finding | `Verify stopped: it needs your ruling. Run: gw show acme/lookalikes-01` |
+| stopped for another reason | `Build stopped and can't go on by itself. Run: gw show acme/lookalikes-01` |
+| lost the process that ran it | `Build stopped partway: the gw process that ran it is gone. Run: gw retry acme/lookalikes-01` |
+| was interrupted, and nothing is running it | `Build was interrupted, and nothing is running it. Run: gw run acme/lookalikes-01` (with Herdr: `gw herdr open acme/lookalikes-01`) |
+| has a file gw can't read | `One of its files can't be read. Run: gw doctor` |
+
+A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.
+
+A play that comes back to the same gate with a new plan is a new wait, so you get a new notice. A play that is running, or whose approval is being applied, sends none until that ends. Nor does one that is ready and waiting its turn. A play you stopped yourself, or one you acknowledged in the inbox, sends none. A machine without a desktop shows none, and that is no error.
+
+### In Slack too
+
+Make an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) in Slack and put its address in the environment `gw` runs in:
+
+```bash
+export GW_SLACK_WEBHOOK_URL="https://hooks.slack.com/services/XXX/YYY/ZZZ"
+```
+
+Anyone who has the address can post to that channel, so Greenware reads it from there only: it writes it to no file, log or error, and starts its agents without it, in the background or in a Herdr pane. If you set it in a shell startup file, use `~/.zshrc` or `~/.bashrc`. Don't use `~/.zshenv` or a file `BASH_ENV` points to: the shell reads those again for every command, so the address reaches the `gw` process an agent starts, though the agent can't read it.
+
+For a play driven in Herdr, set it before you open Herdr. The play's own tab sends the notice, not the maestro's pane, which doesn't have the address. So when you start an idea from the maestro's pane and it names another client, you get the desktop notice at once, and the Slack one from the next `gw inbox --notify`. The message names the client's id, so pick a channel only your team sees.
+
+### Reminders
+
+`gw inbox --notify` sends what is due: the first notice for a play nobody was told about (its process was killed or interrupted, say), and one reminder after 4 and one after 24 hours. Run it from cron, on one machine. For Slack, set the address on [a line of its own](/cookbook/headless-cron-and-ci#the-cron-entries) in the crontab, because cron logs each job's line:
+
+```txt
+*/15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw inbox --notify > /dev/null
+```
+
+```txt
+$ gw inbox --notify
+Sent notices about 2 plays:
+  acme/lookalikes-01 · Slack and the desktop
+  acme/heat-01 · Slack and the desktop
+```
+
+When one play's record can't be written, that play is named and the others still get their notices.
+
+A notice that fails or hangs changes nothing about the play. `gw` gives up on it after 5 seconds, writes one line to `.greenware/notices/failed.jsonl` and tries again at the next reminder.
+
+To turn a channel off for a factory, add this to `factory.yaml` ([all the settings](/reference/configuration#notices)):
+
+```yaml
+notices:
+  desktop: false
+```
+
 ## After publish: the inbox
 
 A published workflow can still go wrong: runs start failing, someone pauses or edits it in Clay, it spends more than Gate A said, or its schedule stops firing. `gw check` looks, and `gw inbox` shows everything that needs a person, worst first:
@@ -1392,7 +1471,7 @@ gw inbox --client acme
 
 broken   acme/lookalikes-01  3 of the last 5 runs failed
   next: gw clay --client acme workflows runs get run_8f2
-waiting  acme/heat-01        Clarify: 2 questions waiting
+waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
   next: gw questions acme/heat-01
 ```
 
@@ -1405,6 +1484,8 @@ waiting  acme/heat-01        Clarify: 2 questions waiting
 | `quiet` | a scheduled trigger has missed 2 of its periods |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |
+
+A play in progress shows how long it has waited, and the oldest comes first within its kind. `gw` also [tells you when a play starts to wait](#notices-when-a-play-needs-you).
 
 `gw check` only reads: every call is checked to be a read before it is sent, spends no credits, and goes in the client's ledger. It caches what it found in `.greenware/check/`, so `gw inbox` is instant and never calls Clay; it says "not checked yet" or how old the check is. A workflow it couldn't read shows as "couldn't check", never as fine. Run `gw check --all` from cron to keep it current (see [Headless, cron and CI](/cookbook/headless-cron-and-ci)).
 

@@ -14,7 +14,7 @@ import { FactoryError } from "./factory.ts";
  */
 const YESES = new Set(
   `yes|y|yep|yeah|yup|yes...|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
-approve|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
+approve|approve it|approve this|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
 lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|looks good to go|ok looks good|sounds good|sounds good to me|all good|great work|works for me|fine by me|+1
 go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|ship it|ship it now|publish|please publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
 👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅
@@ -53,9 +53,29 @@ export function isBareAcknowledgement(text: string): boolean {
   return isYes(text) || text.split(/[.,;:!?\n—–]+| - /).every((clause) => isYes(clause) || EMPTY_WORDS.test(phrase(clause)));
 }
 
-/** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else: a printed command pasted without filling it in. */
+/** Any quote a blank may be pasted in: a chat app turns "<why>" into “<why>”. */
+const QUOTE = "[\"'`“”„‟«»‘’‚‛]*";
+/** gw's blanks start with a word: `<the same words>`. `<50 people>` and `<$5k a year>` are somebody's answer. */
+const BLANK = "<\\s*(?:[\\p{L}…][^<>]*)?>";
+const ONLY_BLANK = new RegExp(`^\\s*${QUOTE}\\s*(?:${BLANK}|…|\\.{3})\\s*${QUOTE}\\s*$`, "u");
+const CURLY_BLANK = new RegExp(`[“„«]\\s*${BLANK}\\s*[”“»]`, "gu");
+/** The blanks gw prints as part of a longer text, in place of words it left out. */
+const OWN_BLANK = /<\s*(?:the same [\p{L} ]+|your answer)\s*>/iu;
+
+/** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else but quotes around it: a printed command pasted without filling it in. */
 export function isPlaceholder(text: string): boolean {
-  return /^\s*(?:<[^<>]*>|…|\.{3})\s*$/.test(text);
+  return ONLY_BLANK.test(text);
+}
+
+/**
+ * An unfilled blank in curly quotes somewhere in `args`: one the shell split at its spaces, or one only gw prints. Any
+ * other in the middle of one argument is somebody's own: "Greet leads with “<First name>”".
+ */
+export function curlyBlank(args: readonly string[]): string | undefined {
+  const text = args.join(" ");
+  const ends = args.map((_, i) => args.slice(0, i + 1).join(" ").length);
+  for (const m of text.matchAll(CURLY_BLANK)) if (OWN_BLANK.test(m[0]) || ends.some((at) => at > m.index && at < m.index + m[0].length)) return m[0];
+  return undefined;
 }
 
 /** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */

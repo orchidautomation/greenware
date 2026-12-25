@@ -1,5 +1,6 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { dealsOf, handsTo, heldReps, loadReps, ownerKey, proposedReps, readRep, REP_FORM, repLine, type RepSaid, type RepsRecord, repsPart, saveReps, unknownOwners } from "../core/reps.ts";
+import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
 /** `gw client reps <client>`: the client's sales reps, and who takes over for someone who left (ORCHID-772). */
@@ -23,6 +24,7 @@ export interface RepsView {
 }
 
 function repFlag(value: string): RepSaid {
+  refuseSecrets(value, "--rep");
   const m = /^\s*([^=\s]+)\s*=\s*(.+)$/s.exec(value);
   if (!m) throw new FactoryError(`--rep takes an owner ID, = and who it is: --rep '005… = Riley Novak, riley@acme.example', or --rep '005… = left, Riley Novak takes over'. Nothing was saved.`);
   return readRep(m[1]!, m[2]!);

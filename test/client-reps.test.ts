@@ -33,6 +33,11 @@ test("one person confirms a rep, and the list keeps who and when", () => {
   expect(reps()).toEqual([{ ownerId: RILEY, name: "Riley Novak", email: "riley@acme.example", status: "active", by: "dana", at: expect.stringMatching(/^\d{4}-/) }]);
 });
 
+test("a password typed in --rep is refused, and nothing is saved", async () => {
+  await expect(clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${RILEY} = Riley Novak password: Tr0ub4dor-and-3, riley@acme.example`], by: "dana" })).rejects.toThrow("--rep looks like it holds");
+  expect(reps()).toEqual([]);
+});
+
 test("a file someone edited is refused, never read as no reps", () => {
   say([RILEY, "Riley Novak, riley@acme.example"]);
   const path = join(clientDir(t.f, "acme"), "reps", "reps.json");

@@ -176,7 +176,17 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
-`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+
+### "No gw command removes a client"
+
+You asked `gw` to delete a client. Taking one out of the factory is for a person to do, not an agent: its folders hold the client's plays, history and Clay login.
+
+1. Run `gw status acme`. Stop what still runs with `gw stop <client>/<play> --comment "<why>"`.
+2. Move `clients/acme` and `plays/acme` out of the factory, both of them, to a place you keep. `clients/acme/.clay` is the login and isn't in git.
+3. Run `gw doctor`.
+
+Its workflows in Clay stay as they are. Turn them off in Clay if they should stop.
 
 ### "Everything after the # would be lost, so nothing was done"
 
@@ -278,19 +288,20 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 `gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When it was stopped, the line says why: `Moved to globex/lookalikes-01` names the play that has its words. To start the same words for another client anyway, paste them into `gw idea <client> -`.
 
-### "The move of … was cut short; only finishing it goes on"
+### "The move of … was cut short"
 
 `gw idea <client> --from <client>/<play>` was stopped partway. The other client's play may be there already, but it can't run until the move is finished, so nothing runs twice. Starting, retrying or moving either play is refused and changes nothing:
 
 ```text
 $ gw run acme/lookalikes-01
-gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short; only finishing it goes on.
+gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short, and neither play can start until it is finished.
 next: gw idea globex --from acme/lookalikes-01
+  or, to drop the idea: gw stop acme/lookalikes-01 --comment "<why>"
 ```
 
-Run that command to finish the move. To drop the idea instead, run `gw stop acme/lookalikes-01 --comment "<why>"`: it stops both plays.
+The first command finishes the move. The second stops both plays.
 
-"The move of … was dropped, so … can't start" means the first play was retired, or its client removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
+"… no longer waits for it, so … can't start" means the first play was retired, started or moved somewhere else, or its client was removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 
@@ -1341,16 +1352,26 @@ next: gw run acme/good --detach   # starts it in the background
 next: gw doctor   # 1 damaged play: which file, and how to put it back
 ```
 
-One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
 
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
+- A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
+- The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
 - For a renamed client folder, rename it back: the folder's name is the client's id.
-- Not worth saving: move the play's folder out of `plays/`.
+- Not worth saving: move the play's folder out of `plays/`. For a whole client, see ["No gw command removes a client"](#no-gw-command-removes-a-client).
 
-A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way.
+A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way, and the full-screen board names damaged plays in a red line above the list. `gw run` with no play named starts the others and says which one it left:
+
+```txt
+acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse error: Unexpected EOF). To see how to put it back: gw doctor
+```
+
+If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+
+`gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
 
 ### A play says `interrupted` or "stopped partway"
 
@@ -1363,6 +1384,10 @@ Plan stopped on an engine error: …/contract.json doesn't match its schema (ass
 ```
 
 Greenware itself hit an error while running a stage or moving the play to the next one: a file a gate reads that doesn't match its schema, an answer from Clay it didn't expect, or a bug. The play stops `blocked` at the stage it had reached, with the first line of the error; `gw logs <client>/<play>` has the whole error and its stack (a `note` event). Fix what the line names (for a bad file, the stage that wrote it usually needs a re-run: `gw retry <client>/<play> --from <stage>`), then `gw retry <client>/<play>`. If the cause isn't yours to fix, report the `gw logs` entry.
+
+### `gw inbox` says a play "was interrupted, and nothing is running it"
+
+Its run was stopped (Ctrl-C, a closed terminal, a killed process) and the play is `ready`, so it goes on only when something runs it. Run the command under the line: `gw run <client>/<play> --detach`, or with Herdr `gw herdr open <client>/<play>`. The stage that was cut short runs again; finished stages don't. A play that is `ready` because you approved with `--no-run`, or that hasn't started yet, is waiting its turn and isn't listed.
 
 ### A play says `ready · Interrupted: …` and `gw retry` refused it
 
@@ -1479,7 +1504,7 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 The planner has questions for you (the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
 
-`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
+`Still open:` lists them with their recommendations, and `for example "2: as recommended"` is an answer that works. `2 yes`, `2 - yes`, the name a question is printed with, "yes to all" and "go with your recommendations" work too. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1: named; rest as recommended"
@@ -1495,7 +1520,11 @@ Your approval comment says more than yes, and approving starts Build, publishes,
 - `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
 - `gw reject … --comment "…"` sends the play back with your words, so the change is made.
 
-To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`). A line that rules on a number the file doesn't have (`7: weekly`) is refused too; with `--as-is` it goes to Build as you typed it, and answers nothing that is open.
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag.
+
+While decisions are open at Gate A, the message has no `--as-is` command, because it would answer none of them. It says which are open and gives an answer that works; the command leaves out the words that answer nothing, and says so.
+
+`… starts with a number that no open decision has (they are 1, 2)`: the numbers in the brackets are the ones to use. Write your answer under the right one, or run the command, which leaves it out.
 
 `… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
@@ -1522,7 +1551,9 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
 - `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
 - `"…" and "…" are different answers to question 1 (give one)`: the comment answers one decision twice. `all as recommended` answers every one; write `rest as recommended` beside an answer of your own. If an older plan's sections each start at 1, use the numbers after `Still open:`.
-- `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
+- `… runs several numbers together`: in `1: opted in 2: no` or `1. cap at 2. Then weekly`, the `2` could belong to the first answer. Put `;` between them. `1. yes 2. no` is clear, and works.
+- `… could be an answer or an amount`: `2 weeks is too long` may be about question 2 or about two weeks. If it is the answer, put a colon after the number.
+- `… could mean a yes to the question or the recommendation`: "yes to all" while question 2 recommends a no. Answer that one by its number; "go with your recommendations" takes the no.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
@@ -1557,7 +1588,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea".
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -1754,6 +1785,20 @@ That is the expected line for a play that creates a signal, not an error: see [G
 ### `gw inbox` says "not checked yet" or "couldn't check"
 
 `gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
+
+### "The notice about … did not reach Slack" (or the desktop)
+
+`gw inbox --notify` couldn't deliver a [notice](/guides/running-plays#notices-when-a-play-needs-you). The play is as it was, and `gw inbox` lists it. The line says why:
+
+- `GW_SLACK_WEBHOOK_URL isn't an https address`: copy the whole address from Slack again.
+- `Slack answered 403` or `404`: the webhook was revoked or its channel is gone. Make a new one.
+- `Slack could not be reached` or `no answer in 5 seconds`: the network, or Slack itself.
+- `osascript exited 1` or `notify-send exited 1`: the system refused it. On a Mac, allow notifications for Script Editor in System Settings. On Linux, no notification service is running; `notices.desktop: false` in `factory.yaml` turns desktop notices off.
+- `nothing was sent: .greenware/notices could not be written`: that play's folder in there is read-only, or something else is in its place. Every play it happened to is named, and the others got their notices.
+
+The same notice isn't sent again: the next reminder (4 or 24 hours into the wait) tries again. `gw run` says nothing when its notice fails. A play whose record couldn't be written is tried again on every run. Every failure is one line in `.greenware/notices/failed.jsonl`.
+
+No notice and no error? The machine has no desktop that `gw` can see (cron on Linux never has one), the factory is `runner: scripted`, or the play already had its notice.
 
 ### `gw brief` says a brief is stale
 
