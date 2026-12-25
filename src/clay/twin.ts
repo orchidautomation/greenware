@@ -3,6 +3,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
+import { parseCsv } from "../core/suppression.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
@@ -50,6 +51,8 @@ const Trigger = z.object({
   id: z.string(), nodeId: z.string(), triggerType: z.string(),
   settings: z.record(z.string(), z.unknown()).default({}), status: z.string().default("draft"),
   testRows: z.array(Row).default([]), seeded: z.boolean().default(false), drawn: z.number().default(0),
+  /** The rows of a file uploaded with `triggers csv upload`. Without one, a csv_upload trigger holds CSV_ROWS. */
+  csvRows: z.array(z.record(z.string(), z.string())).optional(),
 });
 const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), queuedAt: z.number().optional(), readyAt: z.number().optional(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number(), triggerId: z.string().optional(), batchId: z.string().optional() });
 /** What a run did, in a file of its own beside the state: step payloads would make every later twin call read them. */
@@ -316,7 +319,7 @@ function sourceRows(t: z.infer<typeof Trigger>, from: number, count: number): { 
   const label = (inputs: Record<string, unknown>) => String(Object.values(inputs).find((v) => typeof v === "string" || typeof v === "number") ?? "");
   const take = <T>(all: T[], make: (x: T) => DatasetRow) => ({ rows: all.slice(from, from + count).map(make), hasMore: from + count < all.length });
   const type = t.triggerType;
-  if (type === "csv_upload") return take(CSV_ROWS, (inputs) => ({ origin: "csv", label: label(inputs), inputs }));
+  if (type === "csv_upload") return take<Record<string, unknown>>(t.csvRows ?? CSV_ROWS, (inputs) => ({ origin: "csv", label: label(inputs), inputs }));
   if (type.startsWith("audience_")) {
     const entity: EntityType = t.settings.entityType === "CONTACT" ? "people" : "companies";
     return take(RECORDS[entity], (r) => ({ origin: "record", label: label(r.fields), inputs: { ...r.fields }, record: { id: r.id } }));
@@ -1587,6 +1590,26 @@ export class ClayTwin {
         if (Object.keys(changes).some((k) => !SETTINGS_ONLY.includes(k))) this.snapshot(s, w);
         return done(ok({ resourceType: "trigger", resourceId: trigger.id, workflowNodeId: trigger.nodeId, operation: "updated", appliedUpdates: Object.keys(input as object).map((field) => ({ field, success: true })) }));
       }
+      case "workflows triggers csv upload": {
+        const w = Object.values(s.workflows).find((x) => x.triggers.some((t) => t.id === pos[0]));
+        const trigger = w?.triggers.find((t) => t.id === pos[0]);
+        if (!w || !trigger) return fail(6, "not_found", `No trigger ${pos[0]}`);
+        const file = flag(args, "file");
+        if (file === undefined) return bad("required option '--file <path.csv>' not specified");
+        if (trigger.triggerType !== "csv_upload") return bad(`${trigger.id} is not a csv_upload trigger`);
+        let text: string;
+        try {
+          text = readFileSync(resolve(cwd, file), "utf8");
+        } catch (e) {
+          return bad(`--file: ${readFailure(file, e)}`);
+        }
+        const [headers = [], ...lines] = parseCsv(text.replace(/^\uFEFF/, ""));
+        if (!headers.some((h) => h.trim())) return bad("--file: the file has no header row");
+        trigger.csvRows = lines.map((cells) => Object.fromEntries(headers.map((h, i) => [h.trim(), cells[i] ?? ""])));
+        trigger.settings.inputSchema = { type: "object", properties: Object.fromEntries(headers.map((h) => [h.trim(), { type: "string" }])) };
+        this.snapshot(s, w);
+        return done(ok({ trigger: { id: trigger.id }, csvFile: { filename: file.split("/").at(-1), fileSize: Buffer.byteLength(text), headers } }));
+      }
       case "workflows nodes create":
       case "workflows nodes insert": {
         const w = getWf(pos[0]);
@@ -1795,7 +1818,7 @@ export class ClayTwin {
         const rawRows = flag(args, "rows");
         const rawCount = flag(args, "count");
         const rowsInvalid = (why: string) => bad(invalidOption(key, "--rows", rawRows ?? "", why));
-        let given: { inputs?: Record<string, unknown>; label?: string; recordId?: number }[] = [];
+        let given: { inputs?: Record<string, unknown>; label?: string; origin?: string; recordId?: number }[] = [];
         if (key === "workflows test-data add") {
           if (rawRows !== undefined) {
             let value: unknown;
@@ -1869,7 +1892,8 @@ export class ClayTwin {
             for (const row of given) {
               if (row.recordId === undefined) {
                 const inputs = row.inputs!;
-                added.push(...draw([{ origin: "manual", label: row.label ?? String(Object.values(inputs).find((v) => typeof v === "string" || typeof v === "number") ?? ""), inputs }]));
+                // ASSUMED: Clay keeps the origin its caller gives, whichever it is: its help lists the field and says rows "default to" manual.
+                added.push(...draw([{ origin: row.origin ?? "manual", label: row.label ?? String(Object.values(inputs).find((v) => typeof v === "string" || typeof v === "number") ?? ""), inputs }]));
                 continue;
               }
               const record = RECORDS[entity].find((r) => r.id === row.recordId);

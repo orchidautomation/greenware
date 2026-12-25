@@ -370,6 +370,14 @@ A write is held off when its route can't be taken in the tested draft: a rule on
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented. A finished run that the test reuses (`--source-run`) counts as invented when an agent typed its row or its inputs, or when Greenware has no record of what it ran on.
 
+Who added a row decides whether it is real, not the origin Clay shows for it. Rows of a CSV file are tested like any others, but an agent uploads the file, so Greenware can't show that the list is yours. It never sends those rows through a step that writes with nothing holding it off, and Gate B names the file:
+
+```txt
+3 of the real records are rows of "leads.csv", which an agent uploaded. Greenware can't show that it is a person's own list: check that you know those rows
+```
+
+To have such a write tested, add a few rows you know yourself: `gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'` ([more](/reference/troubleshooting#a-test-is-refused-made_event_write)).
+
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
 
 Build is held to the writes Greenware knows. When a test can reach a step known to send, enroll or write outside Clay, on any play, Build fails its check, is told the step and the exact fix, and tries again:

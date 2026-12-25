@@ -1017,7 +1017,7 @@ describe("a play that listens to no signal", () => {
         expect(refused(x.step(node, "--inputs", '{"domain":"typed.example"}')).message).toContain("The inputs were typed for this test");
         for (const more of [[], ["--from-here"]]) {
           const r = refused(x.step(node, "--source-run", run, ...more));
-          if (!more.length || r.code !== "downstream_writes_outside") expect(r).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a test row that is neither a real record nor a person's own`) });
+          if (!more.length || r.code !== "downstream_writes_outside") expect(r).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a row that an agent typed`) });
         }
       }
       // A step that only reads goes on testing on it.
@@ -1032,7 +1032,7 @@ describe("a play that listens to no signal", () => {
       const fromRow = x.again("--source-run", x.ran(x.type({ domain: "typed.example" })));
       const save = x.add(WRITE);
       for (const run of [typed, second, third]) expect(refused(x.step(save, "--source-run", run))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${typed}) was started with typed inputs`) });
-      expect(refused(x.step(save, "--source-run", fromRow)).message).toContain("neither a real record nor a person's own");
+      expect(refused(x.step(save, "--source-run", fromRow)).message).toContain("holds a row that an agent typed");
     });
 
     test("a run Greenware has no record of: started in Clay, or by another play", async () => {
@@ -1089,7 +1089,7 @@ describe("a play that listens to no signal", () => {
         return id;
       };
       const approve = (id: string) => clayx(["approvals", "approve", id], { factory: t.f, client: loadClient(t.f, "acme"), play: x.play, stage: "build", mode: "twin" });
-      expect(refused(approve(hold("aar_typed", typed)))).toMatchObject({ code: "made_event_write", message: expect.stringContaining("neither a real record nor a person's own") });
+      expect(refused(approve(hold("aar_typed", typed)))).toMatchObject({ code: "made_event_write", message: expect.stringContaining("holds a row that an agent typed") });
       expect(loadTwinConfig(t.f.root).requests.aar_typed!.decision).toBeNull();
       expect(approve(hold("aar_real", real)).stderr).toBe("");
       // A held run of the whole draft that reuses another run names no row.
