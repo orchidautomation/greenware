@@ -11,7 +11,8 @@ import { join } from "node:path";
 import { heldPlays, inOnePass } from "../src/core/hold.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
 import { damagedPlays, listInbox } from "../src/core/inbox.ts";
-import { createPlay } from "../src/core/play.ts";
+import { createPlay, listPlays } from "../src/core/play.ts";
+import { detailLines, gateItems, inboxItems, loadBoard } from "../src/tui/model.ts";
 
 setDefaultTimeout(60_000);
 
@@ -64,11 +65,11 @@ test("the reads of every command that looks at all plays grow with the plays, ne
   }
 });
 
-test("the lists themselves: a few reads a play, and one pass inside another is still one pass", () => {
+test("the lists themselves, and all the board loads every second: a few reads a play, and one pass inside another is still one pass", () => {
   const f = factoryWith(80);
   const spy = spyOn(fs, "readFileSync");
   try {
-    for (const [name, look] of [["held", () => heldPlays(f)], ["damaged", () => damagedPlays(f)], ["inbox", () => listInbox(f)], ["both", () => inOnePass(f, () => [heldPlays(f), listInbox(f)])]] as const) {
+    for (const [name, look] of [["held", () => heldPlays(f)], ["damaged", () => damagedPlays(f)], ["inbox", () => listInbox(f)], ["both", () => inOnePass(f, () => [heldPlays(f), listInbox(f)])], ["the board", () => loadBoard(f)], ["the board's inbox", () => inboxItems(f)], ["its gates", () => gateItems(f)], ["one client's board", () => [loadBoard(f, Date.now(), "acme"), inboxItems(f, "acme")]], ["the play beside them", () => inOnePass(f, () => detailLines(f, listPlays(f)[0]!, "Now", 100))]] as const) {
       spy.mockClear();
       look();
       expect([name, spy.mock.calls.length <= 80 * 15]).toEqual([name, true]);

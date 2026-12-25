@@ -3,7 +3,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendJsonl, nowIso, readFile, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
-import { refuseSecrets, type Vouched } from "./secrets.ts";
+import { findSecrets, refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
  * Client standards (`gw client standard`): always-on, keyed rules every play for this client must follow,
@@ -236,16 +236,17 @@ export const ProposedStandards = z.object({
   standards: z.array(z.object({ key: Standard.shape.key, rule: z.string().min(1), implementation: z.string().default("") })),
 });
 
-/** Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. */
-export function acceptProposedStandards(f: Factory, clientId: string, by?: string): Standard[] {
+/** A rule as a list shows it. One that may hold a password or key is only named: it is in the file. */
+export const shownRule = (rule: string): string => (findSecrets(rule).length ? "(not shown: it looks like it holds a password or key)" : rule);
+
+/** Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like it holds a secret stops all of them. */
+export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
     const proposed = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
-    // Research wrote these and a person read them, so only a known key is refused, before any of them is adopted.
-    const read = { notASecret: true };
-    for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key}`, read);
-    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched: read }));
+    for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, vouched);
+    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched }));
     rmSync(p);
     return out;
   });

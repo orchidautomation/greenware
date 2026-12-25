@@ -3,7 +3,7 @@
  * the damaged one is named with what is wrong and a next step. Never dropped, never repaired, never approvable.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderBoard, renderStatus } from "../src/cli/board.ts";
 import { runDoctor } from "../src/cli/doctor.ts";
@@ -14,7 +14,7 @@ import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { damagedPlays, inboxLine, listInbox } from "../src/core/inbox.ts";
-import { createPlay, listPlays, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { createPlay, listPlays, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { loadBoard } from "../src/tui/model.ts";
@@ -251,4 +251,72 @@ test("gw run with no play named starts the others, and names the damaged one and
   expect(loadPlay(t.f, { client: "acme", id: "good" }).status).not.toBe("ready");
   const json = JSON.parse(gw("run", "--json").out.trim().split("\n").at(-1)!);
   expect(json.damaged).toMatchObject([{ ref: "acme/bad", file: "plays/acme/bad/state.json" }]);
+});
+
+describe("gw run's exit code, with plays it can't start (ORCHID-757)", () => {
+  const run = () => {
+    const text = gw("run");
+    const json = gw("run", "--json");
+    return { codes: [text.code, json.code], out: text.out, json: JSON.parse(json.out.trim().split("\n").at(-1)!) as { results: { ref: string; ok: boolean; error?: { code: string; message: string } }[]; damaged?: { ref: string }[] } };
+  };
+  /** acme/due is ready, and bravo/fine is too. */
+  const two = () => {
+    t = tempFactory();
+    addClient(t.f, { id: "bravo", clayWorkspaceId: "ws_demo2" });
+    createPlay(t.f, "bravo", "lookalikes off closed-won", { id: "fine" });
+    return createPlay(t.f, "acme", "another idea", { id: "due" });
+  };
+  const yaml = () => join(t.f.root, "clients", "acme", "client.yaml");
+  for (const [what, breakIt] of [
+    ["its client.yaml is missing", () => rmSync(yaml())],
+    ["its client.yaml is broken", () => writeFileSync(yaml(), "id: acme\nname: [oops\n")],
+    ["its history can't be read", (ref: PlayRef) => (rmSync(join(playDir(t.f, ref), "events.jsonl")), mkdirSync(join(playDir(t.f, ref), "events.jsonl")))],
+  ] as [string, (ref: PlayRef) => void][]) {
+    test(`a ready play whose turn it was, when ${what}: 3, a failed result, and the other play runs`, () => {
+      const ref = two();
+      breakIt(ref);
+      const r = run();
+      expect(r.codes).toEqual([3, 3]);
+      expect(r.out).toContain("acme/due was not started: it is damaged");
+      expect(r.json.results.find((x) => x.ref === "acme/due")).toMatchObject({ ok: false, error: { code: "refused", message: expect.stringContaining("it is damaged: ") } });
+      expect(loadPlay(t.f, { client: "bravo", id: "fine" }).status).toBe("waiting_human");
+      expect(loadPlay(t.f, ref).status).toBe("ready"); // it runs once its file is back
+    });
+  }
+
+  test("a damaged play that wasn't due, or whose state nobody can read, is named and fails nothing", () => {
+    const ref = two();
+    for (const status of ["stopped", "waiting_human", "blocked"] as const) {
+      savePlay(t.f, { ...loadPlay(t.f, ref), status });
+      const text = readFileSync(yaml(), "utf8");
+      rmSync(yaml());
+      const r = run();
+      writeFileSync(yaml(), text);
+      expect([status, r.codes, r.json.damaged?.map((d) => d.ref), r.json.results.some((x) => x.ref === "acme/due")]).toEqual([status, [0, 0], ["acme/due"], false]);
+    }
+    writeFileSync(state(ref), "{");
+    const r = run();
+    expect([r.codes, r.json.damaged?.map((d) => d.ref)]).toEqual([[0, 0], ["acme/due"]]);
+  });
+});
+
+test("gw idea --id with a damaged play's name: refused with its folder, and nothing in it changes (ORCHID-757)", () => {
+  t = tempFactory();
+  const lost = createPlay(t.f, "acme", "the first idea", { id: "lost" });
+  const dir = playDir(t.f, lost);
+  rmSync(state(lost));
+  const files = () => readdirSync(dir).sort().map((x) => [x, readFileSync(join(dir, x), "utf8")]);
+  const before = files();
+  for (const idea of ["another idea", "the first idea"]) {
+    const r = gw("idea", "acme", idea, "--id", "lost", "--no-run");
+    expect([r.code, r.err]).toEqual([1, expect.stringContaining(`${dir} already holds a play, and its state.json is missing`)]);
+    expect(r.err).toContain("next: gw doctor");
+    expect(files()).toEqual(before);
+  }
+  // Only its idea is left: still somebody's words, unless they are the same ones.
+  rmSync(join(dir, "events.jsonl"));
+  expect(said(() => createPlay(t.f, "acme", "another idea", { id: "lost" }))).toContain("already holds a play");
+  expect(readFileSync(join(dir, "idea.md"), "utf8")).toContain("the first idea");
+  expect(createPlay(t.f, "acme", "the first idea", { id: "lost" }).status).toBe("ready");
+  expect(createPlay(t.f, "acme", "a free name", { id: "free" }).id).toBe("free");
 });

@@ -10,6 +10,7 @@ import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
+import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
@@ -196,7 +197,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const detail = createMemo((): DetailLine[] => {
     tick();
     try {
-      return shownLines();
+      return inOnePass(f, shownLines);
     } catch (e) {
       // A file went bad under the board: say which, and keep the rest of the board up.
       return [{ text: `Can't be read: ${(e as Error).message.split("\n")[0]}`, tone: "bad" }, { text: "next: gw doctor", tone: "id" }];

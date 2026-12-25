@@ -2,7 +2,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { diskProblem, isThere } from "./disk.ts";
-import { appendJsonl, badFileError, nowIso, readFile, readJson, slugify, UsageError, writeAtomic } from "./fsutil.ts";
+import { appendJsonl, badFileError, nowIso, readFile, readJson, readText, slugify, UsageError, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
@@ -261,6 +261,11 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   const id = opts.id ?? uniqueId(f, client, playSlug(idea));
   const ref = { client, id };
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
+  const written = `# Idea\n\n${idea}\n`;
+  // Damaged, not free: writing here would replace its idea. The same words, and nothing else yet, are a start cut short.
+  if (isLost(f, ref) && !(readText(join(playDir(f, ref), "idea.md")) === written && readdirSync(playDir(f, ref)).length === 1)) {
+    throw new FactoryError(`${playDir(f, ref)} already holds a play, and its state.json is missing, though the rest of the play is there. Nothing was started or changed. Restore that file from git, move the folder aside, or give the new play another --id.\nnext: gw doctor`);
+  }
   const ts = nowIso();
   const others = opts.namesClients ?? [];
   const from = opts.movedFrom;
@@ -274,7 +279,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
     createdAt: ts,
     updatedAt: ts,
   });
-  writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
+  writeAtomic(join(playDir(f, ref), "idea.md"), written);
   savePlay(f, state);
   recordCreated(f, state, opts);
   return state;

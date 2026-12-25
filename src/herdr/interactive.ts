@@ -645,8 +645,12 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
       const ok = ((await r.question("Accept them? [Y/n] › ")) ?? "n").trim().toLowerCase();
       if (ok === "" || ok.startsWith("y")) {
         const { acceptProposedStandards } = await import("../core/standards.ts");
-        acceptProposedStandards(f, id);
-        console.log("✓ Standards accepted");
+        try {
+          acceptProposedStandards(f, id);
+          console.log("✓ Standards accepted");
+        } catch (e) {
+          console.log(red(`Not accepted: ${(e as Error).message}`)); // the client is set up all the same
+        }
       }
     }
     const ideas = recommendedIdeas(f, id);

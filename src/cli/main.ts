@@ -292,7 +292,7 @@ Clients
         [--clear-constraints] [--branch] [--not-a-secret]
       set an always-on client standard
       (versioned; every plan must map it and meet its constraints)
-  gw client standards <id> [--accept [--branch]]
+  gw client standards <id> [--accept [--branch] [--not-a-secret]]
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
@@ -1032,6 +1032,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const damaged = p.positional[0] ? [] : damagedPlays(f);
       const sound = (x: PlayRef) => !damaged.some((d) => d.ref === refString(x));
       const held = p.positional[0] ? [] : heldPlays(f, listPlays(f).filter(sound));
+      /** The damaged plays this run would have started: each is a failed result, and a play that needs fixing (exit 3). */
+      const missed = (...statuses: PlayState["status"][]) => {
+        const due = new Set(listPlays(f).filter((x) => statuses.includes(x.status)).map(refString));
+        return damaged.filter((d) => due.has(d.ref)).map((d) => ({ command: "run", ref: d.ref, ok: false, error: { code: "refused", message: `it is damaged: ${d.problem}` } }));
+      };
       const sayHeld = () => {
         if (io.json) return;
         for (const h of held) io.print(heldLine(h));
@@ -1041,8 +1046,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         // In Herdr each play's viewer pane drives its own engine: make sure every active play has one.
         const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !isHeld(x) && sound(x));
         if (!active.length && !held.length && !damaged.length && !io.json) io.print("No active plays.");
-        const results: Record<string, unknown>[] = [];
-        let code = 0;
+        const results: Record<string, unknown>[] = missed("ready", "running");
+        let code = results.length ? 3 : 0;
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
           openPlay(f, x);
@@ -1066,8 +1071,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       const ready = listPlays(f).filter((x) => x.status === "ready" && sound(x));
       if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
-      const results: Record<string, unknown>[] = [];
-      let code = 0;
+      const results: Record<string, unknown>[] = missed("ready");
+      let code = results.length ? 3 : 0;
       for (const x of ready) {
         const t0 = nowIso();
         try {
@@ -2184,19 +2189,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standards") {
-    const { acceptProposedStandards, loadStandards } = await import("../core/standards.ts");
+    if (p.bool("not-a-secret") && !p.bool("accept")) throw new UsageError("--not-a-secret goes with --accept: gw client standards <id> --accept --not-a-secret");
+    const { acceptProposedStandards, loadStandards, shownRule } = await import("../core/standards.ts");
     const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[] }>) =>
       table(
         ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
         all.map((x) => {
           const checks = (x.requiresInput?.length ?? 0) + (x.precedes?.length ?? 0) + (x.writeSwitch?.length ?? 0);
-          return [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
+          return [x.key, `v${x.version}`, shownRule(x.rule), x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
         }),
         { flex: 2 },
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
-      const adopted = acceptProposedStandards(f, cid);
+      const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
       console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));

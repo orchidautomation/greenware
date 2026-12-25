@@ -1207,6 +1207,10 @@ A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't
 acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse error: Unexpected EOF). To see how to put it back: gw doctor
 ```
 
+If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+
+`gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
+
 ### A play says `interrupted` or "stopped partway"
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
@@ -1398,7 +1402,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 

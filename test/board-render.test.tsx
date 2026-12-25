@@ -3,7 +3,8 @@
  * tabs as markdown, fits the graph to the pane, names the stages and spaces out the inbox. Rendered with OpenTUI's
  * test renderer at 80×24 and 200×50.
  */
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { appendFileSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
@@ -550,4 +551,29 @@ test("a damaged play is named on the board, with the command that says what to d
   const frame = await until("1 damaged play, not listed: acme/lost");
   expect(frame).toContain("gw doctor");
   expect(frame).toContain("acme/good");
+});
+
+test("a refresh of the live board reads each held play a few times, not once for every other one (ORCHID-757)", async () => {
+  t = tempFactory();
+  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_globex" });
+  for (let i = 0; i < 40; i++) createPlay(t.f, "acme", `lookalikes of Globex ${i}`, { id: `p-${i}`, namesClients: [{ id: "globex", name: "Globex" }] });
+  const reads = spyOn(fs, "readFileSync");
+  // The board's own timer, run by hand.
+  const setInterval_ = globalThis.setInterval;
+  let refresh = () => {};
+  globalThis.setInterval = ((run: () => void, ms: number) => (ms === 987_654 ? ((refresh = run), 0) : setInterval_(run, ms))) as never;
+  try {
+    const s = (setup = await testRender(() => <App factory={t.f} refreshMs={987_654} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+    await s.renderOnce();
+    for (let n = 0; n < 3; n++) {
+      reads.mockClear();
+      refresh();
+      await s.renderOnce();
+      expect(reads.mock.calls.length).toBeGreaterThan(40);
+      expect(reads.mock.calls.length).toBeLessThan(40 * 30);
+    }
+  } finally {
+    globalThis.setInterval = setInterval_;
+    reads.mockRestore();
+  }
 });

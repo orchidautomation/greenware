@@ -4,6 +4,7 @@ import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
 import type { PlayDamage } from "../core/gate-replan.ts";
+import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
@@ -300,9 +301,12 @@ export const PRIORITY_WORDS: Record<Question["priority"], string> = {
 };
 
 export function inboxItems(f: Factory, client?: string): InboxItem[] {
-  return listPlays(f, client)
-    .filter((p) => p.status === "waiting_human" && !playDamage(f, p))
-    .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question })));
+  // The board asks every second, so each play is read once, not once for every held one. A held play has no questions yet.
+  return inOnePass(f, () =>
+    listPlays(f, client)
+      .filter((p) => p.status === "waiting_human" && !isHeld(p) && !playDamage(f, p))
+      .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question }))),
+  );
 }
 
 export function gateItems(f: Factory): BoardRow[] {

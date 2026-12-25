@@ -12,7 +12,7 @@ import { ignoreLinesCheck } from "../src/cli/ignore-lines.ts";
 import { gwCommand } from "../src/cli/shell.ts";
 import { humanNext } from "../src/cli/views.ts";
 import { canFollow, onlyShows, ownComments } from "../src/core/comments.ts";
-import { moveHeld, resetForRetry, stopPlay } from "../src/core/engine.ts";
+import { advance, moveHeld, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { addClient, clientDir, type Factory, initFactory, loadClient } from "../src/core/factory.ts";
 import { retirePlay } from "../src/core/actions.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
@@ -21,7 +21,8 @@ import { playItems } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { pinWorkspace, workspaceDoubt, workspaceMismatch } from "../src/core/onboard.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
-import { answerQuestion } from "../src/core/questions.ts";
+import { answerQuestion, loadQuestions } from "../src/core/questions.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
 import { hideSecrets } from "../src/core/secrets.ts";
@@ -524,6 +525,32 @@ test("a blank in any quotes is a blank, and somebody's own <50 people> is not (O
   expect(refused("idea", "acme", "<50 people>", "--no-run").code).toBe(0);
   expect(refused("idea", "acme", "companies with", "<50 people>", "--no-run").code).toBe(0);
   expect(listPlays(f).map((p) => p.idea).sort()).toEqual(["<50 people>", "companies with <50 people>"]);
+});
+
+test("a merge tag in curly quotes is the person's own; a blank gw printed, or one the shell split, isn't (ORCHID-757)", async () => {
+  const ref = { client: "acme", id: "p-01" };
+  const f = factory("acme");
+  createPlay(f, "acme", "lookalikes off closed-won", { id: "p-01" });
+  await advance(f, ref, { runner: new ScriptedRunner("lookalikes") });
+  const greet = "Greet leads with “<First name>” in the email";
+  for (const words of [greet, "Subject: “<First name>”, quick one", "“<First name>”, saw “<Company>” is hiring", "Hi «<Vorname>» and „<Name>“"]) {
+    expect([words, gw(f, ["idea", "acme", words, "--no-run"]).code]).toEqual([words, 0]);
+    expect(listPlays(f).map((p) => p.idea)).toContain(words);
+  }
+  const Q = loadQuestions(f, ref)!.questions.find((q) => q.status === "open")!.id;
+  expect(gw(f, ["answer", "acme/p-01", Q, greet, "--no-run"]).code).toBe(0);
+  expect(loadQuestions(f, ref)!.questions.find((q) => q.id === Q)!.answer).toBe(greet);
+  expect(gw(f, ["client", "decide", "acme", "outreach.greeting", greet]).code).toBe(0);
+  expect(gw(f, ["client", "standard", "acme", "outreach.greeting", "--rule", "Opening: “<First name>”, never a title"]).code).toBe(0);
+  expect(gw(f, ["stop", "acme/p-01", "--comment", "Their greeting: “<First name>”"]).code).toBe(0);
+  const before = everything(f.root);
+  const blanks = [["idea", "acme", "lookalikes “<the same words>”"], ["idea", "acme", "greet", "“<First", "name>”", "today"], ["idea", "acme", "“<raw idea>”"], ["client", "decide", "acme", "outreach.tool", "“<tool>”"],
+    ["client", "decide", "acme", "outreach.tool", "Outreach", "--note", "it is “<the same words>”"], ["stop", "acme/p-01", "--comment", "Q1: “<your answer>”"], ["stop", "acme/p-01", "--comment", "Q1: <your answer>"]];
+  for (const args of blanks) {
+    const r = gw(f, args);
+    expect([args, r.code, r.err]).toEqual([args, 1, expect.stringContaining("so nothing was")]);
+  }
+  expect(everything(f.root)).toEqual(before);
 });
 
 test("every blank gw's help shows is one it knows when it comes back", () => {

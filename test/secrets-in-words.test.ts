@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
+import { proposedStandards } from "../src/cli/client-setup.ts";
 import { sameWordsAgain } from "../src/cli/shell.ts";
 import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
@@ -124,19 +125,33 @@ test("a ruling a person let through isn't refused again when the engine applies 
   expect(thrown(() => decideGate(f, ref, { ...standing, byRuling: true }))).not.toBeInstanceOf(SecretError);
 });
 
-test("a known key in a proposed standard: none of them is adopted, and the proposals stay to be fixed", () => {
+test("a secret in a proposed standard, sure or likely: none is adopted, none is printed, and the proposals stay to be fixed", () => {
   const { f } = play();
   const proposed = join(f.root, "clients", "acme", "standards.proposed.json");
-  const propose = (rule: string) => writeFileSync(proposed, JSON.stringify({ standards: [{ key: "customer.definition", rule: "Active on Acme", implementation: "Account.Active__c" }, { key: "outreach.policy", rule, implementation: "x" }] }));
-  propose(`Send with ${KEY}`);
-  const error = thrown(() => acceptProposedStandards(f, "acme", "jo")) as Error;
-  expect(error).toBeInstanceOf(SecretError);
-  expect(error.message).toStartWith("The proposed outreach.policy");
-  expect(error.message).not.toContain(KEY);
-  expect([loadStandards(f, "acme"), existsSync(proposed)]).toEqual([[], true]);
-  // A person read these, so a sentence that only looks like a password is theirs to accept.
+  const propose = (rule: string, implementation = "x") => writeFileSync(proposed, JSON.stringify({ standards: [{ key: "customer.definition", rule: "Active on Acme", implementation: "Account.Active__c" }, { key: "outreach.policy", rule, implementation }] }));
+  const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const standards = (...more: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "standards", "acme", ...more], { stdin: "ignore", env });
+    return { code: r.exitCode, said: `${r.stdout}${r.stderr}` };
+  };
+  const likely = ["hunter", "22abc"].join("");
+  for (const [secret, fields] of [[KEY, [`Send with ${KEY}`]], [likely, [`Log in with password: ${likely}`]], [likely, ["Log in first", `password: ${likely}`]]] as [string, [string, string?]][]) {
+    propose(...fields);
+    const error = thrown(() => acceptProposedStandards(f, "acme", "jo")) as Error;
+    expect(error).toBeInstanceOf(SecretError);
+    expect(error.message).toStartWith("The proposed outreach.policy (clients/acme/standards.proposed.json) looks like it holds");
+    const [list, accept] = [standards(), standards("--accept")];
+    expect([list.code, accept.code, accept.said.includes("next: gw client standards acme --accept --not-a-secret")]).toEqual([0, 1, secret !== KEY]);
+    for (const text of [error.message, list.said, accept.said, proposedStandards(f, "acme").join("\n")]) expect(text).not.toContain(secret);
+    expect([loadStandards(f, "acme"), existsSync(proposed)]).toEqual([[], true]);
+    // The flag never passes a known key.
+    if (secret === KEY) expect([standards("--accept", "--not-a-secret").code, loadStandards(f, "acme")]).toEqual([1, []]);
+  }
+  // Read, and no secret: the same way on as for a typed one.
   propose("The subject line is password: goodbye");
-  expect(acceptProposedStandards(f, "acme", "jo")).toHaveLength(2);
+  expect(standards("--not-a-secret").code).toBe(2);
+  expect(standards("--accept", "--not-a-secret")).toMatchObject({ code: 0, said: expect.stringContaining("Adopted 2 standards") });
+  expect(loadStandards(f, "acme").map((s) => s.rule)).toContain("The subject line is password: goodbye");
 });
 
 test("gw client standard: a secret in any of the flags that can be given more than once is refused, and saved nowhere", () => {
