@@ -410,15 +410,16 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
-    const play = playNow(f, loadPlay(f, ref));
+    const play = loadPlay(f, ref);
     const open = openQuestions(loadQuestions(f, play)).length;
-    tellMaestro(play, open);
+    const said = playNow(f, play); // Gate B's opening line, whichever Greenware brought the play here
+    tellMaestro(said, open);
     const priced = creditEstimate(f, play);
     // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
-    const att: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(play, open, priced ? creditsShort(priced) : undefined);
-    chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
+    const att: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, priced ? creditsShort(priced) : undefined);
+    chrome?.tick(said, att, creditsToken(priced?.total, priced?.atLeast), n);
     const waits = reloadWaits ? wrap(reloadWaits.why, termWidth()) : [];
-    const screen = [renderPlay(f, play, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
+    const screen = [renderPlay(f, said, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;
