@@ -5,13 +5,16 @@ sidebar:
   label: Overview
 ---
 
-You drop in a raw ask, the way a client said it on a call:
+You tell Claude Code your idea, the way you'd say it to a colleague:
 
-```bash
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs in Salesforce"
+```txt
+I keep thinking we should go after companies that look like the ones we just won,
+last 45 days or so, and get them to the AEs. Can you make that happen for Acme?
 ```
 
-Agents take it the rest of the way, the way a software factory works, except the output is a **Clay Workflow** instead of code. They break the idea down, ask you only what blocks the plan, research the workspace, write a spec and a pass/fail contract, and plan the graph and its credit cost. You approve. They build it through the official `clay` CLI, verify it independently on real records and holdouts, and audit it. You approve again. It publishes (never launching sequences) and writes the client deliverables.
+That conversation carries it to a published play. You bring two decisions, building it and publishing it, and answer the few questions only you can. You never need the name of a command or a skill. Here is [how it goes](/guides/claude-code#from-an-idea-to-a-published-play). Prefer a terminal? `gw idea acme "<the same words>"` starts the same play.
+
+Agents take it from there, the way a software factory works, except the output is a **Clay Workflow** instead of code. They break the idea down, ask you only what blocks the plan, research the workspace, write a spec and a pass/fail contract, and plan the graph and its credit cost. You approve. They build it through the official `clay` CLI, verify it independently on real records and holdouts, and audit it. You approve again. It publishes (never launching sequences) and writes the client deliverables.
 
 ```txt
 Decompose → Clarify → Research → Spec + Contract → Plan
@@ -21,7 +24,7 @@ Build (official clay CLI) → Verify (an independent agent, on real records and 
 Publish (never launches sequences) → Document
 ```
 
-You make the decisions: answers to a play's questions, and the two approvals. Everything else is the agents' job.
+You make the decisions: answers to a play's questions, and the two approvals. Before each one you hear what a yes does, what it costs (measured and estimated apart), what is a guess, what wasn't confirmed, and what Claude recommends. Everything else is the agents' job.
 
 <CardGroup cols={2}>
   <Card title="Install and first run" href="/install" icon="rocket">

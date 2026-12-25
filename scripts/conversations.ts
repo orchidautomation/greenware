@@ -12,6 +12,10 @@
  * Claude Code must be able to sign in from the environment (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN): each
  * conversation has its own empty Claude Code config, so nothing of yours loads. The key is never written: it is cut out
  * of everything saved.
+ *
+ * `--stages headless` has real models run the play's stages too (an hour or more). Claude Code keeps its key from the
+ * commands it starts, so those stages need a login of their own: point GW_CLAUDE_BIN at a script that signs in and then
+ * runs `claude "$@"`.
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -45,7 +49,7 @@ async function factory(root: string, c: Case, stages: string) {
   writeFileSync(gwBin, `#!/bin/sh\nexec "${process.execPath}" "${join(REPO, "src", "cli", "main.ts")}" "$@"\n`);
   chmodSync(gwBin, 0o755);
   const env: Record<string, string> = {};
-  for (const k of ["HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"]) if (process.env[k]) env[k] = process.env[k]!;
+  for (const k of ["HOME", "USER", "LANG", "TMPDIR", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "GW_CLAUDE_BIN"]) if (process.env[k]) env[k] = process.env[k]!;
   Object.assign(env, {
     PATH: `${join(root, "bin")}:${process.env.PATH}`,
     GREENWARE_STATE_DIR: join(root, "state"),

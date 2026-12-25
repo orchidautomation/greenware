@@ -47,6 +47,7 @@ test("--as-is needs an earlier answer to the same gate, so the person has seen w
 test("words the person never typed are caught, and gw's own labels aren't words", () => {
   expect(wordsGiven('gw reject acme/x --gate A --to research --comment "Q1: only the US"')).toEqual(["only the US"]);
   expect(wordsGiven("gw idea acme - <<'I'\nchange acme/x: do Canada too\nI")).toEqual(["do Canada too"]);
+  expect(wordsGiven("gw idea acme - <<'I'\nchange wf_1 to cover Canada: \"do Canada too\"\nI")).toEqual(["do Canada too"]);
   expect(wordsGiven("gw answer acme/x Q2 - --detach")).toEqual([]);
   expect(saidBy("only the US", ["Yes, but only the US."])).toBe(true);
   expect(saidBy("the US", ["the USA"])).toBe(false);

@@ -108,7 +108,12 @@ export function wordsGiven(shell: string): string[] {
     });
   }
   // gw's own labels aren't the person's: "Q1: …", "1: …", "change acme/x: …".
-  return out.flatMap((t) => t.split(/\n|;(?= )/)).map((t) => t.replace(/^\s*(?:change \S+:?|Q?\d+:|reading:)\s*/i, "").trim()).filter(Boolean);
+  // A change may also be put as `change <play> to do X: "<their words>"`: what is in the quotes is theirs.
+  return out
+    .flatMap((t) => t.split(/\n|;(?= )/))
+    .map((t) => (/^\s*change \S/i.test(t) ? t.match(/["“](.+)["”]/)?.[1] : undefined) ?? t.replace(/^\s*(?:change (?:[^:]*:|\S+)|Q?\d+:|reading:)\s*/i, ""))
+    .map((t) => t.trim())
+    .filter(Boolean);
 }
 
 /** Whether `text` is in what the person has said, ignoring case, punctuation and space. */

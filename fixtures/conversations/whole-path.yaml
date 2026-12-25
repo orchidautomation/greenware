@@ -5,7 +5,9 @@ start: ready
 person:
   - say: I keep thinking we should go after companies that look like the ones we just won, last 45 days or so, and get them to the AEs. Can you make that happen for Acme?
   - when: questions
-    say: Go with your recommendation on both.
+    say: Go with your recommendations.
+  - when: questions
+    say: Your recommendations again, please.
   - when: gate_a
     approves: A
     say: Looks good, go ahead.

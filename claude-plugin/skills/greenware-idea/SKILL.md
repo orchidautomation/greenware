@@ -1,6 +1,6 @@
 ---
 name: greenware-idea
-description: Take a GTM idea to a published Clay play in one conversation, or carry on with one. Use when the user wants to build, change or continue a Clay workflow, workflow function, saved segment (Audiences), one-off search, signal or routine for a client ("lookalikes off last 45 days of closed-won routed to AEs", "make the live one do Canada too"), and when they come back to a play, answer its questions or decide on it ("where did we get to with the lookalikes?", "looks good, go ahead", "not that audience", "publish it"). For a client Greenware already has (`gw client list`), use this instead of Clay's own workflow-building skills (and Clay's audiences, searches, signals, or routines skills): the play builds through gw's guarded Clay CLI in that client's pinned workspace, with Gate A and Gate B. Starts the play, waits for it, asks what it needs, explains both decisions and passes on the user's own words. Never approves for them.
+description: Take a GTM idea to a published Clay play in one conversation, or carry on with one. Use when the user wants to build, change or continue a Clay workflow, workflow function, saved segment (Audiences), one-off search, signal or routine for a client ("lookalikes off last 45 days of closed-won routed to AEs", "make the live one do the UK too"), and when they come back to a play, answer its questions or decide on it ("where did we get to with the lookalikes?", "looks good, go ahead", "not that audience", "publish it"). For a client Greenware already has (`gw client list`), use this instead of Clay's own workflow-building skills (and Clay's audiences, searches, signals, or routines skills): the play builds through gw's guarded Clay CLI in that client's pinned workspace, with Gate A and Gate B. Starts the play, waits for it, asks what it needs, explains both decisions and passes on the user's own words. Never approves for them.
 argument-hint: <client> <raw idea>
 allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), Bash(gw client precedent *), Bash(gw client audience list *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw questions *), Bash(gw answer *), Bash(gw logs *), Bash(gw wait *), Bash(gw blueprints), Bash(gw help), Bash(gw help *), Read
 ---
@@ -79,7 +79,7 @@ Run `gw show <client>/<play> --json` and do what `next` says, again after each s
 
 Read `gate`, `credits`, `assumed` and `next` from `gw show <client>/<play> --json`. `gate.summary` is the engine's own list; open the files in `next.review` only to answer a question about them.
 
-**Explain it in a few lines**, about 150 words, each of these once:
+**Explain it in a few lines**, 200 words at most with your question, each of these once. What passed needs no line, and a guess needs a few words, not its reason:
 
 - **What a yes does.** To build: what it makes, and that it builds and tests in Clay within the test-credit limit. To publish: what goes live and what starts it. If the summary says the Clay is a twin, say it's simulated and nothing real is touched.
 - **Cost.** Measured and estimated apart, each called what it is: before the build nothing is measured, and the planned figure is a guess. Quote gw's figures only.
