@@ -520,7 +520,7 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
 /** What a command that keeps a person's words passes on with them. A secret split over two of its words is refused here. */
 function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used?: (what: string) => void): Vouched {
   const spec = SPECS[p.command]!;
-  const vouched = { notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(p.command, spec, args, known), used };
+  const vouched = { typed: p.typed, notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(p.command, spec, args, known), used };
   refuseSplitSecret(args, [spec.rest ? p.text() : undefined, ...(spec.value ?? []).filter((x) => PROSE.has(x) && x !== "fix").map((x) => p.str(x))], vouched);
   return vouched;
 }
@@ -1475,7 +1475,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
@@ -1542,7 +1542,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
         });
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       const name = refString(ref);
@@ -1568,7 +1568,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       try {
         r = acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: vouched(ref) });
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
@@ -1586,7 +1586,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       try {
         reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
@@ -1603,7 +1603,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       try {
         if (!interrupted || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       const what = before.status === "stopped" && !from ? "Resumed" : "Retrying";
       const said = done(`${what} ${refString(ref)}${from ? ` from ${stageDef(from).title}` : before.status === "stopped" ? "" : ` at ${stageDef(loadPlay(f, ref).stage).title}`}${p.bool("fresh-budget") ? " with a fresh loop budget" : ""}`);
@@ -1619,7 +1619,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       try {
         play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x) });
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       if (!io.json) for (const x of [play, ...(copy ? [loadPlay(f, copy)] : [])]) io.print(stoppedLine(x));
@@ -1640,7 +1640,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           was = recreateSignal(f, ref, key, process.env.USER ?? "human");
           if (stopped) resetForRetry(f, ref);
         } catch (e) {
-          return refused(f, io, ref, e);
+          return refused(f, io, ref, e, p.typed);
         }
         const said = done(`${key} will be created again, paused${was.gone ? `: Clay no longer has ${was.gone}` : ""}`);
         if (stopped) return carryOn(f, io, { command: "todo recreate", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
@@ -1662,7 +1662,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       try {
         rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched(ref) });
       } catch (e) {
-        return refused(f, io, ref, e);
+        return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       const play = loadPlay(f, ref);
