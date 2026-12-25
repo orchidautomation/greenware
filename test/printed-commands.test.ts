@@ -3,6 +3,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CommandSpec, parseArgs, SPECS } from "../src/cli/args.ts";
+import { sameWordsAgain } from "../src/cli/shell.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
@@ -144,11 +145,25 @@ test("--not-a-secret never covers words still to write: a key put in the blank i
 
 test("every blank gw prints after a flag, or as a ruling or an answer, is one nobody has vouched for", () => {
   const src = join(import.meta.dir, "..", "src");
-  const blanks = new Set(["core", "cli"].flatMap((dir) => readdirSync(join(src, dir)).filter((n) => n.endsWith(".ts")).flatMap((n) =>
-    [...readFileSync(join(src, dir, n), "utf8").matchAll(/--[a-z][a-z-]*[ =](?:"[^"`\n]*<[^"`\n]*"|"(?:…|\.{3})"|<[^>`\n]+>)|: <your [^>]+>/g)].map(([x]) => x))));
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((n) => /\.tsx?$/.test(n));
+  const blanks = new Set(files.flatMap((n) =>
+    [...readFileSync(join(src, n), "utf8").matchAll(/--[a-z][a-z-]*[ =](?:"[^"`\n]*<[^"`\n]*"|"(?:…|\.{3})"|<[^>`\n]+>)|: <your [^>]+>/g)].map(([x]) => x)));
   for (const known of ['--comment "<what is wrong>"', '--comment "<rulings>"', '--comment "<why>"', '--waive-gold "<reason>"', ": <your ruling>", ": <your answer>"]) expect([...blanks]).toContain(known);
   expect([...blanks].filter((x) => canVouch(x))).toEqual([]);
   expect([canVouch(undefined), canVouch(' --gate A --comment "Dana owns them… for now, if under < 10 accounts"')]).toEqual([false, true]);
+});
+
+test("the line gw prints back for words that look like a secret keeps every flag, and its blanks are only what was already typed", () => {
+  const vouching = Object.entries(SPECS).filter(([name, spec]) => name !== "idea" && spec.boolean?.includes("not-a-secret"));
+  // A command that newly takes the flag is added here once its printed line has been read.
+  expect(vouching.map(([name]) => name).sort()).toEqual(["accept", "answer", "approve", "client decide", "client resolve-call", "client standard", "client standards", "inbox", "reject", "reopen", "stop", "todo done"]);
+  for (const [name, spec] of vouching) {
+    const names = flagNames(spec);
+    const typed = names.filter((x) => x !== "not-a-secret").flatMap((x) => (spec.boolean!.includes(x) ? [`--${x}`] : [`--${x}`, "hunter 22"]));
+    const line = sameWordsAgain(name, spec, ["acme/line", ...typed], { subject: REF });
+    expect([name, [...line.matchAll(/ --([a-z-]+)/g)].map(([, x]) => x!).sort()]).toEqual([name, names.sort()]);
+    expect([name, line.replace(/"<the same [a-z -]+>"/g, "")]).toEqual([name, expect.not.stringMatching(/[<>…]|hunter/)]);
+  }
 });
 
 test("a rejection or reopening gw prints in place of the refused one keeps its flags, and vouches for no word still to write", async () => {
