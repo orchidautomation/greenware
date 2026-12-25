@@ -70,8 +70,18 @@ test("the checks agent.yaml requires for an agent merge exist", () => {
   // Green PRs merge as they are (RELAY-193); validate on the push to main is the backstop.
   expect(agent.merge.requiredChecks).toEqual(["validate", "pullfrog-approval"]);
   expect(Object.keys(workflow(".github/workflows/ci.yml").jobs)).toContain("validate");
-  // Critical and one-way-door changes are never agent-merged; Elevated two-way doors are (RELAY-187).
-  expect(agent.merge.sizes).toEqual(["Routine", "Elevated"]);
+  // Every size, Critical too, once an independent security review of the head is recorded (ORCHID-783, RELAY-252).
+  expect(agent.merge.sizes).toEqual(["Routine", "Elevated", "Critical"]);
+});
+
+test("Brandon still merges the CI scripts, the release script and the live site", () => {
+  const files = trackedFiles(ROOT);
+  const reserved = (path: string) => (agent.brandonMerges as string[]).some((g) => new Bun.Glob(g).match(path));
+  for (const path of ["scripts/ci/select-tests.ts", "scripts/release.sh", "site/index.html", "site/vercel.json", "docs-site/vercel.json"]) {
+    expect(`${path}: tracked ${files.includes(path)}, reserved ${reserved(path)}`).toBe(`${path}: tracked true, reserved true`);
+  }
+  // With brandonMerges declared the gate no longer reads oneWayDoors: a path added there would guard nothing.
+  expect(agent.merge.oneWayDoors).toBeUndefined();
 });
 
 test("every risk.critical path also gets Pullfrog's security review", () => {
@@ -82,10 +92,10 @@ test("every risk.critical path also gets Pullfrog's security review", () => {
   }
 });
 
-test("every security path and one-way door names files that exist, so a typo never quietly guards nothing", () => {
+test("every security path and every path Brandon merges names files that exist, so a typo never quietly guards nothing", () => {
   const files = trackedFiles(ROOT);
-  const globs = [...(agent.risk.security as string[]), ...(agent.merge.oneWayDoors as string[])];
-  expect(agent.merge.oneWayDoors.length).toBeGreaterThan(0);
+  const globs = [...(agent.risk.security as string[]), ...(agent.brandonMerges as string[])];
+  expect(agent.brandonMerges.length).toBeGreaterThan(0);
   for (const glob of globs) expect(`${glob}: ${files.some((f) => new Bun.Glob(glob).match(f))}`).toBe(`${glob}: true`);
 });
 

@@ -46,7 +46,7 @@ The CLI is Clay's published code running as you: the empty `HOME` keeps a login 
   Read Clay's help for each one, and add a rule for the exact command when the class shown is wrong. Changed arguments and descriptions aren't compared.
 - Docs and tests that still mention the old version. Update the ones that state the pin; leave the ones that are history ("1.39 added …").
 
-Finish with `bun run check:changed`. `test/clay-maintenance.test.ts` fails when the pin, the catalog, the twin recording and the skills' minimum CLI disagree. The pull request is a one-way door (`src/clay/**`): it gets a security review and Brandon merges it.
+Finish with `bun run check:changed`. `test/clay-maintenance.test.ts` fails when the pin, the catalog, the twin recording and the skills' minimum CLI disagree. The pull request is Critical (`src/clay/**`): it needs an independent security review before it merges.
 
 ## The real-plan corpus
 
@@ -109,7 +109,11 @@ Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the scr
 
 ## Merges
 
-`agent.yaml` `merge` lets an agent merge its own Routine or Elevated PR once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop. Anything matching `risk.critical`, releases and publishing stay Brandon's, and so does anything in `merge.oneWayDoors`: changes a revert cannot undo once they ship (Clay logins and credit spend, publishing to a client's live workspace, releases, greenware.sh's deploy config, and the rules that guard merging).
+`agent.yaml` `merge` lets an agent merge its own PR, Critical ones too, once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A Critical PR, or one that touches `risk.security`, also needs a security review of that head by an agent that didn't write it, recorded in the PR body. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop.
+
+Brandon still merges what `agent.yaml` `brandonMerges` lists (the CI scripts, the release script, greenware.sh and its deploy config) and the files that govern merging, which the gate adds itself (`agent.yaml`, `AGENTS.md`, workflows and agent settings). To stop one PR from being merged by an agent, add `do-not-merge`.
+
+A merge is not a release. The installer and `gw update` use release tags, and a release waits for Brandon's approval. Two things do follow `main`: the documentation site, and the Claude Code plugin for people who added it with `/plugin marketplace add orchidautomation/greenware` instead of the installer.
 
 ## Pullfrog console settings
 

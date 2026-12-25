@@ -62,33 +62,24 @@ risk:
     - .entire/**
 review:
   pullfrog: required
-# Agents may merge their own Routine and Elevated PRs once orchid-pr's merge gate passes on
-# the exact head (RELAY-187: Elevated two-way doors). One-way doors, risk.critical paths,
-# releases and publishing stay Brandon's.
+# Agents merge their own PRs here, Critical ones too, once orchid-pr's merge gate passes on the
+# exact head: every required check, Pullfrog's approval, and for Critical changes and
+# risk.security paths an independent security review of that head, recorded in the PR body
+# (ORCHID-783; the record's form is in orchid-pr's merging reference). A merge to main is not a
+# release: `gw` and its installer come from release tags, which wait for Brandon's approval.
 merge:
   agents: true
-  sizes: [Routine, Elevated]
+  sizes: [Routine, Elevated, Critical]
   requiredChecks: [validate, pullfrog-approval]
   method: merge
-  # One-way doors (ORCHID-341): changes a revert cannot undo once they ship. The merge
-  # gate refuses them on top of risk.critical and its built-in list; Brandon approves each.
-  oneWayDoors:
-    # Auth, secrets and money: per-client Clay logins, credit spend, workspace writes.
-    - src/clay/**
-    - src/core/credits.ts
-    # Messages customers: publishing turns a workflow on in a client's live Clay
-    # workspace, and Greenware cannot unpublish it.
-    - src/core/golive-publish.ts
-    # Releases and production deploy config: greenware.sh deploys from main on merge,
-    # and the installer and plugins ship from release tags.
-    - scripts/release.sh
-    - scripts/install.sh
-    - site/**
-    - .vercelignore
-    - '**/vercel.json'
-    # The rules that guard merging.
-    - scripts/ci/**
-    - .github/workflows/**
+# What Brandon still merges, and nothing else. The gate adds the files that govern merging on its
+# own: this file, AGENTS.md, CLAUDE.md, .github/**, .agents/**, .claude/**, .codex/**.
+brandonMerges:
+  - scripts/ci/**               # which tests a PR runs, and what Pullfrog may fix
+  - scripts/release.sh          # publishes a release
+  - site/**                     # greenware.sh deploys from main on merge
+  - .vercelignore
+  - '**/vercel.json'
 # Public repository: session checkpoints go to a separate private repository, never here.
 entire:
   checkpoints: orchidautomation/greenware-checkpoints
