@@ -12,31 +12,38 @@ import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
-import { readinessWarning } from "../core/readiness.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
+import { heldFor, heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
-import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
-import { AGENT_STAGES, ClientConfig, PlayState as PlayStateSchema } from "../core/schemas.ts";
+import { AGENT_STAGES } from "../core/schemas.ts";
+import { hideSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
 import { damagedPlays } from "../core/inbox.ts";
-import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
+import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
+import { clientArg, ideaCommand } from "./idea-input.ts";
+import { forReader } from "./next-words.ts";
+import { proposedStandardsLines } from "./proposed-standards.ts";
+import { type KnownArgs, sameWordsAgain } from "./shell.ts";
+import { gateMissing, refuseSplitRef } from "./slips.ts";
+import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
@@ -63,13 +70,22 @@ Get started
       gw remembers it (uses it from any folder) unless another factory is
       remembered already; --remember replaces that one (gw init <existing>
       --remember just switches)
-  gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--json]
+  gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach]
+        [--not-a-secret] [--json]
+  gw idea [<client>] --from <client>/<play> [--id <play-id>]
+        [--no-run | --detach] [--json]
       start a play from a raw GTM idea
+      in the client's own words, saved exactly. A - in place of the idea reads
+      it from stdin (paste it, or pipe it in), so the shell can't change a $ or
+      a quote in it. --not-a-secret: you read the line gw took for a password,
+      and it isn't one. --from: a play that waits because its idea names another
+      client is for this one: start its words here and stop it there
 
 Run and watch
   gw run [<client>/<play>] [--detach] [--json]
       advance every ready play, or one
-      (--detach needs one)
+      (--detach needs one). Without one, a play whose idea names another client
+      is left and named: only gw run <client>/<play> starts it
   gw status [<client>] [--json [--full]] [--watch]
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's
@@ -123,17 +139,19 @@ Run and watch
 
 Decide
   gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       answer a play's questions
       "-", "default", "skip" or "you decide" take the question's default;
       "idk" or "ask the client" leave it open and print a line to forward;
       "same as last time" reuses this client's one earlier answer. An answer can
       be changed while Clarify waits (the old one stays in questions.json);
-      --standing: holds for every later play of the client. A dash-leading
+      --standing: holds for every later play of the client. --not-a-secret (here
+      and on every command that keeps your words): you read what gw took for a
+      password, and it isn't one; a known key is always refused. A dash-leading
       answer goes after --:
       gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>"
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, so the
       deliverable, blueprint and destinations are recomputed
@@ -145,7 +163,7 @@ Decide
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
-        [--expect <gate hash>] [--no-run | --detach] [--json]
+        [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
       A --comment passes only when all of it is a plain yes ("looks good",
       "ship it"), or, at A, rulings on what is open. Anything else approves
@@ -169,7 +187,7 @@ Decide
       both hashes and the changed files, if the artifacts moved since
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
@@ -181,7 +199,7 @@ Decide
       only, never a prose ruling or a validation retry. Any other line is
       refused with it, unless --as-is leaves it on record, changing nothing
   gw accept <client>/<play> --comment "..." [--fix all|<ids>]
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
       Without --fix, accepts every needs-a-human finding as it is and
       continues. --fix sends findings back to Build with your comment as the
@@ -196,7 +214,7 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..."
-        [--approve [--as-is]] [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
@@ -209,7 +227,8 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
-  gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+  gw todo done <client>/<play> <key> [--value "<value>"] [--not-a-secret]
+        [--json]
       record a to-do of yours as done
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
@@ -218,7 +237,7 @@ Decide
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
       that stopped on it carries on; at Gate A, approve next
-  gw stop <client>/<play> --comment "why" [--force] [--json]
+  gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
 
@@ -226,6 +245,8 @@ Clients
   gw client add <id> [--name <name>] [--domain <company.com>]
         [--workspace-id <id>] [--clay-config-home <path>]
       add a client to the factory
+      ids are lowercase letters, digits and single dashes. Refused when an
+      earlier client's files or plays are still under that id
   gw client research <id> [--domain <company.com>] [--model <m>]
         [--skip-functions] [--accept-proposal | --discard-proposal]
         [--branch]
@@ -273,8 +294,9 @@ Clients
       (versioned; every plan must map it and meet its constraints)
   gw client standards <id> [--accept [--branch]]
       the client's standards
-      --accept adopts onboarding's proposals
+      in force, and any that onboarding proposed; --accept adopts those
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
+        [--not-a-secret]
       record a client decision
       (latest per key wins; agents read decisions.md)
       constraint.<slug> '<json>': machine-checked at Plan and Gate A, with
@@ -469,7 +491,7 @@ function needFor(command: string) {
 
 function gateArg(v: string | undefined): "A" | "B" {
   const g = v?.toUpperCase();
-  if (g !== "A" && g !== "B") throw new UsageError(v === undefined ? "Missing --gate A|B" : `--gate must be A or B, got "${v}"`);
+  if (g !== "A" && g !== "B") throw new UsageError(v === undefined ? "Missing --gate A|B" : "--gate must be A or B");
   return g;
 }
 
@@ -495,6 +517,23 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
   return { noRun, detach };
 }
 
+/** What a command that keeps a person's words passes on with them. A secret split over two of its words is refused here. */
+function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used?: (what: string) => void): Vouched {
+  const spec = SPECS[p.command]!;
+  const vouched = { notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(p.command, spec, args, known), used };
+  refuseSplitSecret(args, [spec.rest ? p.text() : undefined, ...(spec.value ?? []).filter((x) => PROSE.has(x) && x !== "fix").map((x) => p.str(x))], vouched);
+  return vouched;
+}
+
+/** The ids of the play's questions; none when it has none, or when they can't be read. */
+function questionIds(f: Factory, ref: PlayRef): string[] {
+  try {
+    return loadQuestions(f, ref)?.questions.map((q) => q.id) ?? [];
+  } catch {
+    return [];
+  }
+}
+
 /** Load the play first, so a read of a missing play fails ("No play acme/nope") instead of printing nothing. */
 function existingPlay(f: Factory, text: string): PlayRef {
   const ref = refArg(text, f);
@@ -502,22 +541,10 @@ function existingPlay(f: Factory, text: string): PlayRef {
   return ref;
 }
 
-const ID_HELP = "lowercase letters, digits and dashes";
-
-function clientIdArg(id: string): string {
-  if (!ClientConfig.shape.id.safeParse(id).success) throw new UsageError(`client ids are ${ID_HELP}, e.g. "acme"; got "${id}"`);
-  return id;
-}
-
-function playIdArg(id: string | undefined): string | undefined {
-  if (id !== undefined && !PlayStateSchema.shape.id.safeParse(id).success) throw new UsageError(`play ids are ${ID_HELP}, e.g. "lookalikes-01"; got "${id}"`);
-  return id;
-}
-
 function stageArg(v: string | undefined): StageId | undefined {
   if (v === undefined) return undefined;
   const s = v.toLowerCase();
-  if (!(AGENT_STAGES as readonly string[]).includes(s)) throw new UsageError(`--from must be a stage: ${AGENT_STAGES.join(", ")}; got "${v}"`);
+  if (!(AGENT_STAGES as readonly string[]).includes(s)) throw new UsageError(`--from must be a stage: ${AGENT_STAGES.join(", ")}`);
   return s as StageId;
 }
 
@@ -542,7 +569,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   /** One field, wrapped: whoever wrote it, it is one clean line. */
   const block = (text: string, indent = "  ") => wrap(oneLine(text), width, indent).join("\n");
   const run = inspectRun(f, play);
-  const next = nextStep(f, play, run);
+  const next = forReader(nextStep(f, play, run));
   const replan = gateReplan(f, play);
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
@@ -569,6 +596,13 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       width,
     ),
   );
+  if (isHeld(play) || unfinishedMove(f, play)) {
+    // It hasn't run, so there is nothing else to show: only whose it is, which a person says.
+    const held = heldPlay(f, play);
+    say(`\n${yellow(heldFor(held, play))}`);
+    for (const l of settleLines(held)) say(`  ${l}`);
+    return 0;
+  }
   const orphaned = unreferencedBuildEvidence(f, ref);
   if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.map(oneLine).join(", ")}`)}`);
   const gate = stageDef(play.stage).gate;
@@ -644,7 +678,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}   # ${a.reason}`), width, "  "));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "show");
@@ -709,7 +743,9 @@ function makeIo(argv: string[]): Io {
 }
 
 async function main(argv: string[], io: Io): Promise<number> {
-  const [cmd, ...rest] = argv;
+  const cmd = argv[0];
+  let rest = argv.slice(1);
+  if (cmd === "help" && rest.includes("#")) rest = rest.slice(0, rest.indexOf("#"));
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     if (cmd === "help" && rest.length === 1 && rest[0] === "all") console.log(HELP.trimEnd());
     else if (cmd === "help" && rest.length) return printCommandHelp(rest);
@@ -761,8 +797,14 @@ async function main(argv: string[], io: Io): Promise<number> {
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
   if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd));
+  // Every word the person typed is kept, or the command is refused, before anything else looks at it.
+  const named = commandOf(argv);
+  if (named) argv.splice(named.words, Infinity, ...withoutOwnComment(named.command, named.spec, argv.slice(named.words)));
+  rest = argv.slice(1);
+  refuseSplitRef(cmd, rest);
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
   const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub, rest));
+  p.refuseBlanks();
   const need = needFor(p.command);
 
   if (cmd === "test-data") {
@@ -853,6 +895,13 @@ async function main(argv: string[], io: Io): Promise<number> {
           if (backup) console.log(`✓ Removed retired agents.mcpStages from factory.yaml (backup: ${backup})`);
         } catch (e) {
           console.log(`✗ Couldn't remove retired agents.mcpStages: ${e instanceof Error ? e.message : String(e)}`);
+        }
+        const { ignoreLinesFixed } = await import("./ignore-lines.ts");
+        try {
+          const added = ignoreLinesFixed(root);
+          if (added) console.log(added);
+        } catch (e) {
+          console.log(`✗ Couldn't add to .gitignore: ${e instanceof Error ? e.message : String(e)}`);
         }
       }
     }
@@ -962,56 +1011,54 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "skills") return (await import("./skills.ts")).skillsCommand(p, io);
 
   const f = loadFactory();
+  /** For the commands that keep a person's words: whether they said these hold no secret, and the command that says so. */
+  const letThrough = new Set<string>();
+  const vouched = (ref: PlayRef) => vouchedWords(p, rest.slice(p.command.split(" ").length - 1), { subject: refString(ref), others: ["A", "B", "reading", ...AGENT_STAGES, ...questionIds(f, ref)] }, (what) => void letThrough.add(what));
+  /** Once the words are saved: that --not-a-secret let them through, and which they were. Never the words. */
+  const recordVouched = (ref: PlayRef) => {
+    if (letThrough.size) appendEvent(f, ref, "note", { notASecret: { in: [...letThrough], by: process.env.USER ?? "human" } });
+  };
 
   switch (cmd) {
     case "client":
       return clientCommand(f, p, need, io);
-    case "idea": {
-      const client = need(p.positional[0], "client");
-      const idea = need(p.text() || undefined, "idea text");
-      const go = runFlags(p);
-      const t0 = nowIso();
-      const play = createPlay(f, client, idea, { id: playIdArg(p.str("id")) });
-      const notOnboarded = readinessWarning(f, client);
-      const { dim, green, termWidth, truncate, yellow } = await import("./format.ts");
-      const { clientReadiness } = await import("../core/readiness.ts");
-      // The full warning stays in --json; a person gets the gist, what's missing, and where the detail is.
-      const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
-      const warn = [
-        yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
-        dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
-        dim(`  gw client status ${client} lists what to do`),
-      ];
-      const lines = [`${green("✓")} Created ${refString(play)}`, ...(notOnboarded ? warn : [])];
-      return carryOn(f, io, { command: "idea", ref: play, created: true, t0, ...(notOnboarded ? { extra: { warnings: [notOnboarded] } } : {}) }, { ...go, herdrOpen: true, lines });
-    }
+    case "idea":
+      return ideaCommand(f, p, io, { ...runFlags(p), id: p.str("id"), from: p.str("from") === undefined ? undefined : existingPlay(f, p.str("from")!) });
     case "run": {
       const detach = p.bool("detach");
+      // A play whose idea names another client starts only when a person names the play (ORCHID-757).
+      const held = p.positional[0] ? [] : heldPlays(f);
+      const sayHeld = () => {
+        if (!io.json) for (const h of held) io.print(heldLine(h));
+      };
       if (usingHerdr(f)) {
         // In Herdr each play's viewer pane drives its own engine: make sure every active play has one.
-        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired");
-        if (!active.length && !io.json) io.print("No active plays.");
+        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !isHeld(x));
+        if (!active.length && !held.length && !io.json) io.print("No active plays.");
         const results: Record<string, unknown>[] = [];
         let code = 0;
         for (const x of active) {
+          if (p.positional[0]) releaseHold(f, x);
           openPlay(f, x);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         }
-        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results });
+        sayHeld();
+        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held });
         return code;
       }
       if (p.positional[0]) {
         const ref = refArg(p.positional[0], f);
         const before = loadPlay(f, ref);
         assertNotRetired(before, "run");
+        releaseHold(f, ref);
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       const ready = listPlays(f).filter((x) => x.status === "ready");
-      if (!ready.length && !io.json) io.print("No ready plays.");
+      if (!ready.length && !held.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = [];
       let code = 0;
@@ -1031,7 +1078,8 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, c.exit);
         }
       }
-      if (io.json) io.emit({ command: "run", results });
+      sayHeld();
+      if (io.json) io.emit({ command: "run", results, held });
       return code;
     }
     case "wait": {
@@ -1042,8 +1090,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       // The triage inbox (ORCHID-280): one list across clients, worst first. Never calls Clay: published workflows
       // come from the last gw check.
       const { inboxLine, listInbox } = await import("../core/inbox.ts");
-      const client = p.str("client");
-      if (client !== undefined) loadClient(f, client);
+      const client = clientArg(f, p.str("client"), argv);
       const action = p.positional[0];
       if (action !== undefined) {
         if (action !== "ack" && action !== "snooze") throw new UsageError(`gw inbox takes ack or snooze, not "${action}": gw inbox ack <key> --reason "<why>"`);
@@ -1103,10 +1150,9 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "check": {
       // The post-publish check (ORCHID-280): read-only Clay calls, cached for gw inbox.
       const { checkAll, checkClient } = await import("../core/check.ts");
-      const target = p.positional[0];
+      const target = clientArg(f, p.positional[0], argv);
       if (target !== undefined && p.bool("all")) throw new UsageError("gw check takes a client or --all, not both");
       if (target === undefined && !p.bool("all")) throw new UsageError(`gw check needs a client or --all: gw check --all, or gw check <client> (${listClients(f).join(", ") || "no clients yet"})`);
-      if (target !== undefined) loadClient(f, target);
       const results = target !== undefined ? [checkClient(f, target)] : checkAll(f);
       if (io.json) {
         io.emit(results);
@@ -1221,7 +1267,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       console.log(dim("\nAdd your own as blueprints/<id>/blueprint.md in your factory."));
       const most = [...set].sort((x, y) => count(y.id) - count(x.id))[0]!;
       if (count(most.id)) console.log(nextLine(`gw blueprint show ${most.id}`, "the plays that used it"));
-      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+      else console.log(nextLine(`gw idea ${listClients(f)[0] ?? "<client>"} "<the raw ask>"`));
       return 0;
     }
     case "blueprint": {
@@ -1252,7 +1298,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (!plays.length) {
         console.log("No play has used it yet.");
         const client = listClients(f)[0] ?? "<client>";
-        console.log(nextLine(`gw idea ${client} "<the raw ask>"`, "Decompose matches a blueprint from the ask"));
+        console.log(nextLine(`gw idea ${client} "<the raw ask>"`));
         return 0;
       }
       // One row per play (the owner's usageLine, in columns); the plan's declared deviations under it, dimmed.
@@ -1266,8 +1312,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     case "status": {
-      const client = p.positional[0];
-      if (client !== undefined) loadClient(f, client); // `gw status nope` is an unknown client, not an empty board
+      const client = clientArg(f, p.positional[0], argv); // `gw status nope` is an unknown client, not an empty board
       if (p.bool("watch")) {
         if (!process.stdout.isTTY) throw new UsageError("status --watch needs a terminal; poll gw status --json instead");
         for (;;) {
@@ -1298,7 +1343,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         // An empty board says so, then how to start: a play for the client named (or the only one), else a client.
         const clients = client !== undefined ? [client] : listClients(f);
         console.log(client !== undefined ? `No plays for ${client} yet.` : "No plays yet.");
-        console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`, "starts a play from an idea") : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
+        console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`) : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
       }
       return damaged.length || unverified.length ? 1 : 0;
     }
@@ -1385,7 +1430,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print("");
       if (open.length) {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"`, hint: open.length > 1 ? `then ${open.slice(1).map((x) => x.id).join(", ")}` : undefined }, width));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
       } else {
         const step = humanNext(play, nextStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1405,7 +1450,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (p.bool("defaults")) {
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
           if (p.positional.length > 1) {
-            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
+            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${hideSecrets(p.positional).slice(1).map((x) => JSON.stringify(x === null ? "…" : shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${questionIds(f, ref).find((q) => q === p.positional[1]!.toUpperCase()) ?? "<Qn>"} -`);
           }
           recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
           acceptAllDefaults(f, ref);
@@ -1413,7 +1458,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"));
+            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
             said = done(`Recorded your correction of how the agent read ${name}`);
             then = "Decompose reads the idea again with it.";
           } catch (e) {
@@ -1425,13 +1470,14 @@ async function main(argv: string[], io: Io): Promise<number> {
           const text = p.text();
           const byDefault = takesDefault(text);
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref) });
           recorded = [id];
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
       const lines = then ? [said, then] : [said];
@@ -1458,6 +1504,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
+      if (p.str("gate") === undefined) throw gateMissing(f, before, cmd, rest);
       const gate = gateArg(p.str("gate"));
       if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
         throw new UsageError("Pass --waive-gold or --reuse-waive-gold, not both");
@@ -1472,6 +1519,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
+          vouched: vouched(ref),
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
@@ -1496,6 +1544,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const name = refString(ref);
       let said: string;
       if (cmd === "approve") {
@@ -1517,10 +1566,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
       let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        r = acceptFindingsRuled(f, ref, { comment, fix: fixes });
+        r = acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
       return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
     }
@@ -1534,10 +1584,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
       return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
@@ -1564,13 +1615,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const comment = need(p.str("comment"), '--comment "<why>"');
       let play: PlayState;
+      let copy: PlayRef | undefined; // a play its unfinished move had made for another client
       try {
-        play = stopPlay(f, ref, { comment, force: p.bool("force") });
+        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
-      if (!io.json) io.print(stoppedLine(play));
-      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
+      recordVouched(ref);
+      if (!io.json) for (const x of [play, ...(copy ? [loadPlay(f, copy)] : [])]) io.print(stoppedLine(x));
+      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, ...(copy ? { extra: { alsoStopped: refString(copy) } } : {}), text: (pl, n) => landedText(pl, n) }));
     }
     case "todo": {
       // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
@@ -1607,10 +1660,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { recordPersonTodoDone } = await import("../core/setup.ts");
       let rec: ReturnType<typeof recordPersonTodoDone>;
       try {
-        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null });
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const play = loadPlay(f, ref);
       const n = nextStep(f, play);
       if (io.json) {
@@ -1628,8 +1682,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "board": {
       // `--client <id>`: one client's board (the first tab of its Herdr workspace): its plays, what needs you, its
       // published workflows' last check and its onboarding gaps.
-      const client = p.str("client");
-      if (client !== undefined) loadClient(f, client);
+      const client = clientArg(f, p.str("client"), [cmd, ...rest]);
       if (p.bool("plain") || !process.stdout.isTTY) {
         const plays = listPlays(f, client);
         if (client === undefined) {
@@ -1732,7 +1785,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   /** Secondary prose, dimmed and wrapped to the terminal. */
   const note = (text: string) => console.log(dim(wrapHanging(text, termWidth()).join("\n")));
   if (sub === "add") {
-    const newId = clientIdArg(need(id, "client id"));
+    const newId = need(id, "client id");
     const pin = p.str("workspace-id");
     // One workspace = one client (ORCHID-243): refuse before the folder is written.
     const sharers = pin ? otherClientsPinning(f, pin, newId) : [];
@@ -1812,8 +1865,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const ids = listClients(f);
     throw new UsageError(`Missing client id: gw ${p.command} <id>.${ids.length ? ` Your clients: ${ids.join(", ")}.` : ""} See \`gw ${p.command} ${ids.length === 1 ? ids[0] : "<id>"}\`.`);
   }
-  const cid = id;
-  loadClient(f, cid);
+  const cid = clientArg(f, id, argv);
   // Only the subcommands that write client files declare --branch (src/cli/args.ts); the rest never read it.
   if (!onBranch && BRANCH_SUBCOMMANDS.has(sub) && p.bool("branch")) {
     const change = branchChange(sub, cid, p);
@@ -1935,7 +1987,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(bold("Workspace rules") + dim(" (every stage of every play for this client gets these)"));
     for (const rule of workspaceRules(readWorkspaceFacts(join(clientDir(f, cid), "workspace.json")), cid)) for (const [k, l] of wrapHanging(rule, termWidth() - 4).entries()) console.log(`${k ? "    " : "  · "}${l}`);
     console.log("");
-    console.log(nextCommand(forPerson(next.command), first?.label.toLowerCase()));
+    console.log(nextCommand(forPerson(first ? next.command : `gw idea ${cid} "<the ask, in the client's words>"`), first?.label.toLowerCase()));
     return 0;
   }
   if (sub === "refresh") {
@@ -1960,7 +2012,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const key = need(p.positional[1], "recipe key (e.g. audience.source.closed-won)");
     const gone = forgetRecipe(f, cid, key);
     console.log(`Forgot ${cid}'s audience recipe ${gone.key} (${gone.name}, ${gone.audienceId}); audiences.md no longer offers it. The saved audience in Clay is unchanged.`);
-    console.log(nextCommand(`gw client audience list ${cid}`, "see what's left"));
+    console.log(nextCommand(`gw client audience list ${cid}`, "see what is left"));
     return 0;
   }
   if (sub === "audience list") {
@@ -2138,10 +2190,15 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const adopted = acceptProposedStandards(f, cid);
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
-      console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>"), "add golden test records"));
+      console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));
       return 0;
     }
     const all = loadStandards(f, cid);
+    const proposed = proposedStandardsLines(f, cid, all.length);
+    if (!all.length && proposed) {
+      for (const line of proposed) console.log(line);
+      return 0;
+    }
     if (!all.length) {
       console.log(`${cid} has no standards yet.`);
       note(`Onboarding proposes them (gw client research ${cid}); or set one yourself:`);
@@ -2151,16 +2208,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(`${cid} has ${all.length} ${all.length === 1 ? "standard" : "standards"}; every plan must map each one.`);
     console.log(`\n${standardsTable(all)}\n`);
     note(`Full rules and implementations: ${shortPath(join(f.root, "clients", cid, "standards.md"))}`);
+    if (proposed) {
+      for (const line of ["", ...proposed]) console.log(line);
+      return 0;
+    }
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const missing = CORE_STANDARDS.find((k) => !all.some((x) => x.key === k));
     const bare = all.find((x) => !x.golden.length);
-    if (missing) console.log(nextCommand(`gw client standard ${cid} ${missing} --rule "…"`, "a core standard"));
-    else if (bare) console.log(nextCommand(golden(bare.key), "add golden test records"));
+    if (missing) console.log(nextCommand(`gw client standard ${cid} ${missing} --rule "…"`));
+    else if (bare) console.log(nextCommand(golden(bare.key)));
     return 0;
   }
   if (sub === "decide") {
     const { decide } = await import("../core/decisions.ts");
-    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), entity: p.str("entity"), writable: p.bool("writable") });
+    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), vouched: vouchedWords(p, argv.slice(2), { subject: cid }), entity: p.str("entity"), writable: p.bool("writable") });
     if (d.field) {
       const { describeEntry } = await import("../core/fields.ts");
       console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);
@@ -2245,11 +2306,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "callers") {
-    const fn = need(p.positional[1], "function id (t_… or wf_…, from gw client functions)");
+    const typed = need(p.positional[1], "function id (t_… or wf_…, from gw client functions)");
+    const fn = shownBack(typed, Infinity);
     const { functionCallers } = await import("../core/function-records.ts");
     const { loadCheck } = await import("../core/check.ts");
     const check = loadCheck(f, cid);
-    const callers = functionCallers(f, cid, fn, check?.plays ?? [], check?.checkedAt ?? null);
+    const callers = functionCallers(f, cid, typed, check?.plays ?? [], check?.checkedAt ?? null);
     if (io.json) {
       io.emit({ client: cid, function: fn, callers });
       return 0;
@@ -2297,7 +2359,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const { ttyAsker } = await import("./tty.ts");
       const r = ttyAsker();
       try {
-        ok = /^y(es)?$/i.test(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? Plays will never reach these ${list.kind}s. [y/N] › `)) ?? "").trim());
+        ok = saidYes(((await r.question(`Save it as ${cid}'s "${list.name}" suppression list? Plays will never reach these ${list.kind}s. [y/N] › `)) ?? "").trim());
       } finally {
         r.close();
       }
@@ -2345,12 +2407,12 @@ function knownClients(): string[] {
 
 function unknownCommand(cmd: string): string {
   const s = suggestCommand(HELP, cmd);
-  return `Unknown command "${cmd}".${s ? ` Did you mean \`gw ${s}\`?` : ""} See \`gw --help\`.`;
+  return `Unknown command "${shownBack(cmd)}".${s ? ` Did you mean \`gw ${s}\`?` : ""} See \`gw --help\`.`;
 }
 
 function printCommandHelp(words: string[]): number {
   const h = commandHelp(HELP, words);
-  if (!h) throw new UsageError(`No command "${words.join(" ")}". See \`gw --help\`.`);
+  if (!h) throw new UsageError(`No command "${shownBack(words.join(" "))}". See \`gw --help\`.`);
   console.log(h);
   return 0;
 }
@@ -2396,6 +2458,7 @@ function classify(e: unknown): { exit: number; code: string; message: string; de
 /** One line on stderr (and with --json the same error as JSON on stdout); returns the exit code. */
 function reportError(e: unknown, io: Io): number {
   const c = classify(e);
+  c.message = withoutTypedSecrets(c.message, argv);
   const docs = docsFor(c.message, c.code);
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);

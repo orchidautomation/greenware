@@ -15,6 +15,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
 3. Summarize in plain language, starting with what needs the user:
    - questions waiting (`waiting_human` whose `next.action` is `answer`): offer the `greenware-inbox` skill
    - a suppression list the plan needs (`waiting_human` whose `next.action` is `supply_list`): ask the user for the CSV and give them the `gw client suppression …` command from `next` to run in their own terminal, where they confirm it (never `--yes`, and never run it for them)
+   - an idea that names another client (`waiting_human` whose `next.action` is `rule`): it hasn't started. Ask the user which client it is for, then run the one of the two commands from `gw show <client>/<play>` they mean. Never choose for them
    - plays at a gate (`gate`): tell the user to type `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`). Never start it yourself (only they can start it; the human decides, so never approve on your own)
    - `manual`, `blocked` or `stopped` plays, and `ready` plays nothing is running: quote the status message and the `next` step from `gw show <client>/<play>`, then offer the greenware-unblock skill to get it moving. Never run `gw retry` or `gw run` yourself without the user's OK.
    - `running` plays: say which stage is running and since when (from `gw show`). If `gw show` reports the run as interrupted (the process that ran it is gone), say so and offer the greenware-unblock skill: `gw retry <client>/<play>` recovers it.

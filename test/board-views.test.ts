@@ -95,7 +95,7 @@ test("gw questions: how many wait on you, each question wrapped, and the answer 
   expect(r.out).toContain("    why:     ");
   expectFits(r.out);
   expect(out.at(-2)).toBe("  or take every default: gw answer acme/la-01 --defaults");
-  expect(out.at(-1)).toBe('next: gw answer acme/la-01 Q1 "<your answer>"   # then Q2');
+  expect(out.at(-1)).toBe('next: gw answer acme/la-01 Q1 "<your answer>"');
   expect(lines(gw("questions", "acme/route-01").out)).toEqual(["No questions yet for acme/route-01.", "next: gw run acme/route-01 --detach   # starts it in the background"]);
 });
 
@@ -114,6 +114,6 @@ test("an empty board says so and how to start", () => {
   gw("init", "--runner", "scripted", "--clay", "twin");
   expect(lines(gw("status").out)).toEqual(["No plays yet.", "next: gw client add <id> --domain <company.com>   # add a client first"]);
   gw("client", "add", "acme", "--workspace-id", "ws_demo");
-  expect(lines(gw("status").out)).toEqual(["No plays yet.", 'next: gw idea acme "<raw idea>"   # starts a play from an idea']);
-  expect(lines(gw("status", "acme").out)).toEqual(["No plays for acme yet.", 'next: gw idea acme "<raw idea>"   # starts a play from an idea']);
+  expect(lines(gw("status").out)).toEqual(["No plays yet.", 'next: gw idea acme "<raw idea>"']);
+  expect(lines(gw("status", "acme").out)).toEqual(["No plays for acme yet.", 'next: gw idea acme "<raw idea>"']);
 });

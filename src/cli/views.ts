@@ -13,6 +13,7 @@ import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
+import { isHeld, movingFrom } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
@@ -375,27 +376,23 @@ const DECIDE: ReadonlySet<string> = new Set(["approve_gate", "reject_gate", "rul
 export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "show"): { command: string; hint?: string } | null {
   if (!n.command) return null;
   const ref = refString(play);
+  // Never the bare gw run: a person says which client first, and gw show has both commands.
+  if (isHeld(play)) return { command: `gw show ${ref}`, hint: movingFrom(play) ? "its move was cut short" : "say which client it is for" };
   const gate = stageDef(play.stage).gate;
   if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: n.replan ? `Gate ${gate} needs a replan: see why, then reject` : gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
+  // None for a command that decides or keeps a person's words: a # there is theirs (src/core/comments.ts).
   const hint: Record<string, string> = {
     run: "starts it in the background",
-    wait: "it's running",
+    wait: "still running",
     open_tab: "its Herdr tab runs it",
     attend: "its agent needs you",
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",
-    record_todo: "once you've done it, with its value",
-    retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "once you've done the to-do" : play.status === "blocked" && /clay_session_expired|Clay session expired/.test(play.statusMessage ?? "") ? `once you've signed in: gw client login ${play.client}` : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
+    record_todo: "when it is done, with its value",
+    retry: play.status === "blocked" && play.stage === "build" && (play.statusMessage ?? "").startsWith(BUILD_BLOCKED) ? "after your to-do is done" : play.status === "blocked" && /clay_session_expired|Clay session expired/.test(play.statusMessage ?? "") ? "after signing in with gw client login" : play.status === "manual" || play.status === "blocked" ? "after fixing the cause" : "recovers the run",
     resume: "resumes a stopped play",
-    reword: "the idea needs rewording",
-    logs: "the stage's events",
+    logs: "what happened in the stage",
     login: "its Clay login expired: sign in again first",
-    approve_gate: gate ? `approve Gate ${gate} once you've reviewed it` : "approve once you've reviewed it",
-    reject_gate: n.replan ? "replan it under this gw, with any rulings you've made" : "send it back with your changes",
-    rule: "rule on what the planner asked",
-    accept_or_reopen: "accept the findings or send them back",
-    fix_findings: "have Build fix the findings",
-    reopen: "reopen the gate with your ruling",
   };
   return { command: forPerson(n.command), hint: hint[n.action] };
 }

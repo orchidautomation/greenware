@@ -2,6 +2,7 @@ import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
 import { gateReplan } from "../core/gate-replan.ts";
+import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
@@ -44,6 +45,7 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
     case "ready":
       return { state: "working", message: `${stageDef(play.stage).title} next` };
     case "waiting_human":
+      if (isHeld(play)) return { state: "blocked", message: play.statusMessage ?? "Which client is it for?" };
       // Plan waits only for suppression lists a person must save (its message names each command).
       if (play.stage === "plan") return { state: "blocked", message: play.statusMessage ?? "Waiting for suppression lists" };
       return { state: "blocked", message: `${openCount} question${openCount === 1 ? "" : "s"} waiting: press the inbox key or run gw answer` };
@@ -141,6 +143,7 @@ function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
     case "ready":
       return [`${title} is next. Nothing needed from you.`];
     case "waiting_human":
+      if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
       return [`${open} question${open === 1 ? "" : "s"} only you can answer.`, ...(maestro ? ["The maestro on the left asks them one at a time."] : [])];
     case "gate": {
