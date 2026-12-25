@@ -497,13 +497,13 @@ test("a number inside a ruling doesn't cut it off", () => {
   }
 });
 
-test("more ways to take every recommendation; yes to all only where none is a no", () => {
+test("more ways to take every recommendation; yes to all is shown back where one is a no", () => {
   for (const words of ["yes, all as recommended", "all recommended", "All recommended.", "rest recommended"]) {
     ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: no.\n");
     expect([words, approve(words)]).toEqual([words, null]);
   }
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: no.\n");
-  expect(approve("yes to all")).toContain("so question 2 still needs your decision");
+  expect(approve("yes to all")).toContain(`2. Mail EU? → "as recommended: no"`);
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: yes, with an opt-out.\n");
   expect(approve("yes to all")).toBeNull();
 });

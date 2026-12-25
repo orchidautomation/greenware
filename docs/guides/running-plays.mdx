@@ -736,7 +736,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
     2. skip-personal: Skip personal emails? → yes
     3. send-zone: Which time zone? → America/New_York
   ```
-- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" doesn't cover a decision whose recommendation is a no, or where the plan says a yes means another option: it could mean either, so that one is asked for.
+- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" is shown back once, with what each answer comes to, when a question could be answered yes and its recommendation isn't clearly one: "Should we leave customers out?" can recommend including them. Confirm it with the command `gw` prints, or type `as is` in the popup and on the board.
 - A number that could count something isn't taken for a question's: `2 weeks is too long` is refused, and `2: weeks` is an answer.
 - `Q1:` is one of Clarify's questions, not question 1.
 - A plan made by an older Greenware has its questions only in `needs-ruling.md`, which `gw` still reads. When that file uses a number twice, or gives a question none, `gw` numbers the questions itself. `gw show`, the popup and the board list them with those numbers; use them. Build gets the list too, so it can't mix two questions up.

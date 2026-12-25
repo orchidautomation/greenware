@@ -47,10 +47,10 @@ function say(comment: string, what: string | typeof DATA = TEXT): string[] | str
   ask(what);
   return again(comment);
 }
-function again(comment: string): string[] | string {
+function again(comment: string, asIs?: true): string[] | string {
   let told: ApprovalComment | undefined;
   try {
-    decideGate(t.f, REF, { gate: "A", decision: "approved", comment, commented: (c) => (told = c) });
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment, asIs, commented: (c) => (told = c) });
   } catch (e) {
     expect(loadPlay(t.f, REF).stage).toBe("gate_a");
     return (e as Error).message;
@@ -101,10 +101,31 @@ describe("nothing is guessed", () => {
       ["7 yes", "Still open: 1. "], ["not yet. 1 yes, 2 yes, 3 UTC", "Still open: 1. "], ["1 yes, once legal signs, 2 yes, 3 UTC", "asks for a wait"], ["1 yes, 2 yes, 3 UTC. Don't approve it yet.", "asks for a wait"],
     ] as const) expect([words, say(words)]).toEqual([words, expect.stringContaining(says)]);
     const no = "1. Keep 25? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n";
-    expect(say("yes to all", no)).toContain('"yes to all" could mean a yes to the question or the recommendation, which isn\'t one, so question 2 still needs your decision');
     expect(say("go with your recommendations", no)).toEqual(["as recommended: yes", "as recommended: no"]);
-    const other = [DATA[0]!, { ...DATA[1]!, yes: "keep-them" }];
-    expect(say("yes to all", other)).toContain("question 2 still needs your decision");
+  });
+
+  test("yes to all is shown back once when a question could be answered yes and its recommendation isn't one", () => {
+    const text = (question: string, recommended: string) => `1. ${question} Recommended: ${recommended}.\n2. Which time zone? Recommended: UTC.\n`;
+    const back = (question: string, recommended: string) => `Nothing was approved yet: Build would be told exactly this, and would start right away: 1. ${question} → "as recommended: ${recommended}"; 2. Which time zone? → "as recommended: UTC". Approve only if that says what should happen.`;
+    for (const [question, recommended] of [
+      ["Should we leave customers out?", "include them"], ["Mail EU contacts?", "no"], ["May we email EU contacts (consent.eu)?", "leave them out"], ["¿Dejamos fuera a los clientes?", "incluirlos"],
+      ["Should we mail leads or contacts who opted out?", "leave them out"], ["Do we know who signs?", "the account owner"], ["Leave customers out.", "include them"],
+    ] as const) {
+      const said = say("yes to all", text(question, recommended));
+      expect([question, said]).toEqual([question, expect.stringContaining(back(question, recommended))]);
+      // The command it prints approves exactly that, and naming the recommendation needs no second look.
+      ask(text(question, recommended));
+      expect([question, again("yes to all", true)]).toEqual([question, [`as recommended: ${recommended}`, "as recommended: UTC"]]);
+      for (const words of ["go with your recommendations", "all as recommended"]) expect([question, say(words, text(question, recommended))]).toEqual([question, [`as recommended: ${recommended}`, "as recommended: UTC"]]);
+    }
+    // Nothing a yes could turn around.
+    for (const [question, recommended] of [["Leave customers out?", "yes"], ["For EU leads: which list?", "the EU list"], ["To whom does it go? The owner is often empty.", "the seed AE"], ["Seed from the ICP or from closed-won?", "closed-won"]] as const) {
+      expect([question, say("yes to all", text(question, recommended))]).toEqual([question, [`as recommended: ${recommended}`, "as recommended: UTC"]]);
+    }
+    // On the plan's options, its own mark says what a yes means.
+    const customers = (yes?: string) => [decision("customers", "Should we leave customers out?", yes, ["include", "Include them"], ["drop", "Leave them out"]), DATA[2]!];
+    for (const yes of [undefined, "drop"]) expect([yes, say("yes to all", customers(yes))]).toEqual([yes, expect.stringContaining(`1. Should we leave customers out? → as recommended: Include them; 2. Which time zone? → as recommended: ${ZONE}`)]);
+    expect(say("yes to all", customers("include"))).toEqual(["as recommended: Include them", `as recommended: ${ZONE}`]);
   });
 
   test("two different answers to one question are refused, both quoted, however they are written", () => {

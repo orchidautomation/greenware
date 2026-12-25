@@ -781,7 +781,7 @@ interface Unsettled {
   name: string;
   /** The open decisions that is. */
   names: string[];
-  why: "open" | "script" | "stop" | "clock" | "joined" | "both" | "none" | "against" | "elsewhere" | "amount" | "yes";
+  why: "open" | "script" | "stop" | "clock" | "joined" | "both" | "none" | "against" | "elsewhere" | "amount";
   /** For `elsewhere`: the option it names, which approving this version can't give. */
   option?: DecisionOption;
   /** For `both`: the answers that differ, as typed. `line` is the first of them. */
@@ -1014,8 +1014,28 @@ function splitAnswers(line: string, open: OpenDecision[]): string[] {
 /** A question whose own words recommend something: a "yes" to it could mean either answer. */
 const RECOMMENDS = /\b(?:recommend|suggest)/i;
 const SAYS_NO = /^\W*(?:no|nope|none|not|never|do not|don\W?t)\b/i;
-/** Whether "yes to all" could say the opposite of its recommendation: it recommends a no, or the plan says a yes is another option. */
-const yesCouldBeEither = (d: OpenDecision): boolean => Boolean(d.options?.some((o) => o.yes && !o.recommended)) || (d.options ? RECOMMENDS.test(d.question) : false) || SAYS_NO.test(d.recommendation ?? "");
+const WHICH = String.raw`(?:(?:at|to|for|from|in|on|by|with|of) )?(?:who|whom|whose|what|which|where|when|why|how)\b`;
+const ASKS_WHICH = new RegExp(String.raw`^(?:and |so |then )?${WHICH}|[:–—]\s*${WHICH}|,\s*(?:who|whom|whose|what|which|how)\b`, "i");
+/** A question no yes could answer: "Which time zone?", or "The ICP or closed-won?" where the recommendation is one of the two. Any other, in any language, may be one that a yes answers. */
+function takesNoYes(d: OpenDecision): boolean {
+  const asked = (d.keys ?? []).reduce((q, key) => (q.toLowerCase().startsWith(key.toLowerCase()) ? q.slice(key.length).replace(/^\W+/, "") : q), oneLine(d.question)).replace(/^[a-z0-9]+(?:[-_.][a-z0-9]+)+\s*:\s*/i, "");
+  const questions = asked.split(/(?<=[.!?])\s+|(?<=？)/).filter((q) => /[?？]["'”’)\]]*$/.test(q));
+  const words = (t: string) => t.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+  return questions.length > 0 && questions.every((q) => {
+    const said = q.trim();
+    const named = new Set(words(said));
+    return ASKS_WHICH.test(said) || (/\bor\b/i.test(said) && words(d.recommendation ?? "").every((w) => named.has(w)));
+  });
+}
+/**
+ * Whether "yes to all" could say something else than its recommendation. "Should we leave customers out?" can recommend
+ * "Include them", so a question a yes could answer needs a recommendation that is one: marked by the plan, or worded as a yes.
+ */
+const yesCouldBeEither = (d: OpenDecision): boolean => {
+  if (d.options?.some((o) => o.yes && !o.recommended) || (d.options && RECOMMENDS.test(d.question)) || SAYS_NO.test(d.recommendation ?? "")) return true;
+  const pick = d.options?.find((o) => o.recommended);
+  return !(pick ? yesIsPlain(pick) : false) && !/^\W*(?:yes|yep|yeah)\b/i.test(d.recommendation ?? "") && !takesNoYes(d);
+};
 
 /** What a typed text names that is open, and what it says about it; null when it names nothing open. No label: `all as recommended`, or the rest. */
 interface Said { label: string; names: string[]; answer: string }
@@ -1060,7 +1080,7 @@ const REST_ONLY = /\b(?:rest|others?|else)\b/i;
 /** The decisions a text answers, each by one name: a question and the blocked requirement it is about are the same one. */
 function answersFor(said: Said | null, open: OpenDecision[]): string[] {
   if (!said) return [];
-  if (!said.label) return REST_ONLY.test(said.answer) ? [] : open.filter((d) => d.asked && d.recommendation !== null && !(YES_TO_ALL.test(said.answer) && yesCouldBeEither(d))).map((d) => d.name);
+  if (!said.label) return REST_ONLY.test(said.answer) ? [] : open.filter((d) => d.asked && d.recommendation !== null).map((d) => d.name);
   return said.names.map((n) => {
     const d = open.find((x) => x.name === n)!;
     return n === UNREADABLE ? said.label : !d.asked && d.alsoBy && open.find((x) => x.name === d.alsoBy)?.alsoBy === n ? d.alsoBy : n;
@@ -1197,10 +1217,12 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   // "rest as recommended" is for what has no ruling of its own, wherever it stands.
   const restAt = given.findIndex((g) => g.rest);
   if (restAt >= 0) {
-    for (const d of open) {
-      if (holder.has(d.name) || !d.follow || !d.asked) continue;
-      if (YES_TO_ALL.test(given[restAt]!.text) && yesCouldBeEither(d)) {
-        sorted.unsettled.push({ line: given[restAt]!.text, name: d.name, names: [d.name], why: "yes" });
+    const left = open.filter((d) => !holder.has(d.name) && d.follow && d.asked);
+    // What a yes comes to is shown for all of them, once, when for one of them it could be the opposite.
+    const seeFirst = !signed && !given[restAt]!.stands && YES_TO_ALL.test(given[restAt]!.text) && left.some(yesCouldBeEither);
+    for (const d of left) {
+      if (seeFirst) {
+        showBack(`${d.name} as recommended`, [d.name]);
         continue;
       }
       const to = given[restAt]!.stands || !d.options ? null : answerTo(d, open, "as recommended");
@@ -1304,7 +1326,6 @@ const UNSETTLED: Record<Unsettled["why"], string> = {
   against: "takes a recommendation that says no, waits or sets a condition",
   elsewhere: "names an option this version of the plan can't give",
   amount: "could be an answer or an amount (put a colon after the number if it is the answer)",
-  yes: "could mean a yes to the question or the recommendation, which isn't one",
 };
 
 /** Words that name an option approving can't give: which one, what it does, and the command that does that. */
@@ -1401,7 +1422,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const picks = plainYes(withAsIs.answers.get(x.name)!) ? `yes → "${pick.what}" (${which}${pick.id ? `, \`${pick.id}\`` : ""})` : `→ ${x.ruling}`;
     return `${x.question} ${picks}${pick.doubted ? " (this builds this version, whatever its text says)" : ""}`;
   }).join("; ");
-  const own = back.some((x) => !withAsIs.picked.has(x.name));
+  const own = back.some((x) => !withAsIs.picked.has(x.name) && !asRecommended(withAsIs.answers.get(x.name) ?? ""));
   const why = toConfirm
     ? `Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
     : `Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
