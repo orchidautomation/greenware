@@ -1036,6 +1036,25 @@ describe("a held idea never starts by accident", () => {
     expect(readFileSync(join(playDir(f, held), "state.json"), "utf8")).toBe(before);
   });
 
+  test("Herdr: gw run opens the other tabs and exits 3 when a play that was due is damaged; one that waited fails nothing", async () => {
+    const f = await withHeld("p-01", "p-02");
+    const log = join(f.root, "herdr.log");
+    const env = { GW_RUNNER: "herdr", HERDR_BIN_PATH: join(import.meta.dir, "fake-herdr.ts"), FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: "{}" };
+    const events = join(playDir(f, { client: "acme", id: "p-02" }), "events.jsonl");
+    rmSync(events);
+    mkdirSync(events);
+    for (const [status, code] of [["ready", 3], ["running", 3], ["gate", 0]] as const) {
+      savePlay(f, { ...loadPlay(f, { client: "acme", id: "p-02" }), status });
+      writeFileSync(log, "");
+      const r = gw(f.root, ["run", "--json"], { env });
+      const said = JSON.parse(r.out.trim().split("\n").at(-1)!) as { results: { ref: string; ok: boolean }[]; damaged: { ref: string }[] };
+      expect([status, r.code, said.results.filter((x) => !x.ok).map((x) => x.ref), said.damaged.map((d) => d.ref)]).toEqual([status, code, code ? ["acme/p-02"] : [], ["acme/p-02"]]);
+      const watched = readFileSync(log, "utf8").split("\n").filter((l) => l.includes("--drive"));
+      expect([status, watched.some((l) => l.includes("acme/p-02"))]).toEqual([status, false]);
+      if (status === "ready") expect(watched.some((l) => l.includes("acme/p-01"))).toBe(true);
+    }
+  });
+
   test("Herdr: gw run opens no tab for it, a tab's driver leaves it, and every label asks which client", async () => {
     const f = await withHeld("p-01");
     const log = join(f.root, "herdr.log");
