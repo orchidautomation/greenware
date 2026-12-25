@@ -206,9 +206,9 @@ const QUANTITY = /^[~<>≥≤+$€£]{0,2}\d[\d.,]*(?:[-/]\d[\d.,]*){0,2}(?:%|x|
 const EMAIL_OR_LINK = /:\/\/|^www\.|@[A-Za-z0-9-]+\.[A-Za-z]/i;
 const LETTERS = /^\p{L}+(?:[-/&+.,'’]\p{L}+)*$/u;
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
+export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 /** Clay's own ids, which plays are full of: `wf_0t…`, `audseg_0t…`, `t_0s…`. */
-const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
+export const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
 const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
 
 /** Digits, but a name ("SOC2", "Okta/Auth0", "B2B-SaaS"), or before more words a phrase with a small number ("top-10 banks"). */
@@ -220,7 +220,7 @@ function isName(value: string, wordFollows: boolean): boolean {
 }
 
 /** A run of `mixed` or more letters and digits together: what a generated token has and a hyphenated phrase or a name doesn't. */
-function looksGenerated(value: string, mixed = 10): boolean {
+export function looksGenerated(value: string, mixed = 10): boolean {
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value)) return false;
   return value.split(/[^A-Za-z0-9]+/).some((run) => (run.length >= mixed && /[0-9]/.test(run) && /[A-Za-z]/.test(run)) || run.length >= 28);
 }

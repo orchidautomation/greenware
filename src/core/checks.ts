@@ -5,6 +5,7 @@ import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable }
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
+import { hideClay } from "./private-data.ts";
 import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -267,7 +268,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
     const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
     const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
-      ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(before.triggerSettings ?? null) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
+      ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(hideClay(before.triggerSettings ?? null)) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
       : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));

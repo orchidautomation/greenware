@@ -8,6 +8,7 @@ import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { ledgerPath, readLedger } from "../core/ledger.ts";
+import { hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
@@ -505,13 +506,13 @@ function falseSuccess(path: string[], json: unknown): string | null {
   return null;
 }
 
-/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and test rows are redacted. */
+/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and inputs, filters and rows are named, not kept. */
 function auditedArgs(o: ClayCallOptions, args: string[], classified: Classified): string[] {
   if (o.personConfirmed) return classified.path;
-  if (classified.path.join(" ") !== "workflows test-data add") return args;
-  return args.map((arg, i) =>
+  if (classified.path.join(" ") !== "workflows test-data add") return hideArgs(args);
+  return hideArgs(args.map((arg, i) =>
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
-      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg);
+      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg));
 }
 
 /** Help and reads change nothing in Clay and spend nothing, so they need no write-ahead line. */
@@ -569,7 +570,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
     ...(typeof created === "string" ? { createdId: created } : {}),
-    argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
+    // Of what is kept, not of what was sent: a short input can be guessed from its hash.
+    argumentHash: createHash("sha256").update(JSON.stringify(hideArgs(args))).digest("hex"),
   } : {};
   const testRuns = (o.stage === "verify" || human?.operation === "run") && !r.classified.help && r.exitCode === 0
     ? receiptRuns
@@ -592,7 +594,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...confirmation,
     class: r.classified.cls,
     exitCode: r.exitCode,
-    denied: r.denied ?? null,
+    denied: r.denied === undefined ? null : hidePrivate(r.denied),
     ...started,
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
@@ -1487,6 +1489,16 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   if (!classified.help) {
     const shared = workspaceSharedDenial(o, classified);
     if (shared) return { denied: shared };
+  }
+
+  // What a read showed in a credential's place would replace the credential that works.
+  const hidden = classified.help || classified.cls === "read" ? null : hiddenInWrite(args, callDir(o));
+  if (hidden !== null) {
+    return deny(EXIT_DENIED, "hidden_value_in_write", `${hidden} holds a placeholder Greenware put where Clay has a credential; writing it would replace the working value`, {
+      retryable: true,
+      permittedStages: [],
+      hint: "leave that setting out: an update changes only the settings you send. If the setting itself must change, stop and record it as a blocker: a person edits it in Clay",
+    });
   }
 
   if (o.stage === "verify" && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {

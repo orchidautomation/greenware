@@ -301,6 +301,20 @@ Run that command to finish the move. To drop the idea instead, run `gw stop acme
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
 - "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.
 - "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
+- "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses) or `a key`. The command stops tracking the data files and leaves them on disk. Take a key out of its file by hand, and revoke it if it was ever committed: Greenware never rewrites git history.
+- "an event log in git was written before gw left private data out": `gw doctor --fix` takes emails, phone numbers, keys, file text and Clay inputs out of the log and keeps every event. Commit the file afterwards. A running play is skipped; run it again when the play stops.
+
+### `hidden_value_in_write`: "holds a placeholder Greenware put where Clay has a credential"
+
+```json
+{"error":{"code":"hidden_value_in_write","message":"--input holds a placeholder Greenware put where Clay has a credential; writing it would replace the working value"}}
+```
+
+A stage or a person read a node or column, where Greenware shows `[hidden-by-greenware: …]` instead of a key, and sent it back. Clay was not called. Leave that setting out of the update: `nodes update` changes only the settings you send. To change the key itself, edit it in Clay. In `golive.md`, the same placeholder stops the plan: edit a setting that holds no credential, or change this one in Clay by hand.
+
+### `output_withheld`: "Clay's answer isn't JSON"
+
+Greenware takes keys out of what Clay answers before showing it, and couldn't read this answer. A read exits `1`: try a smaller page or another command. A write that Clay finished keeps exit `0`: read the result back instead of running it again.
 
 ### "… would put …'s Clay login in …, where git would commit it"
 

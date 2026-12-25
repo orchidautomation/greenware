@@ -23,6 +23,8 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
 | `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
+| `plays/*/*/test-rows/`, `plays/*/*/build/`, `plays/*/*/evidence/` | the rows you gave to test with, the settings Build sent to Clay (they can hold a suppression list), and what Verify read back |
+| Data files anywhere in a play: `*.csv`, `*.tsv`, `*.xls`, `*.xlsx`, `*.ndjson`, `*.parquet`, every `*.jsonl` but `events.jsonl`, and `*.json` files with results, rows, records, people, contacts, leads or accounts in their name | an agent may write what it found under any name |
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
 
@@ -38,7 +40,16 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
 
-An ignore line doesn't take out a file git already tracks. To stop tracking one, run `git rm --cached <file>` and commit; it stays in the history until you rewrite that.
+An ignore line doesn't take out a file git already tracks. `gw doctor` names tracked files that hold a login, a key, client data or a list of contacts, and prints the command that stops tracking them. The files stay on your disk:
+
+```text
+  · factory .gitignore         git already has a file with private data in:
+                               plays/acme/lookalikes-01/out/people.csv (client data)
+                               → git -C ~/factory rm -r --cached -- plays/acme/lookalikes-01/out/people.csv &&
+                                 git -C ~/factory commit -m "stop tracking private data"
+```
+
+Greenware never rewrites git history, so what an earlier commit holds stays there. If a key was ever committed, revoke it where it was made.
 
 Commit everything else. In a factory with a few clients and plays, that's:
 
@@ -51,7 +62,24 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
-| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
+| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build.*`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
+
+### What the committed records leave out
+
+`events.jsonl` says what happened in a play, never the contents. This is what a stage's calls look like in it:
+
+```text
+agent.tool  {"name":"Write","input":{"file_path":"build/score.json","content":"[2310 characters of content hidden]"}}
+agent.tool  {"name":"Bash","input":{"command":"gw clay workflows nodes update wf_1 wfn_2 --input '[input hidden]'"}}
+clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[input hidden]"],"class":"build","exitCode":0}
+```
+
+- **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
+- **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
+- **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
+- **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `plan.md`, `verification.md`) can name a person or an example company, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
+
+An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.
 
 Three kinds of file are neither ignored nor ready to commit as they are:
 

@@ -36,6 +36,7 @@ import { snapshotBlueprints } from "./blueprints.ts";
 import { collectAudienceProfiles } from "./onboard-profiles.ts";
 import { FIELD_ENTITIES, proposeFieldMap } from "./fields.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { hideClay, hideClayText } from "./private-data.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { ProposedStandards } from "./standards.ts";
 import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
@@ -270,7 +271,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
   const bc = clay(f, client, ["knowledge-hub", "business-context", "get"]);
   const sections = (bc.json as { sections?: unknown[] } | undefined)?.sections;
   if (bc.exitCode === 0 && sections) {
-    writeJson(join(factsDir, "business-context.json"), bc.json);
+    writeJson(join(factsDir, "business-context.json"), hideClay(bc.json));
     record("clay knowledge-hub business-context get", true, `${sections.length} sections`);
   } else record("clay knowledge-hub business-context get", false, errMsg(bc.stderr));
 
@@ -315,7 +316,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     createdAt: w.createdAt ?? null,
   }));
   if (wl.exitCode === 0) {
-    writeJson(join(factsDir, "workflows.json"), workflows);
+    writeJson(join(factsDir, "workflows.json"), hideClay(workflows));
     record("clay workflows list", true, `${workflows.length} workflows (${workflows.filter((w) => w.published).length} published)`);
   } else record("clay workflows list", false, errMsg(wl.stderr));
 
@@ -332,7 +333,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     const d = diagramReads[i]!;
     const text = (d.json as { diagram?: string } | undefined)?.diagram;
     if (d.exitCode === 0 && text) {
-      writeAtomic(join(factsDir, "diagrams", `${w.id}.mmd`), `%% ${w.name}\n${text}\n`);
+      writeAtomic(join(factsDir, "diagrams", `${w.id}.mmd`), hideClayText(`%% ${w.name}\n${text}\n`));
       diagrams++;
     }
   }
@@ -386,7 +387,7 @@ export async function collectClayFacts(f: Factory, client: ClientConfig, factsDi
     if (r.exitCode === 0 && data) fields[type] = data.map((x) => ({ id: x.id, name: x.name, dataType: x.dataType ?? "unknown" }));
   }
   if (Object.keys(fields).length) {
-    writeJson(join(factsDir, "audience-fields.json"), { fields });
+    writeJson(join(factsDir, "audience-fields.json"), hideClay({ fields }));
     record("clay audiences fields list", true, Object.entries(fields).map(([t, x]) => `${t} ${x.length}`).join(", "));
   } else record("clay audiences fields list", false, "Audiences fields not readable in this workspace");
 

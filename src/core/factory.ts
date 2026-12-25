@@ -280,6 +280,27 @@ plays/*/*/deliverables/*.csv
 plays/*/*/deliverables/results.json
 plays/*/*/results.json
 plays/*/*/.table-export-*/
+# Rows a person gave to test with, what Build sent to Clay, and what Verify read back
+plays/*/*/test-rows/
+plays/*/*/build/
+plays/*/*/evidence/
+# Data files, wherever in a play a stage put them (events.jsonl, the play's history, is yours to commit)
+plays/**/*.csv
+plays/**/*.tsv
+plays/**/*.xls
+plays/**/*.xlsx
+plays/**/*.ndjson
+plays/**/*.parquet
+plays/*/*/*/**/*.jsonl
+plays/*/*/[!e]*.jsonl
+plays/*/*/e[!v]*.jsonl
+plays/**/*results*.json
+plays/**/*rows*.json
+plays/**/*records*.json
+plays/**/*people*.json
+plays/**/*contacts*.json
+plays/**/*leads*.json
+plays/**/*accounts*.json
 # Per-stage context snapshots (copies of client files and knowledge)
 plays/*/*/.greenware/
 # Onboarding and shortlist work folders (raw web pages and Clay facts)

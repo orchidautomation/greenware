@@ -8,6 +8,7 @@ import { readJson, writeJson } from "./fsutil.ts";
 import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, signedTriggerNames, stable, valueAt, withValueAt } from "./golive.ts";
+import { hideClay } from "./private-data.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 /**
@@ -210,7 +211,8 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
   }
   for (const [id, n] of Object.entries(fingerprints)) if (!now.nodes.some((x) => x.id === id)) errors.push(`node ${id} (${n.name}) was removed after Gate B`);
   errors.push(...wiring);
-  const testedTriggers = snap.triggerSettings ?? {};
+  // Compared without credentials on either side: a snapshot recorded since ORCHID-765 holds none.
+  const testedTriggers = hideClay(snap.triggerSettings ?? {});
   for (const t of now.triggers) {
     const was = testedTriggers[t.id];
     if (!was) {
@@ -218,7 +220,7 @@ function extraChanges(snap: SnapshotRecord, journal: Journal, now: DraftView, ed
       continue;
     }
     const list = byTrigger.get(t.id) ?? [];
-    const current = stable(reset(t.settings, list, was)) as Record<string, unknown>;
+    const current = hideClay(stable(reset(t.settings, list, was))) as Record<string, unknown>;
     const keys = [...new Set([...Object.keys(was), ...Object.keys(current)])].filter((k) => !isDeepStrictEqual(was[k], current[k]));
     if (keys.length) errors.push(`trigger ${t.id} changed after Gate B (${keys.join(", ")})${list.length ? `, beyond ${list.map((e) => e.path.join(".")).join(", ")}` : ", and golive.md doesn't name it"}`);
   }

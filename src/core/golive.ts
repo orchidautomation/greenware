@@ -7,6 +7,7 @@ import type { Factory } from "./factory.ts";
 import { canonical } from "./integrity.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
+import { hideClay, holdsMarker } from "./private-data.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 
@@ -94,6 +95,7 @@ export function parseGoLive(text: string): GoLivePlan {
   lines.forEach((raw, i) => {
     if (!ARROW.test(raw)) return;
     const at = `golive.md line ${i + 1}`;
+    if (holdsMarker(raw)) return void errors.push(`${at} holds a placeholder Greenware put where Clay has a credential, and going live would write it over the working value; edit a setting that holds no credential, or leave this one for a person to change in Clay`);
     const node = NODE_LINE.exec(raw);
     const trigger = node ? null : TRIGGER_LINE.exec(raw);
     const m = node ?? trigger;
@@ -168,7 +170,7 @@ export function holds(obj: unknown, path: string[], value: unknown): boolean {
 }
 
 export const shown = (obj: unknown, path: string[]) => {
-  const v = valueAt(obj, path);
+  const v = valueAt(hideClay(obj), path);
   return v === MISSING ? "(unset)" : show(v);
 };
 

@@ -9,6 +9,7 @@ import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
 import { nodeFacts, stepsBefore } from "./golive.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
+import { hideClay } from "./private-data.ts";
 import { loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
@@ -75,7 +76,8 @@ export function readDraftFreeze(f: Factory, ref: PlayRef, workflowId: string, st
     if (typeof id !== "string") return "Cannot read a trigger without an id";
     const trigger = read(["workflows", "triggers", "get", id]);
     if (trigger.exitCode !== 0 || !trigger.json || typeof trigger.json !== "object") return `Cannot read trigger ${id}'s settings (triggers get exit ${trigger.exitCode})`;
-    triggerSettings[id] = Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key)));
+    // snapshot.json is committed and shown at Gate B, so it never holds a credential typed into a trigger.
+    triggerSettings[id] = hideClay(Object.fromEntries(Object.entries(trigger.json as Settings).filter(([key]) => !VOLATILE.has(key))));
   }
   return { triggerSettings, workflowSettings, draftNodes };
 }
@@ -156,7 +158,7 @@ export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human",
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);
   if (typeof live === "string") return [...errors, live];
-  return [...errors, ...triggerDrift(snap.triggerSettings, live.triggerSettings).map((d) => d.text), ...workflowDrift(snap.workflowSettings, live.workflowSettings)];
+  return [...errors, ...triggerDrift(hideClay(snap.triggerSettings), live.triggerSettings).map((d) => d.text), ...workflowDrift(snap.workflowSettings, live.workflowSettings)];
 }
 
 /**

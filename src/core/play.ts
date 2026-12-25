@@ -7,6 +7,7 @@ import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resol
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
+import { hideEvent, hideInState } from "./private-data.ts";
 import { isPlaceholder } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
@@ -132,7 +133,7 @@ export function assertNotRetired(play: PlayState, doing: string): void {
 }
 
 export function savePlay(f: Factory, state: PlayState): PlayState {
-  const next = PlayState.parse({ ...state, updatedAt: nowIso() });
+  const next = PlayState.parse({ ...hideInState(state), updatedAt: nowIso() });
   writeSignedRecord(f, join(playDir(f, state), "state.json"), "state.json", next as unknown as Record<string, unknown>);
   return next;
 }
@@ -144,7 +145,7 @@ export function appendEvent(
   data: Record<string, unknown> = {},
   stage?: StageId,
 ): void {
-  const ev = PlayEvent.parse({ ts: nowIso(), play: refString(ref), stage, type, data });
+  const ev = PlayEvent.parse({ ts: nowIso(), play: refString(ref), stage, type, data: hideEvent(type, data) });
   appendJsonl(join(playDir(f, ref), "events.jsonl"), ev);
 }
 

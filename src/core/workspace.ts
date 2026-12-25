@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { loadPlay, playDir, playDirs, refString } from "./play.ts";
@@ -371,7 +372,7 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     entry.filter = body?.filter ?? null;
     if (typeof body?.updatedAt === "string" && body.updatedAt.length > 0) entry.updatedAt = body.updatedAt;
     if (body?.description !== undefined && (typeof body.description === "string" || body.description === null)) {
-      entry.description = body.description;
+      entry.description = body.description === null ? null : hideClayText(body.description);
     }
     if (typeof body?.entityType === "string" && body.entityType !== item.entityType) {
       const msg = `entity-type mismatch: expected ${item.entityType}, got ${body.entityType}`;
