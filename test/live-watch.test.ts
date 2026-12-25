@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { quietLines } from "../src/cli/check-quiet.ts";
 import { pauseThese } from "../src/cli/pause.ts";
 import { liveListLines, sendingNow } from "../src/cli/suppression-save.ts";
@@ -131,6 +131,12 @@ test("whether an old list still reaches people is read from Clay when a list is 
   set("paused");
   injectFault(f.root, { command: "workflows triggers list", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 20 });
   expect(said()).toMatch(/contacting people on the new list\n +Greenware can't say it is stopped: .*couldn't/);
+  expect(sendingNow("customers", listsNow(f, "acme"))).toHaveLength(1);
+  // Nor when Clay can't even be asked.
+  clearFaults(f.root);
+  expect(sendingNow("customers", listsNow(f, "acme"))).toEqual([]);
+  writeFileSync(join(f.root, "clients", "acme", "client.yaml"), "id: [\n");
+  expect(listsNow(f, "acme")).toEqual([expect.objectContaining({ stopped: false, doubt: expect.stringContaining("client.yaml") })]);
   expect(sendingNow("customers", listsNow(f, "acme"))).toHaveLength(1);
 });
 
@@ -459,6 +465,21 @@ test("a live play that needs someone gets one notice, by the same route, whateve
   // Acknowledged: quiet. Fixed: quiet.
   for (const x of listInbox(f)) acknowledge(f, x, "known");
   expect((await notify(80)).shown).toEqual([]);
+});
+
+test("an old list in a paused play is in the inbox, and sends no notice until something can start it", async () => {
+  f.config.notices = { desktop: true, slack: true };
+  const { machine, shown } = fakeNotices();
+  await pausePlay(f, ref);
+  holdsList();
+  save(["b@optedout.example"]);
+  expect(listInbox(f)).toEqual([expect.objectContaining({ kind: "opt-out", stopped: true })]);
+  expect((await notifyWaiting(f, { machine })).sent).toEqual([]);
+  expect(shown).toEqual([]);
+  editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "live"));
+  check();
+  await notifyWaiting(f, { machine });
+  expect(shown.map((x) => x.body).join()).toContain("may contact people on the opt-out list you saved");
 });
 
 test("a notice says a live play couldn't be checked once per client, and never quotes Clay", async () => {

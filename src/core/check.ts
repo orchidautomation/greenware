@@ -244,7 +244,7 @@ function pausedItem(f: Factory, live: LivePlay, record: PauseRecord, map: Reads[
     return { item: {
       ...base, key: `drift:${ref}:unpaused`, facts: now.live.map((x) => x.id).sort().join(","),
       title: back ? `running again in Clay, though gw pause stopped it on ${day(record.pausedAt)}` : `still started by something else, though gw pause stopped its own triggers on ${day(record.pausedAt)}`,
-      detail: `Live now: ${now.live.map(startName).join("; ")}. ${back ? `To keep it running, gw resume ${ref} clears the pause.` : "gw pause names each and asks before it stops one."}`,
+      detail: `Live now: ${now.live.map(startName).join("; ")}. ${back ? `To keep it running, gw resume ${ref} clears the pause.` : "You are asked before any of them is stopped."}`,
     } };
   }
   if (now.unread.length) throw new Error(`gw pause stopped it, and whether it is still stopped couldn't be read: ${now.unread[0]}`);
