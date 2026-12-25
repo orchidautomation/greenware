@@ -18,8 +18,8 @@ const draft = (steps: Record<string, Body>, id = "wf_1") => ({
 const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined, ...over });
 /** What a person's word about `id` looks like, given while Clay answered as `read` does: for this play when Clay doesn't show it in full. */
 const word = (id: string, read: DraftFacts["read"], play = "p"): DraftFacts["readOnly"] => {
-  const { seen, whole } = whatClayShows(id, read);
-  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, ...(whole ? {} : { play }) }];
+  const { seen, showed, whole } = whatClayShows(id, read);
+  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, showed, ...(whole ? {} : { play }) }];
 };
 const whole = (graph: unknown, facts = factsOf()) => draftWrites(graph, null, facts);
 const pin = (key: string, from: string) => ({ properties: { [key]: { sourceNodeId: from, sourcePath: `$.${key}` } } });

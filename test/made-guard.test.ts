@@ -2,7 +2,7 @@
  * No invented fact on a real record (ORCHID-739): Greenware reads the draft itself before it makes a signal event and
  * again before Clay runs one, and a write it can't rule out keeps real people out of the test.
  */
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
@@ -12,9 +12,9 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
-import { addMadeEvents, draftStepLines, type DraftSteps } from "../src/core/made-events.ts";
+import { addMadeEvents, draftStepLines, type DraftSteps, testableCommand } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, ungatedWrites, unjudged, withGoLive } from "../src/core/made-guard.ts";
+import { eventRule, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, stricter, ungatedWrites, unjudged, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -22,7 +22,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { readToDeclare } from "../src/core/declarations.ts";
-import { declareReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
+import { declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -53,7 +53,7 @@ const functions = (byId: Record<string, { graph: unknown; published?: string }>)
 const none = () => undefined;
 /** Clay names a table function and shows none of its columns. */
 const hidden = (args: string[]) => (args[0] === "functions" ? { id: args[2] } : null);
-const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, read).seen })), client: "acme", play: "p" });
+const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, read).seen, showed: "none of its columns" })), client: "acme", play: "p" });
 const rule = (graph: unknown, switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none) => eventRule(graph, ["trg_1", "tn"], factsOf(switches, read));
 
 /** A write behind a rules route on `run_mode` = live, whose value comes from `mode`. */
@@ -111,9 +111,27 @@ describe("what a signal event may be made from", () => {
 
   test("a table function counts as a write until a person says it only reads", () => {
     const table = draft({ table: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
-    expect(rule(table)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_1 --play p' });
+    expect(rule(table, [], hidden)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_1 --play p' });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], hidden, ["t_1"]))).toEqual({ use: "records" });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], hidden, ["t_12"])).use).toBe("none");
+  });
+
+  test("a read that failed asks nobody to vouch for anything, and a step that is known to send still decides", () => {
+    const calls = { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] };
+    const failed = { use: "none", failed: true, why: 'The step "table" calls the table function t_1, and Clay gave no answer about it just now, so until it does it counts as a write' } as const;
+    expect(rule(draft({ table: calls }))).toEqual(failed);
+    expect(rule(draft({ table: calls, task: TASK }))).toMatchObject({ use: "none", why: expect.stringContaining('"task" writes or sends outside Clay') });
+    expect(rule(draft({ table: calls, task: TASK })).failed).toBeUndefined();
+    expect(rule(undefined)).toEqual({ use: "none", failed: true, why: "Clay gave no answer about the draft just now" });
+    // The same for a workflow function, whichever of its reads failed.
+    const call = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: {} } });
+    const shown = functions({ wf_fn: { graph: draft({ look: READ }, "wf_fn") } });
+    expect(rule(call, [], shown)).toEqual({ use: "records" });
+    for (const down of ["workflows get", "workflows snapshots", "workflows graph"]) expect(rule(call, [], (a) => (a.slice(0, 2).join(" ") === down ? undefined : shown(a)))).toMatchObject({ use: "none", failed: true });
+    expect(rule(call, [], () => null).failed).toBeUndefined();
+    // Of two triggers, the reason that asking again won't change is the one that is told.
+    const sends = { use: "none", why: "it sends" } as const;
+    expect([stricter(failed, sends), stricter(sends, failed), stricter({ use: "records" }, failed)]).toEqual([sends, sends, failed]);
   });
 
   test("a function sees the values its caller fixes, so a gate inside it holds", () => {
@@ -320,7 +338,7 @@ describe("what Build must hold off", () => {
     });
     const declared = factsOf([], hidden, ["t_suppress"]);
     expect(errors(champion(), true)).toEqual([]);
-    expect(rule(champion()).why).toContain("gw client read-only acme t_suppress");
+    expect(rule(champion(), [], hidden).why).toContain("gw client read-only acme t_suppress");
     expect(eventRule(champion(), ["trg_1", "tn"], declared)).toMatchObject({ use: "none", why: expect.stringContaining("gw client read-only acme c_label") });
     // With Clay showing the table's columns and the agent's tools, nobody has to declare anything.
     const reads = (args: string[]) => (args[0] === "tables" ? { data: [{ type: "basic", id: "f_1", name: "Domain", settings: {} }] } : args[0] === "claygents" ? { id: "c_label", version: { id: "v_1", number: 1 }, tools: [], internetSearchEnabled: true } : undefined);
@@ -777,6 +795,150 @@ describe("on simulated Clay", () => {
       else process.env.GW_CLAY_BIN = before;
     }
   });
+});
+
+// The word a person gives fits what Clay answered then, and a read that failed is no answer (review of #340).
+describe("a declaration while Clay changes its answer, or gives none", () => {
+  const before = process.env.GW_CLAY_BIN;
+  afterEach(() => {
+    spy?.mockRestore();
+    spy = undefined;
+    if (before === undefined) delete process.env.GW_CLAY_BIN;
+    else process.env.GW_CLAY_BIN = before;
+  });
+  let spy: ReturnType<typeof spyOn> | undefined;
+  const NO = `echo '{"error":{"code":"auth_forbidden","message":"Enterprise only"}}' >&2; exit 3`;
+  const shows = (...names: string[]) => `echo '${JSON.stringify({ data: names.map((name, i) => ({ type: "action", id: `f_${i}`, name, settings: { actionPackageId: "pkg_slack", actionKey: "slack-send-message" } })) })}'`;
+  const FAILS = {
+    "a timeout": "exit 81", "no connection": `echo '{"error":{"code":"network_error"}}' >&2; exit 5`, "a rate limit": `echo '{"error":{"code":"rate_limited"}}' >&2; exit 4`,
+    "an expired login": `echo '{"error":{"code":"auth_expired"}}' >&2; exit 3`, "an answer that isn't one": "echo Bad gateway",
+  };
+  const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter(Boolean);
+  const tests = () => calls().filter((l) => l.startsWith("workflows test-data run"));
+
+  /** A play on a signal in live Clay whose draft calls these table functions; `clay` says how Clay answers for t_score. */
+  async function scored(...first: string[]) {
+    const { play, wf } = await built("score");
+    const tables = [...first, "t_score"];
+    const step = (id: string, from: string) => ({ from, nodeType: "tool", tools: [{ toolType: "clay_function", tableId: `function:${id}`, inputMappingConfig: {} }] });
+    const graph = draft(Object.fromEntries(tables.map((id, i) => [`step_${id}`, step(id, i ? `step_${tables[i - 1]}` : "tn")])), wf);
+    const now = (part: string) => join(t.f.root, `clay-${part}.sh`);
+    const clay = (o: { columns?: string; function?: string }) => {
+      if (o.columns) writeFileSync(now("columns"), o.columns);
+      if (o.function) writeFileSync(now("function"), o.function);
+    };
+    clay({ columns: NO, function: `echo '{"id":"t_score","name":"Score"}'` });
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
+      `"workflows graph") echo '${JSON.stringify(graph)}';;`,
+      `"workflows triggers") echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}';;`,
+      `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
+      `"tables columns") case "$4" in t_score) . "${now("columns")}";; *) ${NO};; esac;;`,
+      `"functions get") case "$3" in t_score) . "${now("function")}";; *) echo '{"id":"'$3'"}';; esac;;`,
+      `"workflows test-data") if [ "$3" = "run" ]; then n=$(grep -c "test-data run" "${t.f.root}/clay-calls.txt"); echo '{"data":[{"row":{"id":"tdi_1"},"run":{"id":"wfr_'$n'"}}]}'; elif [ "$3" = "list" ]; then echo '{"data":[{"id":"tdi_1","inputs":{"domain":"typed.example"},"origin":"manual"}]}'; else echo '{"data":[]}'; fi;;`,
+      `"workflows runs") if [ "$3" = "get" ]; then echo '{"runId":"'$4'","workflow":{"id":"${wf}"},"status":"completed","dataCreditsUsed":0,"actionCreditsUsed":0,"nodes":[]}'; else echo '{"data":[]}'; fi;;`,
+    ].join("\n"));
+    t.f.config.clay = "live";
+    const vouch = (id = "t_score") => declareReadOnly(t.f, "acme", id, { by: "pat", play: play.id, read: readToDeclare(t.f, "acme", id) });
+    const run = () => clayx(["workflows", "test-data", "run", wf, "--rows", "tdi_1"], { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "verify", mode: "live" });
+    return { play, wf, clay, vouch, run };
+  }
+  const errorOf = (r: { stderr: string }) => {
+    const { code, message, details } = (JSON.parse(r.stderr) as { error: { code: string; message: string; details: { retryable: boolean; hint: string } } }).error;
+    return { code, message, retryable: details.retryable, hint: details.hint };
+  };
+
+  test("what Clay says it doesn't show may be tested on a person's word, again and again; while a read fails it may not, and asking again is all it takes", async () => {
+    const { clay, vouch, run } = await scored();
+    expect(errorOf(run())).toMatchObject({ code: "made_event_write", retryable: false });
+    vouch();
+    for (let i = 0; i < 2; i++) expect(run().stderr).toBe("");
+    expect(tests()).toHaveLength(2);
+    const shown = { columns: NO, function: `echo '{"id":"t_score","name":"Score"}'` };
+    for (const [part, fails] of [...Object.values(FAILS).map((x) => ["columns", x] as const), ["function", FAILS["an answer that isn't one"]] as const]) {
+      clay({ ...shown, [part]: fails });
+      const no = errorOf(run());
+      expect(no).toMatchObject({ code: "made_event_unverifiable", retryable: true, hint: expect.stringContaining("retry in a moment") });
+      expect(no.message).toContain("Clay gave no answer about it just now");
+      expect(no.message).not.toContain("gw client read-only");
+      expect(vouch).toThrow("Clay gave no answer about t_score");
+    }
+    expect(tests()).toHaveLength(2);
+    // The same answer as then: nobody is asked again.
+    clay(shown);
+    expect(run().stderr).toBe("");
+    // Another no isn't that answer.
+    clay({ columns: `echo '{"error":{"code":"not_found"}}' >&2; exit 6` });
+    expect(errorOf(run())).toMatchObject({ code: "made_event_write", retryable: false });
+  }, 40_000);
+
+  test("once Clay has shown a Slack column, the word given before is over: when the read fails, and when Clay hides it again", async () => {
+    const { play, clay, vouch, run } = await scored();
+    vouch();
+    expect(run().stderr).toBe("");
+    clay({ columns: shows('Post to "Slack"') });
+    expect(errorOf(run())).toMatchObject({ code: "made_event_write", message: expect.stringContaining("writes or sends outside Clay (slack-send-message)") });
+    clay({ columns: FAILS["a timeout"] });
+    expect(errorOf(run())).toMatchObject({ code: "made_event_unverifiable", retryable: true });
+    clay({ columns: NO });
+    const today = new Date().toISOString().slice(0, 10);
+    const over = `A person said on ${today} that it only reads, when Clay showed none of its columns. Clay has since shown the column "Post to 'Slack'" (slack-send-message), so that answer is over`;
+    expect(errorOf(run())).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`${over}. If it only reads, say so with gw client read-only acme t_score --play ${play.id}`) });
+    expect(tests()).toHaveLength(1);
+    // Said again, knowing that, it counts again, until the next change.
+    expect(vouch().changed).toBe(true);
+    expect(run().stderr).toBe("");
+    clay({ function: `echo '{"id":"t_score","name":"Score","updatedAt":"2026-12-25"}'` });
+    expect(errorOf(run()).message).toContain("Clay has since shown an edit to the function itself");
+    clay({ function: `echo '{"id":"t_score","name":"Score"}'` });
+    expect(errorOf(run()).code).toBe("made_event_write");
+    expect(tests()).toHaveLength(2);
+  }, 20_000);
+
+  test("a change seen in one read ends the word although another read fails, and a step that sends decides anyway", async () => {
+    const { play, clay, vouch, run } = await scored();
+    vouch();
+    clay({ columns: FAILS["a timeout"], function: `echo '{"id":"t_score","name":"Score and post"}'` });
+    expect(errorOf(run()).code).toBe("made_event_unverifiable");
+    clay({ columns: NO, function: `echo '{"id":"t_score","name":"Score"}'` });
+    expect(errorOf(run()).code).toBe("made_event_write");
+    expect(loadReadOnly(t.f, "acme").functions).toMatchObject([{ id: "t_score", play: play.id, ended: { shown: "an edit to the function itself" } }]);
+  }, 20_000);
+
+  test("six slow functions before it use up the test's 30 seconds: it was never read, so the word doesn't count", async () => {
+    const slow = ["t_a1", "t_a2", "t_a3", "t_a4", "t_a5", "t_a6"];
+    const { clay, vouch, run } = await scored(...slow);
+    for (const id of [...slow, "t_score"]) vouch(id);
+    expect(run().stderr).toBe("");
+    // Since then somebody has put a Slack column in it.
+    clay({ columns: shows("Tell sales") });
+    const from = calls().length;
+    const real = Date.now.bind(Date);
+    // Each read of a function takes three seconds.
+    spy = spyOn(Date, "now").mockImplementation(() => real() + 3_000 * calls().slice(from).filter((l) => /^(?:tables columns|functions) get/.test(l)).length);
+    const no = errorOf(run());
+    expect(no).toMatchObject({ code: "made_event_unverifiable", retryable: true });
+    expect(no.message).toContain("Clay gave no answer about it just now");
+    expect(calls().slice(from).some((l) => l.includes("t_score"))).toBe(false);
+    expect(tests()).toHaveLength(1);
+    // Read in time, it is refused for what it is.
+    spy.mockRestore();
+    expect(errorOf(run())).toMatchObject({ code: "made_event_write", message: expect.stringContaining("Tell sales") });
+  }, 20_000);
+
+  test("Verify's own events: a moment's trouble costs nothing, and a longer one leaves them out with the reason instead of stopping the play", async () => {
+    const { play, clay, vouch } = await scored();
+    vouch();
+    const flag = join(t.f.root, "failed-once");
+    clay({ columns: `if [ -e "${flag}" ]; then ${NO}; else touch "${flag}"; exit 5; fi` });
+    addMadeEvents(t.f, loadPlay(t.f, play));
+    expect(existsSync(flag)).toBe(true);
+    expect(loadMadeEvents(t.f, play)!).toMatchObject({ source: "sample" });
+    clay({ columns: "exit 5" });
+    expect(addMadeEvents(t.f, loadPlay(t.f, play))).toBeNull();
+    const { source, why } = loadMadeEvents(t.f, play)!;
+    expect([source, why]).toEqual(["none", expect.stringContaining("Clay gave no answer about it just now")]);
+    expect(testableCommand("acme/score", why)).toBe('gw reject acme/score --gate B --to verify --comment "test it now"');
+  }, 20_000);
 });
 
 // Review scene 4, on a play without a signal: its tests run on real records, and a row an agent types isn't one.

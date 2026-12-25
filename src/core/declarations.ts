@@ -5,7 +5,7 @@ import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { claygentWrites, draftFacts, tableWrites } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { appendEvent, playDir, type PlayRef, readEvents } from "./play.ts";
-import { covers, loadReadOnly, namesOf, noAnswer, type Shown, whatClayShows } from "./read-only-functions.ts";
+import { covers, loadReadOnly, namesOf, noAnswer, type Shown, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
 import { rawPrereqs } from "./open-settings.ts";
 import { loadPrereqs } from "./setup.ts";
@@ -22,8 +22,10 @@ import { testCases } from "./test-rows.ts";
 export interface Declaration {
   id: string;
   name: string;
-  /** What the person vouches for, and whether it holds for every play. Absent until Greenware has asked Clay. */
+  /** What the person vouches for, and whether it holds for every play. Absent until Clay has answered. */
   shown?: Shown;
+  /** What became of the word given about it before, when Clay has shown something else since. */
+  ended?: string;
 }
 
 /** The table functions and saved Claygents a plan names, for a play that is tested on made events or made rows. */
@@ -43,7 +45,7 @@ function reused(f: Factory, play: PlayRef): string[] {
 }
 
 /**
- * Reads Clay for a person's declaration. Null when Clay itself says that it doesn't show this. Any other failure
+ * Reads Clay for a person's declaration. That Clay itself says it doesn't show this is an answer. Any other failure
  * refuses the declaration: what a moment's outage hides isn't what the person vouches for.
  */
 export const readToDeclare = (f: Factory, client: string, id: string, play?: PlayState) => (args: string[]): unknown => {
@@ -73,7 +75,8 @@ export function checkDeclarations(f: Factory, play: PlayState): void {
     const agent = id.startsWith("c_");
     if (!(agent ? claygentWrites(id, facts) : tableWrites(id, facts)).some((x) => x.declare === id)) return [];
     const shown = agent ? (facts.read(["claygents", "get", id]) as { name?: unknown } | undefined)?.name : names?.get(id);
-    return [{ id, name: typeof shown === "string" && shown.trim() ? shown.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 100) : id, shown: whatClayShows(id, facts.read) }];
+    const now = whatClayShows(id, facts.read);
+    return [{ id, name: typeof shown === "string" && shown.trim() ? shown.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 100) : id, ...(now.unread ? {} : { shown: now }) }];
   });
   appendEvent(f, play, "note", { declarations: open });
 }
@@ -93,6 +96,11 @@ export function openDeclarations(f: Factory, play: PlayState): Declaration[] {
     open = (noted as Partial<Declaration>[]).flatMap((x) => (typeof x.id === "string" && ids.includes(x.id) ? [{ id: x.id, name: typeof x.name === "string" ? x.name : x.id, ...(x.shown ? { shown: x.shown } : {}) }] : []));
   }
   const { functions } = loadReadOnly(f, play.client);
-  // An answer given since fits what Clay showed then; whether it still does is read again before every test.
-  return open.filter((x) => !(x.shown && covers(functions, x.id, x.shown, play.id)) && !functions.some((d) => d.id === x.id && (!d.play || d.play === play.id) && d.at >= asked));
+  // An answer given since fits what Clay showed then, and one Clay gave no answer about at the gate may still fit.
+  // Whether it does is read again before every test.
+  const stands = (x: Declaration) => (x.shown && covers(functions, x.id, x.shown, play.id)) || functions.some((d) => d.id === x.id && !d.ended && (!d.play || d.play === play.id) && (!x.shown || d.at >= asked));
+  return open.filter((x) => !stands(x)).map((x) => {
+    const ended = whyEnded(functions, x.id, play.id);
+    return { ...x, ...(ended ? { ended } : {}) };
+  });
 }

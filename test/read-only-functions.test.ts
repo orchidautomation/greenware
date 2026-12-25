@@ -8,9 +8,15 @@ import { covers, declareReadOnly, loadReadOnly, whatClayShows } from "../src/cor
 import { answerOf, clayx } from "../src/clay/clayx.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
+import { draftFacts, tableWrites } from "../src/core/draft-reach.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
+/** What `gw` prints, on both streams. */
+const cli = (args: string[], root: string): string => {
+  const r = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src/cli/main.ts"), ...args], { cwd: root, env: { ...process.env, GREENWARE_STATE_DIR: join(root, ".state"), NO_COLOR: "1" } });
+  return `${r.stdout}${r.stderr}`.replace(/\s+/g, " "); // it wraps long lines
+};
 afterEach(() => t?.cleanup());
 /** Clay as a person's login reads it. */
 const read = (args: string[]): unknown => {
@@ -95,7 +101,7 @@ test("while Clay can't be read nothing is declared, and nothing declared before 
   expect(existsSync(file())).toBe(false);
   // An answer an older gw took while Clay was down fits nothing, not even the next time Clay is down.
   const seen = whatClayShows("t_suppress", down).seen;
-  expect(covers([{ id: "t_suppress", by: "pat", at: "2026-01-01T00:00:00Z", seen, play: "one" }], "t_suppress", whatClayShows("t_suppress", down), "one")).toBe(false);
+  expect(covers([{ id: "t_suppress", by: "pat", at: "2026-01-01T00:00:00Z", seen, showed: "none of its columns", play: "one" }], "t_suppress", whatClayShows("t_suppress", down), "one")).toBe(false);
   // Taking one back needs nothing from Clay.
   declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") });
   expect(declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read: down }).changed).toBe(true);
@@ -178,6 +184,56 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     declareReadOnly(t.f, "acme", "t_suppress", { read, play: "closed" });
     expect(openDeclarations(t.f, loadPlay(t.f, { client: "acme", id: "closed" }))).toEqual([]);
     expect(openDeclarations(t.f, champion("next")).map((x) => x.id)).toEqual(["t_suppress"]);
+  });
+
+  test("once Clay has shown something else, the word is over in every play, and Gate A and the list say what changed", () => {
+    t = tempFactory();
+    catalog();
+    const answers = (columns: string) => clay([`"tables columns") ${columns};;`, `"functions get") echo '{"id":"t_suppress"}';;`]);
+    const NO = `echo '{"error":{"code":"auth_forbidden","message":"no"}}' >&2; exit 3`;
+    answers(NO);
+    const [one, two] = ["one", "two"].map((id) => createPlay(t.f, "acme", "lookalikes", { id }));
+    for (const p of [one!, two!]) {
+      plan(p, "| suppression | t_suppress |");
+      declareReadOnly(t.f, "acme", "t_suppress", { play: p.id, read });
+    }
+    // No answer at the gate asks nobody again: the word may still fit, and it is checked before every test.
+    answers("exit 5");
+    checkDeclarations(t.f, one!);
+    expect(openDeclarations(t.f, one!)).toEqual([]);
+    // A task column: known to write, so there is nothing to ask. Hidden again, both plays ask.
+    answers(`echo '${JSON.stringify({ data: [column("Task", "salesforce-create-task")] })}'`);
+    checkDeclarations(t.f, one!);
+    expect(openDeclarations(t.f, one!)).toEqual([]);
+    answers(NO);
+    const today = new Date().toISOString().slice(0, 10);
+    const over = `A person said on ${today} that it only reads, when Clay showed none of its columns. Clay has since shown the column "Task" (salesforce-create-task), so that answer is over`;
+    for (const p of [one!, two!]) {
+      checkDeclarations(t.f, p);
+      expect(openDeclarations(t.f, p)).toMatchObject([{ id: "t_suppress", ended: over }]);
+      expect(gateReviewLines(t.f, loadPlay(t.f, p), "A").map((l) => l.text)).toContain(`  Suppression check: ${over}.`);
+    }
+    const listed = cli(["client", "read-only", "acme"], t.f.root);
+    expect(listed).toContain("over (one)");
+    expect(listed).toContain(`t_suppress in one: ${over}. A play that needs it asks again.`);
+    // Said again for one play, the other still asks.
+    expect(declareReadOnly(t.f, "acme", "t_suppress", { play: "one", read }).changed).toBe(true);
+    expect([openDeclarations(t.f, one!).length, openDeclarations(t.f, two!).length]).toEqual([0, 1]);
+    declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read });
+    expect(ids()).toEqual([]);
+  });
+
+  test("declared for every play of a table shown in full: hiding it ends nothing, another setting does, and for good", () => {
+    t = tempFactory();
+    catalog();
+    declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") });
+    const play = createPlay(t.f, "acme", "lookalikes", { id: "whole" });
+    const writes = (answer: unknown) => tableWrites("t_suppress", draftFacts(t.f, play, (a) => (a[0] === "tables" ? answer : null))).map((x) => x.why);
+    const failed = tableWrites("t_suppress", draftFacts(t.f, play, () => undefined));
+    expect(failed).toMatchObject([{ failed: true }]);
+    expect([writes(table("GET")()), writes(null).length, writes(table("GET")())]).toEqual([[], 1, []]);
+    expect(writes(table("POST")())).toEqual([expect.stringContaining('when Clay showed the column "Partner list" (http-api-v2). Clay has since shown the column "Partner list" (http-api-v2), set up differently, so that answer is over')]);
+    expect(writes(table("GET")())).toEqual([expect.stringContaining("so that answer is over")]);
   });
 
   test("a play that is tested on real records only is asked nothing, and nothing is read for it", () => {

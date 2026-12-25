@@ -5,7 +5,7 @@ import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { isRealOrigin } from "./coverage.ts";
-import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, isKnown, leavesClay, neverLive, type ReadJson, settingsStep, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
@@ -178,17 +178,25 @@ export interface EventRule {
   use: EventSource;
   /** Why it isn't a real record, as a sentence without its full stop. */
   why?: string;
+  /** Only a read that failed just now stands in the way: ask again. */
+  failed?: true;
 }
 
 const RANK: Record<EventSource, number> = { records: 0, sample: 1, none: 2 };
-export const stricter = (a: EventRule, b: EventRule): EventRule => (RANK[b.use] > RANK[a.use] ? b : a);
+/** The stricter of two. Of two alike, the one that asking again won't change. */
+export const stricter = (a: EventRule, b: EventRule): EventRule => (RANK[b.use] > RANK[a.use] || (b.use === a.use && !!a.failed && !b.failed) ? b : a);
+
+/** What decides among the steps that stand in the way of a test: one that asking again won't change comes first. */
+const deciding = (writes: readonly WriteStep[]): WriteStep | null => heaviest(writes.filter((w) => !w.failed)) ?? heaviest(writes);
 
 /** What an event sent to this trigger may be made from, for the draft in `graph`. */
 export function eventRule(graph: unknown, trigger: readonly string[], facts: DraftFacts): EventRule {
+  if (graph === undefined) return { use: "none", why: `${NO_ANSWER} the draft just now`, failed: true };
   const writes = draftWrites(graph, trigger, facts);
-  const worst = heaviest(writes);
+  const worst = deciding(writes.filter(stopsSample)) ?? heaviest(writes);
   if (!worst) return { use: "records" };
   if (!stopsSample(worst)) return { use: "sample", why: whyNot(worst) };
+  if (worst.failed) return { use: "none", why: whyNot(worst), failed: true };
   const others = [...new Set(writes.filter((w) => stopsSample(w) && w !== worst && w !== UNREAD).map(nameOf))].filter((n) => n !== nameOf(worst));
   return { use: "none", why: `${whyNot(worst)}${others.length ? `. The same goes for ${others.slice(0, 5).join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}` : ""}` };
 }
@@ -263,9 +271,12 @@ export interface TestCall {
 export interface TestRefusal { code: string; message: string; hint: string; retryable: boolean }
 
 const HINT = "don't look for another way to run it. Mark the assertions that need it unverified, with this reason as the evidence, and go on. To make a write testable, Build reaches it only through a rules route on run_mode = live and sets run_mode to a fixed \"test\" in a merge step. A lookup Greenware can't judge needs no gate: it stays untested, and Gate B says so";
+const AGAIN = "retry in a moment; if it keeps failing, mark what it would test unverified and go on";
 const unreadable = (what: string): TestRefusal => ({
-  code: "made_event_unverifiable", retryable: true, message: `${what} can't be read, so whether this test would save or send something invented is unknown`, hint: "retry in a moment; if it keeps failing, mark what it would test unverified and go on",
+  code: "made_event_unverifiable", retryable: true, message: `${what} can't be read, so whether this test would save or send something invented is unknown`, hint: AGAIN,
 });
+/** Refused only for a read that failed just now: nothing is known against the test, and nothing for it. */
+const noAnswerYet = (why: string): TestRefusal => ({ code: "made_event_unverifiable", retryable: true, message: `${why}. Whether this test would save or send something invented is unknown, so it wasn't started`, hint: AGAIN });
 
 /** Whether the play may have a signal trigger. Files that can't be read say it may. */
 export function listensToSignal(f: Factory, play: PlayRef): boolean {
@@ -328,10 +339,12 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     if (trigger.signal) {
       const rule = eventRule(graph, trigger.ids, facts);
       if (rule.use === "records" || (rule.use === "sample" && sample)) continue;
+      if (rule.failed) return noAnswerYet(rule.why!);
       return { code: "made_event_write", retryable: false, hint: HINT, message: `${rule.why}. This test holds an event nobody observed${sample ? "" : " on a record that isn't Greenware's sample: the run could save an invented fact to a real person or company"}` };
     }
     // A typed row may name a real record, so an update counts too.
-    const worst = heaviest(draftWrites(graph, trigger.ids, facts));
+    const worst = deciding(draftWrites(graph, trigger.ids, facts));
+    if (worst?.failed) return noAnswerYet(whyNot(worst));
     if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row that an agent typed, so what it says may never have happened: the run could save or send it` };
   }
   return null;
@@ -366,8 +379,9 @@ function stepRefusal(f: Factory, play: PlayRef, call: TestCall, graph: unknown, 
   const row = !call.typed && call.sourceRun ? readLedger(f, play.client).calls.flatMap((c) => (c.play === refString(play) ? c.testRuns ?? [] : [])).find((r) => r.runId === call.sourceRun)?.rowId : undefined;
   if (row && signalEventRowIds(f, play.client, refString(play), f.config.clay).has(row)) return null;
   const sample = !!row && made.some((e) => e.rowId === row && e.recordId === null);
-  const worst = heaviest(sample ? writes.filter(stopsSample) : writes);
+  const worst = deciding(sample ? writes.filter(stopsSample) : writes);
   if (!worst) return null;
+  if (worst.failed) return noAnswerYet(whyNot(worst));
   return {
     code: "made_event_write", retryable: false, hint: HINT,
     message: `The step ${nameOf(worst)} ${worst.why}, and nothing that holds it off in the draft holds in a test of one step. ${call.typed || !call.sourceRun ? "The inputs were typed for this test" : "This play is tested on events nobody observed"}, so the test could save or send something that never happened`,

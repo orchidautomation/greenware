@@ -649,7 +649,13 @@ A test runs every step for real, and this one held something nobody observed. Ju
 - a row an agent typed, on any trigger of any play. Rows from the trigger's own source, and rows you add with `gw test-data add`, are not an agent's
 - a writing step tested alone with typed inputs, whichever run the call also names
 
-`made_event_unverifiable` is the same check when the draft or its rows couldn't be read: retry in a moment.
+`made_event_unverifiable` is the same check when a read in Clay failed: it timed out, hit a rate limit, or the reads before it used up the test's 30 seconds. Nothing is known against the test, so retry in a moment. It costs the stage no retry, and what stays untested reaches Gate B as unverified:
+
+```txt
+The step "Suppression check" calls the table function t_suppress, and Clay gave no answer about it just now, so until it does it counts as a write. Whether this test would save or send something invented is unknown, so it wasn't started
+```
+
+An earlier [`gw client read-only`](/reference/cli#gw-client-read-only) doesn't count while the read fails. It counts again when Clay answers as it did then, and nobody has to say it twice. If the message says `so that answer is over`, Clay has shown something else since. Look at what changed before you say it again.
 
 The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
 

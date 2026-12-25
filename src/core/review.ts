@@ -178,6 +178,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
       // Until Clay was asked, it isn't known whether one play is all it can hold for.
       const every = x.shown?.whole === true;
       lines.push(
+        ...(x.ended ? [{ text: `  ${x.name === x.id ? "" : `${x.name}: `}${x.ended}.`, tone: "warn" as const }] : []),
         { text: `  ${x.name === x.id ? "" : `${x.name}: `}you'd vouch that ${x.shown?.vouch ?? "nothing in it sends or changes anything, as it is set up now"}. It holds ${every ? `for every play of ${play.client}, until it changes in Clay` : "for this play, until Clay shows a change"}:` },
         { text: `  ${readOnlyCommand(play.client, x.id, every ? undefined : play.id)}`, tone: "warn" as const },
       );

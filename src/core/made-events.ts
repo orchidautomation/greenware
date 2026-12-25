@@ -3,13 +3,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerOf, type ClayCallResult, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
+import { sleepSync } from "../clay/twin-store.ts";
 import { signalCreateArgs, signalNow } from "./engine-signals.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isRealOrigin } from "./coverage.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { type LeavingStep, readLedger, signalEventRowIds } from "./ledger.ts";
-import { draftFacts, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
 import { goLiveEdits, nodeReach } from "./golive.ts";
 import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, staysOff, stricter, type ToldStep, unjudged } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
@@ -38,6 +39,8 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 export const MADE_EVENTS_STOP = "Verify couldn't add its test events: ";
 /** Clay's cap on one trigger's test dataset. */
 const MAX_ROWS = 50;
+/** How long to wait before each repeat of a read of the draft that failed. Verify then goes on without the events, so a moment's trouble shouldn't cost them. */
+const AGAIN_MS = [250, 750, 2_000];
 const MAX_BYTES = 100_000;
 const FULL = `The draft's test data is full (${MAX_ROWS} rows)`;
 
@@ -228,14 +231,19 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     return isRecord(r.json) ? r.json : {};
   };
   const tryRead: ReadJson = (args) => {
-    const r = send(args);
-    return answerOf(r);
+    for (const wait of AGAIN_MS) {
+      const answer = answerOf(send(args));
+      if (answer !== undefined) return answer;
+      sleepSync(wait);
+    }
+    return answerOf(send(args));
   };
   const dir = playDir(f, play);
   /** What an event may be made from, for the draft as Clay returns it now. One that can't be read allows no real record. */
   const ruleNow = (ids: readonly string[][]): EventRule => {
     const now = tryRead(["workflows", "graph", "get", workflowId, "--mode", "full"]);
-    return ids.map((x) => eventRule(now, x, draftFacts(f, play, tryRead))).reduce(stricter, floor);
+    const facts = draftFacts(f, play, tryRead);
+    return ids.map((x) => eventRule(now, x, facts)).reduce(stricter, floor);
   };
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   const found = signalTriggers(graph, tryRead);
@@ -259,7 +267,8 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     if (before && (before.events.length || before.source === "none")) save(f, play, { ...before, source: before.source === "none" ? "sample" : before.source, events: [], earlier });
     return null;
   }
-  const rule = found.map((t) => eventRule(graph, t.ids, draftFacts(f, play, tryRead))).reduce(stricter, floor);
+  const facts = draftFacts(f, play, tryRead);
+  const rule = found.map((t) => eventRule(graph, t.ids, facts)).reduce(stricter, floor);
   const prereqs = loadPrereqs(dir);
   const cases = testCases(rawPrereqs(dir));
   const signals = listenedTo(f, play).map((x) => x.signal);
@@ -621,7 +630,13 @@ function draftStepsKey(f: Factory, play: PlayState): string | null {
 export function noteDraftSteps(f: Factory, play: PlayState): void {
   const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
   if (!workflowId) return;
-  const read = readAsPerson(f, play);
+  const ask = readAsPerson(f, play);
+  let lost = false;
+  const read: ReadJson = (args) => {
+    const answer = ask(args);
+    lost ||= answer === undefined;
+    return answer;
+  };
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   const facts = draftFacts(f, play, read);
   const golive = goLiveEdits(f, play);
@@ -632,7 +647,7 @@ export function noteDraftSteps(f: Factory, play: PlayState): void {
   const line = (x: Told): Told => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why) });
   const told = (all: readonly ToldStep[]): Told[] => all.map((x) => ({ ...x, name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why), ...(x.id && ran.has(x.id) ? { ran: ran.get(x.id)! } : {}) }));
   const steps: DraftSteps = { unjudged: told(open), gated: told(gated), off: told(staysOff(graph, facts, edits)), before: before.map(line), maybe: maybe.map(line), unknownRuns };
-  appendEvent(f, play, "note", { draftSteps: { ...steps, key: draftStepsKey(f, play), ...(!isRecord(graph) || again ? { again: true } : {}) } });
+  appendEvent(f, play, "note", { draftSteps: { ...steps, key: draftStepsKey(f, play), ...(!isRecord(graph) || again || lost ? { again: true } : {}) } });
 }
 
 /** How long a list that couldn't be read in full stands before Gate B asks Clay again. */
@@ -772,10 +787,11 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
   writeAtomic(file, `${rest}\n${block("Not yet seen on a real event", body)}\n`);
 }
 
+const unquoted = (why: string) => why.replace(/"[^"]*"/g, '""');
 /** The command that declares what stood in the way. A step's or a column's own name stands in quotes and is never read as one. */
-const declareCommand = (why: string) => /gw client read-only [\w-]+ [\w-]+(?: --play [\w-]+)?/.exec(why.replace(/"[^"]*"/g, '""'))?.[0];
+const declareCommand = (why: string) => /gw client read-only [\w-]+ [\w-]+(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
 /** How to have Greenware test what it couldn't, for the person at Gate B. */
-export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {

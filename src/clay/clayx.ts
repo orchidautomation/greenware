@@ -785,27 +785,30 @@ const METER_RETRY_MS = [250, 750];
 /** Answers that stay the same however often it is asked: what the client's Clay plan or simulated Clay doesn't have. */
 const NEVER_ANSWERS = new Set(["plan_upgrade_required", "twin_unsupported"]);
 
-/** Whether a failed read is Clay's own standing answer (there is no such thing, not on this plan, not for this login), and not a moment's trouble reaching it. */
-export const standingNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => {
+/**
+ * Clay's own standing answer to a failed read, as a short text: there is no such thing, not on this plan, not for this
+ * login. Undefined when it only failed: no connection, no time, too many requests, an expired login.
+ */
+const clayNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): string | undefined => {
   const code = clayErrorCode(r.stderr) ?? "";
-  return [2, 6].includes(r.exitCode) || NEVER_ANSWERS.has(code) || code === "auth_forbidden";
+  return NEVER_ANSWERS.has(code) || code === "auth_forbidden" ? `not shown: ${code}` : r.exitCode === 6 ? "not shown: not_found" : undefined;
 };
 
-/** What a read of the draft found (ReadJson): the answer, null when Clay says it doesn't show this, undefined when it couldn't be read. */
-export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? r.json : standingNo(r) ? null : undefined);
+/** What a read of the draft found (ReadJson): the answer, Clay's own no as a text, undefined when it couldn't be read. */
+export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? (r.json && typeof r.json === "object" ? r.json : undefined) : clayNo(r));
 
 /**
  * A metering read. A busy or unreachable Clay is asked again before the agent sees an error. Undefined when it still
  * fails, null when Clay says there is no such thing.
  */
-function meterRead(args: string[], o: ClayCallOptions, deadline: number, asked?: { no?: boolean }): unknown {
+function meterRead(args: string[], o: ClayCallOptions, deadline: number, asked?: { no?: string }): unknown {
   for (let i = 0; ; i++) {
     const timeout = Math.min(METER_CALL_TIMEOUT_MS, deadline - Date.now());
     if (timeout <= 0) return undefined;
     const r = exec(args, o, timeout);
     const json = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
     if (json && typeof json === "object") return json;
-    if (asked) asked.no = standingNo(r);
+    if (asked) asked.no = clayNo(r);
     if (r.exitCode === 6) return null;
     const wait = METER_RETRY_MS[i];
     // An invalid or unauthorized request answers the same every time.
@@ -1972,8 +1975,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         };
         const answers = new Map<string, unknown>();
         const read = (args: string[]) => {
-          const asked: { no?: boolean } = {};
-          const answer = meterRead(args, o, deadline, asked) ?? (asked.no ? null : undefined);
+          const asked: { no?: string } = {};
+          const answer = meterRead(args, o, deadline, asked) ?? asked.no;
           answers.set(args.join(" "), answer);
           return answer;
         };
