@@ -207,12 +207,12 @@ export function withClientLock<T>(f: Factory, clientId: string, fn: () => T): T 
   const key = `${f.root}:${clientId}`;
   if (lockedClients.has(key)) return fn();
   // Loaded here, not at the top: lease.ts reaches decisions.ts through play.ts, and decisions.ts needs this module's schemas.
-  const { acquireLease, newRunId } = require("./lease.ts") as typeof import("./lease.ts");
+  const { acquireLease, clearingHint, newRunId } = require("./lease.ts") as typeof import("./lease.ts");
   const ref = { client: clientId, id: "resources.registry" };
   const deadline = Date.now() + LOCK_WAIT_MS;
   let lease = acquireLease(f, ref, newRunId());
   while ("busy" in lease) {
-    if (Date.now() > deadline) throw new FactoryError(`Not saved: another gw process (pid ${lease.busy.pid} on ${lease.busy.host}) is changing ${clientId}'s files. Nothing was written; run the command again in a moment.`);
+    if (Date.now() > deadline) throw new FactoryError(`Not saved: another gw process (pid ${lease.busy.pid} on ${lease.busy.host}) is ${lease.busy.clearing ? "part way through clearing an earlier lock on" : "changing"} ${clientId}'s files. Nothing was written. ${clearingHint(lease.busy) ?? "Run the command again in a moment"}.`);
     Atomics.wait(sleeper, 0, 0, 20);
     lease = acquireLease(f, ref, newRunId());
   }

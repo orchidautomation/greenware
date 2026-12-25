@@ -32,6 +32,7 @@ export interface Finding {
 
 /** The text as the rules read it: one kind of space, dash and line end, and nothing invisible. */
 export function plain(text: string): string {
+  if (/^[\t\n\x20-\x7e]*$/.test(text)) return text; // nothing here to make plain
   return text
     .normalize("NFC") // a Mac may write ñ as n and a mark
     .replace(/[\uff01-\uffee\u{1d400}-\u{1d7ff}]+/gu, (wide) => wide.normalize("NFKC"))
@@ -207,10 +208,11 @@ const QUANTITY = /^[~<>≥≤+$€£]{0,2}\d[\d.,]*(?:[-/]\d[\d.,]*){0,2}(?:%|x|
 const EMAIL_OR_LINK = /:\/\/|^www\.|@[A-Za-z0-9-]+\.[A-Za-z]/i;
 const LETTERS = /^\p{L}+(?:[-/&+.,'’]\p{L}+)*$/u;
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
+export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 /** Clay's own ids, which plays are full of: `wf_0t…`, `audseg_0t…`, `t_0s…`. */
-const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
-const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
+export const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
+/** A record in the client's CRM. */
+export const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
 
 /** Digits, but a name ("SOC2", "Okta/Auth0", "B2B-SaaS"), or before more words a phrase with a small number ("top-10 banks"). */
 function isName(value: string, wordFollows: boolean): boolean {
@@ -221,7 +223,7 @@ function isName(value: string, wordFollows: boolean): boolean {
 }
 
 /** A run of `mixed` or more letters and digits together: what a generated token has and a hyphenated phrase or a name doesn't. */
-function looksGenerated(value: string, mixed = 10): boolean {
+export function looksGenerated(value: string, mixed = 10): boolean {
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value)) return false;
   return value.split(/[^A-Za-z0-9]+/).some((run) => (run.length >= mixed && /[0-9]/.test(run) && /[A-Za-z]/.test(run)) || run.length >= 28);
 }
@@ -235,7 +237,7 @@ const isNamedKey = (value: string) => looksGenerated(value) || UUID.test(value);
 const isBareKey = (value: string) => !CLAY_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, 20) || (UUID.test(value) && /^[_-][A-Za-z0-9]{4}/.test(value.slice(36))));
 
 /** How much a value looks like a password by itself: 3 `Summer2026!`, 2 `Winter2026`, 1 `hunter2`, 0 anything else. */
-function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
+export function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
   const value = raw.replace(/[.,;:?)\]'"’]+$/, "");
   const bare = value.replace(/!+$/, "");
   if (value.length < 6 || !/[0-9]/.test(value) || !/\p{L}/u.test(value)) return 0;
@@ -325,6 +327,9 @@ function* inColumns(text: string): Generator<{ kind: string; start: number; end:
 /** Enough to refuse a text and to blank a command; a paste with more is one big secret. */
 const MOST = 100;
 
+/** Any shape's cue: one look for all of them, since most text has none. */
+const ANY_CUE = new RegExp(SHAPES.flatMap(([cues]) => cues).map((cue) => cue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+
 /** Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. */
 export function findSecrets(pasted: string): Finding[] {
   const text = plain(pasted);
@@ -337,7 +342,7 @@ export function findSecrets(pasted: string): Finding[] {
   /** The place of a match's value, which every rule here ends with. */
   const place = (m: RegExpMatchArray, value: string): [number, number] => [m.index! + m[0].length - value.length, m.index! + m[0].length];
 
-  for (const [cues, shape, kind] of SHAPES) if (has(...cues)) for (const m of text.matchAll(shape)) add(kind, true, m.index, m.index + m[0].length);
+  if (ANY_CUE.test(lower)) for (const [cues, shape, kind] of SHAPES) if (has(...cues)) for (const m of text.matchAll(shape)) add(kind, true, m.index, m.index + m[0].length);
   if (has("://")) for (const m of text.matchAll(URL_LOGIN)) if (!PLACEHOLDER.test(m[1]!) && !STAND_IN.test(m[1]!)) add("a URL with a password in it", true, m.index, m.index + m[0].length);
   if (has("authorization")) {
     for (const m of text.matchAll(AUTH_HEADER)) {

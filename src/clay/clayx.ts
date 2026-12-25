@@ -5,16 +5,17 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PLAY_CONFIG_CODE, PLAY_CONFIG_HINT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
-import { canonical } from "../core/integrity.ts";
+import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
+import { hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
+import { acquireLease, clearingHint, hostName, identityFields, newRunId } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { type HeldCall as HeldReceipt, heldCall, isHeldTest } from "./held.ts";
@@ -622,13 +623,26 @@ function checkedTestRows(args: string[], stdin: string | undefined, mode: ClayCa
   return { args: [...args.slice(0, i), "--rows", large ? "-" : checked.rows, ...args.slice(i + (apart ? 2 : 1))], stdin: large ? checked.rows : undefined, recordIds: checked.ids };
 }
 
-/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and test rows are redacted. */
+/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and inputs, filters and rows are named, not kept. */
 function auditedArgs(o: ClayCallOptions, args: string[], classified: Classified): string[] {
   if (o.personConfirmed) return classified.path;
-  if (classified.path.join(" ") !== "workflows test-data add") return args;
-  return args.map((arg, i) =>
+  if (classified.path.join(" ") !== "workflows test-data add") return hideArgs(args);
+  return hideArgs(args.map((arg, i) =>
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
-      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg);
+      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg));
+}
+
+/**
+ * For each input the ledger leaves out, its hash under the factory's secret, so a person can still see that the filter
+ * Clay saved is the one that was counted. Not for test rows and person-confirmed actions, which never kept their input.
+ */
+function inputMacs(o: ClayCallOptions, args: string[], classified: Classified): { inputMacs?: Record<string, string> } {
+  if (o.personConfirmed || classified.path.join(" ") === "workflows test-data add") return {};
+  const macs = hiddenArgs(args).flatMap(([name, value]) => {
+    const mac = keyedHash(o.factory.root, value);
+    return mac ? [[name, mac]] : [];
+  });
+  return macs.length ? { inputMacs: Object.fromEntries(macs) } : {};
 }
 
 /** Help and reads change nothing in Clay and spend nothing, so they need no write-ahead line. */
@@ -656,6 +670,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     stage: o.stage,
     mode: o.mode,
     args: auditedArgs(o, args, classified),
+    ...inputMacs(o, args, classified),
     ...(human ? { actor: human.actor, operation: human.operation } : {}),
     class: classified.cls,
     ...(starts ? { starts } : {}),
@@ -663,8 +678,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(recordIds ? { rowsChecked: true } : {}),
     pid: process.pid,
     host: hostName(),
-    bootId: bootId(),
-    start: procStartTime(process.pid),
+    ...identityFields(),
     deadline: new Date(ts + timeoutMs + START_GRACE_MS).toISOString(),
   });
   return callId;
@@ -687,7 +701,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
     ...(typeof created === "string" ? { createdId: created } : {}),
-    argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
+    // Under the factory's secret: events.jsonl is committed, and a short input can be guessed from a plain hash.
+    argumentHash: keyedHash(o.factory.root, JSON.stringify(args)),
   } : {};
   const testRuns = (o.stage === "verify" || human?.operation === "run") && !r.classified.help && r.exitCode === 0
     ? receiptRuns
@@ -709,11 +724,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     stage: o.stage,
     mode: o.mode,
     args: auditArgs,
+    ...inputMacs(o, args, r.classified),
     ...actor,
     ...confirmation,
     class: r.classified.cls,
     exitCode: r.exitCode,
-    denied: r.denied ?? null,
+    denied: r.denied === undefined ? null : hidePrivate(r.denied),
     ...(r.judged ? { judged: r.judged } : {}),
     ...started,
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
@@ -1276,19 +1292,20 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     return `approval request ${id} is for ${wf ?? "another resource"}, not this play's draft ${draft ?? ""}`.trimEnd();
   }
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
-  const part = PART_ACTIONS.has(req.action) || req.input?.input?.startingNodeId !== undefined;
+  const part = PART_ACTIONS.has(req.action) || (req.input?.input?.startingNodeId ?? undefined) !== undefined;
   const held = req.input?.input;
   const shownRows = [held?.rowIds, held?.rows].flatMap((v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [v as string[]] : typeof v === "string" && v.trim() ? [v.split(",").map((x) => x.trim())] : []))[0];
   const shownNode = nodeId ?? [held?.startingNodeId, held?.nodeId].find((v) => typeof v === "string") as string | undefined;
   // What Clay shows of a request may leave out its inputs, the run it reuses or --from-here. The call it holds is in
   // Greenware's own receipt, and only that one says what an approval would run. Without it, the most careful reading.
+  // A field Clay shows as null is one it doesn't show: it neither contradicts the receipt nor adds to it.
   const receipt = heldCall(o.factory, o.play, o.mode, id);
   const mine = receipt && isHeldTest(receipt, { action: req.action, workflowId: wf, nodeId: shownNode, rows: shownRows, sourceRun: held?.sourceRunId ?? undefined }) ? receipt : undefined;
   if (o.stage === "build" && mine?.fromHere) return "Build may approve only a pending single-node test, and this one runs the steps after its step too";
   const testNode = shownNode ?? mine?.nodeId;
   const heldRows = mine ? mine.rows : shownRows;
   const sourceRun = mine?.sourceRun ?? (typeof held?.sourceRunId === "string" ? held.sourceRunId : undefined);
-  const typed = !mine || mine.typed || held?.inputs !== undefined;
+  const typed = !mine || mine.typed || (held?.inputs ?? undefined) !== undefined;
   return {
     workflowId: wf, nodeId, ...(testNode ? { testNode } : {}), ...(heldRows ? { heldRows } : {}),
     ...(typed ? { heldTyped: true as const } : {}), ...(mine ? {} : { unrecorded: true as const }), ...(sourceRun ? { sourceRun } : {}),
@@ -1796,6 +1813,16 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
   if (!classified.help) {
     const shared = workspaceSharedDenial(o, classified);
     if (shared) return { denied: shared };
+  }
+
+  // What a read showed in a credential's place would replace the credential that works.
+  const hidden = classified.help || classified.cls === "read" ? null : hiddenInWrite(args, callDir(o));
+  if (hidden !== null) {
+    return deny(EXIT_DENIED, "hidden_value_in_write", `${hidden} holds a placeholder Greenware put where Clay has a credential; writing it would replace the working value`, {
+      retryable: true,
+      permittedStages: [],
+      hint: "leave that setting out: an update changes only the settings you send. If the setting itself must change, stop and record it as a blocker: a person edits it in Clay",
+    });
   }
 
   if (o.stage === "verify" && !o.engineFreshRows && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
@@ -2707,9 +2734,11 @@ function withSpendLease(args: string[], o: ClayCallOptions, human?: HumanTestDat
   if (!o.play || c.help || !spends) return dispatch(args, o, human);
   const lease = acquireLease(o.factory, { ...o.play, id: `${o.play.id}.build-test` }, newRunId());
   if ("busy" in lease) {
+    const stuck = clearingHint(lease.busy);
+    const hint = (wait: string) => (stuck ? `pid ${lease.busy.pid} on ${lease.busy.host} began to clear an earlier call's lock and hasn't finished. ${stuck}` : wait);
     const r = o.stage === "build"
-      ? denial(o, c, EXIT_BUDGET, "build_test_allowance", "another Build test call is in flight for this play", { retryable: true, hint: "wait for its result before starting a second test" })
-      : denial(o, c, EXIT_BUDGET, "budget_unverifiable", "another test call of this play is in flight, so what it will cost isn't known yet", { retryable: true, hint: "send one test call at a time: wait for its result, then retry" });
+      ? denial(o, c, EXIT_BUDGET, "build_test_allowance", "another Build test call is in flight for this play", { retryable: true, hint: hint("wait for its result before starting a second test") })
+      : denial(o, c, EXIT_BUDGET, "budget_unverifiable", "another test call of this play is in flight, so what it will cost isn't known yet", { retryable: true, hint: hint("send one test call at a time: wait for its result, then retry") });
     record(o, args, r, human);
     return r;
   }

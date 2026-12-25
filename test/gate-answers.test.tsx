@@ -342,7 +342,7 @@ test("the command gw prints after showing answers back approves as pasted, and i
   const env = { ...process.env, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", NO_COLOR: "1" };
   const gw = (args: string) => Bun.spawnSync(["sh", "-c", `bun ${join(import.meta.dir, "../src/cli/main.ts")} ${args} --no-run`], { cwd: f.root, env }).stderr.toString().replace(/\s+/g, " ");
   const printed = /To approve [^:]*: gw (approve .*? --as-is)\./.exec(gw('approve acme/p-01 --gate A --comment "1: only the CFO; 2: weekdays"'))![1]!;
-  expect(printed).toMatch(/ --expect [0-9a-f]{64} --as-is$/);
+  expect(printed).toMatch(/ --expect [0-9a-f]{64} --no-run --as-is$/);
   const file = join(playDir(f, REF), "prereqs.json");
   const was = readFileSync(file, "utf8");
   writeFileSync(file, was.replace("Monday to Friday", "Every day"));

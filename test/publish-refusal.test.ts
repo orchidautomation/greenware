@@ -12,7 +12,7 @@ import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { forReader } from "../src/cli/next-words.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { capReasons, draftRefusal, earlierPublishes } from "../src/core/publish-refusal.ts";
+import { capReasons, changedSinceRefused, draftRefusal, earlierPublishes, refusedDraft } from "../src/core/publish-refusal.ts";
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -637,6 +637,20 @@ describe("what counts as a refusal of the draft", () => {
     expect(says({ ...draft, code: "conflict" })).toBeNull();
     expect(draftRefusal({ exitCode: 2, stderr: "Segmentation fault" })).toBeNull();
     expect(draftRefusal({ exitCode: 2, stderr: "" })).toBeNull();
+  });
+  test("a key Clay quotes from a step is hidden before the reason is kept: Build reads it, and it is committed", () => {
+    const quotes = 'Cannot publish: Node "Look up" sends header "Authorization: Bearer q7Zp2Lx9Vb4Nc8RtW3yK5mJ6" to a missing field';
+    const [reason] = says({ code: "validation_error", message: quotes }, {}, ["Look up"])!.reasons;
+    for (const kept of [reason!, capReasons([quotes])[0]!]) {
+      expect(kept).not.toContain("q7Zp2Lx9Vb4Nc8RtW3yK5mJ6");
+      expect(kept).toContain('Node "Look up"');
+    }
+  });
+  test("a draft an older gw recorded isn't compared step by step: its plain hashes never equal today's", () => {
+    const snap = (hash: string) => ({ workflowId: "wf", snapshotId: "s", takenAt: "x", estimatedCredits: null, draftNodes: { n1: { name: "Route", hash } } }) as unknown as Parameters<typeof refusedDraft>[0];
+    expect(changedSinceRefused(refusedDraft(snap("aa11"), ["r"]), snap("keyed:bb22"))).toStartWith("there is no record to compare it with");
+    expect(changedSinceRefused(refusedDraft(snap("keyed:aa11"), ["r"]), snap("keyed:bb22"))).toBe('since that draft, Build changed "Route"');
+    expect(changedSinceRefused(refusedDraft(snap("keyed:aa11"), ["r"]), snap("keyed:aa11"))).toBe("no step or trigger differs from that draft");
   });
   test("ten reasons at most, each once", () => {
     expect(capReasons(["a", "a", "b"])).toEqual(["a", "b"]);

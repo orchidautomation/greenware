@@ -771,6 +771,9 @@ describe("the factory folder", () => {
       "clients/acme/clay-login/session.json",
       "clients/acme/gold/closed_won.jsonl",
       "clients/acme/ledger.jsonl",
+      "plays/acme/la-01/build/node.json",
+      "plays/acme/la-01/build/more/graph.json",
+      "plays/acme/la-01/test-rows/start.csv",
     ]) expect([path, ignored(path)]).toEqual([path, true]);
     const play = "idea.md breakdown.md breakdown.json questions.json questions.md research.md requirements.json requirements.md spec.md contract.json plan.md workflow.mmd workflow.built.mmd prereqs.json build/graph.json verification.json verification.md audit.json audit.md published.json deliverables/README.md deliverables/runbook.md events.jsonl state.json approvals/A.json".split(" ");
     const client = "client.yaml CLAUDE.md functions.md functions.json standards.json standards.md decisions.md decisions.jsonl answers.md answers.json workspace.json resources.json research/brief.md".split(" ");

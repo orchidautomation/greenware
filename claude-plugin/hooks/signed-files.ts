@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 /** Files in a play folder (plays/<client>/<play>/) only the engine writes. `dir/**` covers the folder. */
 export const PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json",
+  "search-size.json", "segment-count.json", "segment-saved.json", "build/graph.json", "made-events.json",
 ];
 
 export interface Hit {
@@ -70,7 +70,7 @@ export function protectedFile(path: string): Hit | null {
   if (rel.startsWith("../")) return null;
   const play = /^plays\/([^/]+)\/([^/]+)\/(.+)$/.exec(rel);
   if (play && matchesPlayFile(play[3]!)) return { root, rel, play: `${play[1]}/${play[2]}`, file: play[3]! };
-  if (/^clients\/[^/]+\/ledger\.jsonl$/.test(rel) || rel === ".greenware/secret") return { root, rel, file: rel };
+  if (/^clients\/[^/]+\/ledger\.jsonl$/.test(rel) || rel === ".greenware/secret" || rel === ".greenware") return { root, rel, file: rel };
   return null;
 }
 
@@ -87,7 +87,7 @@ export function advice(hit: Hit): string {
   if (f === "feedback/" || f.startsWith("feedback/")) return `${head}: it holds the person's own words. A person gives them with gw answer, gw approve/reject --comment or gw accept on ${ref}.`;
   if (f === "events.jsonl") return `${head}: it is the play's log. Read it with gw logs ${ref}.`;
   if (/ledger\.jsonl$/.test(f)) return `${head}: it records every Clay call gw clay makes for the client. Only gw clay appends calls to it, and a person records what an interrupted call did with gw client resolve-call.`;
-  if (f === ".greenware/secret") return `${head}: it is the factory's signing secret. Never write it from an agent; a person copies the original over by hand if a factory moved machines.`;
+  if (f.startsWith(".greenware")) return `${head}: it ${f === ".greenware" ? "holds" : "is"} the factory's signing secret. Never write it from an agent; a person copies the original over by hand if a factory moved machines.`;
   return `${head}, which signs it (Build, Verify, Spec or Publish records it). A hand edit makes the engine ignore it. Use gw retry ${ref}, or gw reopen ${ref} --gate A|B to have the stage record it again.`;
 }
 
@@ -201,14 +201,32 @@ export function bashTargets(command: string, cwd: string, env: NodeJS.ProcessEnv
       if (w !== null) dir = isAbsolute(w) ? w : resolve(dir, w);
       continue;
     }
-    if (name === "tee" || name === "rm" || name === "unlink" || name === "truncate" || name === "shred" || name === "mv") files.forEach(add);
-    else if ((name === "sed" || name === "gsed" || name === "perl") && rest.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"))) files.forEach(add);
-    else if (name === "cp" || name === "ln" || name === "install" || name === "rsync") {
-      const dest = files.at(-1);
+    // Where the last word names a folder, each file lands in it under its own name.
+    const intoLast = () => {
+      const t = rest.findIndex((a) => a === "-t" || a === "--target-directory");
+      const into = t >= 0 ? rest[t + 1] : /^--target-directory=(.*)$/.exec(rest.find((a) => a.startsWith("--target-directory=")) ?? "")?.[1];
+      const dest = into ?? files.at(-1);
       const w = dest === undefined ? null : expand(dest, env);
       const abs = w === null ? null : isAbsolute(w) ? w : resolve(dir, w);
-      if (abs && existsSync(abs) && statSync(abs).isDirectory()) files.slice(0, -1).forEach((src) => add(join(abs, basename(src))));
-      else add(dest);
+      if (abs && (into !== undefined || (existsSync(abs) && statSync(abs).isDirectory()))) {
+        files.filter((x) => x !== dest).forEach((src) => add(join(abs, basename(src.replace(/^[^/]*:/, "")))));
+      } else add(dest);
+    };
+    if (name === "tee" || name === "rm" || name === "unlink" || name === "truncate" || name === "shred") files.forEach(add);
+    else if (name === "mv") {
+      files.forEach(add);
+      intoLast();
+    }
+    else if ((name === "sed" || name === "gsed" || name === "perl") && rest.some((a) => /^-[a-zA-Z]*i/.test(a) || a.startsWith("--in-place"))) files.forEach(add);
+    else if (["cp", "ln", "install", "rsync", "scp", "sftp"].includes(name)) {
+      intoLast();
+      // sftp takes its commands from a file or a heredoc: a key named anywhere in them is one it may write.
+      if (name === "sftp") for (const m of command.matchAll(PLAY_NAME)) add(m[1]);
+    } else if (name === "curl" || name === "wget") {
+      rest.forEach((a, i) => {
+        if (/^(-[a-zA-Z]*[oO]|--output|--output-document)$/.test(a)) add(rest[i + 1]);
+        else add(/^(?:--output(?:-document)?=|-[oO])(.+)$/.exec(a)?.[1]);
+      });
     } else if (name === "dd") rest.filter((a) => a.startsWith("of=")).forEach((a) => add(a.slice(3)));
     else if (INTERPRETERS.has(name) || /^python3?\.\d+$/.test(name)) {
       // Code that writes and names an engine file anywhere in the command (a -c string, a heredoc).

@@ -24,6 +24,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { exampleLine, exampleStatus } from "../core/golden-examples.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
+import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -52,7 +53,7 @@ import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFo
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
-import { gwClay } from "./gw-clay.ts";
+import { gwClay, shownAnswer } from "./gw-clay.ts";
 import { classify as classifyClayCommand } from "../clay/classes.ts";
 import { clayx } from "../clay/clayx.ts";
 
@@ -739,7 +740,7 @@ function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
       return entry.isDirectory() ? collect(path) : entry.isFile() ? [path] : [];
     });
   };
-  const candidates = [...collect("build"), ...collect("evidence")];
+  const candidates = [...collect("build"), ...collect("evidence")].filter((p) => p !== BUILT_GRAPH);
   if (!candidates.length) return [];
   const candidateSet = new Set(candidates);
   const otherFiles: string[] = [];
@@ -833,8 +834,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 77;
     }
     const result = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play: ref, mode: f.config.clay });
-    printRaw(result);
-    return result.exitCode;
+    const shown = shownAnswer(result);
+    printRaw(shown);
+    return shown.exitCode;
   }
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
@@ -877,7 +879,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     const r = manageTestData(f, ref, approvalId !== undefined ? { operation, approvalId, confirmed }
       : signalRows !== undefined ? { operation, rows: signalRows, trigger, confirmed, signalEvents: true }
       : { operation, rows: need(rows, "--rows or --signal-event"), trigger, confirmed });
-    printRaw(r);
+    printRaw(shownAnswer(r));
     return r.exitCode;
   }
 
@@ -938,6 +940,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           console.log(`✗ Couldn't remove retired agents.mcpStages: ${e instanceof Error ? e.message : String(e)}`);
         }
+        const key = (await import("../core/damaged-key.ts")).fixDamagedKey(root);
+        if (key) console.log(key);
         const { ignoreLinesFixed } = await import("./ignore-lines.ts");
         try {
           const added = ignoreLinesFixed(root);
@@ -1575,7 +1579,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const { runPersonAction } = await import("../core/actions.ts");
       const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
-      printRaw(r);
+      printRaw(shownAnswer(r));
       return r.exitCode;
     }
     case "approve":
@@ -1594,6 +1598,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       let comment: ApprovalComment | undefined;
       let answers: AnswerRuling[] | undefined;
+      let covered: string | undefined;
       try {
         decideGate(f, ref, {
           gate,
@@ -1616,6 +1621,8 @@ async function main(argv: string[], io: Io): Promise<number> {
           updateAudiences: cmd === "approve" ? p.list("update-audience") : undefined,
           // With --json, console.log is stderr, so stdout stays one JSON object.
           report: (line) => console.log(line),
+          // Said after what was recorded, which comes first (OUTPUT-STYLE.md). With --json nothing is printed there.
+          ...(io.json ? {} : { covered: (line: string) => void (covered = line) }),
           commented: (c) => void (comment = c),
           answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
@@ -1633,7 +1640,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         // Answers in the comment can send it to Research, so the play says where it went, not the flag.
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...(covered ? wrapHanging(covered, termWidth()) : [])] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1695,14 +1702,16 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       const comment = need(p.str("comment"), '--comment "<why>"');
       let play: PlayState;
+      let left = ""; // what a forced stop could not end
       let copy: PlayRef | undefined; // a play its unfinished move had made for another client
       try {
-        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x) });
+        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x), unsignalled: (why) => void (left = why) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       if (!io.json) for (const x of [play, ...(copy ? [loadPlay(f, copy)] : [])]) io.print(stoppedLine(x));
+      if (!io.json && left) io.print(`  ${left}`);
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, ...(copy ? { extra: { alsoStopped: refString(copy) } } : {}), text: (pl, n) => landedText(pl, n) }));
     }
     case "todo": {

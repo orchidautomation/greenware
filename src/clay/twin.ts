@@ -1066,15 +1066,18 @@ export class ClayTwin {
       if (key === "approvals get") {
         // Which parts of a held test live Clay shows isn't recorded, so a rule's `shows` picks (twin-faults.ts). The
         // --from-here marker's key is the twin's own; clayx accepts only the keys a single-node test carries.
-        const least = held.shows === "least";
+        const least = held.shows === "least" || held.shows === "null";
+        // As "least", with what it leaves out there as null.
+        const blank = held.shows === "null";
         const typed = held.shows === "all" ? flag(held.args, "inputs") ?? flag(held.args, "input") : undefined;
         const shown = held.action === "workflows.nodes.test" ? {
             nodeId: positionals(held.args, 3)[1],
             ...(!least && flag(held.args, "source-run") ? { sourceRunId: flag(held.args, "source-run") } : {}),
             ...(!least && held.args.some((a) => a === "--from-here" || a.startsWith("--from-here=")) ? { fromHere: true } : {}),
             ...(typed !== undefined ? { inputs: readInput(typed, held.cwd) } : {}),
+            ...(blank ? { sourceRunId: null, inputs: null } : {}),
           }
-          : held.action === "workflows.test-data.run" ? { triggerId: flag(held.args, "trigger"), ...(least ? {} : { rowIds: flag(held.args, "rows")?.split(",").filter(Boolean) ?? [] }) }
+          : held.action === "workflows.test-data.run" ? { triggerId: flag(held.args, "trigger"), ...(blank ? { rowIds: null, startingNodeId: null } : least ? {} : { rowIds: flag(held.args, "rows")?.split(",").filter(Boolean) ?? [] }) }
           : {};
         const input = { workflowId: held.workflowId, input: shown };
         return ok({ id: requestId, action: held.action, input, decision: held.decision, result: held.result ?? null });

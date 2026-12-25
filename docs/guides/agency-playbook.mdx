@@ -232,7 +232,7 @@ Play refs on the board and in `gw status --watch` are links: in Herdr, Ctrl-clic
 
 ## Working as a team
 
-- **One factory repo, one secret.** Plays are signed with `.greenware/secret`, which git never carries. A new teammate clones the repo and copies the secret in by a secure channel before running any `gw` command ([Your factory in git](/guides/factory-in-git#a-teammate-joins)).
+- **One factory repo, one secret.** Plays are signed with `.greenware/secret`, which git never carries. A new teammate clones the repo and copies the secret in by a secure channel; until then gw refuses to run or start a play there ([Your factory in git](/guides/factory-in-git#a-teammate-joins)).
 - **Clay logins stay per machine.** `clients/*/.clay/` is gitignored, so each teammate runs `gw client login <id>` for the clients they work on. Every Clay call is checked against the workspace pinned in `client.yaml`, so a login to some other workspace is refused.
 - **One person per play at a time.** Different plays are different folders and merge cleanly. Two people moving the same play race on its `state.json` and events.
 - **Commit at milestones and pull before you start.** Commit when a play starts, at each gate and at publish, and pull before running anything.

@@ -1,9 +1,10 @@
 import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
-import { canonical } from "./integrity.ts";
+import { canonical, isKeyed } from "./integrity.ts";
 import { isPublishCall, type LedgerCall, readLedger, type ResolvedCall, resolveInterruptedCall, unanswered } from "./ledger.ts";
 import { refString } from "./play.ts";
+import { hideClayText } from "./private-data.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 
 /**
@@ -64,12 +65,14 @@ const Refusal = z.object({
   }),
 });
 
-const oneLine = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 400);
+/** The play keeps Clay's reasons in committed files and Build reads them, so what Clay quotes of a step loses its keys first. */
+const oneLine = (s: string) => hideClayText(s.replace(/\s+/g, " ").trim()).slice(0, 400);
 
 /** Enough to fix a draft by; Clay can list one per step and input. */
 const MAX_REASONS = 10;
 export function capReasons(reasons: string[]): string[] {
-  const all = [...new Set(reasons)];
+  // What validation found comes in here as Clay said it.
+  const all = [...new Set(reasons.map(hideClayText))];
   return all.length > MAX_REASONS ? [...all.slice(0, MAX_REASONS), `${all.length - MAX_REASONS} more reasons Clay gave are left out here`] : all;
 }
 
@@ -146,13 +149,17 @@ export function refusedDraft(snap: SnapshotRecord, reasons: string[]): NonNullab
   };
 }
 
-const triggerHashes = (snap: SnapshotRecord): Record<string, string> => Object.fromEntries(Object.entries(snap.triggerSettings ?? {}).map(([id, v]) => [id, sha256([canonical(v)])]));
+/** On the keyed hashes, because `triggerSettings` hides private values: a changed one is a change too. */
+const triggerHashes = (snap: SnapshotRecord): Record<string, string> =>
+  Object.fromEntries(Object.entries(snap.triggerSettings ?? {}).map(([id, v]) => [id, sha256([canonical(snap.triggerHashes?.[id] ?? v)])]));
 
 /** In a line, what Build changed in the draft since the one Clay refused: the person is asked about it a second time. */
 export function changedSinceRefused(refused: NonNullable<PlayState["publishRefused"]>, snap: SnapshotRecord): string {
   const was = refused.draftNodes;
   const now = snap.draftNodes;
-  if (!was || !now) return "there is no record to compare it with that draft, so look at the whole draft in Clay";
+  // An older gw recorded steps by plain hashes: they never equal today's keyed ones, and a step nobody touched isn't a change.
+  const sameKind = was && now && Object.values(was).every((n) => isKeyed(n.hash)) === Object.values(now).every((n) => isKeyed(n.hash));
+  if (!was || !now || !sameKind) return "there is no record to compare it with that draft, so look at the whole draft in Clay";
   const quoted = (names: string[]) => `${names.slice(0, 4).map((n) => `"${n.length > 60 ? `${n.slice(0, 59)}…` : n}"`).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
   const parts: string[] = [];
   const changed = Object.keys(now).filter((id) => was[id] && (was[id].hash !== now[id]!.hash || was[id].name !== now[id]!.name)).map((id) => now[id]!.name);

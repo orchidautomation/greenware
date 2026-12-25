@@ -458,7 +458,7 @@ These events are made, not observed. They can pass an assertion, but they never 
 | A step that only updates an Audiences record that exists, while Clay shows that nothing live in the workspace starts from Audiences ([what counts](/reference/troubleshooting#a-write-to-audiences)) | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
 | A step that writes or sends outside Clay, one that would add a record to Audiences, one that updates a record there while something live may start from it, or anything Greenware can't tell that about (an action or a connection it doesn't know, any call to a web address you didn't vouch for, a function or an agent Clay doesn't show in full), with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
 
-A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` until `golive.md` changes it, while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that comes from an ordinary code step, however sure it looks: only a settings step counts, whose whole code is `def handler(context):` and one `return` of an object with every value typed in. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` until `golive.md` changes it, while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that comes from an ordinary code step, however sure it looks: only a settings step counts, whose whole code is `def handler(context):` and one `return` of an object with every value typed in. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ. Nor does anything an agent step holds, for a function that agent can use: the agent picks the function's inputs itself.
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes or sends outside Clay is never tested on its own, and one that writes to Audiences never on something invented. A finished run that the test reuses (`--source-run`) counts as invented when an agent typed its row or its inputs, or when Greenware has no record of what it ran on.
 
@@ -476,6 +476,12 @@ The name in quotes is the agent's, not a statement of Greenware's. Rows of your 
 ```
 
 To have such a write tested, add a few rows you know yourself: `gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'` ([more](/reference/troubleshooting#a-test-is-refused-made_event_write)).
+
+A play that an older `gw` had verified carries that version's count, which took Clay's label for each row. Gate B says so, with the command that has the rows checked:
+
+```txt
+An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: gw reject acme/lookalikes-01 --gate B --to verify --comment "Check who supplied the test rows"
+```
 
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
 
@@ -1431,7 +1437,7 @@ gw board --client acme             # one client's board
 2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin25 · …"}
 ```
 
-Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way.
+Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way. The log leaves out file text, Clay inputs, contact details and keys, so you can commit it ([what it leaves out](/guides/factory-in-git#what-the-committed-records-leave-out)).
 
 ### Long runs: run in the background and wait
 

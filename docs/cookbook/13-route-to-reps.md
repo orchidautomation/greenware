@@ -32,7 +32,7 @@ OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
 
 Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
 ! Clay's users couldn't be read, so no name or email is proposed.
-next: gw client reps acme --rep '005SIM000000001AAA = <name>, <work email>'
+next: gw client reps acme --rep '005SIM000000001AAA = <name, work email>'   # or: left, Riley Novak takes over
 ```
 
 Say who they are, and who left:

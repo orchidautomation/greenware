@@ -204,7 +204,7 @@ export const PlayState = z.object({
   /**
    * Build could only finish on a new plan, so the play went back to Plan by itself (ORCHID-739). That happens once: while
    * this is on record, the next plan Build can't finish on stops for a person. `kept` is what the person had already
-   * said at Gate A and is not asked for again; `unseen` until they have decided the gate the new plan came back to.
+   * said at Gate A and is not asked for again, until they decide on the play once more; `unseen` until they have decided the gate the new plan came back to.
    */
   replanned: z.object({
     at: z.string(),
@@ -433,20 +433,25 @@ export const SnapshotRecord = z.object({
    */
   triggerSettings: z.record(z.string(), z.record(z.string(), z.unknown())).optional(),
   /**
+   * Keyed hashes of each trigger's settings as Clay has them, by setting and by the path of every value `triggerSettings`
+   * hides (core/trigger-record.ts). Drift is decided on these. A snapshot without them holds the raw settings.
+   */
+  triggerHashes: z.record(z.string(), z.record(z.string(), z.string())).optional(),
+  /**
    * Each trigger id → the plan trigger `name` (prereqs.json) Build tied it to, signed here so a named golive.md edit
    * resolves through this record, never an unsigned build.json (ORCHID-431).
    */
   planTriggers: z.record(z.string(), z.string()).optional(),
   /** The workflow's budget and failure handling as Build left them (the settings only Build may change after Gate A). */
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
-  /** SHA-256 of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248). */
+  /** A keyed hash of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248); a plain SHA-256 before ORCHID-765. */
   suppressionHashes: z.record(z.string(), z.string()).optional(),
   /** Which version of the client's rep list the draft holds (ORCHID-772); absent when the play hands nothing to a rep. */
   repsHash: z.string().optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
   /**
-   * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
+   * A keyed fingerprint (plain before ORCHID-765) of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
    * two-way from them (golive.ts editDoor). A snapshot recorded without them labels every node edit one-way.
    */
@@ -796,6 +801,8 @@ export const SetupRecord = z.object({
   audiences: z.record(z.string(), z.string()),
   /** Each audience's filter as saved at setup (`audiences get`): Gate B and Publish re-read the live filters and compare. */
   audienceFilters: z.record(z.string(), z.unknown()).default({}),
+  /** For a filter with opt-outs or contacts in it, which `audienceFilters` hides: the keyed hash of the one Clay saved (core/kept-filter.ts). */
+  audienceFilterHashes: z.record(z.string(), z.string()).optional(),
   /** Audience ids this play's plan reuses as `existing` (it didn't create them): other plays' cleanup keeps them. */
   existingAudiences: z.array(z.string()).default([]),
   /** Member count of each audience right after setup (null when Clay couldn't count it). */
@@ -845,6 +852,8 @@ export const Verification = z.object({
   /** Written by the engine: the ones of a person's own test-rows file, and the ones copied from an earlier run. */
   ownRows: z.number().int().positive().optional().catch(undefined),
   runRows: z.number().int().positive().optional().catch(undefined),
+  /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */
+  suppliersRead: z.literal(true).optional().catch(undefined),
 });
 export type Verification = z.infer<typeof Verification>;
 
@@ -1089,6 +1098,8 @@ export const AudienceRecipeSchema = z.object({
   entityType: z.enum(["people", "companies"]),
   /** The saved filter AST, as Clay returned it at Gate B. */
   filter: z.record(z.string(), z.unknown()),
+  /** With opt-outs or contacts in the filter or the query, which are then hidden here: the keyed hash of both as they were (core/kept-filter.ts). */
+  cutHash: z.string().optional(),
   /** The canonical DSL count query of the same cut, when the play had one (a new audience, or a reviewed existing one). */
   dsl: z.string().regex(AUDIENCE_COUNT_QUERY).nullable(),
   /** Member count when Gate B recorded the recipe (null when Clay couldn't count it), and the day it was counted. */
