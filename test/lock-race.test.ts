@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, beforeEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -45,6 +46,7 @@ async function proc(version: "new" | "old"): Promise<Proc> {
   return { who, lib: (await import(path)) as Lib };
 }
 
+const realNow = Date.now;
 const deadPid = Bun.spawnSync(["true"]).pid;
 const ref = { client: "acme", id: "p1" };
 let root = "";
@@ -432,7 +434,6 @@ test("a claim is on disk before it has its name, so a power cut can't leave it e
 
 test("the twin's lock: a claim that names nobody blocks it for 10 seconds and not for good", async () => {
   const { withTwinLock } = await import("../src/clay/twin-store.ts");
-  const { createHash } = await import("node:crypto");
   fresh();
   mkdirSync(root, { recursive: true });
   const lock = join(root, "twin.lock");
@@ -446,6 +447,27 @@ test("the twin's lock: a claim that names nobody blocks it for 10 seconds and no
   expect(withTwinLock(lock, () => "ran")).toBe("ran");
   expect(Date.now() - started).toBeGreaterThan(1_000);
   expect(readdirSync(root)).toEqual([]);
+});
+
+test("the twin's lock: a call that gives up names the process that never finished clearing it", async () => {
+  const { withTwinLock } = await import("../src/clay/twin-store.ts");
+  const lib = await import("../src/core/lease.ts");
+  fresh();
+  mkdirSync(root, { recursive: true });
+  const lock = join(root, "twin.lock");
+  const dead = `${deadPid}:dead`;
+  writeFileSync(lock, dead);
+  const stuck = Bun.spawn(["sleep", "60"]);
+  const now = spyOn(Date, "now");
+  try {
+    writeFileSync(`${lock}.${createHash("sha256").update(dead).digest("hex").slice(0, 16)}.gone`, JSON.stringify({ pid: stuck.pid, host: lib.hostName(), ...lib.identityFields(lib.bootId(), lib.procStartTime(stuck.pid)) }));
+    let at = realNow();
+    now.mockImplementation(() => (at += 1_000)); // the 20 seconds it waits, without waiting them
+    expect(() => withTwinLock(lock, () => {})).toThrow(new RegExp(`pid ${stuck.pid} on .* hasn't finished.*kill -CONT ${stuck.pid} `));
+  } finally {
+    now.mockRestore();
+    stuck.kill();
+  }
 });
 
 test("a process suspended while it clears a lock is the one named, and each command in the message frees the play", async () => {
@@ -473,6 +495,9 @@ test("a process suspended while it clears a lock is the one named, and each comm
         }
         throw new Error("it was not refused");
       };
+      // Suspended for over 10 seconds: its .reclaim file is another's to take by then, and only the claim still names it.
+      const old = new Date(Date.now() - 11_000);
+      utimesSync(`${leaseFile(b)}.reclaim`, old, old);
       for (const said of [refusal(() => withPlayLease(t.f, ref, () => {})), refusal(() => stopPlay(t.f, ref, { comment: "stuck", force: true }))]) {
         expect(said).toContain(`pid ${child.pid} on `);
         expect(said).not.toContain(String(deadPid));
