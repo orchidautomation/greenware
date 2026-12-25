@@ -288,23 +288,6 @@ test("what Research didn't confirm for this client's Salesforce is one line at G
   expect([atGate("live"), atGate("twin")]).toEqual([0, 1]);
   log(call(["actions", "test"], { mode: "twin" }));
   expect(atGate("live")).toBe(1);
-  // Of a person's answer, only their own words count, and only when they give the value and settle it.
-  const answered = (answer: string, { by = "human", question = "Is RecordType.DeveloperName New_Business the record type of new deals?", query = FIXED } = {}) => {
-    const { dir } = plan([lookup(query)]);
-    writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question, why: "x", default: "New_Business", source: "human", priority: "P0", status: "answered", answer, answeredBy: by }] }));
-    return planQueryNotes(dir, "live").guesses;
-  };
-  for (const answer of ["No, it isn't", "I don't know", "Yes", "Not New_Business, we use Net_New", "It isn’t New_Business", "New_Business I think", "New_Business, not sure", "New_Business if they have it", "Net_New", "Net_New, not New_Business"]) expect([answer, answered(answer)]).toEqual([answer, expect.stringContaining("New_Business")]);
-  expect(answered("New_Business", { by: "default" })).toContain("New_Business");
-  for (const answer of ["New_Business", "Yes, New_Business", "New_Business, not Renewal", "New_Business (not Renewal)", "New_Business, and not Net New"]) expect([answer, answered(answer)]).toEqual([answer, undefined]);
-  // Plain words about Salesforce name the field too, but not another system's field or another object's.
-  expect(answered("Closed Won", { question: "Which Salesforce stage means won?", query: WON })).toBeUndefined();
-  for (const answer of ["Closed Won Partner", "Closed Won Direct, not Closed Won", "Closed Won Direct, not Won"]) expect([answer, answered(answer, { question: "Which Salesforce stage means won?", query: WON })]).toEqual([answer, expect.stringContaining("Closed Won")]);
-  for (const [answer, sure] of [["Closed Won", false], ["Closed Won, not Won", false], ["Won", true], ["Yes, Won", true], ["Use Won", true]] as const) expect([answer, answered(answer, { question: "Which Salesforce stage means won?", query: WON.replace("Closed Won", "Won") }) === undefined]).toEqual([answer, sure]);
-  for (const question of ["Which stage means won?", "Which Clay field has the Salesforce stage?", "Which Salesforce lead source is best?"]) expect([question, answered("Closed Won", { question, query: WON })]).toEqual([question, expect.stringContaining("Closed Won")]);
-  const working = "SELECT Id FROM Lead WHERE Status = 'Working'";
-  expect(answered("Working", { question: "Which Salesforce lead status counts?", query: working })).toBeUndefined();
-  expect(answered("Working", { question: "Which Salesforce case status counts?", query: working })).toContain("Status 'Working'");
   // What every Salesforce has is no guess, and a name it doesn't publish is.
   expect(guesses("SELECT Id, Owner.Email FROM Opportunity WHERE IsWon = true AND CloseDate = LAST_N_DAYS:45")).toBeUndefined();
   expect(guesses("SELECT Id, StageNme FROM Opportunity")).toContain("the field StageNme, which Salesforce's own list of Opportunity fields doesn't have");
@@ -322,10 +305,85 @@ test("what Research didn't confirm for this client's Salesforce is one line at G
   for (const [object, where] of [["CampaignMember", "Status = 'Respondedd'"], ["Contract", "Status = 'Activatd'"], ["Order", "Status = 'Draftt'"], ["Quote", "Status = 'Aproved'"], ["AccountTeamMember", "TeamMemberRole = 'CSMM'"], ["Acount", "Acount.Name = 'Acme'"]]) expect([object, notes(`SELECT Id FROM ${object} WHERE ${where}`).unchecked]).toEqual([object, expect.stringContaining(`the fields and values of ${object}, an object Greenware has no list for, in Find won deals`)]);
   expect(notes("SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contract WHERE Status = 'Activatd')").unchecked).toContain("the fields and values of Contract");
   expect(notes("SELECT Id FROM Opportunity WHERE IsWon = true").unchecked).toBeUndefined();
+  // So is fixed text in a field of a related object with no list here.
+  for (const [object, where] of [["Account", "Owner.UserRole.Name = 'Acount Exec'"], ["Account", "Owner.Profile.Name = 'Sales'"], ["Lead", "Owner.Department = 'Sales'"], ["Opportunity", "Campaign.Type = 'Webiner'"], ["CampaignMember", "Campaign.Status = 'Activ'"], ["Opportunity", "Contract.Status = 'Activatd'"], ["Contact", "Acount.Name = 'Acme'"], ["Opportunity", "Partner__r.Name = 'Acme'"]]) expect([where, notes(`SELECT Id FROM ${object} WHERE ${where}`).unchecked]).toEqual([where, expect.stringContaining(`${where}, a field Greenware has no list for, in Find won deals`)]);
+  for (const where of ["Owner.Name = 'Riley Novak'", "Account.Industry = 'Energy'", "Owner.UserRole.Name = '{{role}}'"]) expect([where, notes(`SELECT Id FROM Opportunity WHERE ${where}`).unchecked]).toEqual([where, undefined]);
   // A query left out of the plan is named: nothing could check it.
   const open = plan([lookup(FIXED), "Tool (clay_action): Find accounts, `salesforce-lookup-via-soql`; the account query in `07-handoffs-graph.md`", lookup("SELECT … FROM Lead", "", "Find leads")]);
   expect(planQueryErrors(open.dir)).toEqual([]);
   expect(planQueryNotes(open.dir, "live").unchecked).toContain("the queries of Find accounts, Find leads, which the plan doesn't write out");
+});
+
+/** Gate A's notes on a play with this query, once a person answered this question. */
+function answered(question: string, answer: string, query: string, by = "human") {
+  const { ref, dir } = plan([lookup(query)]);
+  writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question, why: "x", default: "x", source: "human", priority: "P0", status: "answered", answer, answeredBy: by }] }));
+  return { ref, ...planQueryNotes(dir, "live") };
+}
+const won = (value = "Closed Won") => `SELECT Id FROM Opportunity WHERE StageName = '${value}'`;
+const STAGE = "Which Salesforce stage means won?";
+/** Our own lookalikes play asks it this way. */
+const MARKS = "What marks an opportunity as closed-won?";
+const TYPE = "Is RecordType.DeveloperName New_Business the record type of new deals?";
+const TYPES = "Which Salesforce record type do new deals have?";
+
+test("a person's answer settles a value only when nothing but plain words is left around it", () => {
+  const settled: [string, string, string][] = [
+    ...["Closed Won", "closed won", "Closed Won.", "\"Closed Won\"", "'Closed Won'", "Yes, Closed Won", "Use Closed Won", "It's Closed Won", "It’s only Closed Won", "Just Closed Won, please", "We use Closed Won", "Our stage is Closed Won", "StageName = 'Closed Won'", "Opportunity.StageName is Closed Won", "In Salesforce it's Closed Won", "Closed Won, no others", "Closed Won, nothing else", "Closed Won, not Closed Lost", "Closed Won (not Prospecting)", "Only Closed Won counts"].flatMap((a): [string, string, string][] => [[STAGE, a, won()], [MARKS, a, won()]]),
+    ...["New_Business", "Yes, New_Business", "New_Business, not Renewal", "New_Business, not renewals", "New_Business, not renewals or upsells", "New_Business, and not Net New", "The record type is New_Business", "New_Business, not Old_Business"].map((a): [string, string, string] => [TYPES, a, FIXED]),
+    // "Yes" settles only the value a question offers.
+    ...["Yes", "yes.", "Correct", "Yep, that's it", "Yes, not renewals"].map((a): [string, string, string] => [TYPE, a, FIXED]), ["Is Closed Won the Salesforce stage for won deals?", "Yes", won()],
+    ["Which Salesforce stages count?", "Closed Won and Signed", "SELECT Id FROM Opportunity WHERE StageName IN ('Closed Won', 'Signed')"], ["Which Salesforce stage means won?", "Won", won("Won")], ["Which Salesforce owner gets these?", "005000000000001AAA", "SELECT Id FROM Account WHERE OwnerId = '005000000000001AAA'"],
+  ];
+  const open: [string, string, string][] = [
+    ...["Signed rather than Closed Won", "Anything but Closed Won", "Closed Won is what Clay shows, we use Signed", "Signed. Closed Won is retired", "Signed", "Not Closed Won", "Closed Won until May, then Signed", "Closed Won Partner", "Closed Won Direct, not Won", "Closed Won or Signed", "Closed Won / Signed", "Closed Won?", "Is it Closed Won", "Closed Won, not sure", "Closed Won, not anymore", "Closed Won was the old one", "StageName != Closed Won", "~~Closed Won~~ Signed", "Closed Won ❌", "Closed Won for EMEA", "Closed Won 2024", "Ask Sam, Closed Won maybe", "Yes", "I don't know"].flatMap((a): [string, string, string][] => [[STAGE, a, won()], [MARKS, a, won()]]),
+    ...["No, it isn't", "I don't know", "Not New_Business, we use Net_New", "It isn’t New_Business", "New_Business I think", "New_Business if they have it", "Net_New", "Net_New, not New_Business", "Yes?", "Yes, but Net_New too"].map((a): [string, string, string] => [TYPE, a, FIXED]),
+    // A "Yes" to a question that offers two values, turns one down, or offers none.
+    ...["Is it New_Business or Net_New, the record type of new deals?", "Should we skip the record type New_Business for new deals?", "Isn't New_Business the wrong record type for new deals?", TYPES].map((q): [string, string, string] => [q, "Yes", FIXED]),
+    // Part of a longer name, and a question about nothing in Salesforce or something else in it.
+    [STAGE, "Closed Won", won("Won")], [STAGE, "Closed Won, not Won", won("Won")], [STAGE, "Closed Won", "SELECT Id FROM Opportunity WHERE StageName IN ('Closed Won', 'Won')"], ["Which Salesforce type is it?", "New Opportunity", "SELECT Id FROM Opportunity WHERE Type = 'New'"],
+    ...["Which stage means won?", "Which Clay field has the Salesforce stage?", "Which Salesforce lead source is best?", "Which AE owns the won deal?"].map((q): [string, string, string] => [q, "Closed Won", won()]),
+  ];
+  expect([settled.length >= 20, open.length >= 20]).toEqual([true, true]);
+  for (const [question, answer, query] of settled) expect([question, answer, answered(question, answer, query).guesses]).toEqual([question, answer, undefined]);
+  for (const [question, answer, query] of open) expect([question, answer, answered(question, answer, query).guesses]).toEqual([question, answer, expect.stringContaining("Guess:")]);
+  // An answer the agent filled in is no person's.
+  expect(answered(STAGE, "Closed Won", won(), "default").guesses).toContain("Closed Won");
+});
+
+test("a value confirmed on one object is a guess on another", () => {
+  const on = { Case: "SELECT Id FROM Case WHERE Status = 'Working'", Lead: "SELECT Id FROM Lead WHERE Status = 'Working'", Account: "SELECT Id FROM Account WHERE Type = 'Partner'", Opportunity: "SELECT Id FROM Opportunity WHERE Type = 'Partner'" };
+  const types = "SELECT Id FROM Case WHERE RecordType.DeveloperName = 'New_Business'";
+  for (const [question, answer, query, sure] of [
+    ["Which Salesforce case status counts?", "Working", on.Case, true], ["Which Salesforce case status counts?", "Working", on.Lead, false], ["Which Salesforce account type is it?", "Partner", on.Account, true], ["Which Salesforce account type is it?", "Partner", on.Opportunity, false], ["Which Case.Status counts?", "Working", on.Lead, false],
+    ["Which record type do cases have in Salesforce?", "New_Business", types, true], ["Which record type do cases have in Salesforce?", "New_Business", FIXED, false], [TYPES, "New_Business", types, false],
+    ["Which record type do cases have in Salesforce?", "New_Business", "SELECT Id FROM RecordType WHERE SobjectType = 'Case' AND DeveloperName = 'New_Business'", true], [TYPES, "New_Business", "SELECT Id FROM RecordType WHERE SobjectType = 'Case' AND DeveloperName = 'New_Business'", false],
+    // A question that names no object is about the only one the plan compares the field on.
+    ["Which Salesforce status counts?", "Working", on.Lead, true], ["Which Salesforce status counts?", "Working", "SELECT Id FROM Case WHERE Status = 'Working' AND Contact.Id IN (SELECT ConvertedContactId FROM Lead WHERE Status = 'Working')", false],
+  ] as const) expect([question, query, answered(question, answer, query).guesses === undefined]).toEqual([question, query, sure]);
+  // An answer may name the object itself.
+  const which = "Which record type does Salesforce use?";
+  expect([types, FIXED].map((query) => answered(which, "New_Business for deals", query).guesses === undefined)).toEqual([false, true]);
+  // The same goes for a lookup Research cites.
+  const cited = (query: string, evidence: string, asked: string) => planQueryNotes(plan([lookup(query)], { requirement: { status: "verified", source: "workspace", answer: "Working", evidence } }).dir, "live", salesforceReads([{ ts: "2026-12-25T00:00:00Z", play: "acme/x", stage: "build", mode: "live", class: "spend", exitCode: 0, args: ["workflows", "actions", "test", "pkg", "salesforce-lookup-via-soql", "--inputs", asked] }], "acme/x", "live")).guesses;
+  const CASES = "salesforce-lookup-via-soql: SELECT Status FROM Case returned Working";
+  expect(cited(on.Case, CASES, "SELECT Status FROM Case")).toBeUndefined();
+  expect(cited(on.Lead, CASES, "SELECT Status FROM Case")).toContain("Status 'Working'");
+  expect(cited(on.Lead, CASES, "SELECT Status FROM Lead")).toContain("Status 'Working'");
+  expect(cited(on.Lead, CASES.replace("Case", "Lead"), "SELECT Status FROM Case")).toContain("Status 'Working'");
+});
+
+test("an answer that names another value than the query looks for is a line near the top of Gate A", () => {
+  const { ref, answered: line } = answered(MARKS, "Signed rather than Closed Won", won());
+  expect(line).toBe("You answered \"Signed rather than Closed Won\"; the query of Find won deals looks for StageName 'Closed Won'.");
+  const gate = gateReviewLines(t.f, ref, "A").map((l) => l.text);
+  const at = (start: string) => gate.findIndex((x) => x.startsWith(start));
+  expect(at("You answered")).toBeGreaterThan(-1);
+  expect(at("You answered")).toBeLessThan(at("Your answers"));
+  expect(at("You answered")).toBeLessThan(at("Guess:"));
+  for (const answer of ["Signed", "Closed Won is what Clay shows, we use Signed", "Net_Won"]) expect([answer, answered(STAGE, answer, won()).answered]).toEqual([answer, expect.stringContaining(JSON.stringify(answer))]);
+  // Nothing for an answer that agrees, names no value, is about something else, or gives the value a query leaves out.
+  for (const [question, answer, query] of [[STAGE, "Closed Won", won()], [STAGE, "I don't know", won()], [STAGE, "No", won()], ["Which AE owns the won deal it resembles?", "Riley Novak", won()], [STAGE, "Closed Won", "SELECT Id FROM Opportunity WHERE StageName != 'Closed Lost'"], [STAGE, "Closed Won", "SELECT Id FROM Opportunity WHERE (NOT StageName = 'Closed Lost')"]] as const) expect([answer, query, answered(question, answer, query).answered]).toEqual([answer, query, undefined]);
 });
 
 test("the other lookups and writes: only a value written out that the tool can never take is a plan error", () => {
@@ -348,8 +406,8 @@ test("the other lookups and writes: only a value written out that the tool can n
   }
   // A valid query that can find nothing is a line too.
   const never = (rest: string) => { const { dir } = plan([lookup(`SELECT Id FROM Opportunity ${rest}`)]); expect(planQueryErrors(dir)).toEqual([]); return planQueryNotes(dir, "live").suspects; };
-  for (const [rest, says] of [["WHERE CloseDate > TODAY AND CloseDate < TODAY", "CloseDate > TODAY and CloseDate < TODAY can't be true together"], ["WHERE IsWon = true AND (Amount > 5 AND Amount <= 5)", "Amount > 5 and Amount <= 5"], ["WHERE CloseDate >= 2026-02-01 AND CloseDate <= 2026-01-01", "can't be true together"], ["LIMIT 0", "LIMIT 0 reads no record"]] as const) expect([rest, never(rest)]).toEqual([rest, expect.stringContaining(says)]);
-  for (const rest of ["WHERE CloseDate >= TODAY AND CloseDate <= TODAY", "WHERE CloseDate > TODAY OR CloseDate < TODAY", "WHERE Amount >= 5 AND Amount <= 5", "WHERE Amount > 5 AND Amount >= 5 AND Amount < 6", "WHERE CloseDate > LAST_N_DAYS:30 AND CloseDate < NEXT_N_DAYS:30", "WHERE CloseDate = THIS_YEAR AND CloseDate <= TODAY", "LIMIT 1"]) expect([rest, never(rest)]).toEqual([rest, undefined]);
+  for (const [rest, says] of [["WHERE CloseDate > TODAY AND CloseDate < TODAY", "CloseDate > TODAY and CloseDate < TODAY can't be true together"], ["WHERE IsWon = true AND (Amount > 5 AND Amount <= 5)", "Amount > 5 and Amount <= 5"], ["WHERE CloseDate >= 2026-02-01 AND CloseDate <= 2026-01-01", "can't be true together"], ["LIMIT 0", "LIMIT 0 reads no record"], ["WHERE CloseDate > LAST_N_DAYS:45 AND CloseDate <= TODAY", "may find nothing; use CloseDate = LAST_N_DAYS:45"]] as const) expect([rest, never(rest)]).toEqual([rest, expect.stringContaining(says)]);
+  for (const rest of ["WHERE CloseDate >= TODAY AND CloseDate <= TODAY", "WHERE CloseDate > TODAY OR CloseDate < TODAY", "WHERE Amount >= 5 AND Amount <= 5", "WHERE Amount > 5 AND Amount >= 5 AND Amount < 6", "WHERE CloseDate > LAST_N_DAYS:30 AND CloseDate < NEXT_N_DAYS:30", "WHERE CloseDate = THIS_YEAR AND CloseDate <= TODAY", "WHERE CloseDate = THIS_MONTH AND CloseDate >= 2027-01-01", "WHERE CloseDate < 2020-01-01 AND CloseDate > TODAY", "LIMIT 1"]) expect([rest, never(rest)]).toEqual([rest, undefined]);
   // A step that is right has no line at all.
   for (const node of [step("create-object", "`object_fields|OwnerId: owner.Id`, `object_fields|WhatId: account Id from node 4`"), step("slack-send-message-to-dm", "`recipientType: email`, `recipient: $.owner_email`"), "Code: Read `$.result.wasSent` of `slack-send-message-to-dm`", "Code: Read the warehouse with `SELECT * FROM crm.accounts` for Salesforce"]) expect([node, planQueryNotes(plan([node]).dir, "live")]).toEqual([node, {}]);
 });

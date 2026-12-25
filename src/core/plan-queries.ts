@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { publishedObject } from "../clay/soql-fields.ts";
-import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlDoubts, soqlNever, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "../clay/soql.ts";
+import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlDoubts, soqlNever, soqlProblems, type SoqlQuery, soqlTests, soqlWanted, withSubqueries } from "../clay/soql.ts";
 import { simulatedLookupGap, simulatedObjects, simulatedSoqlGaps } from "../clay/twin-crm.ts";
 import type { LedgerCall } from "./ledger.ts";
 import { loadRequirements } from "./requirements.ts";
@@ -224,6 +224,8 @@ function inputFindings(n: PlanNode): InputFinding[] {
 // ── Gate A ──
 
 export interface PlanQueryNotes {
+  /** A person's answer about a field, and the other value the query looks for in it. */
+  answered?: string;
   /** Fields and values of a query that nothing confirmed for this client's Salesforce. */
   guesses?: string;
   /** Simulated Clay only: what it can't answer, so Build can't test it. */
@@ -245,6 +247,10 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   const { written, unwritten } = queriesOf(nodes);
   const known = confirmations(dir, reads);
   const guesses = new Map<string, string>();
+  const answered = new Set<string>();
+  /** The objects this plan compares each field on: a question that names no object is about the only one. */
+  const tested = new Map<string, Set<string>>();
+  for (const q of written) for (const one of withSubqueries(q.parsed)) for (const c of claimsOf(one)) tested.set(c.field, (tested.get(c.field) ?? new Set()).add(c.on));
   const gaps = new Set<string>();
   const names = [...new Set(unwritten.map((n) => nameOf(n) || label(n)))];
   const unchecked = new Set(names.length ? [`the quer${names.length > 1 ? "ies" : "y"} of ${names.join(", ")}, which the plan doesn't write out`] : []);
@@ -261,6 +267,13 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
     for (const what of soqlDoubts(q.parsed)) unchecked.add(`${what}, in ${q.name}`);
     for (const one of withSubqueries(q.parsed)) {
       for (const what of guessesOf(one, known)) guesses.set(what, guesses.get(what) ?? q.name);
+      for (const c of claimsOf(one)) {
+        const claim = { ...c, alone: tested.get(c.field)!.size === 1 };
+        if (known.some((k) => k.value(claim))) continue;
+        guesses.set(c.what, guesses.get(c.what) ?? q.name);
+        for (const k of known) for (const said of c.wanted ? [k.differs?.(claim)] : []) if (said) answered.add(`You answered ${JSON.stringify(said)}; the query of ${q.name} looks for ${c.what}.`);
+      }
+      for (const what of unlistedOf(one)) unchecked.add(`${what}, a field Greenware has no list for, in ${q.name}`);
       for (const what of soqlNever(one)) suspects.add(`${what}, in ${q.name}`);
       // An object the reference file doesn't list, or a typo: `guessesOf` can't tell which of its fields hold a fixed value.
       if (one.object && !publishedObject(one.object) && !/__\w$/.test(one.object)) unchecked.add(`the fields and values of ${one.object}, an object Greenware has no list for, in ${q.name}`);
@@ -284,6 +297,7 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
     ...(empty.size ? [`nothing says what happens when ${steps(empty)} is empty`] : []),
   ];
   return {
+    ...(answered.size ? { answered: [...answered].join(" ") } : {}),
     ...(guesses.size ? { guesses: `Guess: nothing confirms for this client's Salesforce ${[...guesses].map(([what, step]) => `${what} (${step})`).join("; ")}. If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce` } : {}),
     ...(gaps.size ? { notSimulated: `Simulated Clay can't answer ${all(gaps)}. Real Clay can, but Build here will stop on it: reject to Plan for another form, or run this play on live Clay` } : {}),
     ...(unchecked.size ? { unchecked: `Not checked in the plan's Salesforce queries: ${all(unchecked)}` } : {}),
@@ -355,31 +369,80 @@ export function salesforceReads(calls: LedgerCall[], play: string, clay: "live" 
 /** A value of a query that only this client's Salesforce settles. */
 interface Claim {
   value: string;
-  /** Salesforce's names for the field it is in. Empty for a record's own Id. */
+  /** Salesforce's name for the field, and RecordType for either of a record type's names. */
+  field: string;
+  /** What may name that field in a text. Empty for a record's own Id. */
   beside: string[];
-  /** The object that field is on. */
+  /** The object that field is on. For a record type, the object it is a type of. */
   on: string;
+  /** The other values the query compares the field with. */
+  others: string[];
 }
 /** One thing the play knows, and what it settles. */
 interface Known {
-  value(claim: Claim): boolean;
+  value(claim: Claim & { alone: boolean }): boolean;
   /** A field, or an object, by its name. */
   name(name: string, on: string): boolean;
+  /** A person's own words about this field, when they name another value or turn this one down. */
+  differs?(claim: Claim & { alone: boolean }): string | undefined;
 }
 
-/** With one of these a text may say the opposite, that nothing was found, or that nobody is sure. */
-const IN_DOUBT = /\?|(?<![\w.,:-])0(?![\w,:-]|\.\d)|\b(?:no|not|never|none|nothing|null|zero|empty|without|\w+n't|cannot|unsure|unknown|unclear|untested|unverified|unconfirmed|unavailable|maybe|perhaps|probably|possibly|likely|might|may|could|should|would|if|unless|think|believe|guess\w*|assum\w*|infer\w*|expect\w*|needs?|pending|todo|planned|example|fail\w*|error\w*|denied|refused|rejected|timed out|wrong|used to|formerly|previously|old|instead|except)\b|invalid/i;
-/** ", not Renewal": what the value is not, by a name of its own, which leaves the value itself in no doubt. */
-const NOT_ANOTHER = /[\s,;(]*\b(?:and |but )?not\s+(["'`]?)(?:[A-Z][\w-]*|\w*_\w+)(?: [A-Z][\w-]*)*\1\)?(?=\s*(?:[.,;)]|$))/g;
-/** Whether a text has this value as a whole: "Closed Won Partner" is another stage than "Closed Won", and so is "Won". */
-const gives = (text: string, value: string) =>
-  mentions(text, value) && !new RegExp(`\\b(?!(?:Yes|Use|Only|Just|The|Salesforce|Opportunity|Stage|Status|Type|Name)\\b)[A-Z][a-z]+ +${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?!\\w)|(?<!\\w)${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} +[A-Z]`).test(text);
-/** Whether a text gives this value and leaves no doubt about it. */
-function settles(text: string, value: string): boolean {
-  const plain = text.replace(/[‘’]/g, "'").trim();
-  const rest = plain.replace(NOT_ANOTHER, "");
-  return gives(rest, value) && !IN_DOUBT.test(rest.split(value).join(" "));
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const whole = (text: string) => new RegExp(`(?<![A-Za-z0-9_])${literal(text)}(?![A-Za-z0-9_])`, "gi");
+
+/**
+ * The only words an answer may have around a value it settles. A list of words that cast doubt would never be complete:
+ * "Signed rather than Closed Won" has none. So any other word leaves the value a guess.
+ */
+const PLAIN = new Set("yes yep yeah correct right ok okay sure exactly please i we us our the that this that's it it's its is are be use uses using call called named means marks counts count only just always all one and in on for as of stage stages status type types record name field value deal deals opportunity opportunities salesforce".split(" "));
+/** And a question a plain "Yes" settles: "Is Closed Won the stage for won deals?" */
+const ASKED = new Set([...PLAIN, ..."do does should you your they their client client's mark mean won win wins new closed-won".split(" ")]);
+/** What an answer may say the value is not: ", not Renewal", ", no others". */
+const KIND = "(?:others?|renewals?|expansions?|upsells?|up-sells?|cross-sells?|add-ons?|existing(?: business| customers?)?|(?:closed[ -])?lost|open|net new|prospecting|qualification|proposal|negotiation|partners?|pilots?|trials?|\\w*_\\w+)";
+const NOT_OTHERS = new RegExp(`[\\s,;(–—-]*\\b(?:and |but )?(?:nothing else|(?:not|no|excluding) (?:the |any )?["'\`]?${KIND}["'\`]?(?: (?:or|nor|and) (?:the |any )?["'\`]?${KIND}["'\`]?)*(?: (?:deals?|stages?|types?|ones|opportunities))?)\\)?(?=\\s*(?:[.,;)!]|$))`, "gi");
+/** `StageName` as words: "stage". */
+const inWords = (name: string) => name.replace(/__c$/i, "").replace(/(?<=.)(?:Name|Id)$/, "").replace(/_+|(?<=[a-z])(?=[A-Z])/g, " ").trim().toLowerCase();
+
+/** Whether nothing but these words is left of a text, once the names of the field are taken out. */
+function onlyWords(text: string, field: string[], words: Set<string>): boolean {
+  let rest = text.replace(NOT_OTHERS, "");
+  for (const name of field.filter((x) => /[a-z][A-Z]|_/.test(x))) rest = rest.replace(new RegExp(`(?:\\b\\w+\\.)*\\b${literal(name)}\\b`, "g"), "");
+  const own = new Set(field.flatMap((x) => inWords(x).split(" ")));
+  if (/[^\s\w.,;:!?()'"`=\u0001\u2013\u2014-]|!=/.test(rest)) return false;
+  // A capital inside a sentence is part of a name, such as "New Opportunity".
+  return [...rest.matchAll(/[\w'-]*\w[\w'-]*/g)].every((m) => {
+    const word = m[0].replace(/^['-]+|['-]+$/g, "");
+    const starts = /(?:^|[.;:!])[\s"'`(]*$/.test(rest.slice(0, m.index)) || /^(?:I|Salesforce)$/.test(word);
+    return (starts || word === word.toLowerCase()) && (words.has(word.toLowerCase()) || own.has(word.toLowerCase()));
+  });
 }
+const straight = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
+/** Whether a text gives this value and says nothing that isn't plain. `others` are values of the same query, which it may give too. */
+function settles(text: string, value: string, field: string[], others: string[] = []): boolean {
+  let rest = straight(text);
+  if (!whole(value).test(rest) || rest.includes("?") || /^is\b/i.test(rest)) return false;
+  // This value first: "Closed Won" gives no stage called "Won".
+  for (const x of [value, ...others]) rest = rest.replace(whole(x), "\u0001");
+  return onlyWords(rest, field, PLAIN);
+}
+/** Whether a plain "Yes" answers a question that offers this value and nothing else. */
+const saysYes = (question: string, answer: string, value: string, field: string[]): boolean =>
+  /^(?:yes|yep|yeah|correct|right|ok|okay|sure|exactly)\b/i.test(straight(answer)) && !straight(answer).includes("?") && onlyWords(straight(answer), [], PLAIN) && whole(value).test(straight(question)) && onlyWords(straight(question).replace(whole(value), "\u0001"), field, ASKED);
+
+/** With one of these, evidence may say the opposite, that nothing was found, or that nobody is sure. */
+const IN_DOUBT = /\?|(?<![\w.,:-])0(?![\w,:-]|\.\d)|\b(?:no|not|never|none|nothing|null|zero|empty|without|\w+n't|cannot|unsure|unknown|unclear|untested|unverified|unconfirmed|unavailable|maybe|perhaps|probably|possibly|likely|might|may|could|should|would|if|unless|think|believe|guess\w*|assum\w*|infer\w*|expect\w*|needs?|pending|todo|planned|example|fail\w*|error\w*|denied|refused|rejected|timed out|wrong|used to|formerly|previously|old|instead|except)\b|invalid/i;
+/** Whether what a lookup brought back has this value as a whole: "Closed Won Partner" is another stage than "Closed Won", and so is "Won". */
+const gives = (text: string, value: string) => mentions(text, value) && !new RegExp(`\\b(?!(?:Opportunity|Stage|Status|Type|Name)\\b)[A-Z][a-z]+ +${literal(value)}(?!\\w)|(?<!\\w)${literal(value)} +[A-Z]`).test(text);
+
+const OBJECTS = ["Account", "Case", "Contact", "Contract", "Lead", "Opportunity", "Order", "Quote", "Task", "Campaign", "Event", "User"];
+/** The objects a text names, a deal being an opportunity. */
+const objectsIn = (text: string, on: string) => [...new Set([...OBJECTS, on])].filter((o) => [o, `${o}s`, o.replace(/y$/, "ies"), ...(o === "Opportunity" ? ["deal", "deals"] : [])].some((x) => mentions(text, x)));
+/** Many objects have a Status or a Type, so a value on one says nothing of another. A stage is only on an opportunity, and an ID is only one record's. */
+const oneObject = (c: Claim) => c.field === "StageName" || RECORD_ID.test(c.value);
+const aboutObject = (text: string, c: Claim): boolean => {
+  const named = objectsIn(text, c.on);
+  return oneObject(c) || (named.length === 1 && named[0] === c.on);
+};
 
 const LOOKS_UP = /\bsalesforce-lookup-[\w-]+|\bselect\b[\s\S]+\bfrom\b|\bruns steps\b/i;
 /** Another place the same value may come from: Clay's own copy of the data, another tool, or a file. */
@@ -387,14 +450,14 @@ const ELSEWHERE = /list-values|audiences?\b|synced|\bclay (?:field|list|table)|h
 const CAME_BACK = /->|→|=>|\b(?:returns|returned|gave|found|answered|came back with)\b/i;
 const SOME_ROWS = /(?<![\w.,-])[1-9][\d,]*\s+(?:rows?|records?|results?|deals?|opportunit(?:y|ies)|accounts?|contacts?|leads?|cases?|tasks?|users?)\b/i;
 /** Whether evidence cites a lookup in Salesforce that brought back this value, or a field when `beside` is empty, in one sentence of its own. */
-function broughtBack(evidence: string, value: string, beside: string[]): boolean {
+function broughtBack(evidence: string, value: string, beside: string[], about: (sentence: string) => boolean): boolean {
   return evidence.split(/;|\n|\.\s+/).some((s) => {
     const at = CAME_BACK.exec(s);
-    if (!at || !LOOKS_UP.test(s.slice(0, at.index)) || ELSEWHERE.test(s) || (beside.length && !beside.some((w) => mentions(s, w)))) return false;
+    if (!at || !about(s) || !LOOKS_UP.test(s.slice(0, at.index)) || ELSEWHERE.test(s) || (beside.length && !beside.some((w) => mentions(s, w)))) return false;
     const [asked, back] = [s.slice(0, at.index), s.slice(at.index + at[0].length)];
     if (beside.length ? gives(back, value) : mentions(back, value)) return true;
     // Rows that a filter on exactly this value let through hold it too.
-    const filter = new RegExp(`([\\w.]+)\\s*=\\s*'${value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}'`, "i").exec(asked);
+    const filter = new RegExp(`([\\w.]+)\\s*=\\s*'${literal(value)}'`, "i").exec(asked);
     return !!filter && beside.some((w) => mentions(filter[1]!, w)) && !/\bor\b/i.test(asked) && SOME_ROWS.test(back);
   });
 }
@@ -409,11 +472,11 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
     // Another play's reads may have been simulated, and this one can't tell.
     if (r.status !== "verified" || r.source === "precedent" || r.source === "none" || /simulat|\btwin\b|[0-9A-Z]{3}SIM\d/i.test(`${r.answer} ${r.evidence}`)) continue;
     if (IN_DOUBT.test(r.evidence.replace(/[‘’]/g, "'"))) continue;
-    const made = (names: string[]) => reads.lookups.some((a) => !names.length || names.some((w) => mentions(a, w))) || reads.runs.some((ids) => ids.length > 0 && ids.every((id) => r.evidence.includes(id)));
+    const made = (names: string[], on = "") => reads.lookups.some((a) => (!names.length || names.some((w) => mentions(a, w))) && (!on || mentions(a, on))) || reads.runs.some((ids) => ids.length > 0 && ids.every((id) => r.evidence.includes(id)));
     out.push({
-      value: (c) => settles(r.answer, c.value) && made(c.beside) && broughtBack(r.evidence, c.value, c.beside),
+      value: (c) => settles(r.answer, c.value, c.beside, c.others) && made(c.beside, oneObject(c) ? "" : c.on) && broughtBack(r.evidence, c.value, c.beside, (s) => aboutObject(s, c)),
       name: (name, on) => {
-        if (made([name]) && broughtBack(r.evidence, name, [])) return true;
+        if (made([name], on) && broughtBack(r.evidence, name, [], (s) => mentions(s, on))) return true;
         const listed = r.evidence.split(/;|\n|\.\s+/).some((s) => /dynamic-fields/i.test(s) && /salesforce|\b(?:create|update|upsert)-object\b/i.test(s) && !ELSEWHERE.test(s) && mentions(s, name));
         return listed && reads.fieldLists.some((a) => mentions(a, on));
       },
@@ -421,10 +484,19 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
   }
   try {
     const file = QuestionsFile.safeParse(JSON.parse(read(dir, "questions.json") || "null"));
-    // The question's own words are the agent's: only the answer can give a value.
+    // The question's own words are the agent's: only the answer can give a value, or a plain "Yes" to the one it offers.
     if (file.success) for (const x of file.data.questions) if (x.answeredBy === "human" && x.answer) {
-      const [answer, about] = [x.answer, `${x.question}\n${x.answer}`];
-      out.push({ value: (c) => settles(answer, c.value) && (!c.beside.length || asksAbout(about, c)), name: (name) => settles(answer, name) });
+      const { question, answer } = x;
+      const gave = (value: string, field: string[], others?: string[]) => settles(answer, value, field, others) || saysYes(question, answer, value, field);
+      out.push({
+        value: (c) => gave(c.value, c.beside, c.others) && (RECORD_ID.test(c.value) || (asksAbout(question, c) && (oneObject(c) || objectsIn(answer.replace(whole(c.value), ""), c.on).every((o) => o === c.on)))),
+        name: (name) => gave(name, [name]),
+        differs: (c) => {
+          const said = straight(answer);
+          const short = said.split(/\s+/).length <= 4 && /\w_\w|(?<!\w)(?!(?:I|No|Not|None|Maybe|Unsure|Unknown|Yes|Ok|Okay|Don't|Either|Any|Ask|Skip)\b)[A-Z][a-z]/.test(said);
+          return asksAbout(question, c) && (short || whole(c.value).test(said)) ? (said.length > 120 ? `${said.slice(0, 119)}…` : said) : undefined;
+        },
+      });
     }
   } catch {
     // A questions.json that can't be read confirms nothing, and Clarify's own check reports it.
@@ -432,17 +504,43 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
   return out;
 }
 
-/** Whether a question and its answer are about this field: by Salesforce's name for it, or in plain words about Salesforce ("Which Salesforce stage means won?"). */
-function asksAbout(text: string, { beside, on }: Claim): boolean {
-  if (beside.some((w) => /[A-Z].*[A-Z]|_/.test(w) && mentions(text, w))) return true;
-  if (!/\b(?:salesforce|sfdc)\b/i.test(text) || ELSEWHERE.test(text)) return false;
-  const plain = beside.map((w) => w.replace(/__c$/i, "").replace(/(?<=.)(?:Name|Id)$/, "").replace(/_+|(?<=[a-z])(?=[A-Z])/g, " ").trim());
-  if (!plain.some((w) => mentions(text, w) || mentions(text, `${w}s`))) return false;
-  // Several objects have a field called Status or Type, so the question must not be about another one.
-  const others = ["Account", "Case", "Contact", "Contract", "Lead", "Opportunity", "Order", "Quote", "Task", "Campaign"].filter((o) => mentions(text, o) || mentions(text, o.replace(/y$/, "ie") + "s"));
-  return !beside.some((w) => /^(?:Status|Type|Rating|Reason)$/.test(w)) || !others.length || others.includes(on);
+/** Whether a question is about this field of this object: by Salesforce's name for it, or in plain words about Salesforce ("Which Salesforce stage means won?"). */
+function asksAbout(question: string, c: Claim & { alone: boolean }): boolean {
+  const named = objectsIn(question, c.on);
+  if (!oneObject(c) && !(named.length ? aboutObject(question, c) : c.alone)) return false;
+  if (c.beside.some((w) => /[a-z][A-Z]|_/.test(w) && mentions(question, w))) return true;
+  if (ELSEWHERE.test(question) || !(/\b(?:salesforce|sfdc)\b/i.test(question) || named.includes(c.on))) return false;
+  // "What marks an opportunity as closed-won?" asks for a stage without the word.
+  if (c.field === "StageName" && /\bclosed[- ]won\b|\b(?:marks?|means?|counts?)\b.*\bwon\b/i.test(question)) return true;
+  return c.beside.some((w) => mentions(question, inWords(w)) || mentions(question, `${inWords(w)}s`));
 }
 
+/** The fixed values of a query that are a list each client sets for itself, a record type's names, a fixed ID, or in the client's own fields. */
+function claimsOf(q: SoqlQuery): (Claim & { what: string; wanted: boolean })[] {
+  if (!q.object) return [];
+  const wanted = new Set(soqlWanted(q.where));
+  const sobject = soqlTests(q.where).find((t) => t.field.at(-1) === "SobjectType" && t.op === "=")?.values[0];
+  const out = soqlTests(q.where).filter((t) => !t.fn).flatMap((t) => {
+    const f = resolveField(q.object, t.field);
+    const own = f.path.at(-1)!;
+    const isType = (f.on === "RecordType" || t.field.at(-2) === "RecordType") && /^(?:Developer)?Name$/i.test(own);
+    if (!(f.type === "id" || f.type === "ref" || ((f.type === "picklist" || f.type === "multi") && f.on !== "Name" && own !== "SobjectType") || isType || (!f.type && /__c$/.test(own)) || (!f.on && t.field.at(-2) === "RecordType"))) return [];
+    // What a record type is a type of: the object before it, or the SobjectType its own query asks for.
+    const on = !isType ? (f.on ?? (t.field.length === 1 ? q.object : t.field.slice(0, -1).join("."))) : t.field.length > 1 ? (t.field.length === 2 ? q.object : (resolveField(q.object, [...t.field.slice(0, -2), "Id"]).on ?? "")) : sobject?.kind === "text" ? sobject.text : "RecordType";
+    const beside = own === "Id" ? [] : isType ? ["RecordType", "record type", "DeveloperName"] : [own];
+    return t.values.flatMap((v) => (v.kind === "text" && !v.filled && v.text.trim() ? [{ value: v.text, field: isType ? "RecordType" : own, beside, on, others: [] as string[], what: `${f.path.join(".")} '${v.text}'`, wanted: wanted.has(t) && ["=", "IN"].includes(t.op) }] : []));
+  });
+  return out.map((c) => ({ ...c, others: out.filter((x) => x !== c && x.wanted && c.wanted && x.field === c.field && x.on === c.on && x.value !== c.value).map((x) => x.value) }));
+}
+/** Fixed text compared with a field of a related object the reference file doesn't list: `Owner.UserRole.Name = 'Account Exec'`. */
+const unlistedOf = (q: SoqlQuery): string[] =>
+  !q.object ? [] : soqlTests(q.where).flatMap((t) => {
+    const f = resolveField(q.object, t.field);
+    if (t.field.length < 2 || f.type || (f.on && f.on !== "Name") || /__c$/.test(f.path.at(-1)!) || t.field.at(-2) === "RecordType") return [];
+    return t.values.flatMap((v) => (v.kind === "text" && !v.filled && v.text.trim() ? [`${f.path.join(".")} ${t.op} '${v.text}'`] : []));
+  });
+
+/** The fields and objects of a query that nothing confirms. `claimsOf` has its values. */
 function guessesOf(q: SoqlQuery, known: Known[]): string[] {
   const out: string[] = [];
   if (!q.object) return out;
@@ -458,16 +556,6 @@ function guessesOf(q: SoqlQuery, known: Known[]): string[] {
     if (seen.has(name.toLowerCase()) || f.type) continue;
     seen.add(name.toLowerCase());
     if (custom ? !hasField(custom, f.on) : f.on && f.on !== "Name" && !hasField(own, f.on)) out.push(`the field ${name}${custom ? "" : `, which Salesforce's own list of ${f.on} fields doesn't have`}`);
-  }
-  for (const t of tests) {
-    if (t.fn) continue;
-    const f = resolveField(q.object, t.field);
-    const own = f.path.at(-1)!;
-    // A list of values each client sets for itself, a record type's names, a fixed ID and the client's own fields.
-    const theirs = f.type === "id" || f.type === "ref" || ((f.type === "picklist" || f.type === "multi") && f.on !== "Name" && own !== "SobjectType") || (f.on === "RecordType" && /^(?:Developer)?Name$/.test(own)) || (!f.type && /__c$/.test(own)) || (!f.on && t.field.at(-2) === "RecordType");
-    if (!theirs) continue;
-    const beside = own === "Id" ? [] : f.on === "RecordType" || t.field.at(-2) === "RecordType" ? ["RecordType", "record type", "record types", "DeveloperName"] : [own];
-    for (const v of t.values) if (v.kind === "text" && !v.filled && v.text.trim() && !known.some((k) => k.value({ value: v.text, beside, on: f.on ?? q.object }))) out.push(`${f.path.join(".")} '${v.text}'`);
   }
   return [...new Set(out)];
 }

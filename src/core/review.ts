@@ -300,10 +300,13 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 /** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
-function queryLines(f: Factory, play: PlayState): ReviewLine[] {
-  if (play.deliverable !== "workflow") return [];
+/** `answered` is a person's answer the query goes against, which stands near the top. */
+function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
+  if (play.deliverable !== "workflow") return { answered: [], rest: [] };
   const reads = salesforceReads(readLedger(f, play.client).calls, refString(play), f.config.clay);
-  return Object.values(planQueryNotes(playDir(f, play), f.config.clay, reads)).map((text: string) => ({ text, tone: "warn" as const }));
+  const { answered, ...rest } = planQueryNotes(playDir(f, play), f.config.clay, reads);
+  const lines = (texts: string[]) => texts.map((text) => ({ text, tone: "warn" as const }));
+  return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
 }
 
 /** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
@@ -318,7 +321,8 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queryLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    const queries = queryLines(f, play);
+    return plainLines([target, ...cost, ...queries.answered, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];

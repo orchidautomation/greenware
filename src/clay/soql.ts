@@ -871,6 +871,8 @@ function idList(c: SoqlCondition): boolean {
 
 /** Every comparison of a condition. */
 export const soqlTests = (c: SoqlCondition | undefined): SoqlTest[] => (!c ? [] : "test" in c ? [c.test] : "not" in c ? soqlTests(c.not) : ("all" in c ? c.all : c.any).flatMap(soqlTests));
+/** The comparisons a query looks for records with: not one under a NOT. */
+export const soqlWanted = (c: SoqlCondition | undefined): SoqlTest[] => (!c || "not" in c ? [] : "test" in c ? [c.test] : ("all" in c ? c.all : c.any).flatMap(soqlWanted));
 /** The comparisons every record returned has to pass. */
 const required = (c: SoqlCondition | undefined): SoqlTest[] => (!c ? [] : "test" in c ? [c.test] : "all" in c ? c.all.flatMap(required) : []);
 /** A query and every query inside it. */
@@ -1088,7 +1090,7 @@ export function soqlRange(name: string, n = 0, now = Date.now()): { from: number
 /** What makes a valid query find nothing whatever Salesforce holds: LIMIT 0, or limits on one field that leave no value. */
 export function soqlNever(q: SoqlQuery): string[] {
   const out = q.limit === 0 ? ["LIMIT 0 reads no record"] : [];
-  const fields = new Map<string, { low: number; high: number; lowOut: boolean; highOut: boolean; said: string[] }>();
+  const fields = new Map<string, { low: number; high: number; lowOut: boolean; highOut: boolean; said: string[]; wide?: string }>();
   for (const t of required(q.where)) {
     const [v] = t.values;
     if (t.fn || !v || t.values.length > 1 || !["=", "<", "<=", ">", ">="].includes(t.op)) continue;
@@ -1097,7 +1099,8 @@ export function soqlNever(q: SoqlQuery): string[] {
     const span = v.kind === "number" ? [v.number, v.number] : v.kind === "datetime" ? [v.at, v.at] : v.kind === "date" ? [v.at, v.at + DAY - 1] : days ? [days.from * DAY, (days.to + 1) * DAY - 1] : null;
     if (!span) continue;
     const [first, last] = span as [number, number];
-    const key = t.field.join(".").toLowerCase();
+    // A relative date moves with the day the play runs, so it is never held against a fixed one.
+    const key = `${t.field.join(".").toLowerCase()} ${v.kind === "range"}`;
     const f = fields.get(key) ?? { low: -Infinity, high: Infinity, lowOut: false, highOut: false, said: [] };
     const low = t.op === ">" ? last : t.op === ">=" || t.op === "=" ? first : -Infinity;
     const high = t.op === "<" ? first : t.op === "<=" || t.op === "=" ? last : Infinity;
@@ -1106,8 +1109,10 @@ export function soqlNever(q: SoqlQuery): string[] {
     f.low = Math.max(f.low, low);
     f.high = Math.min(f.high, high);
     f.said.push(`${t.field.join(".")} ${t.op} ${v.kind === "number" ? v.number : v.kind === "range" ? `${v.name}${v.n === undefined ? "" : `:${v.n}`}` : (v as { text: string }).text}`);
+    // Whether > or < a range of days counts from its first day or its last isn't on Salesforce's page.
+    if (days && days.from !== days.to && /^[<>]$/.test(t.op)) f.wide = `${t.field.join(".")} = ${v.kind === "range" ? `${v.name}${v.n === undefined ? "" : `:${v.n}`}` : ""}`;
     fields.set(key, f);
   }
-  for (const f of fields.values()) if (f.low > f.high || (f.low === f.high && (f.lowOut || f.highOut))) out.push(`${f.said.join(" and ")} can't be true together, so the query finds nothing`);
+  for (const f of fields.values()) if (f.low > f.high || (f.low === f.high && (f.lowOut || f.highOut))) out.push(f.wide ? `${f.said.join(" and ")} may find nothing; use ${f.wide}` : `${f.said.join(" and ")} can't be true together, so the query finds nothing`);
   return out;
 }
