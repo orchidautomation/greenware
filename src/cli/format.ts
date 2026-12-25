@@ -3,6 +3,7 @@
  * Everything here is for people: `--json` output never goes through it.
  * Color is used only when stdout is a terminal and NO_COLOR is unset, so piped output stays plain.
  */
+import { canFollow } from "../core/comments.ts";
 
 const useColor = (): boolean => Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
 const paint = (code: string) => (s: string) => (useColor() ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -66,9 +67,9 @@ export function table(head: string[], rows: string[][], opts: TableOptions = {})
   return [dim(line(head)), ...rows.map(line)].join("\n");
 }
 
-/** The line every human output that leaves something to do ends with: the exact command to run next. */
+/** The line every human output that leaves something to do ends with: the exact command to run next. `why` is one that src/core/comments.ts lists for it. */
 export function nextLine(command: string, why?: string): string {
-  return `${dim("next:")} ${command}${why ? dim(`   # ${why}`) : ""}`;
+  return `${dim("next:")} ${command}${why && canFollow(command, why) ? dim(`   # ${why}`) : ""}`;
 }
 
 /**

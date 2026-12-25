@@ -169,12 +169,12 @@ export const PlayState = z.object({
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
-   * needs-ruling.md between Plan's attempts: hashes of the paragraphs Greenware wrote there last, and the questions the
-   * planner wrote there itself, which reach the person even when no decision asks them. Dropped once a person has answered.
+   * needs-ruling.md between Plan's attempts: hashes of the paragraphs Greenware wrote there last, and all
+   * the planner wrote there itself (`aside`), which Gate A shows word for word and asks about. Dropped once a person has answered it and the plan goes back.
    */
   planAsks: z.object({
     wrote: z.array(z.string()),
-    asked: z.array(z.object({ id: z.string(), question: z.string(), recommendation: z.string().nullable(), quoted: z.literal(true).optional() })),
+    aside: z.string().min(1).optional(),
   }).optional(),
   verifiedReportHash: z.string().optional(),
   /**

@@ -42,7 +42,7 @@ Read the status (the word after the stage) to know whose turn it is:
 | --- | --- | --- |
 | `ready` | Greenware's; nothing is running it yet | `gw run <client>/<play>` (or wait for the next scheduled `gw run`) |
 | `running` | Greenware's | `gw wait <client>/<play>`; if it says **interrupted**, `gw retry <client>/<play>` |
-| `waiting_human` | Yours: questions, or a list Plan needs | `gw questions <client>/<play>`, then `gw answer` |
+| `waiting_human` | Yours: questions, a list Plan needs, or which client the idea is for | `gw questions <client>/<play>`, then `gw answer`; at Decompose, `gw show <client>/<play>` |
 | `gate` | Yours: Gate A or Gate B | review what `gw show` lists, then `gw approve` or `gw reject` |
 | `manual` or `blocked` | Yours: something failed | `gw logs <client>/<play> --errors`, fix the cause, then the command on `next:` (see [When a play stops for you](#when-a-play-stops-for-you)) |
 | `stopped` | Yours: a person stopped it | `gw retry <client>/<play>` resumes it |
@@ -59,18 +59,27 @@ gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id loo
 ```
 
 ```txt
-Created acme/lookalikes-01
+✓ Created acme/lookalikes-01
+  idea: lookalikes off last 45 days of closed-won, routed to AEs
   · Write {"file_path":"breakdown.md"}
   · Write {"file_path":"breakdown.json"}
   · Write {"file_path":"questions.json"}
 acme/lookalikes-01  Clarify · waiting_human · 2 questions waiting for you (Clarify round 1 of 2)
-next: the user answers these; record their words with gw answer acme/lookalikes-01 Qn "…" (- accepts a default they chose) → gw questions acme/lookalikes-01
+next: answer each one with gw answer acme/lookalikes-01 Qn "…" (- takes its default) → gw questions acme/lookalikes-01
 ```
+
+`idea:` is what was saved: check it. In double quotes the shell reads `$50M` as `0M`, so paste anything with a `$` or quotes in it through stdin instead, where nothing changes it: `gw idea acme -`, then paste, Enter and Ctrl-D. Leave out passwords and API keys: gw refuses an idea that holds one. If it warns that the idea repeats a play, the same line has the command that undoes it. If the idea names another client, gw asks which one it's for, or, with nobody at the terminal, saves it without starting it and prints both commands: run it here, or move it to that client. Until you choose, `gw run` starts the other plays and says so:
+
+```txt
+acme/p-01 was not started: its idea names globex too. If it is for acme: gw run acme/p-01. If it is for globex: gw idea globex --from acme/p-01
+```
+
+`--from` starts the saved words for globex, unchanged, and stops `acme/p-01`. If the new play can't be created, `acme/p-01` keeps waiting.
 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 
 - `--id <play-id>` names the play (otherwise one is made from the idea).
-- `--no-run` creates it without starting it. `gw run` starts every ready play later, or `gw run <client>/<play>` one.
+- `--no-run` creates it without starting it. `gw run` starts every ready play later (never one whose idea names another client), or `gw run <client>/<play>` one.
 - `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).
 
@@ -648,6 +657,16 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 - When you rule twice on the same one, the later ruling counts.
 - `as recommended` needs a recommendation to take. Where the planner gave none, or recommends waiting, a condition or not going on ("I don't recommend raising it", "hold off until legal signs"), say what you decide.
 
+Sometimes the planner writes to `needs-ruling.md` itself instead of putting its questions in `decisions`. `gw show` then prints everything it wrote, word for word, as the last item:
+
+```txt
+  2. **The planner also wrote this. Is everything in it settled by the decisions above, or what should happen?**
+     > ## Consent
+     > - May it mail people who opted out? Recommended: yes
+```
+
+Read it and answer in your own words: `2: yes` when the decisions above settle all of it, or what should happen (`2: leave out anyone who opted out`). There is no recommendation to take, so `all as recommended` doesn't cover it, and a bare `2: no` is refused because it doesn't say what to do instead. A very long text is cut, with the name of the file that has all of it: `planner-questions.md`. Your answer goes to Build, Verify and Audit, or to the next plan when you reject, with the planner's text next to it. If you reject without answering it, the next Gate A asks again.
+
 If you leave one out, nothing is approved. The message lists what is still open with its recommendation, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
 
 ```txt
@@ -707,7 +726,7 @@ Needs a human: F1 reopens your ruling decision.watch-scope (Which accounts are u
 
 Verify and Audit only name the ruling they think applies. Greenware checks it against what you ruled on:
 
-- What you accepted of one assertion covers that assertion and nothing else. What you said at Gate A covers no failed assertion. When it fails in other words than the ones you accepted, Gate B calls it failed under your earlier ruling, never accepted, and `gw next` has your agent tell you, so you can say whether the ruling still holds.
+- What you accepted of one assertion covers that assertion and nothing else. What you said at Gate A covers no failed assertion. When it fails in other words than the ones you accepted, Gate B says you accepted it before, when Verify put it in other words, never that it is accepted now, and the `next:` line of `gw show` has your agent tell you, so you can say whether the ruling still holds.
 - What you accepted of an Audit finding covers the same finding, or another question for you in the same area (`style`, `simplify`, …).
 - A new safety finding always stops the play, and a new blocker always goes back to Build. Only the very finding you accepted, in the same words, is covered.
 
@@ -984,6 +1003,7 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | You see | Do |
 | --- | --- |
 | `waiting_human` at Clarify | `gw questions`, then `gw answer` |
+| `waiting_human` at Decompose: "The idea names … too: which client is it for?" | `gw show <client>/<play>`, then the one of its two commands you mean |
 | `waiting_human` at Plan: "needs 1 suppression list" | Save the list with `gw client suppression`; the play moves on by itself. See [Workspaces without Audiences](/guides/no-audiences) |
 | `gate` | Review, then `gw approve` or `gw reject` |
 | `gw approve --gate A` fails: `Gate A setup failed on <clay command> … Nothing was approved` | The plan's own prerequisites (a segment query, a field) don't work in this workspace. The play stays at Gate A; send the error back to Plan in your words: `gw reject <client>/<play> --gate A --to plan --comment "<the error, and what to change>"`. On the twin, exit `80` ("Simulated Clay does not model …") means the query is fine but the twin can't run it (relationship predicates such as `opportunities.exists`, for example): that plan needs live Clay, or a replan that filters on fields the twin models |

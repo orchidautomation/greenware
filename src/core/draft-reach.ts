@@ -8,7 +8,7 @@ import { columnCall, httpCall } from "./http-step.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { contentOf, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
+import { answered, contentOf, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 
 /**
@@ -87,7 +87,7 @@ export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFact
   const once: ReadJson = (args) => {
     const key = args.join(" ");
     if (!answers.has(key)) {
-      const answer = read(args);
+      const answer = answered(args, read(args));
       answers.set(key, answer);
       // Whatever the rest of the draft decides, a word this answer contradicts is over.
       const now = endDeclarations(f, play.client, declared, args, answer);
@@ -203,7 +203,8 @@ function publishedGraph(id: string, facts: DraftFacts): ReturnType<typeof snapsh
   if (wf === undefined) return "failed";
   const published = isRecord(wf) ? str(wf.publishedSnapshotId) : "";
   if (!published) return null;
-  const answer = facts.read(["workflows", "snapshots", "get", id, published]);
+  const version = ["workflows", "snapshots", "get", id, published];
+  const answer = answered(version, facts.read(version));
   if (answer === undefined) return "failed";
   const graph = snapshotGraph(answer, id, published);
   return graph?.nodes.length ? graph : null;

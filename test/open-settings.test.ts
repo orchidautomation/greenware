@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { askedIn } from "../src/core/open-decisions.ts";
-import { decisionErrors, dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, PLANNER_FILE, renderDecisions, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
+import { decisionErrors, dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, PLANNER_FILE, putAside, renderDecisions, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
 import { testCaseErrors } from "../src/core/test-rows.ts";
 
 const dirs: string[] = [];
@@ -177,62 +177,38 @@ describe("Gate A decisions", () => {
     expect(openPlanErrors(dir)).toEqual([]);
     // Reworded by an attempt that never finished: what is there is still Greenware's own.
     plan(dir, { decisions: [{ ...decision("approve").decisions[0], question: "Whose jobs are watched?" }] });
-    const second = renderDecisions(dir, first.kept);
-    expect([second.found, second.kept.asked]).toEqual([[], []]);
+    const second = renderDecisions(dir, first);
+    expect(putAside(dir, first)).toBeUndefined();
     expect(read(dir)).toContain("1. **Whose jobs are watched?** (`watch-scope`)");
     expect(read(dir)).not.toContain("Who is watched?");
     plan(dir, {});
-    expect(renderDecisions(dir, second.kept).found).toEqual([]);
+    expect(putAside(dir, second)).toBeUndefined();
+    renderDecisions(dir, second);
     expect(existsSync(file(dir))).toBe(false);
     expect(existsSync(join(dir, PLANNER_FILE))).toBe(false);
   });
 
-  test("a question the planner writes there itself is kept until a decision asks it", () => {
-    const dir = play(decision("approve"));
-    const { kept } = renderDecisions(dir);
-    const byHand = `${read(dir)}\n2. **May it mail EU contacts?**\n   **Recommended:** No\n`;
-    writeFileSync(file(dir), byHand);
-    const own = { id: "own-1", question: "May it mail EU contacts?", recommendation: "No" };
-    const next = renderDecisions(dir, kept);
-    expect(next.found).toEqual([own]);
-    expect(readFileSync(join(dir, PLANNER_FILE), "utf8")).toBe(byHand);
-    // Beside the plan's own, as a question of its own, and still there on the next attempt.
-    expect(askedIn(read(dir)).map((q) => [q.name, q.title, q.recommendation])).toEqual([["1", "Who is watched?", "Load the list first"], ["2", "May it mail EU contacts?", "No"]]);
-    const later = renderDecisions(dir, next.kept);
-    expect([later.found, later.kept.asked]).toEqual([[], [own]]);
-    // Dropping every decision keeps it as well.
-    plan(dir, {});
-    let kept2 = renderDecisions(dir, later.kept).kept;
-    expect(kept2.asked).toEqual([own]);
-    expect(askedIn(read(dir)).map((q) => q.title)).toEqual(["May it mail EU contacts?"]);
-    // A decision asks it, in the same words or naming it. In other words, the person still sees what was asked first.
-    const eu = { id: "eu", question: "Is EU outreach allowed?", options: [{ id: "no", action: "approve", what: "Leave EU contacts out" }], recommended: "no" };
-    plan(dir, { decisions: [{ ...eu, question: "May it mail EU contacts?" }] });
-    kept2 = renderDecisions(dir, kept2).kept;
-    expect(askedIn(read(dir))).toHaveLength(1);
-    expect(read(dir)).not.toContain("first asked");
-    plan(dir, { decisions: [{ ...eu, asked: ["own-1"] }] });
-    kept2 = renderDecisions(dir, kept2).kept;
-    expect(askedIn(read(dir))).toHaveLength(1);
-    expect(read(dir)).toContain('The planner first asked: "May it mail EU contacts?"');
-    expect(openPlanErrors(dir)).toEqual([]);
-    // One that says nothing of it leaves it a question of its own.
-    plan(dir, { decisions: [eu] });
-    kept2 = renderDecisions(dir, kept2).kept;
-    expect(askedIn(read(dir)).map((q) => q.title)).toEqual(["Is EU outreach allowed?", "May it mail EU contacts?"]);
+  test("only a file that is empty, or whose one line says none, holds nothing of the planner's", () => {
+    for (const text of ["", " \n", "None.\n", "nothing to rule on"]) expect(putAside(play({}, { "needs-ruling.md": text }))).toBeUndefined();
+    for (const text of ["# Decisions\n\nNone\n", "# Decisions at Gate A\n\nNone\n", "No open questions.", "None\nNone", "No rulings needed", "N/A"]) expect(putAside(play({}, { "needs-ruling.md": text }))).toBe(text.trim());
+    const real = readFileSync(join(import.meta.dir, "../fixtures/plays/champion-change/needs-ruling.md"), "utf8");
+    expect(putAside(play({}, { "needs-ruling.md": real }))).toBe(real.trim());
   });
 
-  test("a file that asks nothing is taken away, and an emptied one written again", () => {
-    for (const text of ["", " \n", "None.\n", "# Decisions\n\nNo open questions.\n", "No rulings needed"]) {
-      const dir = play({}, { "needs-ruling.md": text });
-      expect(renderDecisions(dir).found).toEqual([]);
-      expect(existsSync(file(dir))).toBe(false);
+  test("text put aside is kept through every later write, once", () => {
+    const dir = play(decision("approve"));
+    const kept = renderDecisions(dir);
+    writeFileSync(file(dir), `${read(dir)}\nMay it mail EU contacts?\n`);
+    const aside = putAside(dir, kept)!;
+    expect(aside).toBe("May it mail EU contacts?");
+    let now = renderDecisions(dir, { ...kept, aside });
+    for (const raw of [decision("approve"), {}, { decisions: [{ id: "eu", question: "May it mail EU contacts?", options: [{ id: "no", action: "approve", what: "No" }], recommended: "no" }] }]) {
+      plan(dir, raw);
+      expect(putAside(dir, now)).toBe(aside);
+      now = renderDecisions(dir, now);
+      expect(read(dir).match(/> May it mail EU contacts\?/g)).toHaveLength(1);
+      expect(openPlanErrors(dir)).toEqual([]);
     }
-    // One that starts like that and then asks something isn't one.
-    const dir = play({}, { "needs-ruling.md": "No consent from EU contacts: mail them anyway?\n" });
-    expect(renderDecisions(dir).found).toMatchObject([{ question: "No consent from EU contacts: mail them anyway?" }]);
-    const real = play({}, { "needs-ruling.md": readFileSync(join(import.meta.dir, "../fixtures/plays/champion-change/needs-ruling.md"), "utf8") });
-    expect(renderDecisions(real).found.length).toBeGreaterThan(0);
   });
 });
 

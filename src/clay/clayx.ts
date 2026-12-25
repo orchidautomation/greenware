@@ -18,6 +18,7 @@ import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
+import { answered } from "../core/read-only-functions.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
@@ -889,7 +890,7 @@ const clayNo = (r: Pick<ClayCallResult, "exitCode" | "stderr">): string | undefi
 };
 
 /** What a read of the draft found (ReadJson): the answer, Clay's own no as a text, undefined when it couldn't be read. */
-export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? (r.json && typeof r.json === "object" ? r.json : undefined) : clayNo(r));
+export const answerOf = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "json">): unknown => (r.exitCode === 0 ? (r.json && typeof r.json === "object" ? answered([], r.json) : undefined) : clayNo(r));
 
 /**
  * A metering read. A busy or unreachable Clay is asked again before the agent sees an error. Undefined when it still
@@ -901,8 +902,8 @@ function meterRead(args: string[], o: ClayCallOptions, deadline: number, asked?:
     if (timeout <= 0) return undefined;
     const r = exec(args, o, timeout);
     const json = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
-    if (json && typeof json === "object") return json;
-    if (asked) asked.no = clayNo(r);
+    if (json && typeof json === "object" && (!asked || answered(args, json) !== undefined)) return json;
+    if (asked) asked.no = r.exitCode === 0 ? undefined : clayNo(r);
     if (r.exitCode === 6) return null;
     const wait = METER_RETRY_MS[i];
     // An invalid or unauthorized request answers the same every time.

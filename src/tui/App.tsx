@@ -9,6 +9,7 @@ import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
+import { holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
@@ -275,6 +276,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       }
       const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
       if (!stands && typed !== "approve") {
+        // With the words before it: "use the password:" and then the password alone.
+        if (held && holdsSecret([held.words, text])) {
+          setMode(m);
+          return setNotice("That looks like it holds a password or key, so nothing was saved. Take it out and type the rest again.");
+        }
         const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, m.comment);
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
         if (words && "refused" in words) return holdWords(m, words.refused);

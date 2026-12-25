@@ -8,7 +8,8 @@ import { covers, declareReadOnly, loadReadOnly, whatClayShows } from "../src/cor
 import { answerOf, clayx } from "../src/clay/clayx.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
-import { draftFacts, tableWrites } from "../src/core/draft-reach.ts";
+import { claygentWrites, draftFacts, tableWrites } from "../src/core/draft-reach.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -107,6 +108,61 @@ test("while Clay can't be read nothing is declared, and nothing declared before 
   expect(declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read: down }).changed).toBe(true);
 });
 
+test("an empty body, an error in place of one, or a list that can't be empty is a failed read, not an answer", () => {
+  t = tempFactory();
+  catalog();
+  const play = createPlay(t.f, "acme", "lookalikes", { id: "one" });
+  const agent = { id: "c_abc123", version: { id: "v2", number: 2 }, prompt: "Label it", tools: [] };
+  declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") });
+  declareReadOnly(t.f, "acme", "c_abc123", { read: () => agent });
+  const kept = readFileSync(file(), "utf8");
+  const nothing = [{}, { data: [] }, { data: null }, { error: { code: "internal_error", message: "no" } }, { error: "busy", message: "again" }, { error: { code: "x" }, data: [] }, { data: ["x"] }];
+  for (const body of nothing) {
+    const facts = draftFacts(t.f, play, () => body);
+    const found = [tableWrites("t_suppress", facts), claygentWrites("c_abc123", facts)];
+    // It counts as a write for now, and it neither fits what was declared nor ends it.
+    expect([body, found]).toMatchObject([body, [[{ failed: true }], [{ failed: true }]]]);
+    for (const id of ["t_suppress", "c_abc123"]) {
+      expect(whatClayShows(id, () => body).unread).toBe(true);
+      expect(() => declareReadOnly(t.f, "acme", id, { read: () => body, play: "one" })).toThrow(`Clay gave no answer about ${id}`);
+    }
+  }
+  // Half an answer isn't one: the columns were hidden, and the function itself couldn't be read.
+  expect(whatClayShows("t_other", (args) => (args[0] === "functions" ? {} : null)).unread).toBe(true);
+  expect(readFileSync(file(), "utf8")).toBe(kept);
+  expect(tableWrites("t_suppress", draftFacts(t.f, play, table("GET")))).toEqual([]);
+  // What came through clayx is judged the same way.
+  expect([{}, { error: { code: "x", message: "y" } }].map((json) => answerOf({ exitCode: 0, stderr: "", json }))).toEqual([undefined, undefined]);
+  // A failed run says so in an `error` beside the rest of it.
+  const run = { id: "wfr_1", status: "failed", error: { message: "a step failed" }, nodes: [] };
+  expect(answerOf({ exitCode: 0, stderr: "", json: run })).toEqual(run);
+});
+
+test("a change of something Clay never showed is told as that", () => {
+  t = tempFactory();
+  const agent = (name: string) => () => ({ id: "c_abc123", name });
+  declareReadOnly(t.f, "acme", "c_abc123", { read: agent("One"), play: "one" });
+  const play = createPlay(t.f, "acme", "lookalikes", { id: "one" });
+  const why = claygentWrites("c_abc123", draftFacts(t.f, play, agent("Two"))).map((x) => x.why).join();
+  expect(why).toContain("when Clay showed none of its tools. Clay has since shown something else about it, though still none of its tools, so that answer is over");
+});
+
+test("a record from an earlier version is called that, declares nothing, and is replaced by the next declaration", () => {
+  t = tempFactory();
+  catalog();
+  const old = { functions: [{ id: "t_suppress", by: "pat", at: "2026-12-01T00:00:00Z" }] };
+  writeFileSync(file(), JSON.stringify(signRecord(t.f.root, old)));
+  expect(loadReadOnly(t.f, "acme")).toMatchObject({ functions: [], older: true });
+  const listed = cli(["client", "read-only", "acme"], t.f.root);
+  expect(listed).toContain("written by an earlier version of Greenware");
+  expect(listed).not.toContain("edited by hand");
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") }).changed).toBe(true);
+  expect(ids()).toEqual(["t_suppress"]);
+  // One changed since it was signed is still called that.
+  writeFileSync(file(), JSON.stringify({ ...signRecord(t.f.root, old), functions: [] }));
+  expect(loadReadOnly(t.f, "acme").problem).toContain("edited by hand");
+});
+
 test("a saved Claygent is declared by its own id, which no catalog holds", () => {
   t = tempFactory();
   catalog();
@@ -125,6 +181,7 @@ describe("Gate A asks only about what Clay doesn't show", () => {
       ...cases,
       `"tables columns") case "$4" in t_reads) echo '${JSON.stringify({ data: [column("Find", "lookup-audiences-record")] })}';; t_writes) echo '${JSON.stringify({ data: [column("Task", "salesforce-create-task")] })}';; t_http) echo '${JSON.stringify({ data: [column("Partner list", "http-api-v2")] })}';; *) echo '{"error":{"code":"auth_forbidden","message":"Enterprise"}}' >&2; exit 3;; esac;;`,
       `"claygents get") case "$3" in c_first1) echo '{"id":"c_first1","name":"Labeller","version":{"id":"v1","number":1},"tools":[]}';; *) echo '{"id":"'$3'","name":"Old \\u001b agent","version":{"id":"v3","number":3},"tools":[]}';; esac;;`,
+      `"functions get") echo '{"id":"'$3'"}';;`,
     ].join("\n"));
     t.f.config.clay = "live";
   }

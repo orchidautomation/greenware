@@ -1,0 +1,76 @@
+/**
+ * src/core/next.ts words its steps for an agent that speaks for a person ("the user answers these; record their
+ * words"), and `--json` and the maestro keep that. At a terminal the reader is the person, so the text views pass each
+ * step through here first (ORCHID-757). Only phrases next.ts writes itself are matched, so a message or a name inside a
+ * reason stays as it was. test/raw-asks.test.ts reads next.ts and fails when it gains agent wording with no line here.
+ */
+import type { Next } from "../core/next.ts";
+
+const REASONS: readonly [RegExp, string][] = [
+  [/the user answers these; record their words with (gw answer \S+ Qn) "…" \(- accepts a default they chose\)/, 'answer each one with $1 "…" (- takes its default)'],
+  [/: the user reopens Gate A (to rerun .*?|so Plan .*?), then approves again/, ": reopen Gate A $1, then approve again"],
+  [/( needs it): the user signs in again in their own terminal first$/, "$1: sign in again first"],
+  [/'s agent needs the user: /, "'s agent needs you: "],
+  [/; ask the user for each CSV, then have them run the command in their own terminal and confirm what every play will exclude \(the prompt, not --yes; an agent never confirms\); /, "; save each CSV with this command and confirm what every play will exclude; "],
+  [/^the user wants changes: /, "if you want changes: "],
+  [/; tell the user before they review it, and pass any rulings they've already given in --comment/, "; do that before reviewing it, and put any rulings you've already made in --comment"],
+  [/"Qn: <their answer>"/, '"Qn: <your answer>"'],
+  [/\(a CSV they import by hand\)/g, "(a CSV you import by hand)"],
+  [/: ask the user about each exact use, and put only the ones they approve in --allow-table/, ": put only the uses you approve in --allow-table"],
+  [/, which only the user can do: show them, and put each in --ack-todo only once they've seen it/, ", which only you can do: put each in --ack-todo once you've read it"],
+  [/: ask the user for the most items one input fans out to and pass it as --max-fanout <N>/, ": pass the most items one input fans out to as --max-fanout <N>"],
+  [/: ask the user which saved audience to use instead and reject with their words so Plan replans \(if they restore it in Clay instead/, ": reject it and say which saved audience to use instead, so Plan replans (if you restore it in Clay instead"],
+  [/^Gate A needs the user's rulings on (.*?): show them, then pass their words/, "Gate A needs your rulings on $1: read them, then put your rulings in --comment"],
+  [/^Gate A is the user's decision: show them /, "Gate A is your decision: review "],
+  [/, and they stop for the user's ruling/, ", and they stop for your ruling"],
+  [/: the user sends it back to Verify for a fresh run/, ": send it back to Verify for a fresh run"],
+  [/: ask the user whether they have that signal in Clay\. If not, /, ": look in Clay for that signal. If you don't have it, "],
+  [/^if they have one: /, "if you have one: "],
+  [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
+  [/^first tell the user what still needs them, because /, "first, what still needs you, because "],
+  [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
+  [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
+  [/^only if the user says to publish without /, "only to publish without "],
+  [/publishing requires the user's explicit --ack-no-standards/, "publishing requires your explicit --ack-no-standards"],
+  [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or name it in --ack-live \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or name it in --ack-live to keep it"],
+  [/^revise the contract with their ruling/, "revise the contract with your ruling"],
+  [/\. The user decides whether to give Build/, ". You decide whether to give Build"],
+  [/^the user rules that every needs-a-human finding must be fixed/, "rule that every needs-a-human finding must be fixed"],
+  [/ stopped for the user \(/, " stopped for you ("],
+  [/; accepting is their call/, "; accepting is your call"],
+  [/; ask the user to reword it as a workflow/, "; reword it as a workflow"],
+  [/: the user reviews them again; reopening replans/, ": review them again; reopening replans"],
+  [/, so the user restores it with the gw clay command in that message \(or reopens Gate A for a new cut\), then retries Publish/, ", so restore it with the gw clay command in that message (or reopen Gate A for a new cut), then retry Publish"],
+  [/, so the user reopens Gate B: (.*?), and they approve again/, ", so reopen Gate B: $1, and you approve again"],
+  [/, and if it isn't there the user reopens Gate (\S+) and re-approves to send it/, ", and if it isn't there reopen Gate $1 and approve again to send it"],
+  [/\. Only the user can do this: once they have, retry runs Build again/, ". Only you can do this: once you have, retry runs Build again"],
+  [/\. Only the user can do this: once they have, they record it/, ". Only you can do this: once you have, record it"],
+  [/\. Only the user adds them, from events/, ". Only you can add them, from events"],
+  [/\. Retry once the user has done what it says/, ". Retry once you have done what it says"],
+  [/: the user undoes the edit \(restores the values that were changed\), then retries;/, ": undo the edit (restore the values that were changed), then retry;"],
+  [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
+  [/: ask which client it is for before running it$/, ": settle which client it is for"],
+  [/^a person stopped it /, "it was stopped "],
+  [/; resume only with their OK$/, "; resume it when you're ready"],
+  [/\. A person signs in once with `(gw client login \S+)` in their own terminal; /, ". Sign in once with `$1`; "],
+];
+
+const COMMANDS: readonly [RegExp, string][] = [
+  [/<(?:the user's|their) /g, "<your "],
+  [/<the user's>/g, "<yours>"],
+  [/, only if the user approved it>/g, ", only if you approve it>"],
+  [/, once the user has seen it>/g, ", once you have read it>"],
+  [/, only if the user keeps it live>/g, ", only if you keep it live>"],
+];
+
+const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);
+
+/** A step as the person at the terminal reads it. Rewording twice changes nothing. */
+export function forReader(n: Next): Next {
+  return {
+    ...n,
+    command: n.command === null ? null : reword(n.command, COMMANDS),
+    reason: reword(n.reason, REASONS),
+    ...(n.alternatives ? { alternatives: n.alternatives.map(forReader) } : {}),
+  };
+}

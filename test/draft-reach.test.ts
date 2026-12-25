@@ -151,6 +151,12 @@ describe("a test of one step", () => {
   }, "wf_fn") };
   const read = (args: string[]): unknown => (args[1] === "snapshots" ? published("wf_fn", "s2", inside.graph) : { publishedSnapshotId: "s2" });
 
+  test("a published function whose versions come back empty wasn't read: it counts as a write only until it is", () => {
+    const g = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { run_mode: lit("test") } } });
+    const failed = (part: string, body: unknown) => whole(g, factsOf({ read: (args) => (args[1] === part ? body : read(args)) }));
+    for (const [part, body] of [["snapshots", { data: [] }], ["snapshots", undefined]] as const) expect(failed(part, body)).toMatchObject([{ failed: true }]);
+  });
+
   test("nothing the draft fixes proves anything: --inputs and --source-run bring other values", () => {
     const g = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { run_mode: lit("test") } } });
     const facts = factsOf({ read });
@@ -218,10 +224,14 @@ describe("inside a table function", () => {
   });
 
   test("what the columns leave open, or columns that can't be read, a person may settle", () => {
-    const open = [undefined, {}, { data: [] }, { data: [null] }, { data: [column("Call", "action", "http-api")] }, { data: [column("New", "action", "some-new-thing")] }, { data: [column("Fn", "action", "execute-subroutine")] }, { data: [column("Odd", "teleport")] }, { data: [column("Bare", "action")] }];
+    const open = [undefined, { data: [column("Call", "action", "http-api")] }, { data: [column("New", "action", "some-new-thing")] }, { data: [column("Fn", "action", "execute-subroutine")] }, { data: [column("Odd", "teleport")] }, { data: [column("Bare", "action")] }];
     for (const columns of open) {
       expect(whole(g, facts(columns))).toEqual([expect.objectContaining({ kind: "unproven", declare: "t_1", why: expect.stringContaining("gw client read-only acme t_1") })]);
       expect(whole(g, facts(columns, true))).toEqual([]);
+    }
+    // Clay answered nothing, so nobody can say what it is now.
+    for (const columns of [{}, { data: [] }, { data: [null] }, { error: { code: "internal_error" } }]) for (const declared of [false, true]) {
+      expect(whole(g, facts(columns, declared))).toEqual([expect.objectContaining({ kind: "unproven", failed: true, why: expect.stringContaining("Clay gave no answer about it just now") })]);
     }
   });
 
@@ -311,10 +321,12 @@ describe("an agent", () => {
   });
 
   test("one Clay doesn't show may be declared", () => {
-    for (const shown of [null, { id: "c_2" }, { tools: undefined }, { version: null }]) {
+    for (const shown of [null, { tools: undefined }, { version: null }]) {
       expect(kinds(agent(), facts(shown))).toEqual(["unproven"]);
       expect(kinds(agent(), facts(shown, true))).toEqual([]);
     }
+    // An answer about another agent is none about this one.
+    expect(whole(agent(), facts({ id: "c_2" }, true))).toMatchObject([{ kind: "unproven", failed: true }]);
   });
 
   test("a person's word is about its version, tools and prompt as they were", () => {

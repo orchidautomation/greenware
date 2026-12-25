@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { appendFileSync } from "node:fs";
+import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadApproval } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -97,5 +97,29 @@ test("a plan whose figures pass the credit limit warns of nothing at Gate A: the
   const out = lines.join("\n");
   expect(out).not.toMatch(/Warning|refused before/);
   expect(out.replace(/\s+/g, " ")).toContain("30 metered credits for the whole play");
+  expect(loadPlay(t.f, ref).status).toBe("gate");
+}, 30_000);
+
+test("the popup and gw show print all the planner wrote itself, however long, with nothing in it that can repaint the screen", async () => {
+  const ref = await atGateA();
+  const aside = Array.from({ length: 80 }, (_, i) => `Line ${i + 1} of the note`).join("\n");
+  savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside } });
+  // Even when the file has lost it.
+  writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. **Who is watched?**\n   **Recommended:** Everyone\u001b[2J\n");
+  const log = console.log;
+  const lines: string[] = [];
+  console.log = (...a: unknown[]) => void lines.push(a.join(" "));
+  try {
+    await popupWithWalkAway(["s"], () => {});
+  } finally {
+    console.log = log;
+  }
+  const env = { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", NO_COLOR: "1" };
+  const show = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/lookalikes"], { cwd: t.f.root, env }).stdout.toString();
+  for (const out of [lines.join("\n"), show]) {
+    expect(out).not.toContain("\u001b[2J");
+    expect(out.replace(/\s+/g, " ")).toContain("The planner also wrote this.");
+    for (let i = 1; i <= 80; i++) expect(out).toContain(`> Line ${i} of the note`);
+  }
   expect(loadPlay(t.f, ref).status).toBe("gate");
 }, 30_000);

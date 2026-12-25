@@ -17,6 +17,14 @@ gw: No factory yet. Run `gw start` to set one up (or `gw init <folder>`).
 
 `gw` looks for `GW_HOME`, then a `factory.yaml` in the current folder or above, then the factory `gw init` remembered. Run `gw init ~/factory` once, or `cd` into your factory. If `GW_HOME` is set to a folder without a `factory.yaml`, unset it.
 
+### "Your factory was at …, but it isn't there now"
+
+The factory gw remembers was moved, renamed or deleted, or its disk isn't mounted. If you moved it, run the command on `next:` with its new folder: `gw init <its new folder> --remember` keeps the factory as it is and points gw at it. If it was deleted, `gw start` sets up a new one.
+
+### "HOME isn't set"
+
+gw keeps its own files in `~/.greenware`, and without `HOME` it can't tell where that is (cron, some containers and `env -i` start commands without it). Set it for the command: `HOME=/home/you gw run`, or set `GREENWARE_STATE_DIR` to a folder for gw's files.
+
 ### "factory.yaml … is invalid"
 
 A key has the wrong type or an unknown value. Compare it with the [configuration reference](/reference/configuration). The message names the first problem.
@@ -168,6 +176,22 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
+`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+
+### "Everything after the # would be lost, so nothing was done"
+
+You put words after a `#`, and zsh, or an agent that runs `gw` without a shell, handed them to `gw` instead of dropping them. `gw` doesn't act on half of what you typed, so nothing changed. The line shows the words and, when the command has a place for them, the same command with them in it:
+
+```text
+$ gw approve acme/lookalikes-01 --gate A # but only after Dana signs off
+gw: Everything after the # would be lost, so nothing was done: "but only after Dana signs off". --comment keeps it.
+next: gw approve acme/lookalikes-01 --gate A --comment "but only after Dana signs off"
+```
+
+When the command has no place for the words, there is no `next:` line: run it again without them, or say them somewhere that keeps them.
+
+In an idea, an answer or a client decision the `#` and every word after it are part of your text. A comment `gw` printed itself (`next: gw retry acme/lookalikes-01   # resumes a stopped play`) pastes back as it is, but only on the command and flags it was printed with. Commands that only show something ignore a comment.
+
 ### `GW_CLAY must be one of live, twin` (exit 2)
 
 `GW_CLAY` and `GW_RUNNER` take only their exact values: `GW_CLAY` is `live` or `twin`; `GW_RUNNER` is `headless`, `herdr` or `scripted`. `TWIN`, `1` or `true` stop every command instead of quietly running live. Fix or unset the variable.
@@ -210,7 +234,77 @@ The folder was copied, restored or templated without changing `client.yaml`'s `i
 
 ### "Unknown client …: that isn't a valid client id"
 
-The client id you typed can't name a client: ids are lowercase letters, digits and dashes, starting with a letter or digit (`acme`, `acme-eu`), and `gw client add` refuses anything else. A path (`../acme`, `clients/acme`), a play ref where a client id goes (`acme/lookalikes-01`), uppercase or an empty argument all get this. Run `gw client list` for the ids you have and use one of those. A valid id with no folder gets `Unknown client "<id>". Run gw client add <id>.` instead, because that one `gw client add` can create.
+The client id you typed can't name a client: ids are lowercase letters, digits and dashes, starting with a letter or digit (`acme`, `acme-eu`), and `gw client add` refuses anything else. A path (`../acme`, `clients/acme`), a play ref where a client id goes (`acme/lookalikes-01`) or an empty argument all get this. Uppercase is fine: `ACME` finds `acme`. Run `gw client list` for the ids you have and use one of those.
+
+### "Unknown client …. Did you mean …?"
+
+No client has that name. The error names the closest one or lists the ones you have, and `next:` is your command with it filled in. A space, a dash and an underscore count as the same, so `Initech EU` finds `initech-eu`. When two clients fit equally well (they share a display name, say) it lists both and fills in neither; type the id you mean. After `gw idea` it usually means the client was left out: `gw idea "lookalikes off closed won"` has no client in it. When the words do name one of your clients (`gw idea "acme: lookalikes off closed won"`), `next:` has it filled in; gw never runs it for you. The client goes first, then the idea in quotes: `gw idea acme "lookalikes off closed won"`. If the client is new, add it first with `gw client add`.
+
+### `gw client add` says an id still has an earlier client's files
+
+`clients/<id>/` isn't empty, or `plays/<id>/` exists, but no client has that id: an earlier client's folder was only partly removed. A new client there would inherit the old one's Clay login, standards or plays, so nothing is added. Move both folders out of the factory (or delete them, if git has them), or pick another id. gw doesn't delete them for you.
+
+### "This idea looks like it holds …, so nothing was saved"
+
+The idea has something shaped like a password, an API key, a token, a private key or a link with a login in it. An idea is saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and on which line, and never prints it. A secret typed as an id, a gate or any other argument isn't printed back either. Answers, corrections, gate comments and reasons, stop comments, to-do values and client decisions are checked the same way. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
+
+A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
+
+A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` or `yes` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
+
+```text
+gw: This idea looks like it holds a password on line 1, so nothing was saved. …
+next: gw idea acme - --not-a-secret
+
+gw: This answer looks like it holds a password on line 1, so nothing was saved. …
+next: gw answer acme/lookalikes-01 Q1 "<the same words>" --not-a-secret
+```
+
+### "The idea names …, another client here, so it is saved and not started"
+
+The text you gave one client names another, and nobody was at a terminal to say which it is for. The play is saved and nothing has run. The line has both commands: `gw run <client>/<play>` when it is for the client you typed, or `gw idea <other client> --from <client>/<play>`, which starts the same words for the other client and stops this play.
+
+Until then the play waits on you. `gw run` with no play named, a cron job and Herdr start the other plays and leave this one, and `gw status`, `gw inbox` and the board list it. `gw show <client>/<play>` prints both commands again. Naming the play is what starts it, so say which client it is for first: `gw retry` never does, even after `gw stop`.
+
+### "… was not started: its idea names … too"
+
+`gw run` with no play named passed a play that is [waiting for you to say which client it is for](#the-idea-names--another-client-here-so-it-is-saved-and-not-started). Run the one of the two commands on that line that you mean. The exit code is that of the plays that did run.
+
+### "… waits for a person to say which client it is for, so a play stage can't start it"
+
+A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ran `gw run` on a play whose idea names another client. Only a person says whose it is: run the command from your own terminal.
+
+### "--from takes a play that waits for you to say which client it is for"
+
+`gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When it was stopped, the line says why: `Moved to globex/lookalikes-01` names the play that has its words. To start the same words for another client anyway, paste them into `gw idea <client> -`.
+
+### "The move of … was cut short; only finishing it goes on"
+
+`gw idea <client> --from <client>/<play>` was stopped partway. The other client's play may be there already, but it can't run until the move is finished, so nothing runs twice. Starting, retrying or moving either play is refused and changes nothing:
+
+```text
+$ gw run acme/lookalikes-01
+gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short; only finishing it goes on.
+next: gw idea globex --from acme/lookalikes-01
+```
+
+Run that command to finish the move. To drop the idea instead, run `gw stop acme/lookalikes-01 --comment "<why>"`: it stops both plays.
+
+"The move of … was dropped, so … can't start" means the first play was retired, or its client removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
+
+### `gw doctor` says git would commit files that hold client data or logins
+
+`gw doctor` asks git which of the factory's logins, secrets and client data it would commit. In a git repository a login or the signing secret is a failure; everything else, or a factory that isn't in git yet, is a note.
+
+- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line, and changes nothing else.
+- "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
+- ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
+- "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.
+- "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
+
+### "… would put …'s Clay login in …, where git would commit it"
+
+`gw client add --clay-config-home` was given a folder inside the factory that git doesn't ignore, or a link that leads to one. Name it `.clay-<something>` (`--clay-config-home .clay-login`), or give a path outside the factory.
 
 ### "Claude Code … is older than 2.1.314"
 
@@ -283,7 +377,9 @@ gw client login acme --workspace <the client's workspace id>
 gw client status acme      # shows "workspace <id> (<name>)"
 ```
 
-`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal.
+`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal. `gw doctor` lists a pin nobody has confirmed as `client <id> workspace`.
+
+"… is too short a name to know its workspace by" is the same check for a name made of pieces of three letters or fewer (`P&G`, `IBM`, `AB`). It passes only when the workspace has the same whole name, leaving out words like Inc, Clay, Workspace and Team: `AB Growth` can be another company, so `gw` asks once.
 
 ### "workspace check failed" / `workspace_mismatch` (exit 78)
 
@@ -685,13 +781,15 @@ The step sits behind the gate that keeps tests from sending, and no `golive.md` 
 
 The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), with what Clay showed of each, and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
 
+`read-only-functions.json was written by an earlier version of Greenware` is not an edit: that version kept less of what Clay showed, so the file declares nothing now. Declare each one again with `gw client read-only <client> <id>`, which replaces the file.
+
 ### "Clay gave no answer about t_…"
 
 ```txt
 Clay gave no answer about t_suppress, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login
 ```
 
-[`gw client read-only`](/reference/cli#gw-client-read-only) records what a function or an agent is on the day you vouch for it. While Clay can't be read there is nothing to vouch for, so nothing is recorded, and a declaration made earlier doesn't count for a test either. When Clay answers but shows none of the columns, you can still say so for one play, with `--play`.
+[`gw client read-only`](/reference/cli#gw-client-read-only) records what a function or an agent is on the day you vouch for it. While Clay can't be read there is nothing to vouch for, so nothing is recorded, and a declaration made earlier doesn't count for a test either. An empty answer, an error, or a table with no columns at all counts as no answer too, and never ends an earlier declaration. When Clay answers but shows none of the columns, you can still say so for one play, with `--play`.
 
 ### Document fails: "must say the workflow was …"
 
@@ -769,7 +867,7 @@ Build stops for a person only when Clay has no connection for an app the workflo
 
 ### Plan fails: "decision … recommends …, whose action is replan"
 
-Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`. `you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware moves the planner's text to `planner-questions.md`, writes the file again, and gives the next attempt each question with an id to put in `decisions` (`"asked": ["own-1"]`). You have nothing to clean up. A question the planner still leaves out is asked at Gate A in the words it used first, so none is lost and Plan doesn't fail over it again. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
+Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`. `you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware keeps all of that text in `planner-questions.md`, writes the file again, and gives the text to the next attempt, which puts its questions in `decisions`. You have nothing to clean up, and Plan doesn't fail over it again. At Gate A you see the whole text under one more question, [The planner also wrote this](/guides/running-plays#when-the-planner-needs-a-ruling), and answer it yourself. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
 
 ### Plan fails on `testCases`
 
@@ -1458,7 +1556,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea".
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 

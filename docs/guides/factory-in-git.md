@@ -16,13 +16,29 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 
 | Ignored | Why |
 |---|---|
-| `clients/*/.clay/` | Clay logins |
+| `clients/*/.clay/`, `clients/*/.clay*/`, `clients/*/clay-login/` | Clay logins, including one kept beside the client under another name. `gw client add` refuses a `--clay-config-home` inside the factory under any other name |
 | `clients/*/gold/` | holdouts: often personal data, and only Verify may see them |
 | `clients/*/suppression/` | suppression lists for [workspaces without Audiences](/guides/no-audiences): customer and do-not-contact domains or emails |
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
+| `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
+| `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
+
+In a folder that already has a `.gitignore`, `gw init` keeps it and adds only the lines it lacks. A factory made by an older gw may lack some of these lines, and a later line or a `.gitignore` further down can undo one. `gw doctor` asks git what it would commit and names each line that is needed, and `gw doctor --fix` adds them at the end of the file and changes nothing else in it:
+
+```text
+  · factory .gitignore         git would commit files that hold client data or logins, because 2
+                               lines are missing or undone further down: clients/*/clay-login/,
+                               plays/*/*/deliverables/results.json
+                               → gw doctor --fix
+                                 # adds the missing lines at the end and changes nothing else
+```
+
+In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
+
+An ignore line doesn't take out a file git already tracks. To stop tracking one, run `git rm --cached <file>` and commit; it stays in the history until you rewrite that.
 
 Commit everything else. In a factory with a few clients and plays, that's:
 
@@ -35,7 +51,7 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
-| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/`, `events.jsonl`, `state.json` and the signed `approvals/` |
+| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
 
 Three kinds of file are neither ignored nor ready to commit as they are:
 
@@ -49,7 +65,7 @@ To check one path, use `git check-ignore -v <path>`. It prints the rule that kee
 - **Commit at milestones, not stages:** "acme: champion-job-change Gate A approved", "… published v1".
 - **Commit before switching machines, and copy the secret yourself** (the same steps as [a teammate joining](#a-teammate-joins)). Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
 - **Your own edits to `CLAUDE.md` or `functions.md` are normal commits.** Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
-- **If a client leaves,** archive the client folder in git history, delete it from the working tree, and remove its Clay login.
+- **If a client leaves,** archive the client folder in git history, delete `clients/<id>/` and `plays/<id>/` from the working tree, and remove its Clay login. While either folder is there, `gw client add <id>` refuses that id, so the next client can't inherit them.
 - **Don't share the factory repo with anyone who shouldn't see client data.** It holds client context and decisions even with the ignores.
 
 ## When main takes only pull requests

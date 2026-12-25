@@ -13,6 +13,7 @@ import { type LiveStep, liveSteps } from "./made-guard.ts";
 import { oneLineOf } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { answered } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -161,7 +162,7 @@ const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
   let retries = RETRIES;
   const ask = (args: string[]): unknown => {
     try {
-      return answerOf(clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay }));
+      return answered(args, answerOf(clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay })));
     } catch {
       return undefined; // unread: the list then says so itself
     }

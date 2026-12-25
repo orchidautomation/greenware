@@ -88,8 +88,8 @@ afterAll(() => {
   t.cleanup();
 });
 
-/** Clay from now on: every call is counted, and the ones `lost` picks get no answer. */
-function watchClay(lost: (call: string, nth: number) => boolean = () => false): string[] {
+/** Clay from now on: every call is counted, the ones `lost` picks get no answer, and `says` can answer in its place. */
+function watchClay(lost: (call: string, nth: number) => boolean = () => false, says: (call: string) => string | null = () => null): string[] {
   const calls: string[] = [];
   clay?.mockRestore();
   const real = ClayTwin.prototype.exec;
@@ -97,6 +97,8 @@ function watchClay(lost: (call: string, nth: number) => boolean = () => false): 
     const call = args.join(" ");
     calls.push(call);
     if (lost(call, calls.filter((c) => c === call).length)) return { exitCode: 1, stdout: "", stderr: JSON.stringify({ error: { code: "internal_error", message: "Clay is down" } }) } as never;
+    const said = says(call);
+    if (said !== null) return { exitCode: 0, stdout: said, stderr: "" } as never;
     return (real as (...a: unknown[]) => never).call(this, args, ...rest);
   } as never);
   return calls;
@@ -198,6 +200,12 @@ test("Clay stays unreadable: the review names the part, asks twice and no more, 
   expect(calls.filter((c) => c.startsWith("tables columns get t_suppress"))).toHaveLength(2);
   expect(panes()).toContain("got no answer about the table function t_suppress");
   expect(outcome(hash)).toBe("approved");
+});
+
+test("an empty answer, with exit 0, is no answer either: the review doesn't take it for a function without columns", () => {
+  const { hash } = read();
+  watchClay(() => false, (call) => (call.startsWith("tables columns get t_suppress") ? '{"data":[]}' : null));
+  expect(outcome(hash)).toContain("got no answer about the table function t_suppress");
 });
 
 test("a read that fails once is asked again: the review is the same one, and the approval passes", () => {
@@ -305,6 +313,12 @@ test("what is kept of the reviews is signed: a hand-edited one counts for nothin
   now.reviews[0].parts = [];
   writeFileSync(path, JSON.stringify(now));
   expect(outcome()).toContain("nobody has been shown these steps yet");
+});
+
+test("the command a refusal prints keeps --not-a-secret, so the words it stands for aren't refused next", () => {
+  read();
+  column("slack-send-message");
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, vouched: { notASecret: true } })).toThrow(/--expect [0-9a-f]{64} --not-a-secret$/);
 });
 
 test("a stage never opens a review: what it reads is no person's look", () => {
