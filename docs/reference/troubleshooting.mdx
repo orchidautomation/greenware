@@ -1225,6 +1225,16 @@ If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](
 
 `gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
 
+### The board says "1 damaged play, not listed" or "Not opened"
+
+```text
+ ✗ 1 damaged play, not listed: acme/p-02. next: gw doctor
+```
+
+One of that play's files, or one of its client's, can't be read. The line stays for as long as that is so. The play has no row and can't be approved; the others go on updating, and you can approve them. `gw doctor` says how to put the file back, and the play then returns to the board by itself.
+
+`Not opened. Can't read …` names a file only the review needs: the play stays listed, but there is no whole review to approve. `Not opened. acme/p-01 changed just now: press a again.` means a file of that play was rewritten while its prompt opened. The panel already shows the new version: read it, then press `a` again.
+
 ### A play says `interrupted` or "stopped partway"
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).

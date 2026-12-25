@@ -12,7 +12,7 @@ import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { loadApproval, setAside } from "../src/core/gates.ts";
-import { createPlay, listPlays, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
+import { appendEvent, createPlay, listPlays, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -566,6 +566,7 @@ test("a refresh of the live board reads each held play a few times, not once for
     const s = (setup = await testRender(() => <App factory={t.f} refreshMs={987_654} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
     await s.renderOnce();
     for (let n = 0; n < 3; n++) {
+      appendEvent(t.f, { client: "acme", id: `p-${n}` }, "note", {}); // with nothing new, a refresh reads nothing (ORCHID-742)
       reads.mockClear();
       refresh();
       await s.renderOnce();

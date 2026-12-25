@@ -204,6 +204,21 @@ test("a yes covers the reading it was shown, and a later correction can't target
   expect(icpDecision(c.f, "acme")!.never).toBe("Retail");
 });
 
+test("a yes from the client page saves the reading that page showed, though the agent has read the words again since", async () => {
+  const text = "Construction, 51-500 employees. We gave up on Retail";
+  const clauses: Entry[] = [{ quote: "Construction", means: "target", industries: ["Construction"] }, { quote: "51-500 employees", means: "target", size: "51-500" }, { quote: "We gave up on Retail", means: "never", industries: ["Retail"] }];
+  const c = client(text, [g(20, 20, 120, US, "Construction"), g(60, 20, 120, US, "Retail")], clauses);
+  await c.page();
+  const page = icpPart.section(c.f, "acme")!;
+  expect(page.facts.map((x) => x.says).join("\n")).toContain('"We gave up on Retail": never');
+  c.agent([...clauses.slice(0, 2), { quote: "We gave up on Retail", means: "target", industries: ["Retail"] }]);
+  await c.page();
+  icpPart.accept(c.f, "acme", { expect: page.hash }, "dana", page);
+  expect(approvedProfile(c.f, "acme")!.rule.industries).toEqual(["construction"]);
+  await c.page();
+  expect(icpDecision(c.f, "acme")!.never).toBe("Retail");
+});
+
 test("a target Clay has no name for is asked for, and answered with --set", async () => {
   const c = client("Dental clinics, 51-500 employees", [g(20, 20, 120, US, "Construction"), g(60, 20, 120, US, "Hospital and Health Care")], [{ quote: "Dental clinics", means: "target", about: ["industries"] }, { quote: "51-500 employees", means: "target", size: "51-500" }]);
   const d = await c.page();
