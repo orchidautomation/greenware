@@ -771,7 +771,9 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
     if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it${unsure(lease, ps)}` };
-    return { state: "idle", lease, reason: `${play.status}; no run in progress` };
+    // A play that waits by itself (wait-out.ts) has no run to miss: what a gw killed right after planning the wait left behind says nothing.
+    const waits = play.status === "ready" && play.wait?.until;
+    return { state: "idle", ...(waits ? {} : { lease }), reason: `${play.status}; no run in progress` };
   }
   if (!lease) return { state: "stale", reason: "no process holds its run lease" };
   if (expiry) return { state: "stale", lease, reason: expiry };
@@ -794,14 +796,14 @@ export function cutShort(f: Factory, play: PlayState): boolean {
 
 /**
  * Every play with a live run lease in this factory (a run holds one for its whole length, and a Build test holds a
- * second, short one), by play ref. Stale leases are left out: nothing is running behind them.
+ * second, short one, as does gw pause), by play ref. Stale leases are left out: nothing is running behind them.
  */
 export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: LeaseInfo }> {
   const dir = join(f.root, ".greenware", "locks");
   if (!existsSync(dir)) return [];
   const runs = new Map<string, LeaseInfo>();
   for (const name of readdirSync(dir)) {
-    const m = name.match(/^(.+?)--(.+?)(?:\.build-test)?\.lock$/);
+    const m = name.match(/^(.+?)--(.+?)(?:\.(?:build-test|pause))?\.lock$/);
     if (!m) continue;
     const lease = readLeaseFile(join(dir, name));
     if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);

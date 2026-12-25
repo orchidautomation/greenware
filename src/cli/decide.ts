@@ -5,6 +5,7 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
+import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -169,17 +170,21 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, typed: rea
   // The refusal is the answer; a next step that can't be worked out (the artifact the refusal names is unreadable) points at gw show.
   let next: string;
   try {
-    const step = nextStep(f, play, run);
-    const kept = <T extends { command: string | null }>(x: T): T => (x.command ? { ...x, command: goingOn(x.command, typed) } : x);
-    const n = { ...kept(step), ...(step.alternatives ? { alternatives: step.alternatives.map(kept) } : {}) };
-    // The approval that was refused, with what it needs added, rather than one that would be refused the same way.
-    next = nextFor(play, e instanceof AudienceConsentError && e.command ? { ...n, command: e.command } : n);
+    // Nothing else can be offered on a damaged play, and its refusal can say so itself.
+    if (playDamage(f, play)) next = e.message.endsWith("next: gw doctor") ? "" : nextLine("gw doctor");
+    else {
+      const step = nextStep(f, play, run);
+      const kept = <T extends { command: string | null }>(x: T): T => (x.command ? { ...x, command: goingOn(x.command, typed) } : x);
+      const n = { ...kept(step), ...(step.alternatives ? { alternatives: step.alternatives.map(kept) } : {}) };
+      // The approval that was refused, with what it needs added, rather than one that would be refused the same way.
+      next = nextFor(play, e instanceof AudienceConsentError && e.command ? { ...n, command: e.command } : n);
+    }
   } catch {
     next = nextLine(`gw show ${refString(play)}`);
   }
   console.error(`gw: ${e.message}`);
   if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
-  io.print(next);
+  if (next) io.print(next);
   return 1;
 }
 

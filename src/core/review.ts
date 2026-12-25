@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
+import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { askLines, gateAList, riskLines } from "./gate-asks.ts";
 import { planRisks } from "./plan-risks.ts";
@@ -12,6 +12,7 @@ import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
+import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
@@ -21,6 +22,7 @@ import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
+import { profileDeparture } from "./icp.ts";
 import { underRuling } from "./blocked-build.ts";
 import { type DraftSteps, draftStepLines, draftSteps } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
@@ -30,13 +32,13 @@ import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
-import { declaredWriteSwitches } from "./standard-constraints.ts";
+import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { leftSinceBuild, nothingHandedOff, nothingReachedARep, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
+import { leftSinceBuild, nothingHandedOff, nothingReachedARep, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -325,6 +327,16 @@ function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest
   return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
 }
 
+/** What the plan checks on the client's rules and field meanings leave to a person: a departure, or something gw can't tell (ORCHID-763). */
+function fieldMeaningLines(f: Factory, play: PlayState): ReviewLine[] {
+  try {
+    const dir = playDir(f, play);
+    return [...meaningLines(dir), ...lateUses(dir)].map((text): ReviewLine => ({ text, tone: "warn" }));
+  } catch (e) {
+    return [{ text: `The client's rules and field meanings can't be read for this play: ${(e as Error).message}`, tone: "warn" }];
+  }
+}
+
 /** What Gate A needs from the person: the one list every view and the refusal share (gate-asks.ts). */
 function listLines(f: Factory, play: PlayState): ReviewLine[] {
   let lines: ReviewLine[];
@@ -367,18 +379,62 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", st
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text, tone: "bad" }));
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
-    return plainLines([...lead, ...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), ...reps, target, ...cost, ...queries.answered, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
+    const departs = profileDeparture(f, play);
+    return plainLines([...lead, ...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), ...reps, target, ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
   }
   const report = gateBReport(f, play, steps);
   const trusts = trustsListLine(f, play);
   const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
-  return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
+  const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
+  return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
   return text ? [{ text, tone: "warn" }] : [];
+}
+
+/**
+ * For a small screen, beside the prompt: what approving does (gateSummary, shorter), and what must be seen before anybody approves.
+ * Long lists are counted; the review above names them.
+ */
+export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): { does: string; warnings: string[] } {
+  const client = loadClient(f, play.client);
+  const s = (n: number) => (n === 1 ? "" : "s");
+  const cost = creditEstimate(f, play);
+  const does = [...(cost ? [creditsShort(cost).replace(/ \(.*\)$/, "")] : [])];
+  const warnings: string[] = [];
+  const where = [`${f.config.clay} Clay`, client.clayWorkspaceId ?? "no workspace"];
+  if (f.config.clay === "live" && !client.clayWorkspaceConfirmed) warnings.push("no person confirmed the workspace");
+  if (gate === "A" || (play.deliverable !== "workflow" && !buildsFunction(play.deliverable))) {
+    try {
+      const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
+      if (p) does.push(`creates ${p.fields.length} field${s(p.fields.length)} and ${p.audiences.length} audience${s(p.audiences.length)}${p.signals.length ? `, then ${p.signals.length} signal${s(p.signals.length)}` : ""}`);
+    } catch {
+      warnings.push("prereqs.json is unreadable");
+    }
+    const marked = play.deliverable !== "workflow" ? 0 : gateReviewLines(f, play, gate).filter((l) => (l.tone === "warn" || l.tone === "bad") && !l.text.startsWith("Clay: ")).length;
+    if (marked) warnings.push(`${marked} warning${s(marked)} in the review`);
+  } else {
+    const r = gateBReport(f, play, steps);
+    const missed = r.counts.failed + r.counts.unverified;
+    const oneWay = r.goLive?.doors.filter((x) => x.door === "one-way").length ?? 0;
+    const wrong = r.mismatches.length + r.problems.length;
+    if (r.publishesSnapshotId) does.push(`publishes snapshot ${r.publishesSnapshotId}`);
+    const over = costCapWarnings(f, play).map((x) => x.split(":")[0]!);
+    if (over.length) warnings.push(`over a cost cap: ${over.slice(0, 4).join(", ")}${over.length > 4 ? ` and ${over.length - 4} more` : ""}`);
+    if (missed) warnings.push(`${missed} of ${r.assertions.length} checks didn't pass${r.counts.failed ? ` (${r.counts.failed} failed)` : ""}`);
+    if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
+    if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
+    const listed = r.draftSteps;
+    if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
+    if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
+    if (play.deliverable === "workflow" && nothingReachedARep(f, play)) warnings.push("nothing was handed off in testing");
+    if (r.sentToBuild.length) warnings.push(`${r.sentToBuild.length} fix${r.sentToBuild.length === 1 ? "" : "es"} not confirmed`);
+    if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
+  }
+  return { does: plainLine([...does, ...where].join(" · ")), warnings: warnings.map(plainLine) };
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

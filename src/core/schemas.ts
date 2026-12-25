@@ -88,6 +88,30 @@ export const StageAttempt = z.object({
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
+/** What a play waits for by itself after a failure that passes with time (src/core/wait-out.ts), or the login it waits for a person to renew. */
+export const PlayWait = z.object({
+  kind: z.enum(["network", "server", "rate_limit", "usage_limit", "lock", "login"]),
+  source: z.enum(["clay", "model"]),
+  stage: StageId,
+  /** The first failure of this run of tries. For a login: when it was first asked for, the same through every try gw makes by itself. */
+  since: z.string(),
+  /** When the stage is tried again. Null while a try is on. */
+  until: z.string().nullable(),
+  /** Tries that ended this way, the first included. */
+  tries: z.number().int().positive(),
+  /** The waiting planned so far. A usage limit's is not in it: that ends at a time the model names. */
+  waitedMs: z.number().nonnegative(),
+  /** Agent runs that ended this way. */
+  runs: z.number().int().nonnegative().default(0),
+  /** Failed looks since the last agent run: reads that found the service still away, and nothing started. */
+  checks: z.number().int().nonnegative().default(0),
+  /** How often the stage starts over by itself after it had paid for test runs. */
+  paid: z.number().int().nonnegative().default(0),
+  /** The process that sits the wait out. Without a live one, the next `gw run`, the board or cron picks the play up. */
+  by: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().nullable().optional() }).optional(),
+});
+export type PlayWait = z.infer<typeof PlayWait>;
+
 /** A stage stopped because it needs an environment, permission, or person-owned prerequisite. */
 export const BlockedReport = z.object({
   blocked: z.literal(true),
@@ -228,17 +252,22 @@ export const PlayState = z.object({
     triggers: z.record(z.string(), z.string()).optional(),
   }).optional(),
   /**
-   * Clay refused this draft while another publish of it could still go live (ORCHID-770): a request nobody decided, or a
-   * call without an answer. Once that is settled Publish goes on from here, and doesn't publish again to hear it twice.
+   * Clay refused this draft and the play couldn't leave Publish yet (ORCHID-770): another publish of it could still go
+   * live, or a read or the restore of golive.md's tested values failed. Publish goes on from here, and doesn't publish
+   * again to hear it twice; after a refusal about access it does, and this only keeps Clay's reasons for a reopening.
    */
   refusalWaits: z.object({
     snapshotId: z.string(),
     /** The Gate B approval it was published under. */
     approvedAt: z.string(),
     failure: z.string(),
-    about: z.enum(["draft", "unnamed", "argument"]),
+    about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /** Set after a failure that passes with time, until the stage ends another way. */
+  wait: PlayWait.optional(),
+  /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
+  died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -572,6 +601,9 @@ const SegmentFilter: z.ZodType<Record<string, unknown>> = z.lazy(() => z.strictO
     }),
   ])),
 }));
+/** Which of the client's approved field meanings this play uses differently, and why. Gate A shows it (ORCHID-763). */
+const DepartsFrom = z.record(z.string().regex(/^fields\.[a-z][a-z0-9_]*$/), z.string().trim().min(1));
+
 export const SegmentContract = z.strictObject({
   name: GreenwareName,
   entityType: SegmentEntity,
@@ -581,6 +613,7 @@ export const SegmentContract = z.strictObject({
   count: z.strictObject({ min: z.number().int().nonnegative(), max: z.number().int().nonnegative() })
     .refine((b) => b.max >= b.min, "max must be at least min (inclusive bounds)"),
   golden: z.array(SegmentGolden).default([]),
+  departsFrom: DepartsFrom.optional(),
 }).refine((s) => AUDIENCE_COUNT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
   message: "query must count the same entity type as the segment",
   path: ["query"],
@@ -600,6 +633,7 @@ export const SearchContract = z.strictObject({
   entityType: SegmentEntity,
   query: z.string().trim().regex(SEARCH_SELECT_QUERY, "use select from people|companies where …"),
   maxResults: z.number().int().positive(),
+  departsFrom: DepartsFrom.optional(),
 }).refine((s) => SEARCH_SELECT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
   message: "query must select the same entity type as the search",
   path: ["query"],

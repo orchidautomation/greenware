@@ -30,6 +30,11 @@ const PROSE = [
   "gw check, 1", // a table heading
   "gw bench: replayed play without holdouts",
   "gw test-data add --signal-event", // names the flag, in a stage prompt
+  // Sentences about what gw read in a client's stated profile.
+  "gw can't",
+  "gw couldn't tell",
+  "gw doesn't know",
+  "gw reads no size",
 ];
 
 // ---- What the source prints ----

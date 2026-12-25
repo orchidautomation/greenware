@@ -6,6 +6,7 @@ import { markResourceRetired, workflowScope } from "../clay/resources.ts";
 import { snapshotOf } from "./checks.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
+import { checkedStart } from "./live-lists.ts";
 import { appendEvent, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
 import type { ClientConfig } from "./schemas.ts";
 
@@ -50,6 +51,7 @@ function performAction(f: Factory, ref: PlayRef, args: string[], opts: PersonAct
       const blockers = [...workflowScope(f, client, ref).ids].flatMap((id) => workflowLiveness(f, ref, client, id, "No action was performed.").blocker ?? []);
       if (blockers.length) throw new FactoryError(`${blockers.join(" ")} No action was performed.`);
     }
+    args = checkedStart(f, ref, path, args, opts.acknowledgeUnowned);
     if (command === "audiences fields delete") {
       const id = args[path.length]!;
       const impact = clayx(["audiences", "fields", "segments", id, ...args.slice(path.length + 1)], { ...o, personConfirmed: undefined });

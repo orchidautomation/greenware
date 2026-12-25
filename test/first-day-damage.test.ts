@@ -325,3 +325,28 @@ test("gw idea --id with a damaged play's name: refused with its folder, and noth
   expect(createPlay(t.f, "acme", "the first idea", { id: "lost" }).status).toBe("ready");
   expect(createPlay(t.f, "acme", "a free name", { id: "free" }).id).toBe("free");
 });
+
+test("gw idea stopped after its first write: the same words finish that play, and other words get their own (ORCHID-757)", () => {
+  t = tempFactory();
+  for (const id of [undefined, "named"]) {
+    const words = `score our TAM by fit ${id ?? ""}`.trim();
+    const cut = createPlay(t.f, "acme", words, { id });
+    rmSync(state(cut));
+    rmSync(join(playDir(t.f, cut), "events.jsonl"));
+    // Never in git, so "restore it" alone would lead nowhere.
+    expect(doctor().find((c) => c.name === `play acme/${cut.id}`)!.fix).toContain("give gw idea the words in");
+    expect(said(() => loadPlay(t.f, cut))).toContain("only its idea was saved. If git has no state.json for it, give gw idea the same words again");
+    expect(createPlay(t.f, "acme", `${words}!`).id).not.toBe(cut.id);
+    const again = gw("idea", "acme", words, "--no-run");
+    expect([again.code, again.out]).toEqual([0, expect.stringContaining(`Created acme/${cut.id}`)]);
+    expect(loadPlay(t.f, cut)).toMatchObject({ idea: words, status: "ready" });
+    // Finished now, so the same words once more are a play of their own.
+    expect(createPlay(t.f, "acme", words).id).not.toBe(cut.id);
+    expect(damagedPlays(t.f)).toEqual([]);
+  }
+  // Anything besides the idea in the folder may be somebody's work: it is left as it is.
+  const kept = createPlay(t.f, "acme", "a play with a history", { id: "kept" });
+  rmSync(state(kept));
+  expect(createPlay(t.f, "acme", "a play with a history").id).not.toBe("kept");
+  expect(damagedPlays(t.f)).toMatchObject([{ ref: "acme/kept" }]);
+});

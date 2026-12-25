@@ -12,7 +12,7 @@ import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { askedIn, openInSpec } from "../src/core/open-decisions.ts";
-import { changesWho, classifyReply, isBareAcknowledgement, isYes, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
+import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
@@ -653,18 +653,18 @@ test("as-is: the popup asks the same about a reason, and about words given with 
   // Without gold data Gate B needs a reason, so the popup asks for one.
   await atGateB(false);
   const why = "once Sam is back";
-  const cancelled = await popup(gatesPopup, ["approve", why, "y", "approve"]);
+  const cancelled = await popup(gatesPopup, ["approve", why, "no standards", "approve"]);
   expect(cancelled.out).toContain(`--accept-unverified "${why}" could mean a wait`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["approve", why, "y", "as is"]);
+  await popup(gatesPopup, ["approve", why, "no standards", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", acceptUnverified: why });
   t.cleanup();
   await atGateB(false);
   // as is covers the words it was typed for: a doubtful reason typed after it is asked about on its own.
-  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "cancel"]);
+  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "cancel"]);
   expect(later.out).toContain(`--accept-unverified "${why}" could mean a wait`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "as is"]);
+  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", comment: "Bob wants a copy", acceptUnverified: why });
   t.cleanup();
   await atGateA();
@@ -1279,6 +1279,15 @@ test("a pasted <…> placeholder is refused for every flag and field that takes 
     expect([flag, refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", [flag]: mark }))]).toEqual([flag, expect.stringContaining(`Replace ${mark} with your reason.`)]);
   }
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment: "Q1: <your answer>" }))).toContain("Replace <your answer> with your answer.");
+  // A numbered decision in any quotes, at a rejection and a reopening, from gw and from the popup.
+  const blanks = ["D1: “<your ruling>”", 'D1: "<your ruling>"', "D1: '<your ruling>'", "D1: <your ruling>", "**D2**: “<your ruling>”.", "1: yes; 2: “<your ruling>”; 3: no", "Send it back.\nQ3 = ‘<your ruling>’\nThanks"];
+  for (const comment of blanks) {
+    for (const decide of [() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment }), () => reopenGate(t.f, REF, { gate: "A", comment })]) expect([comment, refusal(decide)]).toEqual([comment, expect.stringMatching(/Replace .*<your ruling>.* with your (?:reason|answer)\./)]);
+    const r = cli("reject", NAME, "--gate", "A", "--comment", comment, "--no-run");
+    expect([comment, r.code, r.err]).toEqual([comment, 1, expect.stringContaining("so nothing was recorded")]);
+  }
+  expect(existsSync(approvalPath(t.f, REF, "A"))).toBe(false);
+  for (const own of ["D1: the email opens with “<First name>”", "D1: “<First name>” goes first", "Subject: “<First name>”", "D1: <50 people>", "C4D1: x"]) expect([own, numberedBlank(own)]).toEqual([own, undefined]);
   expect(refusal(() => stopPlay(t.f, REF, { comment: "<why>" }))).toContain("Replace <why> with your reason.");
   expect(refusal(() => correctReading(t.f, REF, "<what it should be>"))).toContain("Replace <what it should be>");
   const r = cli("approve", NAME, "--gate", "A", "--waive-gold", mark, "--no-run");

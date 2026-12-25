@@ -136,8 +136,14 @@ describe("a plan that doesn't say how its writes are switched on", () => {
     const contract = JSON.parse(readFileSync(p, "utf8")) as { assertions: { kind: string; statement: string }[] };
     contract.assertions.find((a) => a.kind === "holdout")!.statement = "No existing customer or do-not-contact company is ever messaged";
     writeFileSync(p, JSON.stringify(contract));
-    expect(nextStep(t.f, now()).command).toContain("--waive-gold");
-    expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow("holdouts");
+    // The gap is shown as new, so a yes accepts it as shown; the reason they gave for the other check is never recorded for it.
+    expect(keptWaiver(t.f, now())).toBeUndefined();
+    const gold = { kind: "gold" as const, what: expect.any(String) as string };
+    expect(gateAList(t.f, now()).accepts).toContainEqual(gold);
+    decideGate(t.f, play, { gate: "A", decision: "approved" });
+    const approval = loadApproval(t.f, play, "A")!;
+    expect(approval.acceptedByYes).toContainEqual(gold);
+    expect(approval.waiveGold).toBeUndefined();
   });
 
   test("what the person said before is gone once they reject the new plan, or approve it and reopen the gate", async () => {
@@ -146,11 +152,11 @@ describe("a plan that doesn't say how its writes are switched on", () => {
       expect(now()).toMatchObject({ stage: "gate_a", status: "gate", replanned: { unseen: false, kept: { gaps: [], todos: [], tables: [] } } });
       expect([keptWaiver(t.f, now()), keptTables(t.f, now())]).toEqual([undefined, []]);
       const { command, reason } = nextStep(t.f, now());
-      expect(command).toContain("--waive-gold");
       expect(command).toContain("--allow-table");
-      expect(reason).toContain("supply missing holdouts");
+      expect(reason).toContain("gold/");
+      expect(gateAList(t.f, now()).accepts).toContainEqual({ kind: "gold", what: expect.any(String) as string });
       expect(gateA().join("\n")).not.toContain("Kept from your earlier approval");
-      expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow();
+      expect(() => decideGate(t.f, play, { gate: "A", decision: "approved" })).toThrow("--allow-table source:t_accounts");
       expect(loadApproval(t.f, play, "A")?.decision).not.toBe("approved");
     };
     for (const way of ["reject", "reopen"] as const) {
