@@ -17,7 +17,8 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, QUESTIONS_HEADING } from "./open-decisions.ts";
+import { decisions, rawPrereqs } from "./open-settings.ts";
+import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
@@ -410,6 +411,8 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   asked: boolean;
   /** The other name the same decision goes by, when there is exactly one. */
   alsoBy?: string;
+  /** The id of the plan's decision it is, when it is known to be one. */
+  decision?: string;
 }
 
 /**
@@ -417,7 +420,7 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
  * empty audience cuts, and a function's or routine's open decisions. An approval has to answer all of them.
  */
 export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings = pendingRulings(f, ref)): OpenDecision[] {
-  const questions = pending.needsRuling ? askedIn(pending.needsRuling) : [];
+  const questions = asPlanned(playDir(f, ref), pending.needsRuling ? askedIn(pending.needsRuling) : []);
   const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
   const blocked = pending.blocked.map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
   const keys = [
@@ -432,10 +435,27 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
   return [
     ...[...questions, ...inSpec].map((q) => {
       const titled = blocked.filter((b) => b.by === q);
-      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, decision: "decision" in q ? (q.decision as string | undefined) : undefined, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
     }),
     ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
   ];
+}
+
+/**
+ * The questions read out of needs-ruling.md, with their text and recommendation from the plan's own `decisions` where the
+ * file is theirs: a question or an option that says "recommend" or "suggest" would else be cut in the wrong place, and
+ * shown, or passed on as a ruling, as something nobody wrote. When the two don't match one for one, the file's text stands
+ * and no decision is named, so nothing is passed on as a ruling on it (settledItems).
+ */
+function asPlanned(dir: string, questions: Decision[]): (Decision & { decision?: string })[] {
+  const planned = decisions(rawPrereqs(dir));
+  if (!planned.length || planned.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
+  return questions.map((q, i) => {
+    const d = planned[i]!;
+    const what = d.options.find((o) => o.id === d.recommended && o.action === "approve")?.what;
+    const said = what === undefined ? null : oneLine(what);
+    return { ...q, decision: d.id, question: short(oneLine(d.question)), title: oneLine(d.question), recommendation: said && short(said), quoted: undefined, follow: q.follow && !!said && followable(said, /\brecommend/i.test(said)) };
+  });
 }
 
 /** What a ruling on a requirements.json nobody can read starts with. */
@@ -1025,14 +1045,15 @@ function ruledOn({ open, answers }: { open: OpenDecision[]; answers: Map<string,
   });
 }
 
-/** What the person ruled on each decision Gate A left open, by its name, read again from the signed approval. Empty when they approved without a ruling. */
+/** What the person ruled on each decision Gate A left open, by its name and by the id of the plan's decision it is, read again from the signed approval. Empty when they approved without a ruling. */
 export function ruledAtGateA(f: Factory, state: PlayState): Map<string, string> {
   const words = loadApproval(f, state, "A")?.comment?.trim();
   if (!words || isYes(words)) return new Map();
   const pending = pendingRulings(f, state);
   const open = openDecisions(f, state, pending);
   const { answers } = sortWords(state, words, pending, open, true);
-  return new Map(ruledOn({ open, answers }).map((r) => [r.name, r.ruling]));
+  const byId = new Map(open.flatMap((d) => (d.decision ? [[d.name, `decision.${d.decision}`] as const] : [])));
+  return new Map(ruledOn({ open, answers }).flatMap((r) => [[r.name, r.ruling] as const, ...(byId.has(r.name) ? [[byId.get(r.name)!, r.ruling] as const] : [])]));
 }
 
 /** For Build, which question each number is, when the numbers are gw's and not the file's. The planner's words, so readers of the person's own cut them off (personsWords). */

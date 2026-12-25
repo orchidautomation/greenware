@@ -5,7 +5,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { isGateApproved, loadApproval, ruledAtGateA } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, decisions, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
-import { CHECKED_BY, connectionIn, noteChecks } from "./owed.ts";
+import { CHECKED_BY, connectionIn, hasConnection, noteChecks, readProvesIt } from "./owed.ts";
 import { playDir, refString } from "./play.ts";
 import { blockedRequirements } from "./requirements.ts";
 import { BuildBlocked, type PlayState } from "./schemas.ts";
@@ -80,7 +80,9 @@ export function buildStopBeforeAgent(f: Factory, play: PlayState): { message: st
       const holds = reasonHolds(f, play, todo, "build");
       // Build goes on either way. What Clay couldn't say stays open, and Gate B lists it with that.
       if (holds === null) noteChecks(f, play, [{ key: todo.key, done: false, said: `Greenware couldn't check Clay for ${todo.connection ? `a ${todo.connection} connection` : "its login"} before Build` }]);
-      if (holds === false && !todo.setting) recordTodoDone(f, play, todo.key, { by: CHECKED_BY });
+      if (holds === false && readProvesIt(todo, todo.connection ?? null)) recordTodoDone(f, play, todo.key, { by: CHECKED_BY });
+      // Build has what it needed. Whatever else the to-do asks is the person's to confirm, at Gate B.
+      else if (holds === false && !todo.setting) noteChecks(f, play, [{ key: todo.key, done: false, said: todo.connection ? hasConnection(todo.connection) : "Clay is logged in; the rest is yours to confirm" }]);
       if (holds !== true) continue;
       return { message: stopMessage(play, todo, todo.what, `still missing: ${reasonText(todo)}`), key: todo.key };
     }
@@ -165,9 +167,11 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
   const a = isGateApproved(f, play, "A") ? loadApproval(f, play, "A") : null;
   if (a) {
     const ruled = ruledAtGateA(f, play);
-    decisions(rawPrereqs(dir)).forEach((d, i) => {
-      // needs-ruling.md numbers them in this order (renderDecisions).
-      const said = ruled.get(String(i + 1));
+    const matched = decisions(rawPrereqs(dir)).some((d) => ruled.has(`decision.${d.id}`));
+    decisions(rawPrereqs(dir)).forEach((d) => {
+      const said = ruled.get(`decision.${d.id}`);
+      // They ruled, but which question each ruling is on can't be told: their words are given as they are, below.
+      if (!said && !matched && ruled.size) return;
       const pick = d.options.find((o) => o.id === d.recommended);
       if (said || pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${said ? clause(said) : `${clause(pick!.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`}`, by: a.by, specific: false });
     });
@@ -266,6 +270,6 @@ export const readAsLaunch = (f: Factory, play: PlayState): PersonTodo[] => perso
 export function untrueReasons(f: Factory, play: PlayState): string[] {
   return openTodos(rawPrereqs(playDir(f, play))).flatMap((x) => {
     if (x.neededBy !== "build" || !x.reason || reasonProblem(x.reason, x.connection) || reasonHolds(f, play, x, "plan") !== false) return [];
-    return [`prereqs.json: to-do ${x.key} stops Build because ${x.reason === "clay_login" ? "Clay isn't logged in, but it is" : `${x.connection} isn't connected, but Clay has a ${x.connection} connection (gw clay app-accounts list --filter type=${x.connection})`}. Remove the to-do and use it`];
+    return [`prereqs.json: to-do ${x.key} stops Build because ${x.reason === "clay_login" ? "Clay isn't logged in, but it is" : `${x.connection} isn't connected, but Clay has a ${x.connection} connection (gw clay app-accounts list --filter type=${x.connection})`}. Remove the to-do and use it; if the person must still confirm something about it, ask only that, with neededBy "launch"`];
   });
 }

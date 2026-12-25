@@ -14,9 +14,11 @@ import { loadPrereqs, loadSetup, type PersonTodo, personTodos, recordTodoDone } 
  * nothing else would mention them: Gate B lists every open one first, and gw show, the board, ops.md and the README go
  * on listing them after the play is published, until each is recorded done.
  *
- * A connection, a list or an account the live workflow can't work without also holds the publish, until it's recorded
- * or the person approves Gate B with --ack-todo <key>. What Clay can answer, Greenware reads there and records itself;
- * what it couldn't read, it says it couldn't check.
+ * Each also holds the publish, until it's recorded or the person approves Gate B with --ack-todo <key>. Only the plan's
+ * data says one can wait (`neededBy` `after_launch`, `required` false), never its words or its key.
+ *
+ * Greenware records one done itself only when all it asks is what Clay showed: that a connection exists. Whatever else
+ * it says is the person's to confirm, with what Clay showed beside it.
  */
 
 export interface OwedTodo {
@@ -32,17 +34,27 @@ export interface OwedTodo {
   check?: string;
   /** The person published without it. */
   acknowledged: boolean;
-  /** Records it done. */
+  /** Records it done, or with `isNewPlay` starts the play that puts a recorded value into the live workflow. */
   command: string;
+  isNewPlay?: true;
 }
 
 /** Who setup.json says recorded a to-do that Clay answered. */
 export const CHECKED_BY = "greenware (read in Clay)";
 
 const clause = (s: string) => oneLineOf(s).replace(/[.\s]+$/, "");
-/** Asks for more than the one thing a lookup answers. */
-const compound = (what: string) => /\band\b|;|:|[.!?]\s+\S/i.test(clause(what));
-const appPattern = (app: string) => new RegExp(`\\b${app.replace(/-key-pair$/, "").replace(/-/g, "[ -]?")}\\b`, "i");
+const appName = (app: string) => app.replace(/-key-pair$/, "").replace(/-/g, "[ -]?");
+const appPattern = (app: string) => new RegExp(`\\b${appName(app)}\\b`, "i");
+
+/**
+ * Whether a to-do asks for nothing beyond what a read of Clay proves: that the app is connected, or that Clay is logged
+ * in. It must be that sentence and no other. Any other text may ask for more, so it stays the person's to confirm.
+ */
+export function readProvesIt(x: Pick<PersonTodo, "what" | "reason" | "setting">, app: string | null): boolean {
+  if (x.setting) return false;
+  const said = clause(x.what);
+  return app ? new RegExp(`^connect (?:the |your )?${appName(app)}(?: account)?(?: (?:in|to) clay)?$`, "i").test(said) : x.reason === "clay_login" && /^(?:log|sign) in to clay$/i.test(said);
+}
 
 /** The app a to-do asks to connect: declared, or the one app its words name after "connect". */
 function appOf(x: PersonTodo): string | null {
@@ -54,18 +66,9 @@ function appOf(x: PersonTodo): string | null {
 }
 
 const LOADS = /\b(?:load|import|upload|sync|fill|add|put|enrol|enroll|save)\b[^.;]*\b(?:lists?|segments?|audiences?|records|people|contacts|companies|accounts|customers|leads|champions)\b/i;
-const CONFIRMS = /\b(?:confirm|check|choose|pick)\b[^.;]*\b(?:org|organi[sz]ation|account|workspace|tenant|connection|instance)\b/i;
-/** Turning the finished workflow on, or pointing something at it: it can only follow the publish. */
-const AFTER_PUBLISH = /(^|[._-])(resume|go-?live|switch|launch|turn-?on|webhook)$/;
-/** A table the results go into is made after there are results. */
-const RESULT_TABLE = /^table\./;
 
-function holdsPublish(x: PersonTodo, everyRow: string | null): boolean {
-  if (!x.required || AFTER_PUBLISH.test(x.key) || RESULT_TABLE.test(x.key)) return false;
-  if (x.setting || x.readAsLaunch || x.neededBy === "build" || x.neededBy === "gate_b") return true;
-  if (x.neededBy === "verify") return false; // evidence: Gate B already asks about what isn't proven
-  return !!appOf(x) || !!everyRow || LOADS.test(x.what) || CONFIRMS.test(x.what);
-}
+/** Every open to-do does, unless the plan's data says it can wait. A value the workflow needs can't. */
+const holdsPublish = (x: PersonTodo): boolean => x.required && (!!x.setting || x.neededBy !== "after_launch");
 
 function withoutText(x: PersonTodo, planned: string | undefined, everyRow: string | null): string {
   if (planned) return clause(planned);
@@ -90,9 +93,28 @@ function lastChecks(f: Factory, play: PlayRef): Map<string, string> {
   return out;
 }
 
+/** When this play was last published, or null. Publish refuses a value recorded after the draft was built, so the live workflow has every earlier one. */
+function publishedAt(dir: string): number | null {
+  try {
+    const at = Date.parse(String((JSON.parse(readFileSync(join(dir, "published.json"), "utf8")) as { publishedAt?: unknown }).publishedAt));
+    return Number.isNaN(at) ? null : at;
+  } catch {
+    return null; // not published
+  }
+}
+
+/** The to-dos whose value was recorded after the publish, by key, with when: the live workflow still holds them empty, or an older value. */
+export function notLiveYet(f: Factory, play: PlayRef): Map<string, string> {
+  const since = publishedAt(playDir(f, play));
+  if (since === null) return new Map();
+  const values = new Set(personTodos(f, play).filter((x) => x.done && !x.engine && (x.setting || x.readAsLaunch)).map((x) => x.key));
+  return new Map((loadSetup(f, play)?.external ?? []).flatMap((s) => (values.has(s.key) && s.value && s.doneAt && Date.parse(s.doneAt) >= since ? [[s.key, s.doneAt] as const] : [])));
+}
+
 /** Every to-do still open, the ones that hold the publish first. `x.engine` ones are Greenware's own. */
 export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
-  const todos = personTodos(f, play).filter((x) => !x.done && !x.engine);
+  const late = notLiveYet(f, play);
+  const todos = personTodos(f, play).filter((x) => (!x.done || late.has(x.key)) && !x.engine);
   if (!todos.length) return [];
   const planned = new Map(openTodos(rawPrereqs(playDir(f, play))).map((x) => [x.key, x]));
   const checks = lastChecks(f, play);
@@ -101,8 +123,18 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
   const owed = todos.map((x): OwedTodo => {
     const plan = planned.get(x.key);
     const everyRow = plan ? holdsEveryRow(plan) : null;
+    const recorded = late.get(x.key);
+    const app = appOf(x);
+    const connected = !!app && checks.get(x.key) === hasConnection(app);
+    if (recorded) {
+      return {
+        key: x.key, what: clause(x.what), holds: false, needsValue: false, acknowledged: false,
+        without: `the live workflow doesn't have the value: it was recorded on ${recorded.slice(0, 10)}, after the publish`,
+        command: `gw idea ${play.client} "change ${refString(play)}: use the value recorded for ${x.key}"`, isNewPlay: true,
+      };
+    }
     return {
-      key: x.key, what: clause(x.what), without: withoutText(x, plan?.without?.what, everyRow), holds: holdsPublish(x, everyRow), needsValue: !!x.setting && x.required,
+      key: x.key, what: clause(x.what), without: connected && !plan?.without?.what ? "nobody has confirmed what it asks beyond the connection" : withoutText(x, plan?.without?.what, everyRow), holds: holdsPublish(x), needsValue: !!x.setting && x.required,
       ...(checks.has(x.key) ? { check: checks.get(x.key)! } : {}), acknowledged: acked.has(x.key),
       command: `gw todo done ${refString(play)} ${x.key}${x.setting ? ' --value "<value>"' : ""}`,
     };
@@ -117,6 +149,9 @@ export const ackableTodos = (f: Factory, play: PlayRef): OwedTodo[] => owedTodos
 // What Clay can answer
 
 type Read = (args: string[]) => { exitCode: number; json?: unknown };
+
+/** Said beside a to-do that asks for more than the connection Clay showed. */
+export const hasConnection = (app: string) => `Clay has a ${app} connection; the rest is yours to confirm`;
 
 /** Whether Clay has a connection to an app: yes, no, or why it couldn't be read. */
 export function connectionIn(read: Read, app: string): boolean | string {
@@ -146,7 +181,7 @@ function ask(f: Factory, play: PlayRef, x: PersonTodo, read: Read): { done: bool
     const there = connectionIn(read, app);
     if (typeof there === "string") return { done: false, said: `Greenware couldn't check Clay for a ${app} connection (${there})` };
     if (!there) return { done: false, said: `Clay has no ${app} connection` };
-    return compound(x.what) && !x.connection ? { done: false, said: `Clay has a ${app} connection; the rest is yours to confirm` } : { done: true, said: `Clay has a ${app} connection` };
+    return readProvesIt(x, app) ? { done: true, said: `Clay has a ${app} connection` } : { done: false, said: hasConnection(app) };
   }
   const list = audienceOf(f, play, x);
   if (!list) return null;
@@ -154,11 +189,12 @@ function ask(f: Factory, play: PlayRef, x: PersonTodo, read: Read): { done: bool
   const n = (answer.json as { count?: unknown } | undefined)?.count;
   if (answer.exitCode !== 0 || typeof n !== "number") return { done: false, said: `Greenware couldn't count "${list.name}" in Clay (exit ${answer.exitCode})` };
   if (!n) return { done: false, said: `"${list.name}" has no members in Clay` };
-  return compound(x.what.replace(list.name, "")) ? { done: false, said: `"${list.name}" has ${n} member${n === 1 ? "" : "s"} in Clay; the rest is yours to confirm` } : { done: true, said: `"${list.name}" has ${n} member${n === 1 ? "" : "s"} in Clay` };
+  // Members don't show that the right ones were loaded, or all of them.
+  return { done: false, said: `"${list.name}" has ${n} member${n === 1 ? "" : "s"} in Clay; whether that is all of them is yours to confirm` };
 }
 
 /**
- * Ask Clay about every open to-do it can answer, and record done the ones it says are. A read that fails is kept as
+ * Ask Clay about every open to-do it can answer, and record done the ones that ask nothing more. A read that fails is kept as
  * that, never as an answer. Called when a play reaches Gate B, and again when the person approves it.
  */
 export function checkOwedTodos(f: Factory, play: PlayState): void {
@@ -204,7 +240,7 @@ export function owedLines(f: Factory, play: PlayState): OwedLine[] {
       { text: `  ${x.key}: ${x.what}`, tone: "warn" },
       { text: `    until then: ${x.without}${x.check ? `. ${x.check}` : ""}${x.acknowledged ? ". Published without it, on your say" : ""}` },
       // The command ends its line, so it works when the line is copied.
-      { text: `    once it's done: ${x.command}`, tone: "dim" },
+      { text: `    ${x.isNewPlay ? "to put it in" : "once it's done"}: ${x.command}`, tone: "dim" },
       ...(atGate && x.holds ? [{ text: x.needsValue ? "    nothing publishes without it" : `    to publish without it, approve with --ack-todo ${x.key}`, tone: "dim" as const }] : []),
     ]),
   ];
@@ -224,7 +260,7 @@ const SECTION = new RegExp(`\\n*${OPEN}[\\s\\S]*?${CLOSE}\\n*`);
 export function withOwedSection(text: string, owed: readonly OwedTodo[]): string {
   const rest = `${text.replace(SECTION, "\n").replace(/\s+$/, "")}\n`;
   if (!owed.length) return rest;
-  const items = owed.map((x) => `- **${x.key}**: ${x.what}. Until then: ${x.without}.${x.check ? ` ${x.check}.` : ""}${x.acknowledged ? " It was published without this." : ""} Once it's done: \`${x.command}\``);
+  const items = owed.map((x) => `- **${x.key}**: ${x.what}. Until then: ${x.without}.${x.check ? ` ${x.check}.` : ""}${x.acknowledged ? " It was published without this." : ""} ${x.isNewPlay ? "To put it in" : "Once it's done"}: \`${x.command}\``);
   return `${rest}\n${OPEN}\n## Still to do, by a person\n\n${items.join("\n")}\n${CLOSE}\n`;
 }
 

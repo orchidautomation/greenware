@@ -565,11 +565,12 @@ export const SegmentCount = z.strictObject({
 
 /**
  * When a person must have done an `external` prerequisite. `launch` (before go-live) unless a plan says otherwise;
+ * `after_launch` is for what can only follow the publish, and is the one that doesn't hold it;
  * `build` needs a reason the engine checks in Clay, and an older plan's `gate_a` is read as `launch` (open-settings.ts).
  */
-export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch"] as const;
-const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: launch = before go-live, the default and almost always right (e.g. "neededBy":"launch"); build = Build can't start without it, only with "reason" connection_missing or clay_login; verify and gate_b = before those stages; gate_a is no longer used` });
-const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy launch)"))
+export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch", "after_launch"] as const;
+const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: launch = before go-live, the default and almost always right (e.g. "neededBy":"launch"); build = Build can't start without it, only with "reason" connection_missing or clay_login; after_launch = only possible once the workflow is live, like resuming its signal, so it doesn't hold the publish; verify and gate_b = before those stages; gate_a is no longer used` });
+const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy after_launch)"))
   .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
 /** One trigger the plan builds: its plan-level handle, the role need it serves, Clay type, and its test-row origin. */
 export const PlanTrigger = z.strictObject({
