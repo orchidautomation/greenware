@@ -1,3 +1,4 @@
+import { gateAList } from "../src/core/gate-asks.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -102,7 +103,8 @@ console.log(JSON.stringify({workspace:{id:"ws_demo"},...result}));
   };
 }
 
-function waiverToken(ref: PlayRef, token?: string): string {
+/** The token the plan needs now. A person's approval without one accepts the fields the gate lists; one for another plan is refused. */
+function waiverToken(ref: PlayRef, token = "0".repeat(64)): string {
   try {
     decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "yes, proceed", waiveFieldBudget: token });
   } catch (e) {
@@ -220,7 +222,7 @@ test("two plays of one client hold their records in separate status fields", asy
   expect(calls().filter((a) => a[1] === "fields" && a[2] === "create")).toHaveLength(7);
 }, 30_000);
 
-test("Gate A requires a fresh explicit waiver before any creation; filters resolve on the correct entity", async () => {
+test("a field budget waiver for another plan is refused before any creation, and a standing approval gives none; filters resolve on the correct entity", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("first");
   const dir = playDir(t.f, ref);
@@ -313,6 +315,21 @@ test("catalog drift is rechecked across both entities before setup writes anythi
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/expected a single text field/);
   expect(calls().some((a) => a.includes("create"))).toBe(false);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("a person's approval accepts the new fields the gate lists, and records which", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("listed");
+  const dir = playDir(t.f, ref);
+  fakeWorkspace();
+  write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
+  const list = gateAList(t.f, loadPlay(t.f, ref)).accepts;
+  expect(list.map((x) => x.kind)).toEqual(["field_budget"]);
+  expect(list[0]!.what).toContain(six[5]!.name);
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  const approval = loadApproval(t.f, ref, "A")!;
+  expect(approval.acceptedByYes).toEqual(list);
+  expect(approval.fieldBudgetWaiver?.newFields.some((x) => x.includes(six[5]!.name))).toBe(true);
 });
 
 test("a second play reuses the first play's shared ledger ids, and a replan cannot reset its creation budget", async () => {
