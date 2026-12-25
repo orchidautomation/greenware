@@ -74,17 +74,21 @@ export function onlyPrompt(text: string): boolean {
   return prompt !== undefined && PROMPT_END.test(prompt) && !lines.some((l) => l.startsWith(prompt));
 }
 
+/** The line Herdr types to start an agent for gw: `claude --model … --settings …`. */
+export const AGENT_LINE = /^claude --model \S+ .*--settings /;
+
 /** Whether the shell is back at the prompt `command` was typed at, with nothing typed since. */
-export function backAtPrompt(text: string, command: string): boolean {
+export function backAtPrompt(text: string, command: string | RegExp): boolean {
   const lines = written(text);
-  const at = lines.map((l) => l.endsWith(command)).lastIndexOf(true);
-  const prompt = at < 0 ? "" : lines[at]!.slice(0, -command.length).trimEnd();
-  return prompt !== "" && at < lines.length - 1 && lines.at(-1) === prompt && !lines.slice(at + 1, -1).some((l) => l.startsWith(prompt));
+  const prompt = lines.pop();
+  if (prompt === undefined || !PROMPT_END.test(prompt)) return false;
+  const typed = lines.filter((l) => l.startsWith(prompt)).at(-1)?.slice(prompt.length).trim();
+  return typed !== undefined && (typeof command === "string" ? typed === command : command.test(typed));
 }
 
 /**
  * Whether the shell in a pane gw made is unused: nothing runs in it, in front or behind, and nobody has typed in it since
- * it started or, with `command`, since the command gw typed there ended.
+ * it started, since the agent gw started there ended or, with `command`, since that command did.
  */
 export function paneUse(h: Herdr, pane: string, o: { command?: string; processes?: PaneProcesses | null; typed?: (pid: number) => boolean | null } = {}): PaneUse {
   if (h.paneTab(pane) === null) return "gone";
@@ -93,5 +97,19 @@ export function paneUse(h: Herdr, pane: string, o: { command?: string; processes
   const text = h.paneTextNow(pane);
   if (text === null) return "in_use";
   if ((o.typed ?? typedSince)(p.shellPid) === false && onlyPrompt(text)) return "unused";
-  return o.command && backAtPrompt(text, o.command) ? "unused" : "in_use";
+  return [AGENT_LINE, ...(o.command ? [o.command] : [])].some((c) => backAtPrompt(text, c)) ? "unused" : "in_use";
+}
+
+/** A shell needs a moment to reach its prompt, after a restart or once its agent ended: how often, and how far apart, gw looks. */
+const LOOKS = 5;
+export const LOOK_WAIT_MS = 1000;
+
+/** `paneUse`, looked at again for a few seconds while the pane still seems in use. */
+export async function settledUse(h: Herdr, pane: string, o: Parameters<typeof paneUse>[2] & { waitMs?: number } = {}): Promise<PaneUse> {
+  let use = paneUse(h, pane, o);
+  for (let i = 1; use === "in_use" && i < LOOKS; i++) {
+    await Bun.sleep(o.waitMs ?? LOOK_WAIT_MS);
+    use = paneUse(h, pane, o);
+  }
+  return use;
 }

@@ -55,6 +55,8 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels", "y");
+  expect(loadApproval(t.f, ref, "B")).toBeNull();
+  await popup("approve", "Limited pilot with manual labels", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 

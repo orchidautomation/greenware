@@ -139,7 +139,7 @@ describe("a play tab's layout (ORCHID-282)", () => {
     t.f.config.herdr.maestro = false;
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     savePlay(t.f, { ...loadPlay(t.f, play), stage: "plan", status: "manual", herdr: { stagePaneId: "w1:pS", stageAgent: "gw-x" } });
-    const { herdr, calls } = fake();
+    const { herdr, calls } = fake({ agents: { "gw-x": "w1:pS" } });
     const watch = () => runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
     await watch();
     expect(calls().some(is("pane", "close"))).toBe(false);

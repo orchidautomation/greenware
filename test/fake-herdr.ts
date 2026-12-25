@@ -12,7 +12,8 @@
 //     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
-//   "failPrompt" / "failWaitedPrompt": "<code>" (what `agent prompt` answers without, and with, --wait),
+//     (in these four a pane "*" stands for every other; a text may be [while its agent is there, once it ended]),
+//   "failPrompt" / "failWaitedPrompt": "<code>" (what `agent prompt` answers without, and with, --wait; agent_not_running also ends the agent),
 //   "foreground": {"<pane id>": [["argv0", "arg", ...], ...]} (what `pane process-info` reports; without it the command is unknown)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -29,7 +30,9 @@ const err = (code: string) => {
   process.exitCode = 1;
 };
 const next = () => ++state.n;
-const save = () => writeFileSync(statePath, JSON.stringify(state));
+const before = JSON.stringify(state);
+// Only what changed something writes: a read running beside it would put the old state back.
+const save = () => JSON.stringify(state) !== before && writeFileSync(statePath, JSON.stringify(state));
 // Panes remember their tab (a split joins its target's), so closing a tab closes its panes and the agents in them.
 const tabOf = (id: string): string => state.paneTab?.[id] ?? script.restored?.[id]?.tab ?? "w1:t1";
 const label = (id: string) => state.paneLabels?.[id] ?? script.restored?.[id]?.label;
@@ -148,10 +151,12 @@ else if (a === "pane" && b === "list") {
   // "foreground": {"<pane id>": [[argv...], ...]} answers like Herdr 0.9.5; without it, like an older Herdr that lacks the command.
   const id = args[args.indexOf("--pane") + 1]!;
   if (!script.foreground) err("unknown_command");
-  else out({ process_info: { pane_id: id, ...(script.shellPids?.[id] ? { shell_pid: script.shellPids[id] } : {}), foreground_processes: (script.foreground[id] ?? []).map((argv: string[], i: number) => ({ pid: i === 0 && script.shellPids?.[id] ? script.shellPids[id] : 100 + i, name: argv[0]!.split("/").pop(), argv0: argv[0], argv })) }, type: "pane_process_info" });
+  const shell = script.shellPids?.[id] ?? script.shellPids?.["*"];
+  if (script.foreground) out({ process_info: { pane_id: id, ...(shell ? { shell_pid: shell } : {}), foreground_processes: (script.foreground[id] ?? script.foreground["*"] ?? []).map((argv: string[], i: number) => ({ pid: i === 0 && shell ? shell : 100 + i, name: argv[0]!.split("/").pop(), argv0: argv[0], argv })) }, type: "pane_process_info" });
 } else if (a === "pane" && b === "read") {
   const at = agentAt(args[2]!);
-  console.log(script.paneTexts?.[args[2]!] ?? script.paneText ?? (at && script.screens ? screenText(at, args.includes("ansi")) : "$ "));
+  const text = script.paneTexts?.[args[2]!] ?? script.paneTexts?.["*"];
+  console.log((Array.isArray(text) ? text[at ? 0 : 1] : text) ?? script.paneText ?? (at && script.screens ? screenText(at, args.includes("ansi")) : "$ "));
 }
 else if (a === "pane" && b === "split") {
   const from = args[2]!;
@@ -195,7 +200,11 @@ else if (a === "agent" && b === "start") {
   else if (state.starts <= (script.inputFailedStarts ?? 0)) err("agent_start_input_failed");
   else if (script.startNotReady && state.starts === (script.busyStarts ?? 0) + 1) err("agent_not_ready");
   else out({ agent: { name: args[2], agent_status: "idle", pane_id: "w1:p9" } });
-} else if (a === "agent" && b === "prompt" && script.failWaitedPrompt) err(script.failWaitedPrompt);
+} else if (a === "agent" && b === "prompt" && script.failWaitedPrompt) {
+  if (script.onPrompt) Bun.spawnSync(["sh", "-c", script.onPrompt], { cwd: process.env.FAKE_HERDR_CWD });
+  if (script.failWaitedPrompt === "agent_not_running") delete state.agents[args[2]!];
+  err(script.failWaitedPrompt);
+}
 else if (a === "agent" && b === "prompt") {
   const statuses: string[] = script.promptStatus ?? ["done"];
   const s = statuses[Math.min(state.prompts, statuses.length - 1)];

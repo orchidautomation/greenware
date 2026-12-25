@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { appendFileSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
@@ -566,6 +566,8 @@ test("a refresh of the live board reads each held play a few times, not once for
     const s = (setup = await testRender(() => <App factory={t.f} refreshMs={987_654} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
     await s.renderOnce();
     for (let n = 0; n < 3; n++) {
+      // The board reads again only when a file moved.
+      utimesSync(join(playDir(t.f, { client: "acme", id: "p-0" }), "state.json"), new Date(), new Date(Date.now() + (n + 1) * 1000));
       reads.mockClear();
       refresh();
       await s.renderOnce();

@@ -1,12 +1,13 @@
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { shimExportCommand, shimPath } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
 import { type ClaudeScreen, claudeScreen } from "../herdr/claude-ready.ts";
 import { refString } from "../core/play.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
+import { ensurePlayTab, herdrFor, letGoOfStagePane, openStagePane, savePaneText, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
+import { AGENT_LINE, backAtPrompt, LOOK_WAIT_MS } from "../herdr/pane-use.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
 import { RESTRICTED_SETTINGS, removeStageSettings, removeStageSettingsOnExit, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -154,13 +155,16 @@ export class PaneToolReporter {
   }
 }
 
+/** How much of a pane's output is read each time. */
+const PANE_LINES = 400;
+
 /**
  * A Herdr stage runs in a pane, not as a stream, so its tool calls are read from the pane: sample the recent
  * output (Herdr's scrollback, not just the viewport) while the agent works, then read once more as it settles.
  * Best-effort by nature: a call that never appears in the sampled output leaves no event; a call that does
  * appears in `events.jsonl` exactly as headless would record it.
  */
-function watchPaneTools(h: Herdr, pane: string, ctx: StageContext, everyMs: number): () => Promise<void> {
+function watchPaneTools(h: Herdr, pane: string, ctx: StageContext, everyMs: number, seen: (text: string) => void): () => Promise<void> {
   const reporter = new PaneToolReporter((u) => ctx.onEvent?.("agent.tool", { name: u.name, input: u.input }));
   let stopped = false;
   let inflight: Promise<void> | null = null;
@@ -168,7 +172,9 @@ function watchPaneTools(h: Herdr, pane: string, ctx: StageContext, everyMs: numb
     if (inflight) return inflight;
     inflight = (async () => {
       try {
-        reporter.scan(await h.paneText(pane, { source: "recent-unwrapped", lines: 400 }));
+        const text = await h.paneText(pane, { source: "recent-unwrapped", lines: PANE_LINES });
+        reporter.scan(text);
+        seen(text);
       } finally {
         inflight = null;
       }
@@ -265,6 +271,8 @@ export class HerdrRunner implements Runner {
     /** How often a running stage pane's transcript is read for tool uses. */
     private readonly toolPollMs = 1_000,
     private readonly closedPollMs = CLOSED_POLL_MS,
+    /** How far apart gw looks at a pane whose agent ended, before it closes it. */
+    private readonly lookWaitMs = LOOK_WAIT_MS,
   ) {}
 
   /**
@@ -303,15 +311,13 @@ export class HerdrRunner implements Runner {
     let stopWatchingPane = () => {};
     // The person closed the stage's pane: the stage stopped, and only they start it again.
     const title = stageDef(ctx.stage).title;
-    const again = `gw retry ${refString(ctx.play)} runs the stage again`;
+    const again = `To run the stage again: gw retry ${refString(ctx.play)}`;
     let closedPane: ((e: unknown) => Promise<StageRunResult | null>) | null = null;
     try {
       const play = ensurePlayTab(ctx.factory, h, ctx.play);
       // One working pane per play (layout.ts): the previous attempt's, if it is still up, makes way for this
       // one in the same slot. With a maestro (left) it opens under the board; without one, right of it.
-      const pane = openStagePane(h, {
-        viewerPaneId: play.herdr.viewerPaneId!,
-        previous: play.herdr.stagePaneId,
+      const pane = await openStagePane(ctx.factory, h, play, {
         withMaestro: Boolean(ctx.factory.config.herdr.maestro && maestroPane(h, ctx.play)),
         cwd: ctx.dir,
         env: { ...ctx.env, PATH: shimPath(ctx.factory, ctx.env?.PATH ?? process.env.PATH ?? ""), PWD: ctx.dir },
@@ -325,10 +331,19 @@ export class HerdrRunner implements Runner {
       // ≤32 chars: "gw-<play prefix>-<stage><attempt>-<4 random>", unique among live agents.
       const name = agentName(["gw", ctx.play.id.slice(0, 14), `${ctx.stage.slice(0, 3)}${ctx.attempt}`, Math.random().toString(36).slice(2, 6)]);
       ctx.updateHerdr?.({ stagePaneId: pane, stageAgent: name });
-      // A stage that fails keeps its pane, titled stopped, until the person retries or moves on.
+      // The last text its Claude showed: Claude Code clears it when it ends.
+      let shown = "";
+      const save = () => savePaneText(ctx.factory, ctx.play, ctx.stage, ctx.attempt, [shown, h.paneTextNow(pane, PANE_LINES)]);
+      // A stage that fails keeps its pane while its agent is there, titled stopped, until the person retries or moves on.
       const failed = (error: string): StageRunResult => {
+        save();
         stopStagePane(h, pane, ctx.stage, ctx.attempt);
         return { ok: false, error };
+      };
+      // One gw is done with is closed, unless the person is using it.
+      const letGo = async () => {
+        await letGoOfStagePane(ctx.factory, h, ctx.play, pane, name, this.lookWaitMs);
+        ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
       };
 
       const promptFile = join(ctx.dir, ".greenware", "prompts", `${ctx.stage}-${ctx.attempt}.md`);
@@ -337,6 +352,7 @@ export class HerdrRunner implements Runner {
       // Stopped mid-stage (a signal to gw, gw stop --force): close the stage pane, which ends its agent.
       const interrupted = (): StageRunResult => {
         try {
+          save();
           h.paneClose(pane);
         } catch {
           /* already closed */
@@ -354,7 +370,12 @@ export class HerdrRunner implements Runner {
         return { ok: false, error: `${title}'s pane was closed before the stage finished, so the stage stopped. ${again}` };
       };
       const cut = () => (ctx.signal?.aborted ? interrupted() : closed());
-      const ended = (): StageRunResult => failed(`Claude Code ended in ${title}'s pane before the stage finished. ${again}`);
+      const ended = async (): Promise<StageRunResult> => {
+        const kept = save();
+        stopStagePane(h, pane, ctx.stage, ctx.attempt);
+        await letGo();
+        return { ok: false, error: `Claude Code ended in ${title}'s pane before the stage finished.${kept ? ` What it showed last is in ${relative(ctx.factory.root, kept)}.` : ""} ${again}` };
+      };
       closedPane = async (e) => {
         if (closing.signal.aborted || (await h.paneGone(pane))) return closed();
         return e instanceof HerdrError && AGENT_ENDED.has(e.code) ? ended() : null;
@@ -377,10 +398,10 @@ export class HerdrRunner implements Runner {
       const ready = await untilAbort(this.untilReady(h, name, pane, ctx, signal, timeout), signal);
       if (ready === ABORTED) return cut();
       if (ready === "gone") return (await closedPane(null)) ?? ended();
-      if (ready === "timeout") return failed(`Claude Code never became ready in ${title}'s pane, so nothing was sent to it. Look at the pane, then ${again}`);
+      if (ready === "timeout") return failed(`Claude Code never became ready in ${title}'s pane, so nothing was sent to it. Look at the pane first. ${again}`);
       ctx.onEvent?.("agent.tool", { name: "herdr.agent.start", input: { agent: name, pane } });
 
-      const stopWatchingTools = watchPaneTools(h, pane, ctx, this.toolPollMs);
+      const stopWatchingTools = watchPaneTools(h, pane, ctx, this.toolPollMs, (text) => void (text && !backAtPrompt(text, AGENT_LINE) && (shown = text)));
       let status: AgentStatus | typeof ABORTED;
       try {
         status = await untilAbort(
@@ -403,8 +424,8 @@ export class HerdrRunner implements Runner {
       // A pane that ended oddly stays up for inspection; the next attempt replaces it.
       if (!SETTLED.includes(status)) return failed(`stage agent ended as ${status}`);
       // Stage panes live only while their stage runs: talking to a finished stage agent changes nothing.
-      h.paneClose(pane); // a pane the user already closed is fine
-      ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
+      save();
+      await letGo();
       return { ok: true, sessionId: name };
     } catch (e) {
       const known = e instanceof HerdrError ? await closedPane?.(e) : null;

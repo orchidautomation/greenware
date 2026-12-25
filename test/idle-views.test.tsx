@@ -442,7 +442,7 @@ test("a file of this play that can't be read never leads to an approval; once it
   const s = setup!;
   const plan = fs.readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
   fs.rmdirSync(file("p-01", "plan.md"));
-  fs.writeFileSync(file("p-01", "plan.md"), plan.replace(/^Estimate: \d+/m, "Estimate: 888"));
+  fs.writeFileSync(file("p-01", "plan.md"), plan.replaceAll("{{ledgerPlay}}", "p-01").replace(/^Estimate: \d+/m, "Estimate: 888"));
   s.mockInput.pressKey("a");
   await Bun.sleep(100);
   for (let i = 0; i < 3; i++) await s.renderOnce();

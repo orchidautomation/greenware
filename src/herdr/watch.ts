@@ -122,6 +122,7 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     case "note":
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
+      if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
@@ -393,6 +394,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   if (driving) recoverIfStale(f, ref);
   let last = "";
   let advancing: Promise<unknown> | null = null;
+  let tidying: Promise<void> | null = null;
   let mail: MaestroMail | null = null;
   let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
   // Why the updated code can't load yet (ORCHID-720). Until it can, this driver starts no stage: the play waits, as it is.
@@ -424,15 +426,15 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;
     }
-    // The driver keeps the tab's layout: a failed stage's pane goes once the play has moved past it.
-    if (driving && o.herdr && play.herdr.stagePaneId && !advancing) {
-      try {
-        tidyStagePane(f, o.herdr, ref);
-      } catch {
-        /* Herdr unreachable: the pane stays until the next tick or the next stage */
-      }
+    // The driver keeps the tab's layout: a stage's pane goes once its agent ended, or the play has moved past it.
+    if (driving && o.herdr && play.herdr.stagePaneId && !advancing && !tidying) {
+      // Herdr unreachable: the pane stays until the next look or the next stage.
+      tidying = tidyStagePane(f, o.herdr, ref).then(() => {}, () => {}).finally(() => {
+        tidying = null;
+        if (play.status === "ready") again = true; // the next stage waited for the pane's place
+      });
     }
-    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
+    if (mayAdvance && driving && play.status === "ready" && !advancing && !tidying && !reloadFailed && !reloadWaits) {
       advancing = (o.advance ?? advance)(f, ref)
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
@@ -454,7 +456,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const loaded = LOADED_CODE;
   let seen: { stamp: CodeStamp; since: number } | null = null;
     const reloadIfUpdated = (): boolean => {
-    if (!loaded || reloadFailed || advancing) return false;
+    if (!loaded || reloadFailed || advancing || tidying) return false;
     const now = codeStamp();
     if (!now || updateInProgress()) {
       seen = null; // a wait for an earlier update stays: this driver's code is still the old one
@@ -524,6 +526,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     await Bun.sleep(o.intervalMs ?? 1000);
   }
   // A closed window too: the run goes on, stage after stage, until the play needs a person. advance() releases the lease.
+  if (tidying) await tidying;
   if (advancing) await advancing;
   if (driverError) {
     const name = refString(ref);

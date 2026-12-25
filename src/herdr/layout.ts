@@ -1,14 +1,15 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureShim, type Factory } from "../core/factory.ts";
-import { readJson, writeJson } from "../core/fsutil.ts";
+import { readJson, writeAtomic, writeJson } from "../core/fsutil.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
+import { claudeScreen } from "./claude-ready.ts";
 import { Herdr } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
-import { bareShell, paneUse } from "./pane-use.ts";
+import { bareShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
 
 /** Single-quote a value for a POSIX shell command line (Herdr `pane run` types the line into a shell). */
 export function shq(v: string): string {
@@ -159,22 +160,63 @@ export const PLAY_LAYOUT = {
   workingSolo: { direction: "right", ratio: 0.62 },
 } as const;
 
-/** The working pane's title: "working · Plan (attempt 1)", or "stopped · …" once its stage failed. */
+/** The working pane's title: "working · Plan (attempt 1)", "stopped · …" once its stage failed. gw writes "yours · …" on one it leaves to the person. */
 export function stagePaneTitle(state: "working" | "stopped", stage: StageId, attempt: number): string {
   return `${state} · ${stageDef(stage).title} (attempt ${attempt})`;
+}
+
+/**
+ * Whether the person is using a stage's pane: their unsent words are in its Claude's box or, once Claude ended, somebody
+ * typed in its shell. gw closes the pane otherwise.
+ */
+async function stagePaneUse(h: Herdr, pane: string, agent: string | undefined, waitMs?: number): Promise<PaneUse> {
+  const screen = agent && h.agentGet(agent)?.pane_id === pane ? await claudeScreen(h, agent, pane) : "gone";
+  if (screen === "gone") return settledUse(h, pane, { waitMs });
+  return screen === "draft" ? "in_use" : "unused";
+}
+
+/**
+ * Close a stage's pane gw is done with (ORCHID-781), or leave it to the person who is using it: then it is titled theirs
+ * and the play's activity says so. What it printed is in savePaneText's file either way.
+ */
+export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane: string, agent: string | undefined, waitMs?: number): Promise<PaneUse> {
+  const use = await stagePaneUse(h, pane, agent, waitMs);
+  if (use === "unused") h.paneClose(pane);
+  if (use === "in_use") leaveStagePane(f, h, ref, pane);
+  return use;
+}
+
+function leaveStagePane(f: Factory, h: Herdr, ref: PlayRef, pane: string): void {
+  const title = h.paneList(pane.split(":")[0]!).find((p) => p.pane_id === pane)?.label;
+  if (title) titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, "yours"));
+  appendEvent(f, ref, "note", { stagePane: "left open", pane });
+}
+
+/** Where a stage pane's text is kept: with the stage's prompts, in the folder the factory's .gitignore leaves out. */
+export const paneTextFile = (f: Factory, ref: PlayRef, stage: StageId, attempt: number): string => join(playDir(f, ref), ".greenware", "panes", `${stage}-${attempt}.txt`);
+
+/** Keep what a stage's pane printed: Claude Code clears its own screen when it ends, and a closed pane shows nothing. Null when there was nothing. */
+export function savePaneText(f: Factory, ref: PlayRef, stage: StageId, attempt: number, texts: (string | null | undefined)[]): string | null {
+  const kept = [...new Set(texts.map((t) => (t ?? "").split("\n").map((l) => l.trimEnd()).join("\n").trim()).filter(Boolean))];
+  if (!kept.length) return null;
+  const file = paneTextFile(f, ref, stage, attempt);
+  writeAtomic(file, `${kept.join("\n\n")}\n`, 0o600);
+  return file;
 }
 
 /**
  * Open the play's one working pane for a stage. A pane left from an earlier attempt (a failed stage the
  * person has now retried) is closed first, so the retry takes the same slot rather than stacking a new one.
  */
-export function openStagePane(
+export async function openStagePane(
+  f: Factory,
   h: Herdr,
-  o: { viewerPaneId: string; previous?: string; withMaestro: boolean; cwd: string; env?: Record<string, string>; stage: StageId; attempt: number },
-): string {
-  if (o.previous) h.paneClose(o.previous); // the user may have closed it already
+  play: PlayState,
+  o: { withMaestro: boolean; cwd: string; env?: Record<string, string>; stage: StageId; attempt: number; waitMs?: number },
+): Promise<string> {
+  if (play.herdr.stagePaneId) await letGoOfStagePane(f, h, play, play.herdr.stagePaneId, play.herdr.stageAgent, o.waitMs);
   const slot = o.withMaestro ? PLAY_LAYOUT.working : PLAY_LAYOUT.workingSolo;
-  const pane = h.paneSplit(o.viewerPaneId, { ...slot, cwd: o.cwd, env: o.env });
+  const pane = h.paneSplit(play.herdr.viewerPaneId!, { ...slot, cwd: o.cwd, env: o.env });
   titlePane(h, pane, stagePaneTitle("working", o.stage, o.attempt));
   return pane;
 }
@@ -193,21 +235,23 @@ function titlePane(h: Herdr, pane: string, title: string): void {
 }
 
 /** While the play sits in one of these, a failed stage's pane is still the thing to look at. */
-const KEEP_STAGE_PANE: PlayStatus[] = ["running", "manual", "blocked", "stopped"];
+const KEEP_STAGE_PANE: PlayStatus[] = ["manual", "blocked", "stopped"];
 
 /**
- * Close a working pane the play has moved past: a failed stage's pane once the person accepted, rejected or
- * answered past it without a retry (a retry closes it itself). Returns true when it closed one.
+ * Close a stage's pane nothing needs any more: its agent ended (Herdr restarted, say), or the person accepted, rejected or
+ * answered past the failed stage without a retry (a retry closes it itself). Until then a failed stage's live agent is the
+ * thing to look at. A pane somebody is using stays theirs. Returns true when it closed one.
  */
-export function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef): boolean {
+export async function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef, waitMs?: number): Promise<boolean> {
   const play = loadPlay(f, ref);
-  const pane = play.herdr.stagePaneId;
-  if (!pane || KEEP_STAGE_PANE.includes(play.status)) return false;
-  h.paneClose(pane);
+  const { stagePaneId: pane, stageAgent: agent } = play.herdr;
+  if (!pane || play.status === "running") return false;
+  if (KEEP_STAGE_PANE.includes(play.status) && agent && h.agentGet(agent)?.pane_id === pane) return false;
+  const use = await letGoOfStagePane(f, h, ref, pane, agent, waitMs);
   // Re-read: only the herdr fields change, whatever else moved meanwhile.
   const cur = loadPlay(f, ref);
   if (cur.herdr.stagePaneId === pane) savePlay(f, { ...cur, herdr: { ...cur.herdr, stagePaneId: undefined, stageAgent: undefined } });
-  return true;
+  return use === "unused";
 }
 
 /**

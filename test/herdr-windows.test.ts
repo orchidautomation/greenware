@@ -360,7 +360,7 @@ describe("a stage's pane", () => {
   const attention: (string | null)[] = [];
   const run = (more: Partial<StageContext> = {}): Promise<StageRunResult> => {
     attention.length = 0;
-    return new HerdrRunner(herdr(), 20, 20, 50).runStage({
+    return new HerdrRunner(herdr(), 20, 20, 50, 5).runStage({
       factory: t.f,
       play: loadPlay(t.f, ref),
       stage: "research",
@@ -383,15 +383,74 @@ describe("a stage's pane", () => {
     await until(() => of("agent", "start").length === 1);
     const from = Date.now();
     closePane();
-    expect(await r).toEqual({ ok: false, error: "Research's pane was closed before the stage finished, so the stage stopped. gw retry acme/p-01 runs the stage again" });
+    expect(await r).toEqual({ ok: false, error: "Research's pane was closed before the stage finished, so the stage stopped. To run the stage again: gw retry acme/p-01" });
     expect(Date.now() - from).toBeLessThan(5000);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
   });
 
-  test("an agent that ended is said in words, not Herdr's code; its pane stays to be looked at", async () => {
-    script({ failWaitedPrompt: "agent_not_running" });
-    expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. gw retry acme/p-01 runs the stage again" });
-    expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeDefined();
+  /** gw's own line in the pane's shell, as Herdr types it. */
+  const LAUNCH = "$ claude --model sonnet --tools Read --settings /f/s.json";
+  const TITLE = "Research (attempt 1)";
+  const titles = (pane: string) => of("pane", "rename").filter((c) => c[2] === pane).map((c) => c[3]);
+  const closed = (pane: string) => of("pane", "close").some((c) => c[2] === pane);
+  const paneText = () => readFileSync(join(playDir(t.f, ref), ".greenware", "panes", "research-1.txt"), "utf8");
+
+  test.if(linux)("an agent that ended: said in words, its pane closed, and what it showed kept in a file the message names", async () => {
+    const { pid } = await shell();
+    script({ failWaitedPrompt: "agent_not_running", onPrompt: "sleep 0.5", foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": [`${LAUNCH}\n⏺ Read(spec.md)\nHalf the accounts have no domain`, `${LAUNCH}\nResume this session with:\nclaude --resume 1f\n$ `] } });
+    expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. What it showed last is in plays/acme/p-01/.greenware/panes/research-1.txt. To run the stage again: gw retry acme/p-01" });
+    const pane = of("agent", "start")[0]![of("agent", "start")[0]!.indexOf("--pane") + 1]!;
+    expect(closed(pane)).toBe(true);
+    expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
+    expect(paneText()).toContain("Half the accounts have no domain");
+    expect(paneText()).toContain("claude --resume 1f");
+  });
+
+  test.if(linux)("a pane somebody is using is never closed: it's theirs from then on, and the play says so once", async () => {
+    const { pid } = await shell();
+    const dead = { failWaitedPrompt: "agent_not_running", foreground: { "*": [["bash"]] }, shellPids: { "*": pid } };
+    // They looked around in the shell the dead agent left.
+    script({ ...dead, paneTexts: { "*": ["", `${LAUNCH}\nbye\n$ ls\nplan.md\n$ `] } });
+    await run();
+    const [first] = of("agent", "start").map((c) => c[c.indexOf("--pane") + 1]!);
+    expect(closed(first!)).toBe(false);
+    expect(titles(first!)).toEqual([`working · ${TITLE}`, `stopped · ${TITLE}`, `yours · ${TITLE}`]);
+    expect(notes()).toEqual([{ stagePane: "left open", pane: first }]);
+    expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
+    // They are typing in its Claude as the stage finishes, or as a retry takes its place.
+    for (const before of [undefined, "w1:p77"]) {
+      set({ herdr: { ...loadPlay(t.f, ref).herdr, ...(before ? { stagePaneId: before, stageAgent: "gw-old" } : {}) } });
+      const idle = { foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": "$ " } };
+      script({ ...idle, onPrompt: "sleep 0.3", screens: before ? { "gw-old": "draft" } : { "*": "ready" } });
+      if (before) writeFileSync(`${log}.state.json`, JSON.stringify({ ...JSON.parse(readFileSync(`${log}.state.json`, "utf8")), agents: { "gw-old": "w1:p77" } }));
+      const sent = told().length;
+      const r = run();
+      if (!before) {
+        await until(() => told().length > sent);
+        script({ ...idle, screens: { "*": "draft" } });
+      }
+      expect((await r).ok).toBe(true);
+      const last = of("agent", "start").at(-1)!;
+      expect(closed(before ?? last[last.indexOf("--pane") + 1]!)).toBe(false);
+    }
+    expect(notes().filter((n) => n.stagePane === "left open")).toHaveLength(3);
+  });
+
+  test.if(linux)("a dead agent's pane goes when the play's window looks, while the play still waits; a live one's stays", async () => {
+    const { pid } = await shell();
+    set({ stage: "research", status: "blocked", herdr: { stagePaneId: "w1:p7", stageAgent: "gw-x" } });
+    t.f.config.herdr.maestro = false;
+    const alive = { agents: { "gw-x": "w1:p7" }, restored: { "w1:p7": { tab: "w1:t1", label: `stopped · ${TITLE}` } }, foreground: { "*": [["bash"]] }, shellPids: { "*": pid } };
+    script(alive);
+    await drive(herdr(), "w1:p1", 2);
+    expect(closed("w1:p7")).toBe(false);
+    // Herdr restarted: the pane came back as a plain shell.
+    writeFileSync(`${log}.state.json`, JSON.stringify({ n: 0, starts: 0, prompts: 0, agents: {} }));
+    script({ ...alive, agents: {} });
+    await drive(herdr(), "w1:p1", 2);
+    expect(closed("w1:p7")).toBe(true);
+    expect(loadPlay(t.f, ref)).toMatchObject({ status: "blocked", herdr: {} });
+    expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
   });
 
   test("a Claude that isn't signed in gets nothing typed; the play asks for the sign-in, then the stage starts by itself", async () => {
