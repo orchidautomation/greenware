@@ -20,11 +20,12 @@ import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
+import { unsaved } from "./record-git.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
-export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
+export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale", "unsaved"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
 
 export interface InboxItem {
@@ -134,9 +135,14 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
   }];
 }
 
+/** Plays whose last save to git or GitHub didn't get all the way. It is tried again at the play's next milestone. */
+function unsavedItems(f: Factory, client?: string): InboxItem[] {
+  return unsaved(f, client).map((r) => ({ key: `unsaved:${r.play}`, kind: "unsaved", client: r.play.split("/")[0]!, play: r.play, title: `not saved yet: ${r.problem}`, next: r.next, since: r.at, facts: r.problem }));
+}
+
 /**
  * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
- * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
+ * wrong with published workflows (cached, so no Clay call), stale briefs, and plays not saved to git yet. Acknowledged and snoozed items are
  * left out unless `includeHidden`, which lists them with their `ack`. A damaged play is always listed, as one
  * item in place of what it would have said, and never keeps another play's items from the list.
  */
@@ -150,7 +156,7 @@ export function listInbox(f: Factory, opts: { client?: string; includeHidden?: b
       return [damagedItem(damageFrom(f, p, e))];
     }
   }));
-  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client)];
+  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client), ...unsavedItems(f, opts.client)];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {
     if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));

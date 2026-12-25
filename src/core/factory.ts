@@ -5,6 +5,7 @@ import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
 import { isThere } from "./disk.ts";
 import { closest, FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
+import { writeFactoryGuide } from "./factory-guide.ts";
 import { SLACK_ENV } from "./notice-channels.ts";
 import { printable, shellArg } from "./printable.ts";
 import { refuseSecrets, shownBack } from "./secrets.ts";
@@ -449,6 +450,8 @@ export function initFactory(root: string, opts: { runner?: FactoryConfig["runner
   // First: a folder with a factory.yaml counts as set up, so it must not exist before its logins are kept out of git.
   addMissingIgnores(root);
   writeYaml(path, config);
+  // The map for any agent that opens the folder (ORCHID-753).
+  writeFactoryGuide(root);
   return { root, config };
 }
 

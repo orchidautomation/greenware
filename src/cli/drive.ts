@@ -14,6 +14,7 @@ import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { readSave, saveLine } from "../core/record-git.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { forReader } from "./next-words.ts";
@@ -77,10 +78,14 @@ export function landing(f: Factory, l: Landing): Result {
     };
   }
   const next = nextStep(f, play, run);
+  // What this command saved, if it passed a milestone; an older save isn't news.
+  const last = f.config.saves ? readSave(f, l.ref) : null;
+  const saved = last && last.at >= l.t0 ? last : null;
+  const savedLines = saved ? [saveLine(saved)] : [];
   return {
     code: playExitCode(f, play, run),
-    text: l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
-    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, next },
+    text: l.text ? [...savedLines, ...l.text(play, next)] : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...savedLines, ...nextLines(f, play, next)],
+    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...(saved ? { saved } : {}), ...l.extra, next },
   };
 }
 

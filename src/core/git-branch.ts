@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { loadFactory } from "./factory.ts";
 import { FactoryError } from "./fsutil.ts";
 
 /**
@@ -38,6 +39,15 @@ function gitIn(root: string): Git {
 
 const lines = (s: string) => s.split("\n").filter((l) => l.trim());
 
+/**
+ * What the working tree holds that no commit does, as `git status` lists it. When gw saves plays by itself (ORCHID-753),
+ * the plays and index entries not merged yet are on branches of their own, so here they aren't unfinished work.
+ */
+function unfinished(git: Git, root: string): string[] {
+  const saved = Boolean(loadFactory(root).config.saves);
+  return lines(git(["status", "--porcelain"]).stdout).filter((l) => !(saved && /^\?\? "?(?:plays|index)\//.test(l)));
+}
+
 /** A `<change>` fit for a ref: letters, digits, `.`, `_`, `-`; no leading/trailing dots or dashes, no `..`. */
 export function branchSlug(text: string): string {
   const s = text
@@ -76,7 +86,7 @@ function preflight(git: Git, root: string, client: string): { base: string } {
       throw new FactoryError(`--branch commits ${client}'s folder, but git already tracks ${path} (${what}), so .gitignore doesn't keep it out. Stop tracking it (git rm -r --cached ${path}, which keeps the file on disk), commit that, then run it again. Nothing was changed.`);
     }
   }
-  const dirty = lines(git(["status", "--porcelain"]).stdout);
+  const dirty = unfinished(git, root);
   if (dirty.length) {
     throw new FactoryError(
       `--branch needs a clean working tree, so the branch holds only this change: ${dirty.length} uncommitted or untracked ${dirty.length === 1 ? "change" : "changes"} (${dirty.slice(0, 3).map((l) => l.slice(3)).join(", ")}${dirty.length > 3 ? ", …" : ""}). Commit or stash ${dirty.length === 1 ? "it" : "them"} first (git status lists them), then run it again. Nothing was changed.`,
@@ -130,7 +140,7 @@ export async function onClientBranch<T>(
   try {
     result = await run();
   } catch (e) {
-    if (!lines(git(["status", "--porcelain"]).stdout).length) backToBase();
+    if (!unfinished(git, root).length) backToBase();
     else onFailure(`The command failed on branch ${branch}, and its partial changes are there (git status). ${base} is as it was. To drop them and go back: git checkout -- . && git clean -fd && git switch ${base} && git branch -D ${branch}`);
     throw e;
   }
@@ -145,7 +155,7 @@ export async function onClientBranch<T>(
     }
     commit = git(["rev-parse", "--short", "HEAD"]).stdout.trim();
   }
-  const leftover = lines(git(["status", "--porcelain"]).stdout).map((l) => l.slice(3));
+  const leftover = unfinished(git, root).map((l) => l.slice(3));
   if (leftover.length) return { result, outcome: { kind: "stayed", branch, base, commit, files: staged, leftover, remote } };
   if (!commit) {
     backToBase();

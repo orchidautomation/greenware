@@ -330,15 +330,7 @@ export function standingKey(question: string): string {
  */
 export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; skipped: string[] } {
   const play = loadPlay(f, ref);
-  const file = loadRequirements(playDir(f, ref));
-  const entries: Array<Omit<Answer, "play" | "at">> = (file?.requirements ?? [])
-    .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key))
-    .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));
-  for (const x of loadQuestions(f, ref)?.questions ?? []) {
-    if (x.standing && x.status === "answered" && x.answeredBy === "human" && x.answer?.trim()) {
-      entries.push({ key: standingKey(x.question), answer: x.answer, source: "standing", evidence: `${refString(play)} ${x.id}: ${x.question}` });
-    }
-  }
+  const entries = precedentOf(f, ref);
   const inForce = new Map(readAnswers(f, play.client).answers.map((a) => [a.key, a]));
   let recorded = 0;
   for (const e of entries) {
@@ -348,6 +340,19 @@ export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; s
     recorded++;
   }
   return { recorded, skipped: renderAnswers(f, play.client) };
+}
+
+/** What recordPrecedent would keep from this play, as it stands now. */
+export function precedentOf(f: Factory, ref: PlayRef): Array<Omit<Answer, "play" | "at">> {
+  const entries: Array<Omit<Answer, "play" | "at">> = (loadRequirements(playDir(f, ref))?.requirements ?? [])
+    .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key))
+    .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));
+  for (const x of loadQuestions(f, ref)?.questions ?? []) {
+    if (x.standing && x.status === "answered" && x.answeredBy === "human" && x.answer?.trim()) {
+      entries.push({ key: standingKey(x.question), answer: x.answer, source: "standing", evidence: `${refString(ref)} ${x.id}: ${x.question}` });
+    }
+  }
+  return entries;
 }
 
 /** Remove every line of answers.jsonl for `key` (lines nobody can read stay where they are) and re-render answers.md. Returns how many were removed. */

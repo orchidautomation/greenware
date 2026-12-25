@@ -816,6 +816,26 @@ gw logs <client>/<play> [-n 40] [--errors] [--json]
 
 The last `n` events (default 40) from `events.jsonl`: date and time, stage, type and data. The log keeps file paths and Clay commands, not file text, inputs or contact details ([what it leaves out](/guides/factory-in-git#what-the-committed-records-leave-out)). A stage's errors and a status change's message print whole. `--errors` keeps only failures (a stage that ended with errors, a play that stopped blocked or manual, a failed Clay call or agent result). `--json` prints one event per line (JSONL), never cut mid-line: an agent's tool call becomes `{name, target}` (the file, the first 200 characters of a command, or the pattern), its text is capped at 500 characters with `truncated: true`. Under a Herdr stage, tool calls are read from the stage pane's transcript while it runs, so a call the pane never showed (or had already scrolled past) is missing; a headless stage streams every call, and clayx records every Clay call either way. A detached run's own output is in `.greenware/logs/<client>--<play>.log`.
 
+### gw save
+
+```bash
+gw save [<client>/<play>] [--all] [--json]
+gw save --to github --repo <owner>/<name> [--create]
+gw save --to computer
+gw save --pull | --files
+```
+
+Where plays are saved in git, and saving by hand. Alone, it shows the choice and each play's last save with its pull request. `gw` asks the choice once, in `gw start`; until someone chooses, nothing is committed or sent.
+
+- **`--to github --repo <owner>/<name>`** saves plays to a private GitHub repository. Each play has its own branch, `greenware/<client>/<play>`, and a draft pull request from Gate A on. `gw` never merges one. `--create` makes the repository, private. A public repository is refused. The choice is written to `factory.yaml` as `saves`, and remembered on this computer: a factory copied to another computer sends nothing until someone chooses there too.
+- **`--to computer`** makes the same branches in the factory's own git repository and sends nothing.
+- **`<client>/<play>`** saves that play now. `gw` does it by itself when the play's idea is accepted, at Gate A, at Gate B, when it is published and documented, and when it is retired. Refused while a stage runs.
+- **`--all`** saves every play, for the ones already there when you chose.
+- **`--pull`**, after you merge a pull request: brings the main branch here up to what GitHub has, then brings the pull requests still open up to date with it. `git pull` refuses here, because a merged play's files are already in the folder. It changes nothing when you have staged changes, commits GitHub doesn't have, or a file that changed in both places.
+- **`--files`** saves `factory.yaml`, blueprints and each client's files (never plays) on the branch `greenware-files`, with one pull request.
+
+It exits 1 when a play wasn't saved, and says why. `--json`: `{command, ok, saved}` for one play, where `saved` is `{play, milestone, at, to, branch, commit, pushed, repository, pullRequest, problem, next}`; `{to, repository, chosenHere, plays}` alone. Commands that move a play carry the same `saved` when they saved it. See [Your factory in git](/guides/factory-in-git#let-gw-save-every-play).
+
 ### gw brief
 
 ```bash
