@@ -253,7 +253,8 @@ export class HerdrRunner implements Runner {
         attempt: ctx.attempt,
       });
       // Herdr opens an interactive login shell whose ~/.zshrc or ~/.bashrc often prepends ~/.local/bin to PATH.
-      // Re-export <factory>/.greenware/bin at the front after rc files run, before starting Claude Code.
+      // Re-export <factory>/.greenware/bin at the front after rc files run, before starting Claude Code. They may also
+      // export the Slack address again, which the same line empties.
       h.paneRun(pane, shimExportCommand(ctx.factory));
       // ≤32 chars: "gw-<play prefix>-<stage><attempt>-<4 random>", unique among live agents.
       const name = agentName(["gw", ctx.play.id.slice(0, 14), `${ctx.stage.slice(0, 3)}${ctx.attempt}`, Math.random().toString(36).slice(2, 6)]);
