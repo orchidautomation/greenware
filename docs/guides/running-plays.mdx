@@ -234,47 +234,101 @@ $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
 ```
 
-If the plan needs something only a person can do (enable Find leads, create a signal, create a Clay table), `gw show` lists it under what approving creates. Everything due before Build is under one heading, and later to-dos are listed after it:
+### What only you can supply
+
+Some things only a person has: the Salesforce user who gets unowned leads, a Slack channel id, a sending domain. None of them stops the play. They are due **before go-live**, and `gw show` lists each at Gate A with where to find it:
 
 ```txt
-  Do these before you approve, or Build will stop (prereqs.json, only you can do them):
-  signal.news (Build needs it: approve with --ack-todo signal.news): Create the Audiences News
-  signal PAUSED in Clay, so Build can listen to it
-  later, for a person (needed by launch): slack.channel: Create the #ae-lookalikes Slack channel
+  later, for a person (needed by launch): owner.fallback: The Salesforce User Id that reviews
+  accounts with no owner [setting fallback_owner_id; find it in Salesforce > Setup > Users > the
+  person's page]
 ```
 
-Approving confirms a `gate_a` to-do (`approving confirms it`). A to-do Build needs is different: Build can't make it, so approving is refused until you name it with `--ack-todo`, and nothing is created in Clay:
+Build puts every value you owe in one step of the workflow, `[GREENWARE] settings`, and leaves it empty. A row that needs an empty value is **held**, with a reason you can read. It is never guessed, dropped or sent on:
 
 ```txt
-$ gw approve acme/news-lookalikes-01 --gate A
-gw: Gate A: Build needs a to-do only you can do, and stops without it: signal.news: Create the Audiences News signal PAUSED in Clay, so Build can listen to it. Do it before Build runs, and approve with --ack-todo signal.news to say you've seen it; if Build runs first, it stops on it and gw retry acme/news-lookalikes-01 runs it again once done.
-next: gw approve acme/news-lookalikes-01 --gate A --ack-todo "<to-do 1, once the user has seen it>"
+held: setting fallback_owner_id is empty. The Salesforce User Id that reviews accounts with no owner (Salesforce > Setup > Users > the person's page)
 ```
 
-Do it in Clay, then approve with `--ack-todo signal.news`. The flag records that you've seen it, not that it's done. If Build runs before it's done, Build stops once, as `blocked`, says what's missing, and waits for you instead of failing validation:
+Greenware reads the built workflow back from Clay. Build fails if the step is missing, a value you owe isn't in it, or anything was typed in for you.
+
+Supply a value whenever you have it. Gate B names what is still missing, and nothing publishes without it:
 
 ```txt
-$ gw approve acme/news-lookalikes-01 --gate A --ack-todo signal.news
-✓ Approved Gate A for acme/news-lookalikes-01
-acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.news
-  · do this: Create the Audiences News signal, paused, in Clay
-  · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
-    so the trigger has nothing to listen to
-  · once it's done, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its value, if it
-    has one>", then gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
-next: gw todo done acme/news-lookalikes-01 signal.news --value "<its value, e.g. the sig_ id, if it has one>"
+$ gw approve acme/owed --gate B --accept-unverified "No gold history" --ack-no-standards
+gw: Gate B: one thing only you can supply is still missing: fallback_owner_id (The Salesforce User Id that reviews accounts with no owner; find it in Salesforce > Setup > Users > the person's page): gw todo done acme/owed owner.fallback --value "<value>". Then run gw reject acme/owed --gate B --to build --comment "use the values I supplied": Build puts them in, and Verify tests that draft.
+
+$ gw todo done acme/owed owner.fallback --value 005XX000001Sv6AAA
+✓ Recorded owner.fallback done for acme/owed: 005XX000001Sv6AAA
+  signed into setup.json by dana at 2026-12-24 20:24 UTC; Build reads it from there
+
+$ gw reject acme/owed --gate B --to build --comment "use the values I supplied"
 ```
 
-`build.md` says what Build checked. Do the to-do in Clay, then record it, with its value when it has one (here the new signal's id). The engine writes the value, who and when into `setup.json` and signs it again, so Build reads it:
+The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Record a to-do that has no value (a page you published) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
+
+### What still needs you at Gate B
+
+Some to-dos have no value: connect Slack, load the champion list, confirm which Salesforce org is connected. Greenware first asks Clay about the ones Clay can answer. It records one done itself only when the to-do is exactly "Connect Slack" and Clay has the connection. A to-do that says anything more ("Connect Salesforce, and confirm it's the production org") stays open for you to confirm, with what Clay showed beside it. Gate B opens with every open one, before anything else:
 
 ```txt
-$ gw todo done acme/news-lookalikes-01 signal.news --value sig_8f2k1
-✓ Recorded signal.news done for acme/news-lookalikes-01: sig_8f2k1
-  signed into setup.json by dana at 2026-12-03 02:00 UTC; Build reads it from there
-next: signal.news is recorded done (sig_8f2k1): retry runs Build again, which reads it from setup.json → gw retry acme/news-lookalikes-01
+Still needs you: 2 things, and they hold the publish
+  slack.connect: Connect Slack in Clay
+    until then: no step that uses slack works. Clay has no slack connection
+    once it's done: gw todo done acme/p slack.connect
+    to publish without it, approve with --ack-todo slack.connect
+  slack.channel: Create the #ae-lookalikes Slack channel
+    until then: the plan doesn't say what depends on it
+    once it's done: gw todo done acme/p slack.channel
+    to publish without it, approve with --ack-todo slack.channel
 ```
 
-Then `gw retry acme/news-lookalikes-01` runs Build again. Record a to-do with no value (a Slack channel you created) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
+Every open to-do **holds the publish**, unless the plan marked it for after go-live (`neededBy` `after_launch`, such as resuming the signal that starts the workflow) or as optional. Do it and approve, or say in the same command that you publish without it:
+
+```bash
+gw approve acme/p --gate B --accept-unverified "No gold history" --ack-todo slack.connect --ack-todo slack.channel
+```
+
+When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
+
+What is still open after the publish stays in `gw show`, on the board, and under "Still to do, by a person" in `ops.md` and `deliverables/README.md`. `gw todo done` takes it out of all four. A value is the exception: recorded after the publish, it isn't in the live workflow, so the to-do stays listed with the command that starts the play to put it in:
+
+```txt
+  slack.owner: Say who gets the handoffs
+    until then: the live workflow doesn't have the value: it was recorded on 2026-09-02, after the publish
+    to put it in: gw idea acme "change acme/p: use the value recorded for slack.owner"
+```
+
+A play planned by an older Greenware may say a to-do is due before Build or before Gate A. It is read as due before go-live, and `gw show` says so. Approving Gate A no longer marks such a to-do done.
+
+### The two things that stop Build
+
+Build stops for a person only when Clay has no connection for an app the workflow needs, or Clay isn't logged in. Plan names which, Greenware checks it in Clay, and any other reason is refused. Gate A lists it under "Do these before you approve", and approving needs `--ack-todo` to say you've seen it:
+
+```txt
+$ gw approve acme/crm --gate A --ack-todo crm.hubspot --comment "Seeds as recommended: every closed-won account"
+✓ Approved Gate A for acme/crm
+acme/crm is blocked at Build: Build stopped on your to-do crm.hubspot
+  · do this: Connect HubSpot in Clay: Settings > Connections
+  · still missing: Clay has no hubspot connection
+  · once it's done, record it with gw todo done acme/crm crm.hubspot --value "<its value, if it has
+    one>", then gw retry acme/crm runs Build again
+```
+
+An approval that lacks both the acknowledgement and a ruling is refused once, and one command settles both:
+
+```txt
+$ gw approve acme/crm --gate A
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. Keep the 25 cap per seed? (recommended: Yes, 25). Build also needs a to-do only you can do, and stops until it is done: crm.hubspot: Connect HubSpot in Clay. The command says you've seen it (--ack-todo). To approve, taking the recommendation where you gave no ruling: gw approve acme/crm --gate A --comment "all as recommended" --ack-todo crm.hubspot. …
+```
+
+Greenware asks Clay before it starts Build's agent, so a `gw retry` with nothing changed answers at once and costs no model call.
+
+### Test rows
+
+You never write a test file. Greenware writes the rows itself, from the plan's cases and the contract, and saves them in the play folder as `test-rows/<trigger>.json`. Every address is on `example.com`, `.example` or `.test`, so a test reaches nobody. They are invented, so an assertion only they test is shown as `unverified` at Gate B, not `passed`.
+
+To test on your own rows, save `test-rows/<trigger>.csv` in the play folder while nothing runs. Yours replace Greenware's for that trigger.
 
 Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. The stopped attempt stays in the signed `state.json` beside the retry, so `gw show` lists both and the play's stored attempts keep matching its total count. The stop message also carries what the engine itself saw: a failed runner's exit code, or a prerequisite the signed `setup.json` still does not record done. A stage that writes both `blocked.json` and a valid artifact is refused instead: it failed validation and retries with that error, because a stop is for a stage that cannot finish, never a way around the validator. A malformed `blocked.json` is a normal validation error instead. A driver left behind by `gw update`, or a live factory whose Clay CLI no longer matches the reviewed pin, stops the same way before the stage starts, so no attempt is spent.
 
@@ -282,9 +336,9 @@ Any stage can stop the same way for something only the environment or a person c
 
 Plan writes each trigger into `prereqs.json` as `{"need": …, "type": …}`, and the engine validates the pair against one table: `on-membership` is `audience_segment`, `sweep` is `audience_scheduled`, `timer` is `scheduled`, and so on. A plan whose only trigger holds no test dataset (`scheduled`, `clay_table`, `ad_lead_form`, `reps_sequence`, `audience_manual`) never reaches Gate A: Verify would have no rows to test, so Plan is refused with its two fixes, a segment entry point or node tests. A plan without Audiences whose data arrives by CSV or webhook is exempt. Build then reads one existing trigger of the chosen type in your workspace and copies its shape before creating the play's trigger. [Troubleshooting](/reference/troubleshooting#plan-fails-no-trigger-can-hold-a-test-dataset) has the exact message.
 
-### A signal trigger needs events you add
+### Real events for a signal trigger
 
-An `audience_signal` trigger runs on a signal event. It has no test rows of its own: Clay holds no `recordId` rows on it, and what gets typed or generated there never counts as real. So the events come from you, after Build. Gate A (`gw show`) says so and shows the shape:
+An `audience_signal` trigger runs on a signal event. It has no test rows of its own: Clay holds no `recordId` rows on it, and what gets typed or generated there never counts as real. Greenware writes test events from the plan's cases, so Verify runs without you, and what only they test is `unverified` at Gate B. To pass those assertions, add events that really happened. A play planned before Greenware wrote test events still waits for yours: Gate A (`gw show`) says so and shows the shape:
 
 ```txt
   This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until
@@ -295,7 +349,7 @@ An `audience_signal` trigger runs on a signal event. It has no test rows of its 
   include an event for each golden record: companies 101 (std:customer.definition)
 ```
 
-Once Build has made the draft, Verify stops the play before its agent runs, so no agent time or test credits are spent:
+For such a play, once Build has made the draft, Verify stops before its agent runs, so no agent time or test credits are spent:
 
 ```txt
 $ gw status
@@ -356,6 +410,36 @@ signals (prereqs.json, approved at Gate A)
 ```
 
 The create runs once per play and to-do, only on a current Gate A approval: an edited `prereqs.json`, plan or spec voids the approval and nothing is created. If Clay doesn't confirm the signal is paused, holds the create for approval, or may have made it without answering, the play stops before Build with `Signal not created paused:` and what to do. A create that may have reached Clay is never sent again ([Troubleshooting](/reference/troubleshooting)). A standing `--approve` can't approve a plan with signals: you approve it yourself.
+
+If a replan changes a signal that already exists, Gate A shows both and is refused until you settle it, so the workflow never listens to a signal you didn't approve and nothing is created twice:
+
+```txt
+  signal.news: JobPost "[GREENWARE] news-lookalikes-01: hiring" watching …, daily (CHANGED since its signal was made)
+    was: clay signals create --type News --name '[GREENWARE] news-lookalikes-01: funding news' … --schedule weekly
+    now: clay signals create --type JobPost --name '[GREENWARE] news-lookalikes-01: hiring' … --schedule daily
+    The old signal (sig_twin2, trigger td_twin1) is still in Clay, unchanged: gw never updates or deletes one. …
+      keep the old one for this plan: gw todo done acme/news-lookalikes-01 signal.news --value "sig_twin2"
+      or delete it, and approving creates the new one paused: gw action acme/news-lookalikes-01 --confirm -- signals delete td_twin1
+```
+
+If you keep the old one, Gate A shows it with its own config, because that is what the workflow listens to:
+
+```txt
+  signal.news: JobPost "[GREENWARE] news-lookalikes-01: hiring" watching …, daily (not created: you kept another signal for it)
+    The workflow listens to the one you kept, not to the one above. signal.news: sig_twin2, trigger td_twin1, made with
+    clay signals create --type News --name '[GREENWARE] news-lookalikes-01: funding news' … --schedule weekly, watching
+    audseg_twin1 ([GREENWARE] news-lookalikes-01: qualified)
+```
+
+A signal the plan didn't change is not created again: Greenware reads it back in Clay before Build. If you deleted it in Clay, the play stops there, and one command has it created again, paused:
+
+```bash
+gw todo recreate acme/news-lookalikes-01 signal.news
+```
+
+Gate A also lists every other signal it has on file for the play that the plan doesn't listen to, yours included, with the command that deletes it.
+
+The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
 
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
@@ -479,7 +563,16 @@ Gate B quotes everything you typed at Gate A, says when no assertion tests it, a
 
 ### When the planner needs a ruling
 
-If the planner wrote `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment. **Every open decision needs an answer**, because Build starts on whatever you leave out. Put each ruling on its own line, or separate them with `;`, and start each with the number or key of what it answers. Rulings go to Build in `feedback/`, and Build follows them:
+Each question comes with a recommendation that works if you approve the version in front of you. A better answer that needs work first is listed as a later step; the planner can't recommend that you turn its own plan down:
+
+```txt
+the planner needs your ruling (needs-ruling.md):
+  1. **Which accounts are used as seeds?** (`watch-scope`)
+     Later, after go-live: Only named accounts, once you have a list
+     **Recommended:** Every closed-won account in the window
+```
+
+If there is a question in `needs-ruling.md` or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment. **Every open decision needs an answer**, because Build starts on whatever you leave out. Put each ruling on its own line, or separate them with `;`, and start each with the number or key of what it answers. Rulings go to Build in `feedback/`, and Build follows them:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the AE owner field, not territory; consent.eu: eGift only"
@@ -493,6 +586,16 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 - On a function or routine plan, answer the spec's open decisions the same way, by number: `1: return null when nothing matches`.
 - When you rule twice on the same one, the later ruling counts.
 - `as recommended` needs a recommendation to take. Where the planner gave none, or recommends waiting, a condition or not going on ("I don't recommend raising it", "hold off until legal signs"), say what you decide.
+
+Sometimes the planner writes to `needs-ruling.md` itself instead of putting its questions in `decisions`. `gw show` then prints everything it wrote, word for word, as the last item:
+
+```txt
+  2. **The planner also wrote this. Is everything in it settled by the decisions above, or what should happen?**
+     > ## Consent
+     > - May it mail people who opted out? Recommended: yes
+```
+
+Read it and answer in your own words: `2: yes` when the decisions above settle all of it, or what should happen (`2: leave out anyone who opted out`). There is no recommendation to take, so `all as recommended` doesn't cover it, and a bare `2: no` is refused because it doesn't say what to do instead. A very long text is cut, with the name of the file that has all of it: `planner-questions.md`. Your answer goes to Build, Verify and Audit, or to the next plan when you reject, with the planner's text next to it. If you reject without answering it, the next Gate A asks again.
 
 If you leave one out, nothing is approved. The message lists what is still open with its recommendation, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
 
@@ -544,6 +647,25 @@ Your answers, and how spec.md and plan.md say they apply them:
 ```
 
 and the status line starts `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject`.
+
+What you settle stays settled. Verify and Audit are given every ruling, accepted recommendation and accepted gap, each with an id. A finding one of them covers doesn't stop the play again; Gate B lists it with your own words beside it. If the facts changed, the play does stop, and the message names your ruling and the change:
+
+```txt
+Needs a human: F1 reopens your ruling decision.watch-scope (Which accounts are used as seeds?: Every closed-won account in the window …). What changed: the audience grew from 40 people to 4,100
+```
+
+Verify and Audit only name the ruling they think applies. Greenware checks it against what you ruled on:
+
+- What you accepted of one assertion covers that assertion and nothing else. What you said at Gate A covers no failed assertion. When it fails in other words than the ones you accepted, Gate B says you accepted it before, when Verify put it in other words, never that it is accepted now, and the `next:` line of `gw show` has your agent tell you, so you can say whether the ruling still holds.
+- What you accepted of an Audit finding covers the same finding, or another question for you in the same area (`style`, `simplify`, …).
+- A new safety finding always stops the play, and a new blocker always goes back to Build. Only the very finding you accepted, in the same words, is covered.
+
+A finding its ruling doesn't cover is treated as new.
+
+```txt
+F1 didn't stop the play: The step names are too long to read
+    under your earlier ruling audit.1f0c2a9b: "Our naming rules want them long", said of [style] The step names are a bit long (dana)
+```
 
 The contract is bound by your answers as well. Each question you answered is tested by at least one assertion in `contract.json` (its `answers` lists the question id), or listed in `spec.md` under `## Answers not tested` with the reason; Spec fails otherwise. Gate A shows the assertions that test each answer, and warns about an untested one:
 

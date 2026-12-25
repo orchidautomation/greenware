@@ -6,7 +6,7 @@ import { advance, releasePlaysWaitingOnLists } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { pendingBuildTodos, personTodos } from "../src/core/setup.ts";
+import { goLiveProblem, pendingBuildTodos, personTodos } from "../src/core/setup.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -125,14 +125,28 @@ test("a to-do for one named list is done when that list is saved", async () => {
   expect(personTodos(t.f, a)[0]).toMatchObject({ done: true, savedLists: ["own-domains"] });
 });
 
+test("a to-do that asks for more than saving the lists stays the person's", async () => {
+  const { a } = await twoWaitingPlays();
+  save("customers");
+  save("own-domains");
+  for (const [what, done] of [
+    ["Save the suppression lists", true], ["Save the customers and own-domains lists.", true], ["Save customers as a CSV file", true],
+    ["Save the suppression lists, then have legal confirm the EU rows are out", false], ["Confirm the lists are the client's current ones", false], ["Don't save the suppression lists", false], ["Save the lists in Salesforce", false],
+  ] as const) {
+    setPrereqs(a, [{ ...todo("suppression.save"), what }]);
+    expect([what, personTodos(t.f, a)[0]!.done]).toEqual([what, done]);
+  }
+});
+
 test("a to-do that only starts with suppression stays the person's", async () => {
   const { a } = await twoWaitingPlays();
   setPrereqs(a, [todo("suppression.dnc-sync")]);
   save("customers");
   save("own-domains");
   expect(personTodos(t.f, a)[0]!.done).toBe(false);
-  expect(pendingBuildTodos(t.f, a).map((x) => x.key)).toEqual(["suppression.dnc-sync"]);
-  expect(() => decideGate(t.f, a, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" })).toThrow(/ack-todo|suppression.dnc-sync/);
+  // Due before go-live (ORCHID-739): it doesn't stop Build, and Gate B waits for it.
+  expect(pendingBuildTodos(t.f, a)).toEqual([]);
+  expect(goLiveProblem(t.f, a, new Date().toISOString(), "approve again")).toContain("suppression.dnc-sync (Save the suppression lists)");
 });
 
 test("a to-do keyed plain suppression stays the person's even when every list is saved", async () => {
@@ -141,8 +155,9 @@ test("a to-do keyed plain suppression stays the person's even when every list is
   save("customers");
   save("own-domains");
   expect(personTodos(t.f, a)[0]!.done).toBe(false);
-  expect(pendingBuildTodos(t.f, a).map((x) => x.key)).toEqual(["suppression"]);
-  expect(() => decideGate(t.f, a, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" })).toThrow(/ack-todo|suppression/);
+  // Due before go-live (ORCHID-739): it doesn't stop Build, and Gate B waits for it.
+  expect(pendingBuildTodos(t.f, a)).toEqual([]);
+  expect(goLiveProblem(t.f, a, new Date().toISOString(), "approve again")).toContain("suppression (Save the suppression lists)");
 });
 
 test("a plan with no saved lists never completes the to-do", async () => {

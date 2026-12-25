@@ -652,12 +652,27 @@ describe("9. next: speaks to the person reading it", () => {
 
   test("no reason or command in next.ts keeps its agent wording", () => {
     const source = readFileSync(join(SRC, "core", "next.ts"), "utf8");
-    const lines = source.split("\n").filter((l) => /\b(reason|command)\b.*[`"']/.test(l) || /^\s*[?:] [`"']/.test(l)).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l));
+    const lines = source.split("\n").filter((l) => /\b(reason|command|\w+Note)\b.*[`"']/.test(l) || /^\s*[?:] [`"']/.test(l)).filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l));
     const strings = lines.flatMap((l) => l.match(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"/g) ?? []).map((s) => s.slice(1, -1).replace(/\\(["'`])/g, "$1").replace(/\$\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, "acme/la-01"));
     const agentWorded = strings.filter((s) => AGENT.test(s));
     expect(agentWorded.length).toBeGreaterThan(10);
     const left = agentWorded.map((s) => forReader({ action: "x", command: s, needsHuman: true, reason: s } as never)).filter((n) => AGENT.test(n.reason) && AGENT.test(n.command!));
     expect(left.map((n) => n.reason)).toEqual([]);
+  });
+
+  test("Gate B with to-dos still open, and an earlier ruling that covers a finding: every part is for the reader", () => {
+    const todo = 'slack.channel (Name the Slack channel; until then, no row is posted): gw todo done acme/la-01 slack.channel --value "<value>"';
+    const said = forReader({
+      action: "approve_gate",
+      command: "gw approve acme/la-01 --gate B",
+      needsHuman: true,
+      reason: `first tell the user what still needs them, because nothing publishes without it: ${todo}. Gate B is the user's decision (approving publishes snapshot wfs_1): show them the engine's verdicts (gw show: audit.json), every unverified assertion included; tell them A5 didn't stop the play because an earlier ruling of theirs covers it (gw show has each with that ruling), and ask whether it still holds`,
+      alternatives: [{ action: "approve_gate", command: "gw approve acme/la-01 --gate B --ack-todo slack.channel", needsHuman: true, reason: "only if the user says to publish without slack.channel" }],
+    } as never);
+    expect(said.reason).toBe(
+      `first, what still needs you, because nothing publishes without it: ${todo}. Gate B is your decision (approving publishes snapshot wfs_1): review the engine's verdicts (gw show: audit.json), every unverified assertion included; A5 didn't stop the play because an earlier ruling of yours covers it (gw show has each with that ruling): check that it still holds`,
+    );
+    expect(said.alternatives![0]!.reason).toBe("only to publish without slack.channel");
   });
 
   test("the person's version of the questions step; the engine's own words are untouched", () => {

@@ -35,10 +35,15 @@ const isId = (mark: string | null): boolean => /^[QU]/.test(mark ?? "");
 /** Heads the planner's questions in a gate's feedback file, under the person's rulings. */
 export const QUESTIONS_HEADING = "## Which question each number is";
 /** A feedback file without the planner's questions, for a check on what the person themselves named. */
-export const personsWords = (feedback: string): string => {
-  const at = feedback.lastIndexOf(`\n${QUESTIONS_HEADING}\n`);
-  return at < 0 ? feedback : feedback.slice(0, at);
+/** Heads what the planner wrote itself, after everything else in the file. */
+export const PLANNER_HEADING = "## What the planner wrote itself";
+const before = (heading: string, text: string): string => {
+  const at = text.lastIndexOf(`\n${heading}\n`);
+  return at < 0 ? text : text.slice(0, at);
 };
+/** A feedback file without what the planner wrote itself. */
+export const withoutPlanners = (feedback: string): string => before(PLANNER_HEADING, feedback);
+export const personsWords = (feedback: string): string => before(QUESTIONS_HEADING, withoutPlanners(feedback));
 
 /** Every kind of line break as one: a file saved on Windows, or with a U+2028 in it, has the same lines. */
 const breaks = (text: string) => text.replace(/\r\n|[\r\u0085\u2028\u2029]/g, "\n");
@@ -50,7 +55,7 @@ const STATED = /\brecommend(?:ed|ation)?\b\W{0,4}:|\b(?:I|we) recommend\b/i;
 const NO_RECOMMENDATION = /\bno (?:recommendation|suggestion)\b/i;
 
 const plain = (text: string) => oneLine(text.replace(/\*\*|__|`/g, "").replace(/^\s*[-*+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
-const short = (text: string, max = 160) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+export const short = (text: string, max = 160) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /** The first recommendation in a text, to its end. */
 function recommended(text: string): { before: string; said: string } | null {

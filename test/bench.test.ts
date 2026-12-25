@@ -243,13 +243,14 @@ test("a trial that ends manual or blocked is reported, counted as a failure, and
   expect(trial("broken-spec")).toMatchObject({ result: "failed", finalStage: "spec", finalStatus: "manual" });
   expect(trial("broken-spec").message).toContain("failed validation");
   expect(trial("broken-spec").stages.map((s) => [s.stage, s.attempts, s.firstAttemptPass])).toEqual([["spec", 2, false]]);
-  // build-prereqs.test.ts: the blocked-build scenario's Build stops on a person's to-do.
+  // build-prereqs.test.ts: Build stops on a connection only a person can make. Simulated Clay has no Attio.
   expect(trial("blocked-build")).toMatchObject({ result: "failed", finalStage: "build", finalStatus: "blocked" });
-  expect(trial("blocked-build").message).toContain("signal.news");
+  expect(trial("blocked-build").message).toContain("crm.attio");
   const row = (stage: string) => c!.stages.find((s) => s.stage === stage)!;
   expect(row("spec")).toMatchObject({ reached: 3, firstAttemptPass: 2, ended: { manual: 1, blocked: 0, error: 0 }, attempts: 4 });
   expect(row("spec").meanAttempts).toBeCloseTo(1.333, 3);
-  expect(row("build")).toMatchObject({ reached: 2, ended: { manual: 0, blocked: 1, error: 0 } });
+  // The stop spends no attempt (ORCHID-739), so only the play that built reaches Build.
+  expect(row("build")).toMatchObject({ reached: 1, ended: { manual: 0, blocked: 1, error: 0 } });
   expect(row("verify")).toMatchObject({ reached: 1, ended: { manual: 0, blocked: 0, error: 0 }, verdicts: { passed: 3, failed: 0, unverified: 1 } });
 });
 

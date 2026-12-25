@@ -87,6 +87,12 @@ export function definitelyNotAccepted(r: Pick<ClayCallResult, "exitCode" | "deni
   return r.exitCode !== 0 && (r.denied !== undefined || REFUSED_EXITS.has(r.exitCode) || (r.exitCode >= EXIT_DENIED && r.exitCode <= EXIT_TWIN_UNSUPPORTED));
 }
 
+/** Whether Clay said what was asked for doesn't exist. */
+export const notFound = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => r.exitCode === 6 || clayErrorCode(r.stderr.trim().split("\n").at(-1) ?? "") === "not_found";
+
+/** Whether a failed `whoami` says the login is gone. A rate limit, an outage or any other failure doesn't. */
+export const loginRejected = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean => r.exitCode === 3 || (r.exitCode !== 0 && clayErrorCode(r.stderr)?.startsWith("auth_") === true);
+
 export interface ClayCallOptions {
   factory: Factory;
   client: ClientConfig;
@@ -1753,7 +1759,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         });
       }
       const authCode = clayErrorCode(who.stderr);
-      if (who.exitCode === 3 || authCode?.startsWith("auth_")) {
+      if (loginRejected(who)) {
         forgetWorkspaceCheck(o.factory, key);
         return deny(EXIT_WORKSPACE, "clay_session_expired", `Clay session expired or was rejected: client ${o.client.id}'s login is no longer valid (whoami exit ${who.exitCode}${authCode ? `, ${authCode}` : ""}); run \`gw client login ${o.client.id}\``, {
           retryable: false,

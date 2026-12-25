@@ -1,0 +1,101 @@
+{
+  "triggers": [
+    { "name": "champion-move", "need": "signal-event", "type": "audience_signal", "recordOrigin": "manual" }
+  ],
+  "fields": [
+    { "entityType": "people", "name": "[GREENWARE] Play", "dataType": "text", "purpose": "Shared last-write receipt: play id" },
+    { "entityType": "people", "name": "[GREENWARE] Play Status", "dataType": "text", "purpose": "Shared last-write receipt: champion:<outcome>:<reason>" },
+    { "entityType": "people", "name": "[GREENWARE] Play At", "dataType": "date", "purpose": "Shared last-write receipt: when processed" },
+    { "entityType": "people", "name": "[GREENWARE] Play Mode", "dataType": "text", "purpose": "Shared last-write receipt: live" },
+    { "entityType": "people", "name": "[GREENWARE] Play Receipt", "dataType": "text", "purpose": "Shared last-write receipt: champion:<person-record-id>:<date>" },
+    { "entityType": "people", "name": "[GREENWARE] champion: Status", "dataType": "text", "purpose": "This play's latest <outcome>:<reason>; the held list filters on it" },
+    { "entityType": "people", "name": "[GREENWARE] champion: Handed Off", "dataType": "text", "purpose": "Every new-company domain already handed off for this person; used for dedupe" },
+    { "entityType": "people", "name": "[GREENWARE] champion: Held Move", "dataType": "text", "purpose": "New domain, new title and date of a held move, so it can be released later" },
+    { "entityType": "companies", "name": "[GREENWARE] champion: Last Handoff", "dataType": "date", "purpose": "Date of this play's last task for the company; used for the 30-day cooldown" }
+  ],
+  "audiences": [
+    {
+      "entityType": "people",
+      "name": "[GREENWARE] champion: WATCHLIST",
+      "description": "INCOMPLETE until the champion and LinkedIn URL fields exist: people at Active Customer accounts only. Re-plan to add the champion and LinkedIn conditions before creating.",
+      "role": "source",
+      "key": "audience.source.champion",
+      "justification": "no candidate fits: no saved people audience, recipe or standard exists. The filter is incomplete until the champion and LinkedIn fields exist",
+      "query": "count from people where account.audf_customer = true",
+      "filter": {
+        "type": "GroupOp",
+        "combinationMode": "And",
+        "items": [
+          {
+            "type": "BinOp",
+            "key": "audf_customer",
+            "dataPath": ["account_entity_field_values", "field", "audf_customer"],
+            "operator": "True",
+            "entityType": "ACCOUNT"
+          }
+        ]
+      }
+    },
+    {
+      "entityType": "people",
+      "name": "[GREENWARE] champion: HELD LIST",
+      "description": "Qualified handoffs held because the kill switch is off",
+      "role": "held",
+      "key": "audience.held.champion-switch-off",
+      "filter": "field:[GREENWARE] champion: Status=held:kill_switch_off"
+    }
+  ],
+  "records": [],
+  "existingTables": [],
+  "signals": [
+    {
+      "key": "signal.job_change",
+      "type": "JobChange",
+      "name": "[GREENWARE] champion: champion job changes",
+      "input": { "entityType": "CONTACT", "segmentIds": ["audience:[GREENWARE] champion: WATCHLIST"] },
+      "schedule": "weekly"
+    }
+  ],
+  "external": [
+    {
+      "key": "champion.list",
+      "what": "Load the champion list onto people in Clay: champion marker, LinkedIn URL (at least 90% filled), the old account's Salesforce Account Id, and the Salesforce User Id of the owner of its most recent won deal. Leave out opted-out contacts. Then send the plan back so the source filter can be completed",
+      "neededBy": "gate_a"
+    },
+    {
+      "key": "crm.active_customer",
+      "what": "Fill in Active Customer on companies in Clay; it is blank on all 3 today",
+      "neededBy": "gate_a"
+    },
+    {
+      "key": "champion.departed_aes",
+      "what": "Give the Salesforce User Ids of AEs who have left, or confirm there are none, and name who keeps the list current",
+      "neededBy": "build"
+    },
+    {
+      "key": "signal.job_change",
+      "what": "The JobChange signal the trigger listens to, created paused",
+      "neededBy": "build"
+    },
+    {
+      "key": "champion.test_events",
+      "what": "Add real job-change events as test data: gw test-data acme/champion add --signal-event <file>. Include one to a known customer",
+      "neededBy": "verify"
+    },
+    {
+      "key": "gold.champion_moves",
+      "what": "Supply gold/champion_moves.jsonl with at least 40 labelled past moves (20 or more to hand off, 20 or more not) and add them as signal events",
+      "neededBy": "verify"
+    },
+    {
+      "key": "salesforce.tenant",
+      "what": "Confirm the connected Salesforce account (aa_salesforce_demo) is Acme's own org",
+      "neededBy": "gate_b"
+    },
+    {
+      "key": "signal.job_change.resume",
+      "what": "Read the signal's price in Clay, then decide whether to resume it. Nothing is watched until then",
+      "neededBy": "launch"
+    }
+  ]
+}

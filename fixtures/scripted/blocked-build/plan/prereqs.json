@@ -15,7 +15,7 @@
   ],
   "records": [],
   "external": [
-    {"key":"signal.news","what":"Create the Audiences News signal PAUSED in Clay, so Build can listen to it","neededBy":"build"},
+    {"key":"crm.attio","what":"Connect Attio in Clay, so Build can write to it","neededBy":"build","reason":"connection_missing","connection":"attio"},
     {"key":"slack.channel","what":"Create the #ae-lookalikes Slack channel","neededBy":"launch"}
   ]
 }

@@ -183,7 +183,7 @@ test("plan validation checks workflow function ids (wf_) against the catalog, in
   writeFileSync(join(dir, "prereqs.json"), readFileSync(join(SCRIPTED_DIR, "lookalikes", "plan", "prereqs.json")));
   const withRow = (cell: string) => plan.replace("| suppression_check (`t_suppress`)", `| save_to_crm (${cell}) | node 5 | the client's CRM save |\n| suppression_check (\`t_suppress\`)`);
   const missing = (id: string) =>
-    `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with \`gw client functions <client>\`; if the workflow exists but isn't published as a function, publish it with \`clay workflows groups publish-as-function\` (a published workflow alone isn't callable)`;
+    `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Reuse one the catalog lists, or plan the step without it. A published workflow alone isn't callable: if it is new, a person publishes it as a function in Clay and refreshes the catalog with \`gw client functions <client>\`, then runs gw retry`;
 
   // No catalog: nothing to check against, as for t_ ids.
   writeFileSync(join(dir, "plan.md"), withRow("`wf_missing123`"));

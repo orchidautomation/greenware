@@ -109,8 +109,16 @@ export const Ruling = z.object({
   text: z.string(),
   /** The finding as the stage worded it when the person ruled: a later pass that raises the same id with the same words is carried under this ruling. */
   findingText: z.string().optional(),
+  /** What Audit filed it under and how serious it said it was: a later finding that cites this ruling has to match both (underRuling). */
+  area: z.string().optional(),
+  severity: z.string().optional(),
+  /** The person's own words, and who they are. */
+  said: z.string().optional(),
+  by: z.string().optional(),
   /** The snapshot the finding was raised on; null on a play recorded before rulings were keyed by snapshot. */
   snapshotId: z.string().nullable(),
+  /** The hash of the Gate A approval it was given under: a later plan's A3 is another assertion (settledItems). */
+  plan: z.string().optional(),
   /** `--fix` entries: "sent" to Build until a later run passes without raising the finding, then "fixed". */
   state: z.enum(["sent", "fixed"]).optional(),
   /** The snapshot a later passing run confirmed the fix on. */
@@ -125,6 +133,8 @@ export const Unruled = z.object({
   stage: z.enum(["verify", "audit"]),
   /** The finding as the stage worded it: a later run that raises the same words again lists it in its own report. */
   findingText: z.string(),
+  area: z.string().optional(),
+  severity: z.string().optional(),
   /** The snapshot it was raised on. */
   snapshotId: z.string().nullable(),
 });
@@ -158,6 +168,14 @@ export const PlayState = z.object({
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional() }).optional(),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
+  /**
+   * needs-ruling.md between Plan's attempts: hashes of the paragraphs Greenware wrote there last, and all
+   * the planner wrote there itself (`aside`), which Gate A shows word for word and asks about. Dropped once a person has answered it and the plan goes back.
+   */
+  planAsks: z.object({
+    wrote: z.array(z.string()),
+    aside: z.string().min(1).optional(),
+  }).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
@@ -563,10 +581,14 @@ export const SegmentCount = z.strictObject({
   mac: z.string(),
 });
 
-/** When a person must have done an `external` prerequisite: before Gate A approval, Build, Verify, Gate B, or go-live. */
-export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch"] as const;
-const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: gate_a = a person does it before approving the plan, build = before Build starts, verify = before Verify, gate_b = before approving the build, launch = after approval, before go-live (e.g. "neededBy":"launch")` });
-const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy launch)"))
+/**
+ * When a person must have done an `external` prerequisite. `launch` (before go-live) unless a plan says otherwise;
+ * `after_launch` is for what can only follow the publish, and is the one that doesn't hold it;
+ * `build` needs a reason the engine checks in Clay, and an older plan's `gate_a` is read as `launch` (open-settings.ts).
+ */
+export const NEEDED_BY = ["gate_a", "build", "verify", "gate_b", "launch", "after_launch"] as const;
+const NeededBy = z.enum(NEEDED_BY, { error: () => `neededBy must be one of ${NEEDED_BY.join(", ")}: launch = before go-live, the default and almost always right (e.g. "neededBy":"launch"); build = Build can't start without it, only with "reason" connection_missing or clay_login; after_launch = only possible once the workflow is live, like resuming its signal, so it doesn't hold the publish; verify and gate_b = before those stages; gate_a is no longer used` });
+const TableUses = z.array(z.string().regex(/^(source|destination):t_[A-Za-z0-9]+$/, "expected source:t_<id> or destination:t_<id> with a real Clay table id (e.g. destination:t_abc123). A table that doesn't exist yet has no id: leave it out of existingTables, send results to the run export, and list creating it in external (key table.<name>, neededBy after_launch)"))
   .refine((uses) => new Set(uses).size === uses.length, "duplicate table use");
 /** One trigger the plan builds: its plan-level handle, the role need it serves, Clay type, and its test-row origin. */
 export const PlanTrigger = z.strictObject({
@@ -607,7 +629,7 @@ export const Prereqs = z.object({
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), entityType: z.enum(["people", "companies"]), recordId: z.number().int().positive(), purpose: z.string().min(1) }))
     .default([]),
   external: z
-    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy }))
+    .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy.default("launch") }))
     .default([]),
   signals: z.array(SignalPrereq).default([]),
 }).superRefine((p, ctx) => {
@@ -691,6 +713,32 @@ export const ClaySignals = z.object({ data: z.array(z.object({
 })) });
 
 /** The engine's record of an applied prereqs.json (setup.json). */
+/**
+ * What a to-do asked when it was recorded done, beside its wording: the record answers that and nothing else. A replan
+ * that changes any of it leaves the to-do open (standing, setup.ts).
+ */
+export const TodoAsks = z.object({
+  mode: z.enum(["live", "twin"]),
+  workspace: z.string(),
+  required: z.boolean(),
+  reason: z.string().optional(),
+  connection: z.string().optional(),
+  setting: z.object({ name: z.string(), where: z.string(), kind: z.string() }).optional(),
+  /** The prereqs.json `signals` entry the to-do stands for. */
+  signal: z.record(z.string(), z.unknown()).optional(),
+});
+export type TodoAsks = z.infer<typeof TodoAsks>;
+
+/** A signal already in Clay that a person kept for a plan describing another one (engine-signals.ts). */
+export const KeptSignal = z.object({
+  /** The prereqs.json entry it was made from, and the audience ids it watches. Absent when nothing on file says. */
+  config: z.record(z.string(), z.unknown()).optional(),
+  watches: z.array(z.string()).optional(),
+  /** The audience ids the plan's own signal would watch, from the approval it was kept for. Absent until Gate A is approved again. */
+  plan: z.array(z.string()).optional(),
+});
+export type KeptSignal = z.infer<typeof KeptSignal>;
+
 export const SetupRecord = z.object({
   appliedAt: z.string(),
   /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
@@ -714,7 +762,12 @@ export const SetupRecord = z.object({
     /** Who recorded a person's to-do done, and when (`gw todo done`); absent on gate_a ones and older records. */
     doneBy: z.string().optional(),
     doneAt: z.string().optional(),
+    /** What it asked when it was recorded done; absent on a record from before this was kept. */
+    asks: TodoAsks.optional(),
+    kept: KeptSignal.optional(),
   })),
+  /** Signals a person recorded that no to-do holds any more: still in Clay, as far as gw knows (leftoverSignals). */
+  oldSignals: z.array(z.object({ key: z.string(), id: z.string() })).optional(),
 });
 export type SetupRecord = z.infer<typeof SetupRecord>;
 
@@ -769,7 +822,7 @@ export const Approval = z.object({
   acceptUnverified: z.string().min(1).optional(),
   /** Gate B: the person's reason for publishing with assertions that failed (accepted at Verify). */
   acceptFailed: z.string().min(1).optional(),
-  /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Not a claim they're done. */
+  /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
   acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),

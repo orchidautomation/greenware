@@ -88,33 +88,26 @@ test("a blocked report on a valid artifact is refused, not a stop", async () => 
   expect(play.statusMessage).toContain("failed validation");
 }, 30_000);
 
-test("a blocked report names an outstanding prerequisite, and is refused once setup.json records it done", async () => {
+test("a blocked report on a to-do that isn't due before Build, or is recorded done, is refused", async () => {
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "blocked-prereq" });
   const source = new ScriptedRunner("blocked-build");
   await advance(t.f, ref, { runner: source });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: source });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["signal.news"] });
-  const blocked: Runner = {
+  decideGate(t.f, ref, { gate: "A", decision: "approved", ackTodos: ["crm.attio"] });
+  const blockedOn = (prereq: string): Runner => ({
     name: "prereq-blocker",
     runStage: async (ctx) => {
-      writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({
-        blocked: true,
-        kind: "person_todo",
-        prereq: "signal.news",
-        blockedReason: "No Audiences News signal exists in the workspace",
-        personAction: "Create the Audiences News signal, paused, in Clay",
-      }));
+      writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({ blocked: true, kind: "person_todo", prereq, blockedReason: "It isn't there yet", personAction: "Set it up" }));
       return { ok: true };
     },
-  };
-  const first = await runCurrentStage(t.f, ref, { runner: blocked });
-  expect(first.status).toBe("blocked");
-  expect(first.statusMessage).toContain("engine observed: setup.json does not record signal.news done");
-  recordPersonTodoDone(t.f, ref, "signal.news", { value: "sig_abc" });
-  resetForRetry(t.f, ref);
-  const second = await runCurrentStage(t.f, ref, { runner: blocked });
+  });
+  recordPersonTodoDone(t.f, ref, "crm.attio", {}); // so Build's agent runs
+  const first = await runCurrentStage(t.f, ref, { runner: blockedOn("slack.channel") });
+  expect(first.attempts.at(-1)).toMatchObject({ stage: "build", outcome: "flawed" });
+  expect(first.attempts.at(-1)?.errors.join(" ")).toContain("slack.channel is due before go-live, not before Build");
+  const second = await runCurrentStage(t.f, ref, { runner: blockedOn("crm.attio") });
   expect(second.attempts.at(-1)).toMatchObject({ stage: "build", outcome: "flawed" });
   expect(second.attempts.at(-1)?.errors.join(" ")).toContain("records it done");
 }, 30_000);

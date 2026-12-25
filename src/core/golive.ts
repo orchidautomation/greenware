@@ -87,6 +87,8 @@ export const editLine = (e: GoLiveEdit) => `${editLabel(e)}: ${show(e.from)} →
 export function parseGoLive(text: string): GoLivePlan {
   const edits: GoLiveEdit[] = [];
   const errors: string[] = [];
+  // The planner can't take a file away once it is there, so it says none in so many words. Anything else it can't read is an error.
+  if (/^\s*(?:#+ go-?live(?: edits| changes)?[ \t]*\r?\n\s*)?none\.?\s*$/i.test(text)) return { edits, errors };
   const lines = text.split("\n");
   const shape = 'write each edit as `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> ["<plan trigger name>"] <path>: <JSON from> → <JSON to>`, naming the trigger when the plan declares more than one of its type';
   lines.forEach((raw, i) => {
@@ -121,7 +123,7 @@ export function parseGoLive(text: string): GoLivePlan {
       if (a.path.slice(0, n).join(".") === b.path.slice(0, n).join(".")) errors.push(`golive.md lines ${a.line} and ${b.line} edit the same value (${editLabel(a)} and ${editLabel(b)}); write one edit`);
     }
   }
-  if (!edits.length && !errors.length) errors.push(`golive.md names no edit; ${shape}, or delete golive.md when nothing changes at go-live`);
+  if (!edits.length && !errors.length) errors.push(`golive.md names no edit; ${shape}, or write only the word none when nothing changes at go-live`);
   return { edits, errors };
 }
 

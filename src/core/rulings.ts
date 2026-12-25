@@ -31,13 +31,14 @@ export function confirmFixes(f: Factory, play: PlayState, stage: Ruling["stage"]
 /**
  * A finding Verify or Audit raises again with the same id and the same words as one a person already accepted
  * (on an earlier draft) is under that ruling: it is recorded again on this snapshot, naming the person's
- * comment, and doesn't stop the play a second time. Returns the play and the findings still open.
+ * comment, and doesn't stop the play a second time. One in `moved` does: the stage says the facts changed since.
+ * Returns the play and the findings still open.
  */
-export function carryRulings(f: Factory, play: PlayState, raised: HumanFinding[]): { play: PlayState; open: HumanFinding[] } {
+export function carryRulings(f: Factory, play: PlayState, raised: HumanFinding[], moved: ReadonlySet<string> = new Set()): { play: PlayState; open: HumanFinding[] } {
   const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;
   const earlier = (x: HumanFinding) => (play.accepted ?? []).find((r) => r.stage === play.stage && r.finding === x.id && r.findingText === x.text);
   const carried = raised.flatMap((x) => {
-    const ruling = earlier(x);
+    const ruling = moved.has(x.id) && !x.earlier ? undefined : earlier(x);
     return ruling ? [{ id: x.id, ruling }] : [];
   });
   if (!carried.length) return { play, open: raised };
@@ -70,6 +71,16 @@ export interface CurrentRulings {
   fixed: Ruling[];
   /** Rulings made about an earlier draft, which Gate B no longer shows as applying. */
   other: number;
+}
+
+/**
+ * Whether a person's ruling is on this failure of an assertion, and not on another one it had: the id alone says only
+ * which assertion. `words` are what a ruling on it would be recorded with (its fix, or its evidence).
+ */
+export function ruledOnFailure(r: Pick<Ruling, "stage" | "finding" | "findingText" | "text">, id: string, words: string): boolean {
+  const line = (s: string) => s.replace(/\s+/g, " ").trim();
+  if (r.stage !== "verify" || (r.finding !== id && r.finding !== null)) return false;
+  return r.findingText === undefined ? !!line(words) && line(r.text).includes(line(words)) : line(r.findingText) === line(words);
 }
 
 /** The rulings that are about the draft Gate B approves: a ruling made on another snapshot says nothing about this one. */

@@ -21,6 +21,7 @@ import { heldFor, heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLine
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -177,7 +178,9 @@ Decide
       the plan, to the reviewed filter as you approve; prints the diff and both
       counts. Without it, a differing saved filter is shown and refused
       --ack-todo <key> (workflow A): you've seen a to-do of yours Build needs
-      (prereqs.json, neededBy build); Gate A refuses until each is named
+      (an app Clay has no connection for, or a Clay login); Gate A refuses until
+      each is named
+      --ack-todo <key> (workflow B): publish without a to-do that is still open
       --max-fanout <N>: does nothing, and says so; old commands still work.
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
@@ -230,6 +233,10 @@ Decide
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
       reads them. A person's word: refused inside a play stage. Then gw retry
+  gw todo recreate <client>/<play> <key> [--detach] [--json]
+      have a signal you deleted in Clay created again, paused
+      (one the plan describes): refused unless Clay says it is gone. A Build
+      that stopped on it carries on; at Gate A, approve next
   gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -655,6 +662,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
+  } else if (existsSync(join(playDir(f, ref), "published.json"))) {
+    const owed = owedLines(f, play);
+    if (owed.length) say("");
+    for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
   }
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
@@ -1616,6 +1627,33 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "todo": {
       // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
+      if (p.command === "todo recreate") {
+        // The person says a signal that is gone from Clay is to be created again. Where Build stopped on it, this carries on, as gw retry does.
+        const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
+        const key = need(p.positional[1], "<key> (a signal of the plan, e.g. signal.news)");
+        const { recreateSignal, SIGNAL_STOP } = await import("../core/engine-signals.ts");
+        const before = loadPlay(f, ref);
+        const t0 = nowIso();
+        let was: ReturnType<typeof recreateSignal>;
+        const stopped = before.stage === "build" && before.status === "blocked" && (before.statusMessage ?? "").startsWith(SIGNAL_STOP);
+        try {
+          was = recreateSignal(f, ref, key, process.env.USER ?? "human");
+          if (stopped) resetForRetry(f, ref);
+        } catch (e) {
+          return refused(f, io, ref, e);
+        }
+        const said = done(`${key} will be created again, paused${was.gone ? `: Clay no longer has ${was.gone}` : ""}`);
+        if (stopped) return carryOn(f, io, { command: "todo recreate", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
+        const play = loadPlay(f, ref);
+        const n = nextStep(f, play);
+        if (io.json) {
+          io.emit({ command: "todo recreate", ref: refString(ref), signal: was, play: playState(play), next: n });
+          return 0;
+        }
+        io.print(said);
+        for (const line of nextLines(f, play, n)) io.print(line);
+        return 0;
+      }
       if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
       const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
       const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
@@ -1635,7 +1673,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; Build reads it from there`));
+      const late = notLiveYet(f, ref).has(rec.key);
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; ${late ? "the workflow is already live without it" : "Build reads it from there"}`));
+      if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;
     }

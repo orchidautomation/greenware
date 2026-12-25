@@ -88,7 +88,11 @@ describe("words after a lone #", () => {
       // Words a person can type that an earlier gw printed as a comment, for the other gate or this one: they are a limit all the same.
       ["gw approve acme/p-01 --gate A # approve Gate B after your review", "approve Gate B after your review", "gw approve acme/p-01 --gate A --comment \"approve Gate B after your review\""],
       ["gw accept acme/p-01 # have Build fix the findings", "have Build fix the findings", "gw accept acme/p-01 --comment \"have Build fix the findings\""],
+      ["gw approve acme/p-01 --gate B --ack-todo slack.channel # but only the first week", "but only the first week", "gw approve acme/p-01 --gate B --ack-todo slack.channel --comment \"but only the first week\""],
       // Nowhere to keep them: no command, because an agent would run it without them.
+      ["gw todo recreate acme/p-01 signal.news # but not before Monday", "but not before Monday", null],
+      ["gw todo recreate acme/p-01 signal.news --detach # when it is done, with its value", "when it is done, with its value", null], // gw todo done's comment
+      ["gw todo done acme/p-01 slack.channel --value C1 # only once Dana agrees", "only once Dana agrees", null],
       ["gw retry acme/p-01 # resumes a stopped play but wait", "resumes a stopped play but wait", null],
       ["gw retry acme/p-01 # starts it in the background", "starts it in the background", null], // another command's comment
       ["gw run acme/p-01 # starts it in the background", "starts it in the background", null], // the same command's, with other flags

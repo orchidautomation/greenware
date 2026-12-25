@@ -546,11 +546,11 @@ Build retries on its own. After changing the map, run `gw reopen <client>/<play>
 
 ### Plan fails: "plan.md must cite Q1, which the person answered"
 
-A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `needs-ruling.md`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.
+A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `prereqs.json` `decisions`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.
 
-### Plan fails: "plan.md lists Q1 under Deviations from your answers, so needs-ruling.md must ask for the person's ruling"
+### Plan fails: "plan.md lists Q1 under Deviations from your answers, so a question in prereqs.json "decisions" must name Q1"
 
-The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation goes in `needs-ruling.md`, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
+The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation is a question in `prereqs.json` `decisions` that names it (`Q1: …`); Greenware writes `needs-ruling.md` from those, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
 
 ### Spec fails: "no assertion tests Q1, which the person answered"
 
@@ -586,12 +586,12 @@ The check read the function's contract but couldn't compare it: its workflow cou
 
 ### Plan fails on a Clay table: "with no id yet"
 
-The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
+The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
 
 ### Plan fails: "not a callable workflow function"
 
 ```txt
-plan.md: "## Function reuse" names wf_missing123, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with `gw client functions <client>`; if the workflow exists but isn't published as a function, publish it with `clay workflows groups publish-as-function` (a published workflow alone isn't callable)
+plan.md: "## Function reuse" names wf_missing123, which is not a callable workflow function in the client's function catalog (functions.json). Reuse one the catalog lists, or plan the step without it. A published workflow alone isn't callable: if it is new, a person publishes it as a function in Clay and refreshes the catalog with `gw client functions <client>`, then runs gw retry
 ```
 
 Plan named a workflow function (`wf_…`) that isn't in the client's function catalog, the play's copy of `clients/<id>/functions.json`. Three causes: the id is wrong or invented, the function was created after the catalog was last read, or the workflow is published but was never made callable. Clay only lists workflows made with `clay workflows groups publish-as-function` as functions. Refresh with `gw client functions <id>` and `gw retry` the play; if the id still fails, publish the workflow as a function in Clay first, or let Plan design the nodes itself. Table function ids (`t_…`) that aren't in the catalog fail the same way, with "which is not in the client's function catalog".
@@ -669,7 +669,7 @@ If it still fails, the play stops in `manual`: reject the plan with one of those
 ### A stage fails: "written by this stage: fix it, every reader parses it with this schema"
 
 ```txt
-contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending and say in needs-ruling.md that it needs a waiver (written by this stage: fix it, every reader parses it with this schema)
+contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending. Gate A asks the person for its records or a waiver itself (written by this stage: fix it, every reader parses it with this schema)
 ```
 
 At the end of every stage, Greenware parses each shared artifact the stage created or changed (`breakdown.json`, `questions.json`, `requirements.json`, `contract.json`, `prereqs.json`, `build.json`, `verification.json`, `audit.json`) with the schema its readers use, whichever stage owns the file. A file that doesn't parse makes the attempt `flawed`: the stage retries once with this error, and the retry is judged on that file even if it leaves it untouched. If the retry fails too, the play stops in `manual`. The message names the file, the field and, where one is known, the fix. The `waived` status above is the common one: a waiver is a Gate A decision (`gw approve <play> --gate A --waive-gold "<reason>"`), never a value in `contract.json`.
@@ -722,7 +722,7 @@ Verify reads the draft's test dataset (`workflows test-data list`) for each trig
 Verify needs real signal events: the draft listens to a signal, which has no test rows of its own, and its dataset holds 0 of the 3 a pass needs. A person adds them with gw test-data acme/signal-01 add --signal-event <file>, then gw retry acme/signal-01
 ```
 
-The plan's only source of real rows is an `audience_signal` trigger, and you haven't added enough events to it yet. The play is `blocked`, no agent ran and no credits were spent. Put events that really happened in a file, add them, and retry ([the file's shape](/guides/running-plays#a-signal-trigger-needs-events-you-add)). `gw retry` alone stops the same way. The count is `minRealRowsPerAssertion` (3), and only rows added with `--signal-event` count towards it: rows added with `--rows` or in the Clay UI stay `manual`. If Clay held your add for approval, approve it with `gw test-data <client>/<play> add --approve <aar_id>`, so the ledger records the rows.
+The plan's only source of real rows is an `audience_signal` trigger, it has no `testCases` Greenware could write events from (an older plan, usually), and you haven't added enough events yet. The play is `blocked`, no agent ran and no credits were spent. Put events that really happened in a file, add them, and retry ([the file's shape](/guides/running-plays#real-events-for-a-signal-trigger)). `gw retry` alone stops the same way. The count is `minRealRowsPerAssertion` (3), and only rows added with `--signal-event` count towards it: rows added with `--rows` or in the Clay UI stay `manual`. If Clay held your add for approval, approve it with `gw test-data <client>/<play> add --approve <aar_id>`, so the ledger records the rows.
 
 A golden record is checked only if one of your events carries its record: Gate A lists the ids to include.
 
@@ -757,7 +757,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 ### Plan fails: "contract.json: assertions.N.status: Invalid option"
 
 ```txt
-contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending and say in needs-ruling.md that it needs a waiver
+contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
 The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold "<reason>"`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
@@ -782,7 +782,39 @@ A plan names each node's data paths after `inputs:` and `outputs:`, for example 
 
 ### Plan fails on `neededBy`
 
-`neededBy` is one of `gate_a` (a person does it before approving the plan; Gate A lists it as a to-do), `build`, `verify`, `gate_b` or `launch` (before go-live, the usual one).
+`neededBy` is one of `gate_a`, `build`, `verify`, `gate_b`, `launch` or `after_launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `after_launch` is for what can only be done once the workflow is live, like resuming its signal, and is the only one that doesn't hold the publish. `build` needs a `reason`, below.
+
+### Plan fails: "says neededBy \"build\", but …"
+
+```txt
+prereqs.json: to-do owner.fallback says neededBy "build", but it gives no reason. Set neededBy "launch". …
+```
+
+Build stops for a person only when Clay has no connection for an app the workflow needs (`"reason": "connection_missing", "connection": "hubspot"`) or Clay isn't logged in (`"reason": "clay_login"`). The planner sees the error and tries once more: a value a person owes becomes a `setting`, which Build leaves empty. `stops Build because hubspot isn't connected, but Clay has a hubspot connection` means the reason is valid but not true in this workspace. If Plan lands in `manual`, `gw retry <client>/<play>`.
+
+### Plan fails: "decision … recommends …, whose action is replan"
+
+Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`. `you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware keeps all of that text in `planner-questions.md`, writes the file again, and gives the text to the next attempt, which puts its questions in `decisions`. You have nothing to clean up, and Plan doesn't fail over it again. At Gate A you see the whole text under one more question, [The planner also wrote this](/guides/running-plays#when-the-planner-needs-a-ruling), and answer it yourself. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
+
+### Plan fails on `testCases`
+
+`testCases` are the rows Greenware writes for you ([test rows](/guides/running-plays#test-rows)). Each needs an `id`, `inputs` and where the row should end (`expect`, or `holds` for a row an empty setting holds). `uses …, a real address` means a case has a real domain: only `example.com`, `.example` and `.test` are accepted, so a test reaches nobody.
+
+### Build fails on `[GREENWARE] settings`
+
+Greenware reads the built workflow back from Clay and refuses one that is missing the settings step, leaves out a value you owe, has a value typed in for you, or uses a setting with nothing to hold the row while it is empty. Build sees the error and tries once more. If it lands in `manual`, `gw logs <client>/<play> --errors` names the step; `gw retry` builds again.
+
+### "Gate B: … only you can supply is still missing"
+
+A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. A to-do with no value (a connection, a list, an account to confirm) needs no new build: record it, or add `--ack-todo <key>` to the same approval to publish without it. Publish refuses the same way.
+
+### "Greenware couldn't check Clay for a … connection"
+
+Clay didn't answer when Greenware read its connections or counted a list, so it can't say whether the to-do is done. Nothing is wrong with the play. Look in Clay yourself, then record it with the `gw todo done` command beside it. Approving Gate B asks Clay again.
+
+### "--ack-todo names …, which isn't a to-do of this play"
+
+At Gate B, `--ack-todo` takes the key of a to-do this play lists. Copy it from `gw show <client>/<play>`. Nothing was approved.
 
 ### Plan fails on an `## Audiences` row that isn't an audience
 
@@ -998,7 +1030,7 @@ The audience was updated, the approval then failed, and putting the old filter b
 
 ### Plan fails: "no stage changes a saved audience's filter"
 
-`plan.md`, `needs-ruling.md` or a to-do says an audience will be updated in place without asking for the ruling that allows it. The retry gets this error. Either the cut is recreated under a new name, or `prereqs.json` `audiences` gets an entry with that audience's `id` and the line says `Gate A: --update-audience <id>`.
+`plan.md`, a question in `prereqs.json` `decisions` or a to-do says an audience will be updated in place without asking for the ruling that allows it. The retry gets this error. Either the cut is recreated under a new name, or `prereqs.json` `audiences` gets an entry with that audience's `id` and the line says `Gate A: --update-audience <id>`.
 
 ### `unknown_command` (exit 77)
 
@@ -1284,7 +1316,7 @@ A stage sent back by a rejection or a reading correction must address the feedba
 
 ### A stage stopped as `blocked`
 
-Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead — the attempt is `flawed`, retries with "artifacts are valid: remove blocked.json and finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
+Build's person to-do stop, or any stage's `blocked.json` (`{"blocked": true, "kind": "environment" | "permission" | "person_todo", "blockedReason": "…", "personAction": "…"}`), stops the play once as `blocked`; it is not a failed validation and costs no retry. Fix the cause (install the pinned Clay CLI, sign in, do the to-do), then `gw retry <client>/<play>`. The blocked attempt stays in the signed `state.json` after the retry, so `gw show` lists it beside the later attempt. The stop message includes what the engine observed where it can: a runner's exit code, or a named `prereq` that `prereqs.json` lists and the signed `setup.json` still does not record done. A stage that writes a valid artifact as well as `blocked.json` is refused instead — the attempt is `flawed`, retries with "artifacts are valid: … so finish the stage", and only then can become `manual`. A malformed `blocked.json` is a normal validation error too, and `gw logs` shows the schema problem.
 
 Two environment stops are checked before a stage starts, so they spend no attempt:
 
@@ -1293,7 +1325,7 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
+The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
 
 `Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
@@ -1388,25 +1420,24 @@ gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed
 ### "Gate A: Build needs a to-do only you can do"
 
 ```txt
-gw: Gate A: Build needs a to-do only you can do, and stops without it: signal.news: Create the Audiences News signal PAUSED in Clay, so Build can listen to it. Do it before Build runs, and approve with --ack-todo signal.news to say you've seen it; if Build runs first, it stops on it and gw retry acme/news-lookalikes-01 runs it again once done.
+gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
 ```
 
-The plan lists a to-do in `prereqs.json` (`external`, `neededBy: build`) that only a person can do, such as creating a signal or a sequencer campaign. Nothing was approved or created. Do it, then approve with `--ack-todo <key>` for each to-do the error names. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
+The workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). Nothing was approved or created. Do it, then run the command the error prints: it keeps the comment you typed and has `--ack-todo <key>` for each to-do. When your approval also left a decision open, one message names both and its one command settles both, so read each to-do it names before you run it. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
 
 ### A play is `blocked` at Build: "Build stopped on your to-do"
 
 ```txt
-acme/news-lookalikes-01 is blocked at Build: Build stopped on your to-do signal.news
-  · do this: Create the Audiences News signal, paused, in Clay
-  · Build says: No Audiences News signal exists in the workspace (gw clay signals list shows none),
-    so the trigger has nothing to listen to
-  · once it's done, record it with gw todo done acme/news-lookalikes-01 signal.news --value "<its value, if it
-    has one>", then gw retry acme/news-lookalikes-01 runs Build again (build.md has the details)
+acme/crm is blocked at Build: Build stopped on your to-do crm.hubspot
+  · do this: Connect HubSpot in Clay: Settings > Connections
+  · still missing: Clay has no hubspot connection
+  · once it's done, record it with gw todo done acme/crm crm.hubspot --value "<its value, if it has
+    one>", then gw retry acme/crm runs Build again
 ```
 
-Build found that something only a person can do isn't done, so it built nothing and wrote a blocked `build.json` (`"blocked": true` with `blockedReason`). That's a stop, not a failed validation: the agent ran once and won't run again on its own. Read `build.md`, do the to-do in Clay, record it with `gw todo done <client>/<play> <key> --value "<value>"` (the value Build needs, such as the new signal's `sig_` id; leave `--value` out when there is none), then run `gw retry <client>/<play>`. Don't edit `setup.json` to mark it done: the engine signs it and ignores an edited copy (see the next entry). A blocked `build.json` never counts as a built workflow, whatever else it holds.
+The workflow needs something Clay doesn't have yet. Greenware asked Clay before starting Build's agent, so the stop spent no attempt and no model call, and a `gw retry` with nothing changed answers the same way at once. Do the to-do in Clay, then `gw retry <client>/<play>`: Greenware sees the connection itself. Record it with `gw todo done <client>/<play> <key>` when you want your word on file. Don't edit `setup.json` to mark it done: the engine signs it and ignores an edited copy (see below).
 
-If Build instead fails validation with `build.json: a blocked stop needs …` or `prereq "…" isn't a to-do in prereqs.json external`, the agent wrote the stop wrongly. It sees the error and tries once more, like any other validation failure.
+If Build instead fails validation with `build.json: a blocked stop needs …` or `prereq "…" isn't a to-do in prereqs.json external` or `… is due before go-live, not before Build`, the agent wrote the stop wrongly. It sees the error and tries once more, like any other validation failure.
 
 ### A play is `blocked` at Build: "Signal not created paused"
 
@@ -1423,9 +1454,35 @@ Signal not created paused: the create of signal.news failed without a clear answ
 - **Held for approval (`aar_…`):** approving it in Clay performs the create, paused. Then find the new signal with `gw clay signals list` and record its `sig_` id (the `signal.id`, not the `td_` trigger id) with `gw todo done`.
 - **No clear answer:** the create is never sent twice, even on `gw retry`. Look for the signal by name with `gw clay signals list`. If it's there, record it; if it isn't, create it yourself with `gw action <client>/<play> --confirm -- signals create …` (paused) and record that one.
 - **`… with a different config`:** an earlier approval of this play already created the signal, and the plan's config has changed since. The engine creates one signal per play and to-do. Keep the old one and record it, or delete it with `gw action` and create the approved one yourself, then record it.
+- **`the signal for … isn't in Clay any more`:** it was deleted there, and the workflow would listen to nothing. `gw todo recreate <client>/<play> <key>` has the approved one created again, paused, and the play carries on. `gw retry` alone stops on it again.
 - **`the create was refused (…)`:** Clay or the guard refused it and nothing was created. Fix what it names (often the client's login or workspace), then `gw retry`. A refusal that names the approval or the arguments means the plan changed after Gate A: reject Gate A to replan.
 
 Never mark the to-do done by editing `setup.json`. `next:` names `gw todo done` or `gw retry`, whichever comes first.
+
+### Gate A is refused: "you already have a signal in Clay for …"
+
+```txt
+gw: Gate A: you already have a signal in Clay for signal.news (sig_twin2, trigger td_twin1), and the plan has changed its config or the audience it watches since. …
+```
+
+An earlier approval of this play created the signal, or you recorded its id, and the plan now describes another one. `gw show <client>/<play>` has both configs. Nothing was approved or created. Do one of these, then approve again:
+
+- **Keep the old signal for this plan:** run the `gw todo done … --value "<sig_ id>"` command shown. The workflow then listens to that one, with its own schedule, filter and audience, not the plan's. Gate A, Verify, Audit and `ops.md` describe it as it is. If the audience the plan watches is made again in Clay later, Gate A asks once more.
+- **Use the new one:** run the `gw action … -- signals delete <td_ id>` command shown. Approving reads in Clay that the old one is gone, and Greenware creates the new one paused.
+
+`nothing on file says which config it was made with` means an older `gw` recorded the id. If the signal is the one the plan describes, keep it.
+
+`… is recorded done without a signal id` means an older `gw` recorded the to-do with no value. If you have no such signal in Clay, `gw todo recreate <client>/<play> <key>` clears the record, and approving creates it paused. If you have one, name it with the `gw todo done … --value` command shown.
+
+`the signal for … isn't in Clay any more` means it was deleted there. Run the `gw todo recreate` command shown, then approve again.
+
+### `gw todo recreate`: "is still in Clay, so it isn't created again"
+
+Greenware creates a signal again only when Clay says the old one is gone, so you never pay for two. To replace it, delete it with the command shown, then run `gw todo recreate` again. To keep it, there is nothing to do.
+
+- **`Clay couldn't say whether … is gone`:** Clay didn't answer. Nothing was changed; run it again.
+- **`Clay has a signal named …`:** the record has no id, and Clay holds a signal with the plan's name. Name it with the `gw todo done … --value` command shown.
+- **`… what was built listens to the old signal`:** the play is past Build. Send it back with the `gw reject … --to build` command shown. Build stops on the missing signal, and then the command works.
 
 ### "setup.json failed signature verification (edited by hand?)"
 
@@ -1443,9 +1500,8 @@ The same words name any engine-signed file: `approvals/A.json failed signature v
 ### "gw todo done" refusals
 
 ```txt
-gw: acme/news-lookalikes-01 has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve acme/news-lookalikes-01 --gate A with --ack-todo signal.news), then record the to-do.
+gw: acme/news-lookalikes-01 has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve acme/news-lookalikes-01 --gate A), then record the to-do.
 gw: acme/news-lookalikes-01 has no to-do signal.nwes. Its to-dos: signal.news, slack.channel.
-gw: clay.find-leads is a Gate A to-do: approving Gate A is what records it done, so there's nothing to record.
 gw: --value must be one line of plain text (an id, a name or a URL).
 gw: gw todo done is the person's word that they did their to-do: it requires a person at the terminal, outside a play stage.
 gw: acme/news-lookalikes-01 has a live run (pid 4242 on mac.local is running it); record the to-do once it stops: gw wait acme/news-lookalikes-01.

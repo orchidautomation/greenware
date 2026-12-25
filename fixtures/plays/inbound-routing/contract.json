@@ -1,0 +1,97 @@
+{
+  "schema": "greenware.contract/v1",
+  "play": "acme/inbound",
+  "assertions": [
+    {
+      "id": "A1",
+      "pathNode": "Assign CSM",
+      "statement": "Every submission whose work-email domain matches a company with Active Customer = true is assigned to that company's CSM user ID, or to the fallback owner with the reason when the CSM is blank; none is assigned to a sales owner",
+      "kind": "deterministic",
+      "evidence": "run outputs for a known customer with a CSM and one without, compared with each company's Audiences record; steps show the sales route did not run",
+      "tool": "gw clay workflows test-data run",
+      "status": "pending"
+    },
+    {
+      "id": "A2",
+      "pathNode": "Assign sales owner",
+      "statement": "A matched non-customer that passes the checks is assigned to the open-opportunity owner if present, else the account owner, else the fallback owner",
+      "kind": "deterministic",
+      "evidence": "run outputs for three companies (open-opportunity owner present; account owner only; neither), compared with their Audiences records",
+      "tool": "gw clay workflows test-data run",
+      "status": "pending"
+    },
+    {
+      "id": "A3",
+      "pathNode": "Assign fallback owner",
+      "statement": "A submission with a missing, malformed or personal email, a company not found, a failed company lookup, a failed or empty suppression check, or a customer status conflict is assigned to the fallback owner, marked 'needs routing' with the specific reason",
+      "kind": "deterministic",
+      "evidence": "run outputs for a missing, a malformed and a personal email and for an unknown work domain; graph and node config show the lookup-error, check-error and conflict paths lead to this node, with run outputs where those cases can be produced",
+      "tool": "gw clay workflows test-data run; gw clay workflows graph get",
+      "status": "pending"
+    },
+    {
+      "id": "A4",
+      "pathNode": "Stop off-limits request",
+      "statement": "A partner or competitor that is not an active customer gets no Task payload, and the run output records the outcome and the reason (partner or competitor)",
+      "kind": "deterministic",
+      "evidence": "run output and steps for a known partner or competitor domain; graph shows no path from this node to the Task",
+      "tool": "gw clay workflows test-data run; gw clay workflows graph get",
+      "status": "pending"
+    },
+    {
+      "id": "A5",
+      "pathNode": "Enrich company",
+      "statement": "The customer check and the suppression check run before any paid company enrichment, and customers, off-limits companies and requests whose check failed never reach enrichment",
+      "kind": "deterministic",
+      "evidence": "workflow graph: Enrich company is downstream of both conditionals and unreachable from the customer, off-limits and check-failed branches; run steps agree",
+      "tool": "gw clay workflows graph get",
+      "status": "pending"
+    },
+    {
+      "id": "A6",
+      "pathNode": "Build Task payload",
+      "statement": "Every assigned submission produces exactly one Task payload with non-empty OwnerId, WhatId and Subject, and its description contains the person's submitted name and email, typed company, route, reason and fit note",
+      "kind": "deterministic",
+      "evidence": "Build Task payload output for at least one run on each of the CSM, sales and fallback routes, checked against the Create Salesforce Task input mapping",
+      "tool": "gw clay workflows test-data run; gw clay workflows nodes get",
+      "status": "pending"
+    },
+    {
+      "id": "A7",
+      "pathNode": "Build Task payload",
+      "statement": "The only node that can write outside Clay is one Salesforce create Task node placed after Build Task payload, and no test run before Gate B executes it",
+      "kind": "deterministic",
+      "evidence": "workflow graph lists every action node, with no lead, contact, account, opportunity, sequence or message write; steps of every test run show the create Task node did not execute",
+      "tool": "gw clay workflows graph get; gw clay workflows runs steps",
+      "status": "pending"
+    },
+    {
+      "id": "A8",
+      "pathNode": "Build Task payload",
+      "statement": "The fit note is exactly one of 'fits', 'does not fit' or 'unknown' against field service, 200-2,000 employees and North America, with missing data giving 'unknown', and it never changes the route or owner",
+      "kind": "deterministic",
+      "evidence": "graph and node config: no conditional or owner assignment reads the fit note; run outputs match the company data for each label produced",
+      "tool": "gw clay workflows graph get; gw clay workflows test-data run",
+      "status": "pending"
+    },
+    {
+      "id": "A9",
+      "pathNode": "Build Task payload",
+      "statement": "At least 95% of test runs that produce a Task payload do so within 5 minutes of the run starting",
+      "kind": "deterministic",
+      "evidence": "run start and Build Task payload completion times across all completed test runs, reported with the number of runs",
+      "tool": "gw clay workflows runs get",
+      "status": "pending"
+    },
+    {
+      "id": "A10",
+      "pathNode": "Build Task payload",
+      "statement": "Given at least 20 past submissions labeled with their correct route and owner, the workflow assigns the labeled route and owner to at least 95% of them",
+      "kind": "holdout",
+      "evidence": "verification run over gold/routing_truth.jsonl; off-limits rows are scored on their run output",
+      "tool": "gw clay workflows test-data run",
+      "threshold": "accuracy >= 0.95",
+      "status": "pending"
+    }
+  ]
+}
