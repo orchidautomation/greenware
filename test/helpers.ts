@@ -1,10 +1,13 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
+import { advance } from "../src/core/engine.ts";
+import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
-import { loadPlay, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
 
 /** First line of a fake clay: answers `--version` like the pinned CLI, which clayx requires before any non-read call. */
 export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.version}; exit 0; }`;
@@ -27,6 +30,28 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
   addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: opts.workspaceId === undefined ? "ws_demo" : opts.workspaceId });
   if (opts.gold) writeFileSync(join(root, "clients", "acme", "gold", "closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\nglobex.example,2026-11-02\ninitech.example,2026-11-03\n");
   return { f, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+}
+
+const atGateA = new Map<boolean, Promise<TempFactory>>();
+
+/** A factory whose play acme/p-01 waits at Gate A. The stages run once per test file; each call copies the result. */
+export async function factoryAtGateA(gold = true): Promise<TempFactory> {
+  if (!atGateA.has(gold)) {
+    const made = tempFactory({ gold });
+    process.on("exit", made.cleanup);
+    atGateA.set(gold, (async () => {
+      const runner = new ScriptedRunner("lookalikes");
+      const ref = createPlay(made.f, "acme", "lookalikes off the last 45 days of closed-won", { id: "p-01" });
+      await advance(made.f, ref, { runner });
+      acceptAllDefaults(made.f, ref);
+      const play = await advance(made.f, ref, { runner });
+      if (play.stage !== "gate_a") throw new Error(`the scripted play stopped at ${play.stage}`);
+      return made;
+    })());
+  }
+  const root = mkdtempSync(join(tmpdir(), "gw-test-"));
+  cpSync((await atGateA.get(gold)!).f.root, root, { recursive: true });
+  return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
 /**

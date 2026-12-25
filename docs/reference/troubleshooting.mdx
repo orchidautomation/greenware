@@ -1274,14 +1274,14 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
 
-`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or the planner recommends not approving. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
+`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
 gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
 
-If the planner listed its questions without numbers, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
+If the planner listed its questions without numbers, or used a number twice, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
 
 ### "Nothing was approved: … isn't a plain yes"
 
@@ -1290,7 +1290,7 @@ Your approval comment says more than yes, and approving starts Build, publishes,
 - `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
 - `gw reject … --comment "…"` sends the play back with your words, so the change is made.
 
-To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`).
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`). A line that rules on a number the file doesn't have (`7: weekly`) is refused too; with `--as-is` it goes to Build as you typed it, and answers nothing that is open.
 
 `… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
@@ -1301,8 +1301,9 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… doesn't say what you decide`: it is empty, a question, "tbd", "ask the client", an emoji, or the `<your ruling>` placeholder still in the command.
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
-- `… takes a recommendation the planner didn't give` or `… not to approve`: "as recommended" has nothing an approval can follow. Say what you decide.
-- `… runs several numbers together`: in `1. yes 2. no`, the `2.` could belong to the first answer. Put `;` between them.
+- `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
+- `… is a second answer to a number the file uses more than once`: the file's sections each start at 1, so `gw` can't tell which question you mean. Use the numbers after `Still open:`.
+- `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
