@@ -103,12 +103,14 @@ describe("what passes with time is read from exit codes and error fields", () =>
     expect(clayPassing({ exitCode: 4, stderr: err("rate_limited", { retryAfter: 90 }) })).toEqual({ kind: "rate_limit", source: "clay", retryAfterMs: 90_000 });
     expect(kind(79, err("budget_unverifiable", { lockHeld: true }))).toBe("lock");
     expect(kind(3, err("auth_required"))).toBe("login");
+    expect(kind(3, err("auth_invalid"))).toBe("login");
     expect(kind(78, err("clay_session_expired"))).toBe("login");
     // Everything else stays what it was, whatever its message says.
-    for (const [exit, code] of [[1, "quota_exceeded"], [1, "conflict"], [1, "plan_upgrade_required"], [2, "validation_error"], [5, "spawn_failed"], [6, "not_found"], [77, "stage_permission_denied"], [78, "workspace_mismatch"], [79, "budget_exhausted"], [79, "budget_unverifiable"]] as const) {
+    for (const [exit, code] of [[1, "quota_exceeded"], [1, "conflict"], [1, "plan_upgrade_required"], [2, "validation_error"], [3, "auth_forbidden"], [5, "spawn_failed"], [6, "not_found"], [77, "stage_permission_denied"], [78, "workspace_mismatch"], [79, "budget_exhausted"], [79, "budget_unverifiable"]] as const) {
       expect([exit, code, kind(exit, err(code))]).toEqual([exit, code, null]);
     }
     expect(kind(1, "network error, 503, rate limited")).toBeNull();
+    expect(kind(3)).toBeNull();
   });
 
   test("the model", () => {

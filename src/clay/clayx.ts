@@ -50,7 +50,7 @@ export const EXIT_TIMEOUT = 81;
 /** The pre-call `whoami` could not be answered (rate limit, network, timeout), so the workspace is unchecked. Nothing was sent; the same call can be retried. */
 export const EXIT_WORKSPACE_UNAVAILABLE = 82;
 
-/** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. A 5xx (exit 1) and a lost login (exit 3) say so too: clayPassing reads those. */
+/** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. A 5xx (exit 1) and a lost login (exit 3 with a sign-in code) say so too: clayPassing reads those. */
 const UNAVAILABLE_EXITS = new Set([4, 5, EXIT_WORKSPACE, EXIT_TIMEOUT, EXIT_WORKSPACE_UNAVAILABLE]);
 
 export function isClayUnavailableExit(exitCode: number): boolean {

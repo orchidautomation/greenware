@@ -61,7 +61,8 @@ export function clayPassing(r: { exitCode: number; stderr: string }): Passing | 
     case 1:
       return code === "server_error" ? as("server") : null;
     case 3:
-      return as("login");
+      // Clay exits 3 for `auth_forbidden` too: that login works, and signing in again doesn't give it the permission.
+      return code === "auth_required" || code === "auth_invalid" ? as("login") : null;
     case 4:
       return as("rate_limit");
     case 5:

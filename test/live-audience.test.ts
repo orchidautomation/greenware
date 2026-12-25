@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
-import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { loadSetup } from "../src/core/setup.ts";
@@ -129,16 +129,17 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
 });
 
 describe("Document describes the audience the published workflow runs on (ORCHID-299)", () => {
-  test("Document is blocked when Clay can't be read, then must name the live audience, not the plan's", async () => {
+  test("Document waits when Clay can't be read, then must name the live audience, not the plan's", async () => {
     t = tempFactory();
     const { ref, audienceId } = await toGateB((_, id) => editTwinAudience(id, (a) => ({ ...a, name: RENAMED })));
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
-    // Clay unreachable when Document starts: the stage stops instead of writing docs from the plan.
+    // Clay unreachable when Document starts: the stage waits instead of writing docs from the plan.
     injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 10 });
-    expect(play).toMatchObject({ stage: "document", status: "blocked" });
-    expect(play.statusMessage).toContain(`Document needs the live trigger and its audience, but cannot count audience ${audienceId} (search-count exit 5)`);
+    expect(play).toMatchObject({ stage: "document", status: "ready", wait: { kind: "network", source: "clay" } });
+    expect(existsSync(join(playDir(t.f, ref), "deliverables", "README.md"))).toBe(false);
+    expect(JSON.stringify(readEvents(t.f, ref))).toContain(`Document needs the live trigger and its audience, but cannot count audience ${audienceId} (search-count exit 5)`);
 
     // The first attempt writes the README from the plan alone (no live audience): validation names each missing fact.
     // The retry is the scripted agent as the prompt asks, copying them from audience-live.json.
@@ -148,7 +149,6 @@ describe("Document describes the audience the published workflow runs on (ORCHID
       const p = join(ctx.dir, "deliverables", "README.md");
       writeFileSync(p, readFileSync(p, "utf8").replace(/\nRuns on the saved audience[\s\S]*?(?=\n## Cost)/, ""));
     };
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: runner({ document }), maxSteps: 10 });
     expect(play).toMatchObject({ stage: "document", status: "done" });
     const firstErrors = play.attempts.filter((x) => x.stage === "document" && x.outcome === "flawed").at(-1)!.errors.join(" ");
