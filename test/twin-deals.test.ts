@@ -138,3 +138,11 @@ test("a field the workspace defines can be searched before any record holds a va
   // Only on its own entity.
   expect(clay("audiences", "records", "search-count", "--query", `count from people where ${id} is_null`).error?.code).toBe("validation_error");
 });
+
+test("a filter on what falls outside a window is refused while the field is blank on some records, and answered beside Empty or NotEmpty", () => {
+  const id = clay("audiences", "fields", "create", "--entity-type", "companies", "--name", "Last touched", "--data-type", "date").json.id as string;
+  const outside = { ...company(id, "NotWithinLast", 30), timeUnit: "day" };
+  expect(byFilter(all("And", outside))).toMatchObject({ code: 80, error: { code: "twin_unsupported", message: expect.stringContaining("Empty beside it in an Or group") } });
+  expect(byFilter(all("Or", company(id, "Empty"), outside)).json.data).toEqual([101, 102, 103]);
+  expect(byFilter(all("And", company(id, "NotEmpty"), outside)).json.data).toEqual([]);
+});

@@ -5,7 +5,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { type PlayRef, playDir, readEvents } from "./play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
@@ -15,7 +15,7 @@ import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
-import { signalEventRowIds } from "./ledger.ts";
+import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
@@ -25,6 +25,8 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
+import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
+import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -298,6 +300,16 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
+/** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
+/** `answered` is a person's answer the query goes against, which stands near the top. */
+function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
+  if (play.deliverable !== "workflow") return { answered: [], rest: [] };
+  const reads = salesforceReads(readLedger(f, play.client).calls, refString(play), f.config.clay);
+  const { answered, ...rest } = inClientsWorkspace(f, play.client, () => planQueryNotes(playDir(f, play), f.config.clay, reads));
+  const lines = (texts: string[]) => texts.map((text) => ({ text, tone: "warn" as const }));
+  return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
+}
+
 /** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
 function questionLines(f: Factory, play: PlayState): ReviewLine[] {
   const own = ownNumbers(openDecisions(f, play));
@@ -310,7 +322,8 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    const queries = queryLines(f, play);
+    return plainLines([target, ...cost, ...queries.answered, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];

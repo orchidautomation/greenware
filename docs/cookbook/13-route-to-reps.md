@@ -80,23 +80,23 @@ Each row brings `domain`, `company`, `new_owner` (the User Id your routing rule 
 A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares whole hosts:
 
 ```sql
-SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50
+SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain_soql}}%' LIMIT 50
 ```
 
 **Find open leads** does the same and selects the lead's own owner:
 
 ```sql
-SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain_soql}}%' AND IsConverted = false LIMIT 50
 ```
 
 An account with no website looks new. So before a lead is made, **Find contacts there** and **Find leads by email** look for people at that domain. Anyone found means hold, never a choice of owner: the contact may be a partner's.
 
 ```sql
-SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50
+SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain_soql}}' LIMIT 50
 ```
 
 ```sql
-SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain_soql}}' AND IsConverted = false LIMIT 50
 ```
 
 **Find the rep** reads whether your rule's rep still works there:
@@ -110,14 +110,14 @@ SELECT Id, IsActive FROM User WHERE Id = '{{new_owner}}'
 **Find open account task** and **Find open lead task** look for the task an earlier run made. A lead's task hangs on `WhoId`, an account's on `WhatId`:
 
 ```sql
-SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
 ```sql
-SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
-`{{domain}}` here is what **Clean the domain** returned, never the raw input. No name goes into a query, so an apostrophe can't break one.
+`{{domain_soql}}` is what **Clean the domain** returned, never the raw input, after `soql()`. Every text value goes through that function before it enters a query: an apostrophe or a backslash left as it is can break the query, or change what it finds. The other values here are IDs a step has checked.
 
 ### The code
 
@@ -140,6 +140,10 @@ def host(text):
     """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
     m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
     return m[1] if m else None
+
+def soql(text):
+    """Text for a quoted value in a query: a backslash goes before each backslash, then before each apostrophe."""
+    return str(text or "").replace("\\", "\\\\").replace("'", "\\'")
 
 def home(text):
     """Is this a site's front page, such as acme.com or acme.com/en, not a page on it, such as etsy.com/shop/acme?"""
@@ -199,7 +203,7 @@ def owned(record, name):
 # Clean the domain
 def handler(context):
     domain = own(context.get_input("domain"))
-    return {"ok": bool(domain), "domain": domain or "", "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
+    return {"ok": bool(domain), "domain": domain or "", "domain_soql": soql(domain), "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
 ```
 
 ```python
@@ -348,5 +352,5 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 | A known account comes back as "no account" | The match was exact and the CRM stores `https://www.…`, or a failed lookup was read as "not found" | Search with `LIKE '%domain%'`, and leave `onNodeFailure` unset |
 | Every company matches the same account | The domain was empty, and `LIKE '%%'` matches everything | Clean the domain before the lookup |
 | The same rep gets the same company each week | Nothing looked for the earlier task | Add the open task check, on `WhoId` for a lead |
-| The step fails for some companies | Their owner is inactive, or a name with an apostrophe broke the query | Check `IsActive` first; search by domain or Id, not by name |
+| The step fails for some companies | Their owner is inactive, or a name with an apostrophe broke the query | Check `IsActive` first; search by domain or Id, and put every text value through `soql()` |
 | Someone was marked as told but got no message | The marker was written without reading the send's answer | Check `wasSent` before the marker |

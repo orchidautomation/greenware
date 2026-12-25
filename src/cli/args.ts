@@ -26,6 +26,7 @@ import { printable } from "../core/printable.ts";
 import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
 import { curlyBlank, rejectPlaceholder } from "../core/reasons.ts";
+import { GO_ON, type TypedFlag } from "../core/typed-flags.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -53,7 +54,7 @@ export interface CommandSpec {
   rest?: boolean;
 }
 
-const ADVANCE = ["no-run", "json", "detach"] as const;
+const ADVANCE = GO_ON;
 
 /** Keyed by command, or `command sub` for `client` and `herdr`. `--help`/`-h` are handled before parsing. */
 export const SPECS: Readonly<Record<string, CommandSpec>> = {
@@ -163,6 +164,8 @@ export interface Parsed {
   str(name: string): string | undefined;
   int(name: string): number | undefined;
   list(name: string): string[];
+  /** Every flag as typed, in order, with its value: what a command gw prints in place of this one keeps. */
+  typed: readonly TypedFlag[];
   /** The free-text positional and everything after it, joined with spaces ("" when absent). */
   text(): string;
   /** Refuses a `<…>` or `…` that gw printed for a person to fill in. main.ts calls it for every command, so no command can miss one. */
@@ -273,6 +276,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
   const positional: string[] = [];
   const values = new Map<string, string[]>();
   const bools = new Set<string>();
+  const flags: TypedFlag[] = [];
   const maxPos = spec.rest ? Infinity : spec.positionals.length;
   const inRest = () => spec.rest === true && positional.length >= spec.positionals.length - 1;
 
@@ -287,6 +291,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     if (value !== undefined && !PROSE.has(name) && (OPENS_CURLY.test(value) || CLOSES_CURLY.test(value))) throw curly(`${display} ${value}`);
     if (kind === "boolean") {
       if (value !== undefined) throw new UsageError(`${display} takes no value (gw ${command})`);
+      if (!bools.has(name)) flags.push([name]);
       bools.add(name);
       return;
     }
@@ -297,6 +302,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     const had = values.get(name) ?? [];
     if (had.length && kind !== "repeatable") throw new UsageError(`${display} given twice (gw ${command}); pass it once`);
     values.set(name, [...had, value]);
+    flags.push([name, value]);
   };
 
   const unknown = (display: string, typed: string) => {
@@ -374,6 +380,7 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
   return {
     command,
     positional,
+    typed: flags,
     refuseBlanks: () => {
       for (const [name, given] of values) {
         const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
