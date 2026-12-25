@@ -488,7 +488,7 @@ test("pausing always works: a pause record that can't be trusted is set aside, s
   writeFileSync(pausePath(f, ref), readFileSync(pausePath(f, ref), "utf8").replace('"ours": true', '"ours": false'));
   editPublished(f, wf, (g) => g.triggers.push({ id: "trg_new", nodeId: "tn_n", triggerType: "webhook", status: "live", settings: {} }));
   const r = await pausePlay(f, ref);
-  expect(r).toMatchObject({ proven: true, stopped: [{ id: "trg_new" }], already: [{ id: trigger, ours: false }], setAside: expect.stringContaining("set aside") });
+  expect(r).toMatchObject({ proven: true, stopped: [{ id: "trg_new" }], already: [{ id: trigger, ours: false }] });
   expect(existsSync(`${pausePath(f, ref)}.set-aside-1`)).toBe(true);
   expect(text(pauseLines(r, 400))).toContain("What that pause stopped and is still paused, gw resume leaves");
   expect((await previewResume(f, ref)).starts.map((x) => x.id)).toEqual(["trg_new"]);

@@ -113,7 +113,7 @@ export function signSnapshot(f: Factory, ref: PlayRef, fn: (s: SnapshotRecord) =
 
 /** The signed snapshot Gate B binds a published workflow play to, for a play a test put live by hand. */
 export function liveSnapshot(f: Factory, ref: PlayRef, workflowId: string, snapshotId: string): void {
-  writeFileSync(join(playDir(f, ref), "snapshot.json"), JSON.stringify(signRecord(f.root, { play: `${ref.client}/${ref.id}`, workflowId, snapshotId, triggerSettings: {}, workflowSettings: {}, suppressionHashes: {} })));
+  writeFileSync(join(playDir(f, ref), "snapshot.json"), JSON.stringify(signRecord(f.root, { play: `${ref.client}/${ref.id}`, workflowId, snapshotId, triggerSettings: {}, workflowSettings: {}, suppressionHashes: {}, takenAt: new Date().toISOString(), estimatedCredits: null })));
 }
 
 type TwinTrigger = { id: string; nodeId?: string; triggerType: string; status: string; settings: Record<string, unknown> };

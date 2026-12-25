@@ -149,7 +149,7 @@ const paused = (x: InboxItem) => /:(unpaused|unproven)$/.test(x.key);
  * play that nothing could start when Clay was last read.
  */
 function livePlaysWaiting(f: Factory, client?: string): Waiting[] {
-  const now = () => listInbox(f, { client }).filter((x) => LIVE_KINDS.has(x.kind) && x.play && !x.stopped);
+  const now = () => listInbox(f, { client }).filter((x) => LIVE_KINDS.has(x.kind) && x.play && !(x.kind === "opt-out" && x.stopped));
   const word = (x: InboxItem) => (paused(x) ? "unpaused" : x.kind);
   const groups = new Map<string, InboxItem[]>();
   for (const x of now()) groups.set(`${x.play} ${word(x)}`, [...(groups.get(`${x.play} ${word(x)}`) ?? []), x]);

@@ -265,7 +265,7 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
 
   const record = loadPause(f, play);
   if (!tryRead(["workflows", "get", wf])) {
-    items.push({ ...base, key: `off:${ref}`, kind: "off", title: "off in Clay: its workflow no longer exists", facts: "deleted", next: `gw inbox ack off:${ref} --reason "<why it was deleted>"`, detail: `Clay has no ${wf}.` });
+    items.push({ ...base, key: `off:${ref}`, kind: "off", title: "off in Clay: its workflow no longer exists", facts: "deleted", stopped: true, next: `gw inbox ack off:${ref} --reason "<why it was deleted>"`, detail: `Clay has no ${wf}.` });
     return done(null);
   }
   const state = readLiveState(read, tryRead, wf);
@@ -282,17 +282,21 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   }
 
   // off: nothing published, or every trigger paused. A workflow that's off can't be broken, quiet or overspending.
+  const others = !state.publishedSnapshotId || (pausedAll && !record) ? startsNow(f, live, map, "gw check") : null;
+  if (others?.unread.length) throw new Error(`its own triggers are off in Clay, and whether something else still starts it couldn't be read: ${others.unread[0]}`);
+  const still = others ? [...others.live.map((x) => `the ${startName(x)} is live`), ...others.problems] : [];
+  const told = (what: string) => ({ detail: `${what}${still.length ? ` It could still be started: ${still.join("; ")}.` : ""}`, ...(still.length ? {} : { stopped: true as const }) });
   if (!state.publishedSnapshotId) {
-    if (play.status === "retired") return done(null);
+    if (play.status === "retired" && !still.length) return done(null);
     items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: unpublished since Greenware published it on ${day(live.publishedAt)}`, facts: "unpublished",
-      next: `gw inbox ack off:${ref} --reason "<why it is off>"`, detail: "Confirm it was meant to be turned off, or publish it again in Clay." });
+      next: `gw inbox ack off:${ref} --reason "<why it is off>"`, ...told("Confirm it was meant to be turned off, or publish it again in Clay.") });
     return done(null);
   }
-  // A paused play a caller still starts does run: what its runs do is still checked.
-  if (pausedAll && !record) {
+  // Its own triggers aren't all that starts it: one a caller still starts does run, and what its runs do is checked below.
+  if (others && !others.live.length) {
     if (play.status === "retired") return done(null);
     items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: ${paused.length === 1 ? "its trigger is" : `all ${paused.length} triggers are`} paused`, facts: `paused:${paused.map((t) => t.id).sort().join(",")}`,
-      next: `gw inbox ack off:${ref} --reason "<why it is paused>"`, detail: "Confirm it was meant to be paused, or resume the trigger in Clay." });
+      next: `gw inbox ack off:${ref} --reason "<why it is paused>"`, ...told("Confirm it was meant to be paused, or resume the trigger in Clay.") });
     return done(null);
   }
   if (play.status === "retired") {
@@ -378,7 +382,7 @@ function driftItems(f: Factory, live: LivePlay, state: LiveState, read: ReadJson
   if (!("state" in approved)) return { items, notes: [], unread: "broken" in approved ? [...unread, approved.broken] : unread };
   for (const x of stateChanges(approved.state, state)) items.push({ ...base, key: `drift:${ref}:${x.key}`, facts: x.facts, title: `${x.text}; nobody approved that` });
   for (const t of state.triggers) {
-    if (t.status === "paused" && !byPause.has(t.id) && approved.state.triggers.some((x) => x.id === t.id)) items.push({ ...base, key: `drift:${ref}:paused:${t.id}`, facts: "paused", title: `its ${t.type} trigger is paused in Clay while the others run`, next: `gw inbox ack drift:${ref}:paused:${t.id} --reason "<why it is paused>"` });
+    if (t.status === "paused" && !byPause.has(t.id) && approved.state.triggers.some((x) => x.id === t.id)) items.push({ ...base, key: `drift:${ref}:paused:${t.id}`, facts: "paused", title: `its ${t.type} trigger is paused in Clay, and something else still starts it`, next: `gw inbox ack drift:${ref}:paused:${t.id} --reason "<why it is paused>"` });
   }
   return { items, notes: [], unread };
 }

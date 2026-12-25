@@ -12,8 +12,8 @@ import { inboxItemLines } from "./inbox-view.ts";
  */
 export function quietLines(f: Factory, client: string | undefined, results: ClientCheck[], width: number): string[] {
   const checked = results.flatMap((r) => r.plays);
-  const stopped = new Set(checked.filter((p) => !p.error && (p.paused || p.items.some((x) => x.kind === "off"))).map((p) => p.play));
-  const items: InboxItem[] = listInbox(f, { client }).filter((x) => LIVE_KINDS.has(x.kind) || x.damaged).filter((x) => !(x.stopped && x.play && stopped.has(x.play)));
+  const stopped = new Set(checked.filter((p) => !p.error && (p.paused || p.items.some((x) => x.kind === "off" && x.stopped))).map((p) => p.play));
+  const items: InboxItem[] = listInbox(f, { client }).filter((x) => LIVE_KINDS.has(x.kind) || x.damaged).filter((x) => !(x.kind === "opt-out" && x.stopped && x.play && stopped.has(x.play)));
   const unread = checked.flatMap((p) => couldNotCheck(p).map((why) => ({ play: p.play, why })));
   if (!items.length && !unread.length) return [];
   const n = new Set([...items.map((x) => x.play ?? x.client), ...unread.map((x) => x.play)]).size;

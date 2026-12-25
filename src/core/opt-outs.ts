@@ -81,7 +81,7 @@ function lastSeenStopped(f: Factory, live: LivePlay, checked: readonly InboxItem
   if (checked.some((x) => x.key === `drift:${live.ref}:unpaused` || x.key === `drift:${live.ref}:unproven`)) return null;
   const paused = provenPause(f, live.play);
   if (paused) return `paused when Clay was last read (${day(paused.verifiedAt)})`;
-  if (!checked.some((x) => x.kind === "off" && x.play === live.ref)) return null;
+  if (!checked.some((x) => x.kind === "off" && x.stopped && x.play === live.ref)) return null;
   return `off when gw check last looked (${day(loadCheck(f, live.play.client)?.checkedAt ?? "")})`;
 }
 

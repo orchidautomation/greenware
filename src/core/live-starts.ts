@@ -202,8 +202,8 @@ export function reachedFrom(map: LiveMap, id: string): { ids: Set<string>; unrea
 }
 
 /** Every trigger of a workflow that is live or paused. `ours`: live, so stopping it would be this pause's doing. */
-export function readStarts(s: Reads, w: Touched): Start[] {
-  const triggers = s.attempt(`couldn't read the triggers of "${w.name}" (${w.id})`, () => readTriggers(s.clay.read, w.id)) ?? [];
+export function readStarts(s: Reads, w: Touched, published = true): Start[] {
+  const triggers = s.attempt(`couldn't read the triggers of "${w.name}" (${w.id})`, () => readTriggers(s.clay.read, w.id, published)) ?? [];
   return triggers.filter((t) => t.status !== "draft").map((t) => {
     if (t.status !== "live" && t.status !== "paused") s.problems.push(`the ${t.triggerType} trigger ${t.id} of "${w.name}" is "${t.status}", which Greenware doesn't know`);
     return { kind: "trigger" as const, id: t.id, label: t.triggerType, workflowId: w.id, workflowName: w.name, own: w.own, ours: t.status === "live" };
@@ -270,8 +270,10 @@ export function startsNow(f: Factory, live: LivePlay, map: () => { map: LiveMap;
   s.unread.push(...shared.unread);
   const own: Touched = { id: live.workflowId, name: live.ref, own: true, fn: live.kind === "function" };
   const touched = [own, ...callersOf(s, shared.map, own.id).map((w) => ({ id: w.id, name: w.name, own: false, fn: w.fn }))];
-  const found = [...touched.flatMap((w) => readStarts(s, w)), ...readSchedules(s, touched, scheduleOwners(s)).map((x) => x.start)];
-  otherStarts(s, touched, own, "");
+  // Every list was read and Clay says it isn't published: a trigger its draft still calls live starts nothing.
+  const off = shared.map.whole && !shared.map.live.some((w) => w.id === own.id);
+  const found = [...touched.flatMap((w) => readStarts(s, w, !(w.own && off))), ...readSchedules(s, touched, scheduleOwners(s)).map((x) => x.start)];
+  otherStarts(s, off ? touched.filter((w) => !w.own) : touched, own, "");
   return { live: found.filter((x) => x.ours), problems: [...new Set(s.problems)], unread: [...new Set(s.unread)] };
 }
 

@@ -52,7 +52,7 @@ export interface InboxItem {
   detail?: string;
   /** Set when a file of the play or its client can't be read. Never hidden by an acknowledgement: nobody can see what the play needs. */
   damaged?: true;
-  /** An old opt-out list in a play nothing could start when Clay was last read: listed, but no notice is sent for it. */
+  /** On `off` and `opt-out`: nothing could start the play when Clay was last read. An opt-out like that is listed, but no notice is sent for it. */
   stopped?: true;
   /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
   ack?: Ack;

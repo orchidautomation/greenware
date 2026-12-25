@@ -19,7 +19,7 @@ import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import type { PlayStatus, SnapshotRecord } from "../src/core/schemas.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
-import { addRuns, clonePlay, editPublished, editTwin, fakeNotices, publishedPlay, republishWith, schedule, sendStep, signSnapshot, twinState, unpublish } from "./twin-post-publish.ts";
+import { addRuns, addWorkflow, clonePlay, editPublished, editTwin, fakeNotices, publishedPlay, republishWith, schedule, sendStep, signSnapshot, twinState, unpublish } from "./twin-post-publish.ts";
 
 // What Greenware keeps watching once a play is live (ORCHID-762), on the twin.
 
@@ -134,15 +134,50 @@ test("whether an old list still reaches people is read from Clay when a list is 
   expect(sendingNow("customers", listsNow(f, "acme"))).toHaveLength(1);
 });
 
+test("a play paused by hand that another workflow still starts isn't off: its old list, and its runs, are still said", () => {
+  holdsList();
+  save(["b@optedout.example"]);
+  addRuns(f, wf, [{ status: "failed" }]);
+  editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "paused"));
+  expect(check().items.map((x) => x.kind)).toEqual(["off"]);
+  expect(cron().out).not.toContain("customers");
+  addWorkflow(f, "wf_a", "Batch A", { calls: wf });
+  expect(check().items.map((x) => x.kind)).toEqual(["broken", "drift"]);
+  expect(cron().out).toContain('contacting people on the new list: it still holds the old "customers" list');
+  // What could start it and has no switch isn't "off" for this either.
+  editTwin(f, (s) => {
+    s.workflows.wf_a!.triggers[0]!.status = "paused";
+    s.routines[`workflow:${wf}`] = { id: `workflow:${wf}`, type: "workflow", name: "From the API", description: null };
+  });
+  expect(check().items).toEqual([expect.objectContaining({ kind: "off", detail: expect.stringContaining("could still be started") })]);
+  expect(cron().out).toContain("contacting people on the new list");
+  injectFault(f.root, { command: "schedules list", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 9 });
+  expect(check().error).toContain("whether something else still starts it couldn't be read");
+}, 60_000);
+
 test("a retired play holds an old list only while something can start it", () => {
   holdsList();
   save(["b@optedout.example"]);
   unpublish(f, wf);
   savePlay(f, { ...loadPlay(f, ref), status: "retired" });
+  // Its draft still calls the trigger live; nothing of a draft runs.
+  expect(twinState(f).workflows[wf]!.triggers[0]!.status).toBe("live");
   check();
   expect(items()).toEqual([]);
   expect(listsNow(f, "acme")).toEqual([]);
 });
+
+test("an unpublished play that a workflow still calls isn't said to be off for good", () => {
+  holdsList();
+  save(["b@optedout.example"]);
+  unpublish(f, wf);
+  expect(check().items).toEqual([expect.objectContaining({ kind: "off", stopped: true })]);
+  addWorkflow(f, "wf_a", "Batch A", { calls: wf });
+  const [off] = check().items;
+  expect(off!.stopped).toBeUndefined();
+  expect(off!.detail).toContain("It could still be started: the webhook trigger");
+  expect(cron().out).toContain('contacting people on the new list: it still holds the old "customers" list');
+}, 60_000);
 
 test("a play that sends nothing outside Clay isn't said to contact anyone", () => {
   holdsList();
@@ -184,7 +219,7 @@ test("a play built before Greenware recorded lists is named as unknown, not as f
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   expect(oldLists(f, "acme")).toEqual([expect.objectContaining({ unknown: ["customers"], lists: [] })]);
   expect(liveListLines("customers", listsNow(f, "acme"), 300, false).join("\n")).toContain("treat it as holding an old one");
-  expect(items()).toEqual([["opt-out", expect.stringContaining('may be contacting people on the new list: no record says which version of "customers" it holds')]]);
+  expect(items().filter(([kind]) => kind === "opt-out")).toEqual([["opt-out", expect.stringContaining('may be contacting people on the new list: no record says which version of "customers" it holds')]]);
   expect(quietLines(f, undefined, checkAll(f), 200).join("\n")).toContain("no record says which version");
 });
 

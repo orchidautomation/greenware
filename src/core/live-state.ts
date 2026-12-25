@@ -104,11 +104,12 @@ function listed(raw: unknown, id: string): ListedTrigger[] {
 /**
  * Every trigger that is live or paused, from both lists Clay keeps: the published one holds triggers deleted in the
  * draft that still run, and the draft one holds a trigger the published list can't reconstruct. When either says a
- * trigger is live, it is.
+ * trigger is live, it is. A workflow that isn't `published` runs nothing of its draft: only the published list counts.
  */
-export function readTriggers(read: ReadJson, workflowId: string): ListedTrigger[] {
+export function readTriggers(read: ReadJson, workflowId: string, published = true): ListedTrigger[] {
   const list = ["workflows", "triggers", "list", "--workflow-id", workflowId];
   const live = listed(read([...list, "--scope", "live"]), workflowId);
+  if (!published) return live;
   const draft = listed(read(list), workflowId);
   const out = new Map(live.map((t) => [t.id, t]));
   for (const t of draft) {
