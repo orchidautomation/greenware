@@ -2,6 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { type ClayCallOptions, type ClayCallResult, clayx, clayxReads } from "../clay/clayx.ts";
+import {
+  add, type Band, type Company, focusOn, ICP_LIMITS, type Judged, type Measure, mayDrop, measures, noFocus, type Part, PARTS, placed, QUARTERS, shareRange, sum, type Tally, tooFew, wonFarLess, zero,
+} from "./icp-evidence.ts";
 import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
@@ -26,42 +29,21 @@ import { section as markdownSection } from "./validate.ts";
  * which every stage already reads and every plan already maps. Both hold counts, never a record.
  */
 
+export { ICP_LIMITS } from "./icp-evidence.ts";
+
 export const ICP_STANDARD = "icp.company.default";
 const READING_FILE = "icp.proposed.json";
 const APPROVED_FILE = "icp.json";
 
-/** Every number a proposal rests on, in one place. docs/concepts.mdx explains them to a person. */
-export const ICP_LIMITS = {
-  /** One year: long enough to hold a full sales cycle and every season, short enough to be who the client sells to now. */
-  windowDays: 365,
-  /** Fewer known companies than this is a small sample. At 30, a share can be off by 18 points either way; below it, a few deals decide the answer. */
-  minCompanies: 30,
-  /** A profile that holds 80% of the wins describes the business. Below that, more than one win in five is a company every play would skip. */
-  holds: 0.8,
-  /** An added country or industry has to hold 5% of the wins, so a one-off win never widens the profile. */
-  minShare: 0.05,
-  /** Outside companies won less than half as often as inside ones are a reason to keep the profile narrow, whatever their number. The reverse is said in the question. */
-  poorRate: 0.5,
-  /** Company records read: 50 calls. A win rate from 5,000 companies is within about 1.5 points. More are sampled at random. */
-  maxCompanies: 5_000,
-  /** Deal records read to see how many have no company: 10 calls, within about 3 points. */
-  maxDeals: 1_000,
-  /** Ids listed per question to Clay. */
-  maxIds: 50_000,
-} as const;
-
 /** LinkedIn's size bands, which most CRMs and providers use. */
-const BANDS: ReadonlyArray<{ lo: number; hi: number }> = [[1, 10], [11, 50], [51, 200], [201, 500], [501, 1000], [1001, 5000], [5001, 10_000], [10_001, Infinity]].map(([lo, hi]) => ({ lo: lo!, hi: hi! }));
+const BANDS: readonly Band[] = [[1, 10], [11, 50], [51, 200], [201, 500], [501, 1000], [1001, 5000], [5001, 10_000], [10_001, Infinity]].map(([lo, hi]) => ({ lo: lo!, hi: hi! }));
 const MAX_BANDS = 30;
 const GROUPS_SHOWN = 8;
 
 // What is on disk.
 
-const Tally = z.object({ won: z.number(), lost: z.number() });
-type Tally = z.infer<typeof Tally>;
-/** Companies a rule holds, doesn't hold, and can't be placed (a blank field, or a band across its edge). */
-const Measure = z.object({ inside: Tally, outside: Tally, unknown: Tally });
-type Measure = z.infer<typeof Measure>;
+const TallySchema = z.object({ won: z.number(), lost: z.number() });
+const MeasureSchema = z.object({ inside: TallySchema, outside: TallySchema, unknown: TallySchema });
 const SizeSchema = z.object({ min: z.number().nullable(), max: z.number().nullable() });
 const RuleSchema = z.object({ size: SizeSchema.nullable(), countries: z.array(z.string()).nullable(), industries: z.array(z.string()).nullable(), also: z.array(z.string()) });
 const CheckedCut = z.object({
@@ -73,9 +55,11 @@ const CheckedCut = z.object({
 });
 type CheckedCut = z.infer<typeof CheckedCut>;
 const FieldSchema = z.object({ id: z.string(), name: z.string(), dataType: z.string(), values: z.array(z.string()).optional() });
-const PARTS = ["size", "countries", "industries"] as const;
-type Part = (typeof PARTS)[number];
 const byPart = <S extends z.ZodType>(s: S) => z.object({ size: s, countries: s, industries: s });
+
+const JudgedList = z.array(z.object({ key: z.union([z.string(), SizeSchema]), won: z.number(), lost: z.number() }));
+const CutOrProblem = z.union([CheckedCut, z.object({ problem: z.string() })]);
+const RuleMeasures = byPart(MeasureSchema).extend({ all: MeasureSchema });
 
 const Reading = z.object({
   readAt: z.string(),
@@ -90,10 +74,10 @@ const Reading = z.object({
     unknown: z.array(z.string()),
     /** True once a person named the new-business values. */
     byPerson: z.boolean(),
-    counts: z.object({ newBusiness: Tally, other: Tally, unknown: Tally }).nullable(),
+    counts: z.object({ newBusiness: TallySchema, other: TallySchema, unknown: TallySchema }).nullable(),
   }),
   counted: z.object({
-    companies: Tally,
+    companies: TallySchema,
     /** Companies with a closed deal in the window, and how many of them were read. */
     found: z.number(),
     read: z.number(),
@@ -105,14 +89,21 @@ const Reading = z.object({
   }),
   groups: byPart(z.array(z.object({ label: z.string(), won: z.number(), lost: z.number() }))),
   stated: z.object({ source: z.string(), text: z.string(), rule: RuleSchema, unread: z.object({ size: z.string().optional(), countries: z.string().optional() }) }).nullable(),
-  /** What the evidence proposes; the stated rule when they agree. Null when there is nothing to propose. */
+  /** The stated profile widened until it holds the wins; the stated one when it does. Null when there is nothing to propose. */
   proposed: RuleSchema.nullable(),
   /** The parts where the wins and the stated profile disagree. */
   disagree: z.array(z.enum(PARTS)),
-  recommend: z.enum(["evidence", "stated"]),
-  why: z.string(),
-  measures: z.object({ stated: byPart(Measure).extend({ all: Measure }), proposed: byPart(Measure).extend({ all: Measure }) }),
-  cuts: z.object({ stated: z.union([CheckedCut, z.object({ problem: z.string() })]), proposed: z.union([CheckedCut, z.object({ problem: z.string() })]) }),
+  /** The stated profile without what keeps losing, plus what clearly wins. Null when nothing stated is clearly poor. */
+  focus: RuleSchema.nullable(),
+  recommend: z.enum(["focus", "wider", "stated"]),
+  /** Companies outside the stated profile are won far less often than those inside. */
+  outsidePoor: z.boolean(),
+  /** What the evidence says of each stated part, and why nothing could be judged when it couldn't. */
+  judged: byPart(z.object({ dropped: JudgedList, added: JudgedList, few: JudgedList, unsteady: JudgedList })),
+  tangled: z.boolean(),
+  unjudged: z.string().nullable(),
+  measures: z.object({ stated: RuleMeasures, proposed: RuleMeasures, focus: RuleMeasures.nullable() }),
+  cuts: z.object({ stated: CutOrProblem, proposed: CutOrProblem, focus: CutOrProblem }),
   /** What Clay couldn't say, in plain words. */
   problems: z.array(z.string()),
 });
@@ -127,9 +118,9 @@ const Approved = z.object({
   cut: CheckedCut,
   /** The reading it was approved on, and how many won and lost companies it held there. Null once corrected: that rule was never measured. */
   readAt: z.string(),
-  held: Measure.nullable(),
-  /** The proposal the person turned down, so the same one isn't asked again. */
-  declined: RuleSchema.nullable(),
+  held: MeasureSchema.nullable(),
+  /** The proposals the person turned down, so the same ones aren't asked again. */
+  declined: z.array(RuleSchema),
   by: z.string(),
   at: z.string(),
 });
@@ -304,56 +295,13 @@ const OTHER_TYPE = /renew|expan|up ?sell|cross ?sell|add ?on|existing|upgrade|do
 const NEW_TYPE = /\bnew\b|newbusiness|newlogo|acquisition/;
 const typeOf = (value: string): "newBusiness" | "other" | "unknown" => (OTHER_TYPE.test(wordsOf(value)) ? "other" : NEW_TYPE.test(wordsOf(value)) ? "newBusiness" : "unknown");
 
-// The arithmetic.
-
-interface Company {
-  won: boolean;
-  size: { lo: number; hi: number } | null;
-  countries: string | null;
-  industries: string | null;
-}
-
-const zero = (): Tally => ({ won: 0, lost: 0 });
-const add = (t: Tally, c: Company) => (c.won ? t.won++ : t.lost++);
-const sum = (t: Tally) => t.won + t.lost;
-
-/** The range the real share is in, 19 times out of 20 (Wilson): wide for a few companies, narrow for many. */
-export function shareRange(hits: number, of: number): { low: number; high: number } {
-  if (!of) return { low: 0, high: 1 };
-  const z2 = 1.96 ** 2;
-  const p = hits / of;
-  const mid = p + z2 / (2 * of);
-  const half = 1.96 * Math.sqrt((p * (1 - p)) / of + z2 / (4 * of * of));
-  return { low: (mid - half) / (1 + z2 / of), high: (mid + half) / (1 + z2 / of) };
-}
-
-function placed(c: Company, rule: Rule, part: Part): boolean | null {
-  if (!rule[part]) return true;
-  if (part === "size") return c.size ? sizeInside(c.size, rule.size!) : null;
-  return c[part] === null ? null : rule[part]!.includes(c[part]!);
-}
-
-function measure(companies: readonly Company[], rule: Rule, parts: readonly Part[]): Measure {
-  const m: Measure = { inside: zero(), outside: zero(), unknown: zero() };
-  for (const c of companies) {
-    const at = parts.map((p) => placed(c, rule, p));
-    add(at.includes(false) ? m.outside : at.includes(null) ? m.unknown : m.inside, c);
-  }
-  return m;
-}
-const measures = (companies: readonly Company[], rule: Rule) => ({ size: measure(companies, rule, ["size"]), countries: measure(companies, rule, ["countries"]), industries: measure(companies, rule, ["industries"]), all: measure(companies, rule, PARTS) });
-
-/** The sample is big enough, and even at the lucky end of its range the profile holds too few of the wins. */
-const tooFew = (m: Measure): boolean => {
-  const of = m.inside.won + m.outside.won;
-  return of >= ICP_LIMITS.minCompanies && shareRange(m.inside.won, of).high < ICP_LIMITS.holds;
-};
+// The arithmetic (the rest is in icp-evidence.ts).
 
 /**
  * The stated range with as few size bands added as it takes to hold the wins; with none stated, the fewest bands that
- * do. It only ever widens what a person stated: too few wins somewhere is no reason to stop selling there.
+ * do. It only ever widens what a person stated; icp-evidence.ts judges what to drop.
  */
-function fitSize(stated: SizeRange | null, won: ReadonlyArray<{ lo: number; hi: number }>, bands: ReadonlyArray<{ lo: number; hi: number }>): SizeRange | null {
+function fitSize(stated: SizeRange | null, won: readonly Band[], bands: readonly Band[]): SizeRange | null {
   const lows: Array<number | null> = stated ? [stated.min, ...bands.map((b) => b.lo).filter((lo) => lo < (stated.min ?? 0)).sort((a, b) => b - a)] : bands.map((b) => b.lo);
   const highs: Array<number | null> = stated ? [stated.max, ...bands.map((b) => b.hi).filter((hi) => hi > (stated.max ?? Infinity)).sort((a, b) => a - b)] : bands.map((b) => b.hi);
   let best: { range: SizeRange; steps: number; held: number; enough: boolean } | null = null;
@@ -385,13 +333,6 @@ function fitValues(stated: string[] | null, won: readonly string[], excluded: (k
   return stated || held >= ICP_LIMITS.holds * won.length ? out : null;
 }
 
-/** The first group is won far less often than the second: under half the rate, on enough companies, beyond what chance explains. */
-function wonFarLess(a: Tally, b: Tally): boolean {
-  if (Math.min(sum(a), sum(b)) < ICP_LIMITS.minCompanies) return false;
-  const rate = (t: Tally) => t.won / sum(t);
-  return rate(a) < ICP_LIMITS.poorRate * rate(b) && shareRange(a.won, sum(a)).high < shareRange(b.won, sum(b)).low;
-}
-
 // Collecting.
 
 /** Where the client states its profile today, the most binding source first. */
@@ -407,6 +348,20 @@ async function statedText(f: Factory, clientId: string, read: Read): Promise<{ s
   const sections = (hub!.json as { sections?: Array<{ id?: unknown; body?: unknown }> } | undefined)?.sections;
   const body = Array.isArray(sections) ? sections.find((s) => s.id === "ideal-customer-profile")?.body : undefined;
   return typeof body === "string" && body.trim() ? { source: "Clay's business context", text: body.trim() } : null;
+}
+
+/** Fills in how each company's deals ended in each quarter of the period. Returns why it couldn't, in plain words. */
+async function closedWhen(companies: Array<Company & { ids: number[] }>, idsWith: (is: string[], dates: string[]) => ReturnType<typeof idsOf>, wonIs: string[], lostIs: string[], date: string): Promise<string | null> {
+  const edge = (q: number) => `today() - interval ${Math.round((ICP_LIMITS.windowDays * q) / QUARTERS)} day`;
+  for (const c of companies) c.quarters = Array.from({ length: QUARTERS }, () => null);
+  for (let q = 0; q < QUARTERS; q++) {
+    const dates = [`${date} >= ${edge(q + 1)}`, ...(q ? [`${date} < ${edge(q)}`] : [])];
+    const [won, lost] = [await idsWith(wonIs, dates), await idsWith(lostIs, dates)];
+    if ("problem" in won || "problem" in lost) return `Clay couldn't say when the deals closed (${"problem" in won ? won.problem : (lost as { problem: string }).problem})`;
+    const [wonThen, lostThen] = [new Set(won.ids), new Set(lost.ids)];
+    for (const c of companies) c.quarters[q] = c.ids.some((x) => wonThen.has(x)) ? true : c.ids.some((x) => lostThen.has(x)) ? false : null;
+  }
+  return null;
 }
 
 const DEALS_SINCE = (field: string) => `${field} >= today() - interval ${ICP_LIMITS.windowDays} day`;
@@ -515,18 +470,18 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 
   // One company per domain. A blank field is filled from its duplicate; a win on either is the company's.
   const domainField = companyFields.find((x) => x.id === "domain") ?? companyFields.find((x) => ["domain", "company domain", "website"].includes(wordsOf(x.name)));
-  const companies = new Map<string, Company>();
+  const companies = new Map<string, Company & { ids: number[] }>();
   let duplicates = 0;
   for (const r of records) {
     const value = (p: Part) => (fields[p] ? r.fields?.[fields[p]!.id] : undefined);
     const text = (p: "countries" | "industries", key: (v: string) => string) => (typeof value(p) === "string" && (value(p) as string).trim() ? key(value(p) as string) : null);
-    const c: Company = { won: winners.has(Number(r.recordId)), size: storedSize(value("size")), countries: text("countries", countryKey), industries: text("industries", valueKey) };
+    const c: Company & { ids: number[] } = { ids: [Number(r.recordId)], quarters: [], won: winners.has(Number(r.recordId)), size: storedSize(value("size")), countries: text("countries", countryKey), industries: text("industries", valueKey) };
     const raw = domainField ? r.fields?.[domainField.id] : undefined;
     // With no domain, nothing says it is a duplicate.
     const key = (typeof raw === "string" && normalizeDomain(raw)) || `#${String(r.recordId)}`;
     const twin = companies.get(key);
     if (twin) duplicates++;
-    companies.set(key, twin ? { won: twin.won || c.won, size: twin.size ?? c.size, countries: twin.countries ?? c.countries, industries: twin.industries ?? c.industries } : c);
+    companies.set(key, twin ? { ids: [...twin.ids, ...c.ids], quarters: [], won: twin.won || c.won, size: twin.size ?? c.size, countries: twin.countries ?? c.countries, industries: twin.industries ?? c.industries } : c);
   }
   const list = [...companies.values()];
   const winsOf = list.filter((c) => c.won);
@@ -583,8 +538,20 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   };
   const differs = canonical(proposed) !== canonical(stated);
   const poor = split && disagree.some((p) => wonFarLess(statedMeasures[p].outside, statedMeasures[p].inside));
+
+  // What to drop. When each deal closed is read only if something stated is low enough to need it.
+  const lostCount = list.length - winsOf.length;
+  let unjudged = !hasLimit(stated) ? null : list.length < ICP_LIMITS.minCompanies ? `with ${count(list.length, "company", "companies")} that closed a deal, there are too few to judge` : !lostCount ? "no lost deals are recorded" : !split ? "renewals and expansions may be mixed in" : !date ? "the deals have no close date" : null;
+  let focus = noFocus();
+  if (!unjudged && hasLimit(stated)) {
+    if (mayDrop(list, stated, bands)) unjudged = await closedWhen(list, (is, dates) => idsOf(read, `select from companies where opportunities.exists(${[...is, ...newOnly, ...dates].join(" and ")})`), wonIs, lostIs!, date!.id);
+    if (!unjudged) focus = focusOn(list, stated, proposed, bands, barred);
+  }
   const cut = (r: Rule) => (hasLimit(r) ? checkedCut(o, r, fields) : { problem: "it sets no size, country or industry limit" });
   const statedCut = cut(stated);
+  const focusCut = focus.rule ? cut(focus.rule) : { problem: "nothing is proposed for dropping" };
+  if (focus.rule && "problem" in focusCut) problems.push(`A narrower profile the wins support couldn't be proposed, because ${focusCut.problem}`);
+  const focused = "problem" in focusCut ? null : focus.rule;
 
   const other = (t: Array<{ label: string } & Tally>) => {
     const rest = t.slice(GROUPS_SHOWN).reduce((s, x) => ({ won: s.won + x.won, lost: s.lost + x.lost }), zero());
@@ -614,10 +581,14 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     stated: text && parsed ? { source: text.source, text: text.text, rule: stated, unread: parsed.unread } : null,
     proposed: hasLimit(proposed) || parsed ? proposed : null,
     disagree: differs ? disagree : [],
-    recommend: differs && poor ? "stated" : "evidence",
-    why: poor ? "companies outside it win less than half as often" : "",
-    measures: { stated: statedMeasures, proposed: measures(list, proposed) },
-    cuts: { stated: statedCut, proposed: differs ? cut(proposed) : statedCut },
+    focus: focused,
+    recommend: focused && focus.clear ? "focus" : differs && !poor ? "wider" : "stated",
+    outsidePoor: poor,
+    judged: focus.parts,
+    tangled: Boolean(focused) && focus.tangled,
+    unjudged,
+    measures: { stated: statedMeasures, proposed: measures(list, proposed), focus: focused && measures(list, focused) },
+    cuts: { stated: statedCut, proposed: differs ? cut(proposed) : statedCut, focus: focusCut },
     problems,
   };
   withClientLock(f, id, () => writeJson(join(clientDir(f, id), READING_FILE), reading));
@@ -667,51 +638,92 @@ function leftOut(r: Reading): string[] {
   ];
 }
 
+const andList = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 const sampleWords = (r: Reading) => (r.counted.read < r.counted.found ? ` From a random sample of ${num(r.counted.read)} of ${num(r.counted.found)} companies.` : "");
-const optionsOf = (r: Reading) => ({
-  evidence: `Use what the wins show: ${limitWords(r.proposed!, r.labels)}`,
-  stated: `Keep the stated profile: ${limitWords(r.stated!.rule, r.labels)}`,
-});
+type Choice = "focus" | "wider" | "stated";
+/** A rule without its words or its order: two that hold the same companies are the same choice. */
+const ruleKey = (r: Rule) => canonical({ size: r.size, countries: r.countries && [...r.countries].sort(), industries: r.industries && [...r.industries].sort() });
+
+/** What a person can choose, at most three, each with the share of past wins it holds and how often it wins inside. */
+function optionsOf(r: Reading): Array<{ choice: Choice; rule: Rule; text: string }> {
+  const option = (choice: Choice, says: string, rule: Rule, m: Measure) => {
+    const of = m.inside.won + m.outside.won;
+    const wins = r.counted.companies.lost && sum(m.inside) ? ` and wins ${pct(m.inside.won, sum(m.inside))} of the companies inside (${num(m.inside.won)} of ${num(sum(m.inside))})` : "";
+    return { choice, rule, text: `${says}: ${limitWords(rule, r.labels)}. Holds ${pct(m.inside.won, of)} of past wins (${num(m.inside.won)} of ${num(of)})${wins}.` };
+  };
+  return [
+    ...(r.focus && r.measures.focus ? [option("focus", "Focus on where it wins", r.focus, r.measures.focus.all)] : []),
+    ...(r.disagree.length && !("problem" in r.cuts.proposed) ? [option("wider", "Widen the stated profile", r.proposed!, r.measures.proposed.all)] : []),
+    ...(r.stated ? [option("stated", "Keep the stated profile", r.stated.rule, r.measures.stated.all)] : []),
+  ];
+}
+/** Which choice an option's text is, for a command to name it. */
+export const choiceOf = (option: string): Choice => (option.startsWith("Focus") ? "focus" : option.startsWith("Widen") ? "wider" : "stated");
 
 interface View {
   reading: Reading;
   approved: ApprovedProfile | null;
   /** The rule a yes would record; null when there is none to say yes to. */
   rule: Rule | null;
-  which: "stated" | "proposed" | "approved";
+  which: "stated" | "proposed" | "focus" | "approved";
   /** Whether the person still has something to decide. */
   open: boolean;
   asks: boolean;
+}
+
+/** An approved profile holds clearly less of the wins than when it was approved. A person who chose a narrow one isn't asked to widen it every time. */
+function hasFallen(a: ApprovedProfile, r: Reading): boolean {
+  if (!a.held) return true;
+  const now = r.measures.stated.all;
+  return shareRange(now.inside.won, now.inside.won + now.outside.won).high < a.held.inside.won / Math.max(1, a.held.inside.won + a.held.outside.won);
 }
 
 function viewOf(f: Factory, clientId: string): View | null {
   const reading = load(f, clientId, READING_FILE, Reading);
   if (!reading) return null;
   const approved = approvedProfile(f, clientId);
-  const runs = (which: "stated" | "proposed") => !("problem" in reading.cuts[which]);
-  const asks = reading.disagree.length > 0 && runs("proposed") && runs("stated");
+  const runs = (which: "stated" | "proposed" | "focus") => !("problem" in reading.cuts[which]);
+  const options = optionsOf(reading);
+  const asks = options.length > 1 && runs("stated");
   // Approved on this reading, or read since with nothing new to ask.
-  const settled = approved && (approved.readAt === reading.readAt || !asks || (approved.declined !== null && canonical(approved.declined) === canonical(reading.proposed)));
+  const settled = approved && (approved.readAt === reading.readAt || !asks || options.every((o) => o.choice === "stated" || approved.declined.some((d) => ruleKey(d) === ruleKey(o.rule)) || (o.choice === "wider" && !hasFallen(approved, reading))));
   if (settled) return { reading, approved, rule: approved.rule, which: "approved", open: false, asks: false };
-  const which = asks ? (reading.recommend === "evidence" ? "proposed" : "stated") : runs("proposed") || !runs("stated") ? "proposed" : "stated";
-  const rule = which === "proposed" ? reading.proposed : reading.stated!.rule;
+  const best = options.some((o) => o.choice === reading.recommend) ? reading.recommend : "stated";
+  const which = asks ? (best === "wider" ? "proposed" : best) : runs("proposed") || !runs("stated") ? "proposed" : "stated";
+  const rule = which === "proposed" ? reading.proposed : which === "focus" ? reading.focus : reading.stated!.rule;
   return { reading, approved, rule: runs(which) ? rule : null, which, open: true, asks };
 }
 
+const judgedWords = (p: Part, x: Judged, labels: Labels) => (p === "size" ? sizeWords(x.key as SizeRange) : (labels[x.key as string] ?? (x.key as string)));
+
+/** Three short sentences; the numbers are in the options. */
 function questionOf(client: ClientConfig, r: Reading): NonNullable<SheetFact["ask"]> {
   const options = optionsOf(r);
+  const recommended = options.find((o) => o.choice === r.recommend) ?? options.at(-1)!;
   const m = r.measures.stated.all;
-  const p = r.measures.proposed.all;
-  const share = (x: Measure) => pct(x.inside.won, x.inside.won + x.outside.won);
+  const dropped = [...PARTS].reverse().flatMap((p) => r.judged[p].dropped.map((x) => judgedWords(p, x, r.labels)));
   const mixed = r.dealTypes.newBusiness.length ? "" : " Renewals and expansions may be in these counts.";
-  const rate = (t: Tally) => `${pct(t.won, sum(t))} (${num(t.won)} of ${num(sum(t))})`;
-  // Said only for new business: renewals would flatter whichever side they are on.
-  const poorInside = !mixed && wonFarLess(m.inside, m.outside) ? ` It also wins far less often inside the stated profile, ${rate(m.inside)}, than outside, ${rate(m.outside)}.` : "";
+  const finding = r.focus
+    ? `${client.name} wins far less often in part of its stated profile: ${andList(dropped)}. ${recommended.choice === "focus" ? `Most of its wins come from ${limitWords(r.focus, r.labels)}.` : "Dropping it isn't recommended, because what is left is too thin to rely on."}`
+    : `${client.name}'s stated profile misses ${2 * m.inside.won < m.inside.won + m.outside.won ? "most" : "many"} of the companies it won. ${recommended.choice === "stated" ? "But it wins companies outside it less than half as often, so keeping it is recommended." : "A wider one would hold them."}`;
   return {
-    question: `${client.name}'s stated profile (${limitWords(r.stated!.rule, r.labels)}) holds ${share(m)} of the companies it won${r.windowDays ? " in the last 12 months" : ""} (${num(m.inside.won)} of ${num(m.inside.won + m.outside.won)}). Widening it to ${limitWords(r.proposed!, r.labels)} would hold ${share(p)}.${poorInside}${mixed} Which should every play use?${r.recommend === "stated" ? ` Keeping it is recommended: ${r.why}.` : " Keep the stated one if the gap is on purpose, such as moving upmarket."}`,
-    options: [options.evidence, options.stated],
-    recommended: options[r.recommend],
+    question: `${finding}${mixed} Is the gap on purpose, such as moving upmarket, or should plays follow the wins?`,
+    options: options.map((o) => o.text),
+    recommended: recommended.text,
   };
+}
+
+/** What the evidence says of one stated part, beyond its totals. */
+function judgedNotes(r: Reading, p: Part, labels: Labels): string {
+  const list = (xs: Judged[]) => xs.map((x) => `${judgedWords(p, x, labels)} (${num(x.won)} won, ${num(x.lost)} lost)`).join(", ");
+  const j = r.judged[p];
+  const small = j.added.filter((x) => sum(x) < ICP_LIMITS.minCompanies);
+  return [
+    ...(r.focus && j.dropped.length ? [`Won far less often than the rest, all year: ${list(j.dropped)}.`] : []),
+    ...(r.focus && j.added.length ? [`Won far more often: ${list(j.added)}.${small.length ? ` ${andList(small.map((x) => judgedWords(p, x, labels)))} ${small.length === 1 ? "is a small group" : "are small groups"}, but clearly ahead even allowing for chance.` : ""}`] : []),
+    ...(j.unsteady.length ? [`Low, but one quarter explains it or its deals are too recent, so kept: ${list(j.unsteady)}.`] : []),
+    ...(j.few.length ? [`Too few to judge, so kept: ${list(j.few)}.`] : []),
+  ].map((x) => ` ${x}`).join("");
 }
 
 function section(f: Factory, clientId: string): SheetSection | null {
@@ -732,11 +744,13 @@ function section(f: Factory, clientId: string): SheetSection | null {
     const again = v.which === "approved" && r.readAt !== approved!.readAt && canonical(r.stated?.rule) === canonical(rule);
     const newer = again && !("problem" in r.cuts.stated) ? r.cuts.stated : null;
     const cut = newer ?? (v.which === "approved" ? approved!.cut : (r.cuts[v.which] as CheckedCut));
-    const held = v.which !== "approved" ? r.measures[v.which].all : again ? r.measures.stated.all : approved!.held;
+    const held = v.which !== "approved" ? r.measures[v.which]!.all : again ? r.measures.stated.all : approved!.held;
+    const unjudged = v.open && r.unjudged ? ` Nothing stated was judged for dropping: ${r.unjudged}.` : "";
+    const tangled = v.open && r.tangled ? ` The ${andList(PARTS.filter((p) => r.judged[p].dropped.length).map((p) => ({ size: "sizes", countries: "countries", industries: "industries" })[p]))} it wins least in are mostly the same companies, so the deals can't say which of them is the cause.` : "";
     const failed = r.disagree.length && "problem" in r.cuts.proposed ? ` The wins disagree with it, but a wider profile couldn't be proposed: ${r.cuts.proposed.problem}.` : "";
     const matches = `${count(cut.count, "company", "companies")} in Clay ${cut.count === 1 ? "matches" : "match"} it (counted ${day(cut.countedAt)}).${v.open ? failed : ""}`;
     const who = v.which === "approved" ? `Approved by ${approved!.by} on ${day(approved!.at)}.` : from;
-    fact("rule", ruleSentence(rule, labels), `${who} ${held ? heldWords(held, r) : "It was corrected by hand, so its share of the wins is counted at the next reading."} ${matches} Counted: ${basis}`, state, v.asks ? questionOf(client, r) : undefined);
+    fact("rule", ruleSentence(rule, labels), `${who} ${held ? heldWords(held, r) : "It was corrected by hand, so its share of the wins is counted at the next reading."} ${matches} Counted: ${basis}${unjudged}${tangled}`, state, v.asks ? questionOf(client, r) : undefined);
   } else {
     const cut = r.cuts[v.which === "approved" ? "proposed" : v.which];
     const why = !r.stated && !(r.proposed && hasLimit(r.proposed))
@@ -760,7 +774,7 @@ function section(f: Factory, clientId: string): SheetSection | null {
     const was = r.stated?.rule[p];
     const changed = shown && r.stated && canonical(shown[p]) !== canonical(was) && v.open;
     const evidence = was ? `The stated ${partWords(r.stated!.rule, p, labels)}: ${heldWords(r.measures.stated[p], r)} ` : "Nothing is stated. ";
-    fact(p, `${title}: ${shown ? partWords(shown, p, labels) : "no limit"}${changed ? ` (stated: ${partWords(r.stated!.rule, p, labels)})` : ""}`, `${evidence}${topWords(r, p)}`.trim(), rule ? state : "gap");
+    fact(p, `${title}: ${shown ? partWords(shown, p, labels) : "no limit"}${changed ? ` (stated: ${partWords(r.stated!.rule, p, labels)})` : ""}`, `${evidence}${topWords(r, p)}${v.open ? judgedNotes(r, p, labels) : ""}`.trim(), rule ? state : "gap");
   }
   const also = (rule ?? r.stated?.rule)?.also ?? [];
   if (also.length) fact("also", `Also, as stated: ${also.join("; ")}.`, "No field gw reads says this, so it is kept in the rule as written and not counted.", rule ? state : "gap");
@@ -836,15 +850,15 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
       return saveDealTypes(f, clientId, r, dealType);
     }
     if ("problem" in r.cuts.proposed && r.cuts.proposed.problem === REREAD) throw new FactoryError(`Not saved: ${REREAD}. Run gw client icp ${clientId} --refresh.`);
-    const options = v.asks ? optionsOf(r) : null;
+    const options = optionsOf(r);
     let rule = v.rule ?? r.proposed ?? { size: null, countries: null, industries: null, also: [] };
     const said = ruleText?.trim();
     if (said !== undefined) {
-      if (r.proposed && (said === options?.evidence || said === "evidence")) rule = r.proposed;
-      else if (r.stated && (said === options?.stated || said === "stated")) rule = r.stated.rule;
+      const chosen = options.find((o) => said === o.text || said === o.choice);
+      if (chosen) rule = chosen.rule;
       else {
         const typed = parseStated(said, (r.fields.industries?.values ?? []).map(valueKey));
-        if (Object.keys(typed.unread).length || !hasLimit(typed.rule)) throw new FactoryError(`Not saved: "${said}" doesn't read as a profile${typed.unread.size ? `: ${typed.unread.size}` : typed.unread.countries ? `: ${typed.unread.countries}` : ""}. Say "evidence" or "stated", or give one like "50-1,000 employees in the United States or Canada".`);
+        if (Object.keys(typed.unread).length || !hasLimit(typed.rule)) throw new FactoryError(`Not saved: "${said}" doesn't read as a profile${typed.unread.size ? `: ${typed.unread.size}` : typed.unread.countries ? `: ${typed.unread.countries}` : ""}. Say ${orList(options.map((o) => `"${o.choice}"`))}, or give one like "50-1,000 employees in the United States or Canada".`);
         rule = typed.rule;
       }
     }
@@ -856,10 +870,10 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     for (const p of ["countries", "industries"] as const) if (parts[p] !== undefined) rule = { ...rule, [p]: correctedValues(r, p, parts[p]!) };
     if (parts.also !== undefined) rule = { ...rule, also: ANY.test(parts.also.trim()) ? [] : parts.also.split(";").map((x) => x.trim()).filter(Boolean) };
 
-    const same = (x: Rule | null | undefined) => x && canonical({ ...x, also: [] }) === canonical({ ...rule, also: [] });
-    const cuts = r.cuts;
-    // Counted already for the two rules a person was shown; a corrected one is counted now, and refused when Clay can't.
-    const cut = same(r.proposed) && !("problem" in cuts.proposed) ? cuts.proposed : same(r.stated?.rule) && !("problem" in cuts.stated) ? cuts.stated : checkedCut(callOptions(f, client), rule, r.fields);
+    const same = (x: Rule | null | undefined) => Boolean(x) && ruleKey(x!) === ruleKey(rule);
+    const shown = [{ rule: r.proposed, cut: r.cuts.proposed, held: r.measures.proposed.all }, { rule: r.focus, cut: r.cuts.focus, held: r.measures.focus?.all ?? null }, { rule: r.stated?.rule, cut: r.cuts.stated, held: r.measures.stated.all }].find((x) => same(x.rule) && !("problem" in x.cut));
+    // Counted already for the rules a person was shown; a corrected one is counted now, and refused when Clay can't.
+    const cut = shown?.cut ?? checkedCut(callOptions(f, client), rule, r.fields);
     if ("problem" in cut) throw new FactoryError(`Not saved: a play couldn't run this profile, because ${cut.problem}.`);
     const sentence = ruleSentence(rule, r.labels);
     const implementation = `Filter on companies: \`${JSON.stringify(cut.filter)}\`; the same as a query: \`${cut.query}\`. ${count(cut.count, "company", "companies")} on ${day(cut.countedAt)}.`;
@@ -871,8 +885,8 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
       sizeField: r.fields.size?.id ?? null,
       cut,
       readAt: r.readAt,
-      held: same(r.proposed) ? r.measures.proposed.all : same(r.stated?.rule) ? r.measures.stated.all : null,
-      declined: r.disagree.length && !same(r.proposed) ? r.proposed : null,
+      held: shown?.held ?? null,
+      declined: [...(v.approved?.declined ?? []), ...options.filter((o) => o.choice !== "stated").map((o) => o.rule)].filter((x, i, all) => !same(x) && all.findIndex((y) => ruleKey(y) === ruleKey(x)) === i),
       by, at: nowIso(),
     };
     writeJson(join(clientDir(f, clientId), APPROVED_FILE), Approved.parse(approved));
@@ -887,7 +901,7 @@ function saveDealTypes(f: Factory, clientId: string, r: Reading, text: string): 
   const missing = wanted.filter((x) => !all.includes(x));
   if (!wanted.length || missing.length) throw new FactoryError(`Not saved: ${missing.length ? `Clay's deals have no type ${orList(missing.map((x) => `"${x}"`))}` : "name one or more deal types"}. The types: ${all.slice(0, 12).map((x) => `"${x}"`).join(", ") || "none"}.`);
   const problem = { problem: REREAD };
-  const next: Reading = { ...r, dealTypes: { ...r.dealTypes, newBusiness: wanted, other: all.filter((x) => !wanted.includes(x)), unknown: [], byPerson: true, counts: { newBusiness: zero(), other: zero(), unknown: zero() } }, disagree: [], cuts: { stated: problem, proposed: problem } };
+  const next: Reading = { ...r, dealTypes: { ...r.dealTypes, newBusiness: wanted, other: all.filter((x) => !wanted.includes(x)), unknown: [], byPerson: true, counts: { newBusiness: zero(), other: zero(), unknown: zero() } }, disagree: [], focus: null, cuts: { stated: problem, proposed: problem, focus: problem } };
   writeJson(join(clientDir(f, clientId), READING_FILE), next);
 }
 

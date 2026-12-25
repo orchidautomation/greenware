@@ -28,17 +28,19 @@ export interface Scenario {
 
 const INDUSTRIES = ["Field Services", "Construction", "Hospital and Health Care"];
 /** `won` and `lost` new-business companies in each size, spread over the industries given. */
-function crm(groups: Array<{ size: number | string | null; country?: string | null; industry?: string | null; won: number; lost: number }>, type: string | null = "New Business"): Crm {
+function crm(groups: Array<{ size: number | string | null; country?: string | null; industry?: string | null; won: number; lost: number; days?: number[] }>, type: string | null = "New Business"): Crm {
   const out: Crm = { companies: [], deals: [] };
   for (const g of groups) {
     for (let i = 0; i < g.won + g.lost; i++) {
       const id = out.companies.length + 1;
       out.companies.push({ id, org_name: `Company ${id}`, domain: `company${id}.example`, phone: "+1 555 0100", employees: g.size, country: g.country === undefined ? "United States" : g.country, industry: g.industry === undefined ? INDUSTRIES[0]! : g.industry });
-      out.deals.push({ id: 10_000 + id, companyId: id, is_closed: true, is_won: i < g.won, close_date: -30, opportunity_type: type });
+      out.deals.push({ id: 10_000 + id, companyId: id, is_closed: true, is_won: i < g.won, close_date: -(g.days ?? [30])[i % (g.days ?? [30]).length]!, opportunity_type: type });
     }
   }
   return out;
 }
+/** One day in each quarter of the last year. Won and lost companies both cycle through them. */
+const YEAR = [30, 120, 210, 300];
 const deal = (c: Crm, companyId: number | null, over: Row) => c.deals.push({ id: 90_000 + c.deals.length, companyId, is_closed: true, is_won: true, close_date: -30, opportunity_type: "New Business", ...over });
 
 export const SCENARIOS = {
@@ -47,7 +49,35 @@ export const SCENARIOS = {
   /** The same wins, but smaller companies lose nine times in ten. */
   poorOutside: () => crm([{ size: 120, won: 54, lost: 900 }, { size: 400, won: 30, lost: 30 }, { size: 900, won: 16, lost: 14 }]),
   /** The stated sizes hold few wins and lose nine times in ten. */
-  poorInside: () => crm([{ size: 120, won: 54, lost: 60 }, { size: 400, won: 10, lost: 90 }]),
+  poorInside: () => crm([{ size: 120, won: 54, lost: 60, days: YEAR }, { size: 400, won: 10, lost: 90, days: YEAR }]),
+  /** Stated construction of 200–2,000 loses all year; hospitals win, and field services is 12 companies that nearly all bought. */
+  losesWhereItSays: () => crm([
+    { size: 400, industry: "Construction", won: 4, lost: 50, days: YEAR }, { size: 900, industry: "Construction", won: 3, lost: 40, days: YEAR },
+    { size: 120, industry: "Hospital and Health Care", won: 40, lost: 30, days: YEAR }, { size: 120, industry: "Field Services", won: 11, lost: 1, days: YEAR },
+  ]),
+  /** Just moved into hospitals: nine closed deals there. */
+  newMarket: () => crm([{ size: 120, won: 50, lost: 60, days: YEAR }, { size: 1500, industry: "Hospital and Health Care", won: 1, lost: 8 }]),
+  /** Moved in five months ago, and the quick answers were no. */
+  newMarketFast: () => crm([{ size: 120, won: 50, lost: 60, days: YEAR }, { size: 1500, industry: "Hospital and Health Care", won: 2, lost: 48, days: [30, 120] }]),
+  /** Construction lost 45 deals in one quarter and does well in the others. */
+  badQuarter: () => crm([{ size: 120, won: 50, lost: 60, days: YEAR }, { size: 400, industry: "Construction", won: 9, lost: 9, days: YEAR }, { size: 400, industry: "Construction", won: 0, lost: 45, days: [120] }]),
+  /** As above, with fewer than half of its deals in the bad quarter. */
+  badQuarterMild: () => crm([{ size: 120, won: 70, lost: 30, days: YEAR }, { size: 400, industry: "Construction", won: 18, lost: 30, days: YEAR }, { size: 400, industry: "Construction", won: 0, lost: 22, days: [120] }]),
+  /** Hospitals win, construction doesn't, and a third market holds many of the wins at a poor rate: a focus leaves nearly half of the wins out. */
+  twoMarkets: () => crm([{ size: 400, industry: "Construction", won: 4, lost: 90, days: YEAR }, { size: 120, industry: "Hospital and Health Care", won: 40, lost: 20, days: YEAR }, { size: 3000, won: 30, lost: 300, days: YEAR }]),
+  /** Nobody records a loss. */
+  wonOnly: () => crm([{ size: 120, won: 60, lost: 0, days: YEAR }, { size: 400, industry: "Construction", won: 4, lost: 0, days: YEAR }]),
+  /** Losses recorded only by the construction team. */
+  lossesInOnePlace: () => crm([{ size: 400, won: 60, lost: 0, days: YEAR }, { size: 400, industry: "Construction", won: 6, lost: 50, days: YEAR }]),
+  /** 15 closed deals, all but one of the stated kind lost. */
+  fifteen: () => crm([{ size: 120, won: 5, lost: 0, days: YEAR }, { size: 400, industry: "Construction", won: 1, lost: 9, days: YEAR }]),
+  /** The stated profile is right: one stated industry is weaker than the other, and what is outside is poor. */
+  right: () => crm([{ size: 400, won: 60, lost: 60, days: YEAR }, { size: 900, industry: "Construction", won: 20, lost: 40, days: YEAR }, { size: 120, industry: "Hospital and Health Care", won: 5, lost: 60, days: YEAR }]),
+  /** Canada looks poor because construction is there; its field-services companies buy as often as any. */
+  notTheCause: () => crm([
+    { size: 400, won: 45, lost: 30, days: YEAR }, { size: 400, country: "Canada", won: 4, lost: 4, days: YEAR },
+    { size: 400, country: "Canada", industry: "Construction", won: 1, lost: 60, days: YEAR }, { size: 400, industry: "Construction", won: 1, lost: 10, days: YEAR },
+  ]),
   agrees: () => crm([{ size: 120, won: 5, lost: 9 }, { size: 400, won: 60, lost: 80 }, { size: 900, won: 35, lost: 40 }]),
   /** All its wins are outside, and there are nine of them. */
   few: () => crm([{ size: 40, won: 9, lost: 3 }, { size: 400, won: 0, lost: 2 }]),
@@ -99,7 +129,7 @@ function where(text: string): (r: Row) => boolean {
     .replace(/today\(\) - interval (\d+) day/g, "-$1")
     .replace(/(\w+) in \(([^)]*)\)/g, "[$2].includes(r.$1)")
     .replace(/(\w+) is_null/g, "(r.$1 ?? null) === null")
-    .replace(/(?<![.\w§])(?!true\b|false\b|and\b|or\b|null\b)([a-z_]\w*) (>=|<=|=) /g, (_, f: string, op: string) => `(r.${f} ?? NaN) ${op === "=" ? "===" : op} `)
+    .replace(/(?<![.\w§])(?!true\b|false\b|and\b|or\b|null\b)([a-z_]\w*) (>=|<=|<|=) /g, (_, f: string, op: string) => `(r.${f} ?? NaN) ${op === "=" ? "===" : op} `)
     .replace(/ and /g, " && ")
     .replace(/ or /g, " || ")
     .replace(/§(\d+)§/g, (_, i: string) => strings[Number(i)]!);

@@ -395,13 +395,13 @@ Lists the standards in force, then any that onboarding proposed and nobody has a
 gw client icp <id> [--refresh] [--accept [--set <key>=<value>...]] [--json]
 ```
 
-Shows the client's stated customer profile (ICP) beside the companies it won and lost in the last 12 months, and approves the profile every play follows. The first run reads Clay (free, read-only); later runs show that reading until `--refresh` takes a new one. When the wins contradict the stated profile it asks one question, with a recommendation. How the counts are made, and the thresholds: [Customer profile](/concepts#customer-profile).
+Shows the client's stated customer profile (ICP) beside the companies it won and lost in the last 12 months, and approves the profile every play follows. The first run reads Clay (free, read-only); later runs show that reading until `--refresh` takes a new one. When the wins contradict the stated profile it asks one question with up to three options, each with the share of past wins it holds and the win rate inside it, and recommends one. How the counts are made, and the thresholds: [Customer profile](/concepts#customer-profile).
 
 `--accept` approves what is shown. With a question open, it takes the recommended answer. `--set` corrects a part first, and can be repeated:
 
 | Key | Value |
 | --- | --- |
-| `rule` | `stated`, `evidence` (what the wins show), or a profile of your own: `"50-1,000 employees in the United States"` |
+| `rule` | one of the options shown: `focus` (only where the client wins), `wider` (the stated profile widened to hold the wins) or `stated`; or a profile of your own: `"50-1,000 employees in the United States"` |
 | `size` | one range: `50-1,000`, `200+`, or `any` for no limit |
 | `countries`, `industries` | names separated by commas, as Clay holds them, or `any` |
 | `also` | what no filter can check, in words, or `none` |
@@ -414,7 +414,7 @@ gw client icp acme --accept --set rule=stated              # keep the stated pro
 gw client icp acme --accept --set size=50-1,000 --set countries="United States, Canada"
 ```
 
-A corrected profile is counted by Clay as it is saved, and refused if Clay's filter and query disagree on the count. Approving saves the profile as the `icp.company.default` [standard](#gw-client-standards) and needs a person outside a play stage. Changing that standard later with `gw client standard` replaces the approval.
+A corrected profile is counted by Clay as it is saved, and refused if Clay's filter and query disagree on the count. Approving saves the profile as the `icp.company.default` [standard](#gw-client-standards) and needs a person outside a play stage. Changing that standard later with `gw client standard` replaces the approval; `gw client standards --accept` doesn't, and keeps the approved profile.
 
 `--json`: `{client, section, evidence, problems}`. `section` is `{id, title, hash, facts: [{key, says, evidence, asOf, state, ask?}]}` with `state` one of `confirmed`, `proposed` or `gap`, `evidence` is the won and lost tables, and `problems` is what couldn't be read. Exits 1 when nothing could be read. See [Onboarding](/guides/onboarding#check-the-customer-profile-against-the-wins).
 

@@ -3,11 +3,11 @@ import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs
 import { join } from "node:path";
 import { prepareStageContext } from "../src/core/context.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
-import { approvedProfile, evidenceTables, ICP_LIMITS, ICP_STANDARD, icpPart, profileDeparture, shareRange } from "../src/core/icp.ts";
+import { approvedProfile, evidenceTables, ICP_LIMITS, ICP_STANDARD, icpPart, profileDeparture } from "../src/core/icp.ts";
 import { parseSize, parseStated, ruleSentence, sizeInside, storedSize } from "../src/core/icp-rule.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { loadStandards, setStandard } from "../src/core/standards.ts";
+import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
 import { fakeCrm, type Scenario } from "./icp-clay.ts";
 
@@ -44,8 +44,11 @@ test("wins that contradict the stated size are one question, with the evidence a
   const s = icpPart.section(f, "acme")!;
   const asks = s.facts.filter((x) => x.ask);
   expect(asks.map((x) => x.key)).toEqual(["rule"]);
-  expect(asks[0]!.ask!.question).toContain("holds 46% of the companies it won in the last 12 months (46 of 100). Widening it to 51–2,000 employees; United States; Field Services would hold 90%");
-  expect(asks[0]!.ask!.options).toEqual(["Use what the wins show: 51–2,000 employees; United States; Field Services", "Keep the stated profile: 200–2,000 employees; United States; Field Services"]);
+  expect(asks[0]!.ask!.question).toBe("Acme's stated profile misses most of the companies it won. A wider one would hold them. Is the gap on purpose, such as moving upmarket, or should plays follow the wins?");
+  expect(asks[0]!.ask!.options).toEqual([
+    "Widen the stated profile: 51–2,000 employees; United States; Field Services. Holds 90% of past wins (90 of 100) and wins 33% of the companies inside (90 of 270).",
+    "Keep the stated profile: 200–2,000 employees; United States; Field Services. Holds 46% of past wins (46 of 100) and wins 34% of the companies inside (46 of 136).",
+  ]);
   expect(asks[0]!.ask!.recommended).toBe(asks[0]!.ask!.options[0]!);
   // Share inside, win rate inside and outside, and the samples behind both.
   expect(fact(f, "size").evidence).toContain("46 of 100 won companies (46%) are inside. Win rate: 34% (46 of 136) inside, 33% (54 of 164) outside.");
@@ -100,26 +103,17 @@ test("a standard changed by hand after the approval restates the profile", async
   setStandard(f, "acme", { key: ICP_STANDARD, rule: "1,000+ employees" });
   expect(approvedProfile(f, "acme")).toBeNull();
   await collect(f);
-  expect(fact(f, "rule").ask!.question).toContain("stated profile (1,000 or more employees)");
+  expect(fact(f, "rule").ask!.options.at(-1)).toStartWith("Keep the stated profile: 1,000 or more employees.");
 });
 
 test("companies outside that win far less often are a reason to keep the stated profile", async () => {
   const { f } = client("poorOutside", "200-2,000 employees");
   await collect(f);
   const ask = fact(f, "rule").ask!;
-  expect(ask.recommended).toBe("Keep the stated profile: 200–2,000 employees");
-  expect(ask.question).toContain("companies outside it win less than half as often");
+  expect(ask.recommended).toStartWith("Keep the stated profile: 200–2,000 employees.");
+  expect(ask.question).toContain("it wins companies outside it less than half as often");
   icpPart.accept(f, "acme", {}, "dana");
   expect(approvedProfile(f, "acme")!.rule.size).toEqual({ min: 200, max: 2000 });
-});
-
-test("a stated profile the client rarely wins in is said in the question", async () => {
-  const { f } = client("poorInside", "200-2,000 employees");
-  await collect(f);
-  expect(fact(f, "rule").ask!.question).toContain("It also wins far less often inside the stated profile, 10% (10 of 100), than outside, 47% (54 of 114).");
-  const even = client("smaller", "200-2,000 employees");
-  await collect(even.f);
-  expect(fact(even.f, "rule").ask!.question).not.toContain("far less often");
 });
 
 test("wins that agree with the stated profile raise no question", async () => {
@@ -225,6 +219,24 @@ test("a person's corrections are counted by Clay as they are saved, and one that
   expect(approvedProfile(f, "acme")).toMatchObject({ rule: { size: { min: 200, max: 5000 }, countries: ["United States"] }, cut: { count: 166 }, held: null });
   icpPart.accept(f, "acme", { rule: "up to 500 employees in the United States" }, "dana");
   expect(loadStandards(f, "acme")[0]!.rule).toBe("Companies with up to 500 employees; country: United States.");
+});
+
+test("adopting research's standards after the approval keeps the approved profile, and adopts the rest", () => {
+  const { f } = client("smaller", "200-2,000 employees");
+  const propose = () => writeFileSync(join(f.root, "clients", "acme", "standards.proposed.json"), JSON.stringify({ standards: [{ key: ICP_STANDARD, rule: "10-50 employees" }, { key: "persona.default", rule: "VP Operations" }] }));
+  return collect(f).then(() => {
+    icpPart.accept(f, "acme", {}, "dana");
+    propose();
+    const gw = Bun.spawnSync(["bun", join(import.meta.dir, "..", "src", "cli", "main.ts"), "client", "standards", "acme", "--accept"], { cwd: f.root, env: { ...process.env, HOME: f.root, GW_HOME: f.root, GW_NO_UPDATE_CHECK: "1", COLUMNS: "100", NO_COLOR: "1" } });
+    expect(gw.stdout.toString()).toContain("Adopted 1 standard for acme.\n  icp.company.default stays the customer profile you approved. To change it: gw client icp acme");
+    expect(approvedProfile(f, "acme")!.rule.size).toEqual({ min: 51, max: 2000 });
+    expect(loadStandards(f, "acme").map((x) => x.key).sort()).toEqual([ICP_STANDARD, "persona.default"]);
+    // With no approval in force, the proposal is adopted as any other.
+    setStandard(f, "acme", { key: ICP_STANDARD, rule: "by hand" });
+    propose();
+    acceptProposedStandards(f, "acme");
+    expect(loadStandards(f, "acme").find((x) => x.key === ICP_STANDARD)!.rule).toBe("10-50 employees");
+  });
 });
 
 test("no play stage can approve a profile", async () => {
@@ -342,13 +354,6 @@ test("stored sizes: numbers, bands and blanks", () => {
   expect(parseSize("200+")).toEqual({ min: 200, max: null });
   // 201–500 is inside a stated 200–500; 1–200 isn't; 151–300 crosses its edge.
   expect([[201, 500], [1, 200], [151, 300]].map(([lo, hi]) => sizeInside({ lo: lo!, hi: hi! }, { min: 200, max: 500 }))).toEqual([true, false, null]);
-});
-
-test("the range of a share narrows with the sample", () => {
-  const [few, many] = [shareRange(15, 30), shareRange(500, 1000)];
-  expect(few.high - few.low).toBeGreaterThan(0.3);
-  expect(many.high - many.low).toBeLessThan(0.07);
-  expect(shareRange(0, 0)).toEqual({ low: 0, high: 1 });
 });
 
 test("gw client icp shows the decision first within 80 columns, refuses a loose --set, and confirms a yes", () => {

@@ -220,39 +220,47 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. Run it after you adopt the standards: it reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
 
 ```bash
 gw client icp acme
 ```
 
-On an invented client whose wins are smaller than its profile says (shortened):
+On an invented client that says it sells to construction companies and mostly loses there (shortened):
 
 ```txt
 acme's customer profile and its wins disagree: one decision for you.
 
-Acme's stated profile (200–2,000 employees; United States; Field Services) holds
-46% of the companies it won in the last 12 months (46 of 100). Widening it to
-51–2,000 employees; United States; Field Services would hold 90%. Which should
-every play use? Keep the stated one if the gap is on purpose, such as moving
-upmarket.
-  - Use what the wins show: 51–2,000 employees; United States; Field Services
-  (recommended)
-  - Keep the stated profile: 200–2,000 employees; United States; Field Services
+Acme wins far less often in part of its stated profile: Construction and
+201–2,000 employees. Most of its wins come from 51–200 employees; Field Services
+or Hospital and Health Care. Is the gap on purpose, such as moving upmarket, or
+should plays follow the wins?
+  - Focus on where it wins: 51–200 employees; Field Services or Hospital and
+  Health Care. Holds 88% of past wins (51 of 58) and wins 62% of the companies
+  inside (51 of 82). (recommended)
+  - Widen the stated profile: 51–2,000 employees; Construction or Hospital and
+  Health Care. Holds 81% of past wins (47 of 58) and wins 28% of the companies
+  inside (47 of 167).
+  - Keep the stated profile: 200–2,000 employees; Construction. Holds 12% of
+  past wins (7 of 58) and wins 7% of the companies inside (7 of 97).
 
-? Size: 51–2,000 employees (stated: 200–2,000 employees)
-  The stated 200–2,000 employees: 46 of 100 won companies (46%) are inside. Win
-  rate: 34% (46 of 136) inside, 33% (54 of 164) outside. Most won: 51–200 (44),
-  201–500 (30), 501–1,000 (16).
+? Industry: Field Services or Hospital and Health Care (stated: Construction)
+  The stated Construction: 7 of 58 won companies (12%) are inside. Win rate: 7%
+  (7 of 97) inside, 62% (51 of 82) outside. Most won: Hospital and Health Care
+  (40), Field Services (11), Construction (7). Won far less often than the rest,
+  all year: Construction (7 won, 90 lost). Won far more often: Field Services
+  (11 won, 1 lost), Hospital and Health Care (40 won, 30 lost). Field Services
+  is a small group, but clearly ahead even allowing for chance.
 
 next: gw client icp acme --accept
+  or  gw client icp acme --accept --set rule=wider
   or  gw client icp acme --accept --set rule=stated
   or, to correct a part first:  gw client icp acme --accept --set size=50-1,000
 ```
 
-The wins open the decision; you make it. Read three things before you answer:
+The wins open the decision; you make it. Each option shows the share of past wins it holds and how often the client wins inside it. Read three things before you answer:
 
-- **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same proposal.
+- **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same proposals.
 - **What was left out?** Blank fields, duplicates, deals with no company and renewals are listed with their numbers, never counted as evidence.
 - **Is it new business?** When Clay's deal types don't say, the output does, and names them. Tell it once, look at the new counts, then approve:
 

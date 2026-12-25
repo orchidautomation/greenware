@@ -235,13 +235,19 @@ export const ProposedStandards = z.object({
   standards: z.array(z.object({ key: Standard.shape.key, rule: z.string().min(1), implementation: z.string().default("") })),
 });
 
-/** Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. */
+/**
+ * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. A customer profile a
+ * person already approved beside the client's wins stays: research's guess would replace it and cancel the approval.
+ */
 export function acceptProposedStandards(f: Factory, clientId: string, by?: string): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
     const proposed = parseClientJson(readFileSync(p, "utf8"), ProposedStandards, clientId, "standards.proposed.json");
-    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by }));
+    // Required here because icp.ts imports this module.
+    const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
+    const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
+    const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by }));
     rmSync(p);
     return out;
   });

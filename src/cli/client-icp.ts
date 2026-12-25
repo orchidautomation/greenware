@@ -1,7 +1,7 @@
 import type { SheetSection } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
-import { evidenceTables, ICP_STANDARD, icpPart, readingProblems } from "../core/icp.ts";
+import { choiceOf, evidenceTables, ICP_STANDARD, icpPart, readingProblems } from "../core/icp.ts";
 import { printable } from "../core/printable.ts";
 import type { Parsed } from "./args.ts";
 import type { Io } from "./drive.ts";
@@ -60,7 +60,7 @@ function show(f: Factory, cid: string, s: SheetSection, read: string[]): void {
   console.log(dim(`Read ${s.facts[0]!.asOf.slice(0, 10)}. ✓ approved  ? proposed  – not known, and counted as nothing`));
   if (rule.state !== "proposed") return console.log(nextCommand(`gw client icp ${cid} --refresh`));
   console.log(nextCommand(`gw client icp ${cid} --accept`));
-  if (ask) console.log(`  or  gw client icp ${cid} --accept --set rule=${ask.recommended === ask.options[0] ? "stated" : "evidence"}`);
+  for (const o of ask?.options ?? []) if (o !== ask!.recommended) console.log(`  or  gw client icp ${cid} --accept --set rule=${choiceOf(o)}`);
   console.log(`  or, to correct a part first:  gw client icp ${cid} --accept --set size=50-1,000`);
 }
 
