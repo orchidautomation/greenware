@@ -35,9 +35,8 @@ const TAKES_A_FILE_AWAY = new RegExp(
  * Older messages that do ask for it, by their exact words. They wait for a change of their own: reword one, and take it
  * off here. Never add to this list.
  */
+const OLDER_WHOLE = ['"Restore it from git, or move it aside."', '"Restore it from git, or move the play aside."']; // the whole string, not the end of a new one
 const OLDER = [
-  "Restore it from git, or move it aside.",
-  "Restore it from git, or move the play aside.",
   "delete clients/${clientId}/.clay/ and clayWorkspaceId from clients/${clientId}/client.yaml",
   "restore ${path} from git, or move it aside, then run gw doctor --fix",
   "Move it aside and install the pinned CLI",
@@ -59,8 +58,9 @@ test("no message asks an agent to take a file away", () => {
   const files = ["core", "clay", "cli", "herdr", "tui"].flatMap((d) => readdirSync(join(SRC, d)).filter((f) => /\.tsx?$/.test(f)).map((f) => `${d}/${f}`));
   const all = files.flatMap((f) => texts(f, TAKES_A_FILE_AWAY).map((x) => ({ f, x })));
   // Only the exact words are let through, so anything else the same message asks for is still found.
-  const rest = (x: string) => OLDER.reduce((text, old) => text.replaceAll(old, ""), x);
+  const rest = (x: string) => (OLDER_WHOLE.includes(x) ? "" : OLDER.reduce((text, old) => text.replaceAll(old, ""), x));
   expect(all.filter(({ x }) => TAKES_A_FILE_AWAY.test(rest(x)) && !person.some((p) => x.includes(p))).map(({ f, x }) => `${f}: ${x}`)).toEqual([]);
+  expect(OLDER_WHOLE.filter((old) => !all.some(({ x }) => x === old))).toEqual([]);
   expect(OLDER.filter((old) => !all.some(({ x }) => x.includes(old)))).toEqual([]); // reworded: take it off the list
   for (const asks of ["Restore it from git, or move clients/${id} aside.", "or move the play aside", "Move it aside, and restore the file", "or remove the link and restore the file", "move the folder aside", "move clients/acme and plays/acme out of the factory yourself"]) expect(asks).toMatch(TAKES_A_FILE_AWAY);
   for (const fine of ["move the request out of this node", "The move of acme/p-01 to globex/p-01 was cut short", "Its move to globex/p-01 was cut short"]) expect(fine).not.toMatch(TAKES_A_FILE_AWAY);
