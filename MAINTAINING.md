@@ -109,11 +109,11 @@ Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the scr
 
 ## Merges
 
-`agent.yaml` `merge` lets an agent merge its own PR, Critical ones too, once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A Critical PR, or one that touches `risk.security`, also needs a security review of that head by an agent that didn't write it, recorded in the PR body. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop.
+`agent.yaml` `merge` lets an agent merge its own PR, Critical ones too, once orchid-pr's merge gate passes on the exact head, with `validate` and `pullfrog-approval` green. A Critical PR, or one that touches `risk.critical` or `risk.security`, also needs a security review of that head by an agent that didn't write it, recorded in the PR body. A green PR merges as it is, never updated only because `main` moved; overlapping green PRs go into one batch PR (orchid-pr's batch procedure), and `validate` on the push to `main` is the backstop.
 
-Brandon still merges what `agent.yaml` `brandonMerges` lists (the CI scripts, the release script, greenware.sh and its deploy config) and the files that govern merging, which the gate adds itself (`agent.yaml`, `AGENTS.md`, workflows and agent settings). To stop one PR from being merged by an agent, add `do-not-merge`.
+Brandon still merges what `agent.yaml` `brandonMerges` lists (the CI scripts, the release script, greenware.sh and its deploy config, where private session records go, and the plugins' hooks and manifests) and the files that govern merging, which the gate adds itself (`agent.yaml`, `AGENTS.md`, workflows and agent settings). To stop one PR from being merged by an agent, add `do-not-merge`.
 
-A merge is not a release. The installer and `gw update` use release tags, and a release waits for Brandon's approval. Two things do follow `main`: the documentation site, and the Claude Code plugin for people who added it with `/plugin marketplace add orchidautomation/greenware` instead of the installer.
+A merge is not a release. The installer and `gw update` use release tags, and a release waits for Brandon's approval. Two things do follow `main`: the documentation site, and the plugins for people who installed them from GitHub (`/plugin marketplace add orchidautomation/greenware`, `herdr plugin install`) instead of with the installer. An agent may merge the first; Brandon merges the plugins' hooks and manifests, because they run on people's machines.
 
 ## Pullfrog console settings
 

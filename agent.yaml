@@ -24,6 +24,8 @@ risk:
     - src/core/gates.ts           # human approval gates
     - src/core/integrity.ts       # signatures on engine-owned play records
     - src/core/meter.ts           # the credit limit
+    - src/core/credits.ts         # the costs a person is shown before they approve
+    - src/core/golive-publish.ts  # the go-live edits in a client's workspace
     - src/runner/**               # what a stage agent may run, read and write; start-up checks; folder trust
     - claude-plugin/hooks/**      # runs on every user's machine
     - herdr-plugin/**             # runs in every user's Herdr
@@ -39,6 +41,9 @@ risk:
     - .agents/**
     - .claude/**
     - .entire/**
+    - package.json                # what the checks run, and what an install runs
+    - bunfig.toml
+    - docs-site/package.json      # what the docs deploy builds with
   # A change here gets a dedicated security review: follow orchid-review's security-review
   # procedure before handoff, and
   # Pullfrog's in pullfrog-autofix (scripts/ci/pullfrog-autofix.ts adds AGENTS.md,
@@ -49,6 +54,8 @@ risk:
     - src/core/gates.ts
     - src/core/integrity.ts
     - src/core/meter.ts
+    - src/core/credits.ts
+    - src/core/golive-publish.ts
     - src/runner/**
     - claude-plugin/hooks/**
     - herdr-plugin/**
@@ -60,6 +67,9 @@ risk:
     - scripts/ci/**
     - .github/**
     - .entire/**
+    - package.json
+    - bunfig.toml
+    - docs-site/package.json
 review:
   pullfrog: required
 # Agents merge their own PRs here, Critical ones too, once orchid-pr's merge gate passes on the
@@ -80,6 +90,11 @@ brandonMerges:
   - site/**                     # greenware.sh deploys from main on merge
   - .vercelignore
   - '**/vercel.json'
+  - .entire/**                  # where private session records go, and what is removed from them
+  - .claude-plugin/**           # the plugins below reach people who install from GitHub as soon as they merge
+  - claude-plugin/.claude-plugin/**
+  - claude-plugin/hooks/**
+  - herdr-plugin/**
 # Public repository: session checkpoints go to a separate private repository, never here.
 entire:
   checkpoints: orchidautomation/greenware-checkpoints

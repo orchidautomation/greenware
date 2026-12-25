@@ -74,14 +74,21 @@ test("the checks agent.yaml requires for an agent merge exist", () => {
   expect(agent.merge.sizes).toEqual(["Routine", "Elevated", "Critical"]);
 });
 
-test("Brandon still merges the CI scripts, the release script and the live site", () => {
+test("Brandon still merges what a revert can't undo: releases, deploys, session records and the plugins that follow main", () => {
   const files = trackedFiles(ROOT);
   const reserved = (path: string) => (agent.brandonMerges as string[]).some((g) => new Bun.Glob(g).match(path));
-  for (const path of ["scripts/ci/select-tests.ts", "scripts/release.sh", "site/index.html", "site/vercel.json", "docs-site/vercel.json"]) {
+  for (const path of ["scripts/ci/select-tests.ts", "scripts/release.sh", "site/index.html", "site/vercel.json", "docs-site/vercel.json", ".entire/settings.json", ".claude-plugin/marketplace.json", "claude-plugin/.claude-plugin/plugin.json", "claude-plugin/hooks/hooks.json", "herdr-plugin/herdr-plugin.toml"]) {
     expect(`${path}: tracked ${files.includes(path)}, reserved ${reserved(path)}`).toBe(`${path}: tracked true, reserved true`);
   }
   // With brandonMerges declared the gate no longer reads oneWayDoors: a path added there would guard nothing.
   expect(agent.merge.oneWayDoors).toBeUndefined();
+});
+
+test("a change to what goes live, what it costs or what the checks run always needs a recorded security review", () => {
+  const critical = (path: string) => (agent.risk.critical as string[]).some((g) => new Bun.Glob(g).match(path));
+  for (const path of ["src/core/golive-publish.ts", "src/core/credits.ts", "src/core/gates.ts", "src/core/meter.ts", "src/clay/clayx.ts", "package.json", "bunfig.toml", "docs-site/package.json"]) {
+    expect(`${path}: ${critical(path)}`).toBe(`${path}: true`);
+  }
 });
 
 test("every risk.critical path also gets Pullfrog's security review", () => {
