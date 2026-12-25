@@ -269,7 +269,7 @@ test("a changed plan has a new list: the audience change read for the old one is
   const token = asks.find((x) => x.kind === "field_map")!.flag!.value;
   const said = refusal(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "all as recommended", ackTodos: ["crm.attio"], allowTables: [TABLE], waiveFieldMap: token }));
   expect(said).toContain("won't change a saved audience without your consent");
-  expect(said).toMatch(/this approves with it: gw approve acme\/all-01 --gate A --comment "all as recommended" --ack-todo crm\.attio --allow-table source:t_demo123 --update-audience audseg_\w+ --waive-field-map [0-9a-f]{64}\./);
+  expect(said).toMatch(/this approves with it: gw approve acme\/all-01 --gate A --comment "all as recommended" --ack-todo crm\.attio --allow-table source:t_demo123 --update-audience audseg_\w+ --waive-field-map [0-9a-f]{64} --expect [0-9a-f]{64}\./);
 });
 
 test("a standing --approve gets none of what a plain yes accepts", async () => {

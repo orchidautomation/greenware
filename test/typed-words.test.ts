@@ -63,7 +63,8 @@ function refusal(fn: () => unknown): string {
   }
   expect(message).not.toBe("");
   expect(onDisk()).toBe(before);
-  return message;
+  // The hash each printed approval is bound to; gate-answers.test.tsx runs one after the plan changed.
+  return message.replace(/ --expect [0-9a-f]{64}/g, "");
 }
 
 /** Run a popup on typed replies; returns what it printed and the questions it asked. */
@@ -326,7 +327,7 @@ test("rulings: an approval that leaves one open is refused, lists it, and prints
   expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
 });
 
-test("rulings: every short way to finish works, a later ruling replaces an earlier one, and Q1 isn't question 1", async () => {
+test("rulings: every short way to finish works, one ruling for each question, and Q1 isn't question 1", async () => {
   for (const [comment, written] of [
     ["all as recommended", "all as recommended"],
     ["All as recommended.", "All as recommended."],
@@ -337,10 +338,11 @@ test("rulings: every short way to finish works, a later ruling replaces an earli
     ["1 & 3 as recommended, 2: no", "1 & 3 as recommended\n2: no"],
     ["1. yes, 2) no, 3: weekly", "1. yes\n2) no\n3: weekly"],
     ["1: seed AE. 2: 65. 3: no", "1: seed AE.\n2: 65.\n3: no"],
-    ["1: yes; 2: no; 3: no; 1: only US", "2: no\n3: no\n1: only US"],
+    // The same answer twice is one, and so is a yes to a recommendation that is a yes.
+    ["1: no; 1: No.; rest as recommended", "1: No.\nrest as recommended"],
     // A group that only partly holds is written out, so Build can't read it as covering the one ruled on alone.
-    ["1-3 as recommended; 2: yes", "1 as recommended\n3 as recommended\n2: yes"],
-    ["1: no; all as recommended", "1: no\n2 as recommended\n3 as recommended"],
+    ["1-3 as recommended; 2: no: consent is missing", "1 as recommended\n3 as recommended\n2: no: consent is missing"],
+    ["1: yes; all as recommended", "1: yes\n2 as recommended\n3 as recommended"],
   ] as const) {
     await atGateA();
     ask(THREE);
@@ -357,6 +359,19 @@ test("rulings: every short way to finish works, a later ruling replaces an earli
   // Either could be meant, so neither is guessed.
   for (const comment of ["1. yes 2. no 3. no", "1. cap at 2. Then weekly"]) expect(refusal(() => sayA(comment))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
   expect(refusal(() => sayA("1: cap at 2. Then weekly"))).toContain('--comment "1: cap at 2. Then weekly; rest as recommended"');
+  // Two answers to one question: neither is taken, and "all" answers each of them.
+  for (const [comment, first, second, command] of [
+    ["1: yes; 2: no; 3: no; 1: only US", "1: yes", "1: only US", "2: no; 3: no; 1: <your ruling>"],
+    ["1: no; all as recommended", "1: no", "all as recommended", "2 as recommended; 3 as recommended; 1: <your ruling>"],
+    ["1-3 as recommended; 2: yes", "1-3 as recommended", "2: yes", "1 as recommended; 3 as recommended; 2: <your ruling>"],
+    ["1-2: weekly; 2: no; 3: no", "1-2: weekly", "2: no", "1: weekly; 3: no; 2: <your ruling>"],
+  ] as const) {
+    for (const asIs of [undefined, true] as const) {
+      const said = refusal(() => sayA(comment, { asIs }));
+      expect([comment, said]).toEqual([comment, expect.stringContaining(`"${first}" and "${second}" are different answers to question`)]);
+      expect([comment, said]).toEqual([comment, expect.stringContaining(`--comment "${command}"`)]);
+    }
+  }
   // Taking back an answer opens it again, and nothing printed brings the old one back.
   expect(refusal(() => sayA("1-3 as recommended; 2: not sure"))).toContain('--comment "1 as recommended; 3 as recommended; 2: <your ruling>"');
 });

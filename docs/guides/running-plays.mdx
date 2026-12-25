@@ -670,7 +670,7 @@ Anything else approves nothing, starts nothing and spends nothing. `gw` prints t
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment "yes but only US"
-gw: Nothing was approved: "yes but only US" isn't a plain yes, and approving starts Build right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate A --comment "yes but only US" --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to research --comment "yes but only US".
+gw: Nothing was approved: "yes but only US" isn't a plain yes, and approving starts Build right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate A --comment "yes but only US" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to research --comment "yes but only US".
 ```
 
 - **You want the change** (here, only US companies): run the `gw reject` command. It goes back to the earliest stage the change needs.
@@ -681,7 +681,7 @@ The same happens at Gate B:
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards
-gw: Nothing was approved: "hold off until the client signs" isn't a plain yes, and approving publishes the draft right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate B --comment "hold off until the client signs".
+gw: Nothing was approved: "hold off until the client signs" isn't a plain yes, and approving publishes the draft right away. To approve exactly what the gate shows, with your words on record and changing nothing: gw approve acme/lookalikes-01 --gate B --comment "hold off until the client signs" --ack-no-standards --expect 4bdb7d13… --as-is. To send it back with your words: gw reject acme/lookalikes-01 --gate B --comment "hold off until the client signs".
 ```
 
 Expect the odd refusal of a comment you meant as a yes, such as "yes, and thanks to Sam". It costs one flag. Approving with `--as-is` says what became of your words, and, at Gate A, how to turn them into a change after all (`--json` has the same in `comment`):
@@ -727,18 +727,18 @@ Answer each by its number or its name. An answer is one of four things:
 
 - **An option's name**, and nothing else: `1: named`, `seed-scope: closed-won`. Case doesn't matter, nor do quotes, backticks or brackets around it. What the option does then decides what happens. With several numbers on one line (`1-2: named`), each decision is judged on its own.
 - **`as recommended`**: the recommended option.
-- **A plain yes**: the option marked `a plain yes picks it`, when the plan says which one that is. When it doesn't, `gw` shows what a yes would take before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
+- **A plain yes**: goes through at once when the plan marks the option it recommends with `a plain yes picks it`. In every other case `gw` shows what a yes would pick before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
 
   ```text
-  gw: Nothing was approved yet: Build would be told exactly this, and would start right away: 1. Email existing customers too? yes → "Keep customers out" (the recommended option, `keep-out`). Approve only if that says what should happen. To approve exactly what the gate shows, …: gw approve acme/lookalikes-01 --gate A --comment "1: yes" --as-is. To send it back with your words: gw reject …
+  gw: Nothing was approved yet: Build would be told exactly this, and would start right away: 1. Email existing customers too? yes → "Keep customers out" (the recommended option, `keep-out`). Approve only if that says what should happen. To approve exactly what the gate shows, …: gw approve acme/lookalikes-01 --gate A --comment "1: yes" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject …
   ```
 - **Anything else is your own words**, such as `1: closed-won accounts over 50 seats`. `gw` can't tell an instruction from a "none of it", so it doesn't guess. It shows you what Build would be told, and approves nothing yet:
 
   ```text
-  gw: Nothing was approved yet: Build would be told exactly this, in your words, and would start right away: 1. Which accounts are used as seeds? → "closed-won accounts over 50 seats". Approve only if that says what should happen. To approve exactly what the gate shows, with your rulings going to Build and any other words only on record: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won accounts over 50 seats" --as-is. To send it back with your words: gw reject …
+  gw: Nothing was approved yet: Build would be told exactly this, in your words, and would start right away: 1. Which accounts are used as seeds? → "closed-won accounts over 50 seats". Approve only if that says what should happen. To approve exactly what the gate shows, with your rulings going to Build and any other words only on record: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won accounts over 50 seats" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject …
   ```
 
-  Run the first command when it says what you mean. In the popup and on the board, type `as is`, or another answer to replace it.
+  Run the first command when it says what you mean. In the popup and on the board, type `as is`, or another answer to replace it. What it replaced is kept with the approval as set aside. The command has `--expect` in it, so it is refused if the plan changed since you were shown this.
 
 - **An option for after go-live** is a real answer. This version does what the plan recommends, and Greenware lists your choice again at Gate B and in `gw show` after the publish, so it isn't forgotten:
 
@@ -748,7 +748,13 @@ Answer each by its number or its name. An answer is one of four things:
   ```
 
 - **An option that needs a new plan, stops the play, or waits for something** can't be given by approving. The approval is refused, `--as-is` included, and the message has the command that does what the option says. The same goes for your own words when they contain that option's name (`1: closed-won, but territory first`).
-- **A recommendation that says the opposite of what it does** ("Don't build this", marked as fine to approve) fails Plan. If one still reaches Gate A, `all as recommended` never settles it: you're asked for your own answer.
+- **An option whose text could mean a no, a wait or a condition**, such as "Send only after the lead has a verified email", is shown back once when you pick it, by `as recommended` too. The text may only describe what the workflow does, and `gw` can't tell, so it says what picking it does and lets you decide:
+
+  ```text
+  gw: Nothing was approved yet: Build would be told exactly this, and would start right away: 2. When is it sent? → as recommended: Send only after the lead has a verified email (this builds this version, whatever its text says). Approve only if that says what should happen. To approve exactly what the gate shows, …: gw approve acme/lookalikes-01 --gate A --comment "all as recommended" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject …
+  ```
+
+  A pre-approved replan (`--approve`) never covers such an option: approve that one at the gate.
 - When a decision settles a blocked requirement, it says so (`Settles the blocked requirement ...`), and one answer covers both.
 
 If the plan has a question for you or a requirement is blocked, `gw show` lists them, and approving needs your rulings as a comment. **Every open decision needs an answer**, because Build starts on whatever you leave out. Put each ruling on its own line, or separate them with `;`, and start each with the number or key of what it answers. Rulings go to Build in `feedback/`, and Build follows them:
@@ -763,7 +769,12 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 - A file numbered in a way `gw` doesn't read, such as `(1)` or `D1.`, counts as one question. Answer all of it: a ruling on a number `gw` doesn't know is refused, and the command it prints sends it to Build as you typed it.
 - A requirement is named by its key (`consent.eu`), an audience cut with no records by its name (`[GREENWARE] Deal cut: run on the empty cut`), and an open question by its number. When a question starts with a blocked requirement's key, answering it answers both.
 - A function's or routine's decisions work the same way: `1: return null when nothing matches`. They are in `contract.json`, and your approval is bound to them: a later stage that changes one gets it put back and has to run again.
-- When you rule twice on the same one, the later ruling counts.
+- Give each decision one answer. Two different ones in the same comment are refused, with `--as-is` too, because `gw` doesn't choose between them. `all as recommended` counts as an answer to every decision; to change one, use `rest as recommended`:
+
+  ```txt
+  $ gw approve acme/lookalikes-01 --gate A --comment "1: no, stop here; 1: closed-won; rest as recommended"
+  gw: Nothing was approved: "1: no, stop here" and "1: closed-won" are different answers to question 1 (give one), so question 1 still needs your decision, and approving starts Build right away. …
+  ```
 - `as recommended` needs a recommendation to take. Where the planner gave none, or recommends waiting, a condition or not going on ("I don't recommend raising it", "hold off until legal signs"), say what you decide.
 
 Sometimes the planner writes to `needs-ruling.md` itself instead of putting its questions in `decisions`. `gw show` then prints everything it wrote, word for word, as the last item:
@@ -780,7 +791,7 @@ If you leave one out, nothing is approved. The message lists what is still open 
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment "1: closed-won"
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 2. Mail EU contacts? (recommended: no); 3. Post to Slack? (recommended: yes). To approve, keeping your rulings and taking the recommendation where you gave no ruling: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won; rest as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>".
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 2. Mail EU contacts? (recommended: no); 3. Post to Slack? (recommended: yes). To approve, keeping your rulings and taking the recommendation where you gave no ruling: gw approve acme/lookalikes-01 --gate A --comment "1: closed-won; rest as recommended" --expect 4bdb7d13…. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>".
 ```
 
 After you approve, `gw` prints each decision with the ruling Build follows. Read it: if one isn't what you meant, stop the play and change it with the two commands under it.
@@ -801,7 +812,11 @@ The file uses a number more than once, so gw numbered its questions. Rule on the
   3. Cost: Which model? (recommended: small)
 ```
 
-In the popup and the board you can type the rulings one at a time. They add up, and what is still open stays on screen until you've answered it.
+In the popup and the board you can type the rulings one at a time. They add up, and what is still open stays on screen until you've answered it. A new answer to a decision replaces your earlier one. Before you type `approve`, both show what each `yes` and `as recommended` picks:
+
+```txt
+Nothing is approved yet. Type approve on its own to approve; your ruling goes along: "1: yes". That is: 1. Pause when they reply? → as recommended: Pause the sequence when they reply.
+```
 
 - A line that names nothing the gate asks about is refused, like any comment that isn't a yes. So are "ok", "yes" and "fine" while something is open: say what you decide.
 - A ruling that asks for a wait ("1: yes, once legal signs") is refused too, because Build starts right away.
@@ -809,7 +824,7 @@ In the popup and the board you can type the rulings one at a time. They add up, 
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: ask the client"
-gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>". To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
+gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
 ```
 
 What is open is decided from the audience counts Clay gives at that moment. When a cut has become empty since you were shown the counts, the approval is refused once and shows it, so a comment written before that can't pass as your ruling on it.

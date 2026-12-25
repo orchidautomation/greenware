@@ -256,11 +256,11 @@ test("a ruling on a number gw doesn't know waits for --as-is, then goes to Build
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: no.\n");
   const one = approve("1: no; 2: yes; 7: weekly")!;
   expect(one).toContain(`"7: weekly" isn't a plain yes or a ruling that starts with the number or key of an open decision`);
-  expect(one).toContain(`with your rulings going to Build and any other words only on record: gw approve acme/p-01 --gate A --comment "1: no; 2: yes; 7: weekly" --as-is.`);
+  expect(one).toMatch(/with your rulings going to Build and any other words only on record: gw approve acme\/p-01 --gate A --comment "1: no; 2: yes; 7: weekly" --expect [0-9a-f]{64} --as-is\./);
   expect(approve("1: no; 2: yes; 7: weekly", true)).toBeNull();
   expect(rulingsRead()).toEqual(["1: no", "2: yes", "7: weekly"]);
   ask("- Q3: Keep 25? Recommended: yes.\n- Q5: Mail EU? Recommended: no.\n");
-  expect(approve("1: yes; 2: yes")).toContain(`--comment "1: yes; 2: yes; Q3: <your ruling>; Q5: <your ruling>" --as-is.`);
+  expect(approve("1: yes; 2: yes")).toMatch(/--comment "1: yes; 2: yes; Q3: <your ruling>; Q5: <your ruling>" --expect [0-9a-f]{64} --as-is\./);
   // Undecided is no ruling, and a clock time isn't one either.
   ask("1. Keep 25? Recommended: yes.\n");
   expect(approve("1: no; 7: ?; 10:00 Monday", true)).toBeNull();
@@ -280,7 +280,7 @@ test("numbers that start again are numbered by gw: at Gate A, in the commands an
   expect(refused).toContain(`--comment "1: DACH; 3: yes; rest as recommended"`);
   // Both sections' own numbers: gw can't tell a second answer from a change of mind, so neither is dropped quietly.
   const twice = approve("1: DACH; 2: no; 1: yes; 2: large")!;
-  expect(twice).toContain(`"1: yes" is a second answer to a number the file uses more than once`);
+  expect(twice).toContain(`"1: DACH" and "1: yes" are different answers to question 1 (give one), "2: no" and "2: large" are different answers to question 2 (give one)`);
   expect(twice).toContain(`--comment "1: <your ruling>; 2: <your ruling>; rest as recommended"`);
   expect(approve("1: DACH; 3: yes; rest as recommended")).toBeNull();
   expect(rulingsRead()).toEqual(["1: DACH", "3: yes", "rest as recommended"]);

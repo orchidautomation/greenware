@@ -875,10 +875,8 @@ Build stops for a person only when Clay has no connection for an app the workflo
 
 Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`.
 
-- `… but its text reads as a no, a wait or a condition`: the option is marked as fine to approve, and its words say the opposite ("Don't build this", "Only once legal signs"). The words must say what this version does once it's approved.
-- `option … has action "approve", but its text reads as a no, a wait or a condition`: the same, for an option that isn't the recommended one.
 - `option … has action "approve", but its name reads as a no or a wait`: an option called `not-yet` or `on-hold` can't be one that starts Build.
-- `yes is …, which isn't one of its options` or `… but that option says no`: `yes` names the option a plain yes to the question means.
+- `yes is …, which isn't one of its options`: `yes` names the option a plain yes to the question means.
 - `options … differ only in case or punctuation`, or the same about two decisions: nobody could say which one they meant.
 - `contract.json: a workflow's decisions go in prereqs.json`: a workflow's questions are asked from `prereqs.json` only, so the ones in `contract.json` would never reach you.
 - `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
@@ -1447,11 +1445,15 @@ To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go
 
 Your answer to one of the plan's decisions isn't an option's name or `as recommended`, so it is your own words. Build follows them as you typed them, and `gw` doesn't judge whether "none of it" is an instruction or a no. It shows them next to the question and approves nothing yet. If they say what should happen, run the command it prints, which adds `--as-is` (`as is` in the popup and on the board). If you meant an option, type its name. If you meant no, run the `gw reject` command.
 
-`yes → "…" (the recommended option …)` is the same for a plain yes. The plan doesn't say which option a yes means, and the recommended one can say the opposite of what the question asks. Read the option, then run the command, or type the name of the one you want.
+`yes → "…" (the recommended option …)` or `(not the recommended option …)` is the same for a plain yes. It goes through at once only when the plan says a yes means the option it recommends. Otherwise the option can say the opposite of what you meant. Read it, then run the command, or type the name of the one you want.
+
+`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open.
+
+The command ends in `--expect <hash> --as-is`. If it says `Gate A changed since you reviewed it`, the plan changed in between: read it again with `gw show`.
 
 ### "Nothing was approved. … names …, which this version can't give"
 
-You picked an option that doesn't start Build, or used its name in your own words. The message says what the option does and how to get it: `gw reject` for one that sends the plan back, `gw stop` for one that stops here, and nothing at all for one that waits: leave the gate open, and approve once it's done. `--as-is` doesn't get past it. An option whose text says the opposite of what it does (`has a text that says otherwise`) can't be picked either: answer in your own words, or send the plan back.
+You picked an option that doesn't start Build, or used its name in your own words. The message says what the option does and how to get it: `gw reject` for one that sends the plan back, `gw stop` for one that stops here, and nothing at all for one that waits: leave the gate open, and approve once it's done. `--as-is` doesn't get past it. Another decision's option counts only when its name is your whole answer: "drop them all" isn't another question's `all`.
 
 ### "Nothing was approved: … still needs your decision"
 
@@ -1461,7 +1463,7 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
 - `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
-- `… is a second answer to a number the file uses more than once`: the file's sections each start at 1, so `gw` can't tell which question you mean. Use the numbers after `Still open:`.
+- `"…" and "…" are different answers to question 1 (give one)`: the comment answers one decision twice. `all as recommended` answers every one; write `rest as recommended` beside an answer of your own. If an older plan's sections each start at 1, use the numbers after `Still open:`.
 - `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
