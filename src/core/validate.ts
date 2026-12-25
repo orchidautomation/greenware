@@ -26,6 +26,7 @@ import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
+import { mapIn } from "./audience-roles.ts";
 import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
@@ -173,7 +174,7 @@ function contextWorkspace(dir: string): string {
 
 /** What Research's audience resolution is completed from and judged against: the play folder and its snapshot of the client. */
 export function audienceResolutionInputs(dir: string): Parameters<typeof validateAudienceResolution> {
-  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir)];
+  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir), mapIn(dir)];
 }
 
 const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;

@@ -1,0 +1,65 @@
+/** The program behind test/fake-workspace.ts: a read-only `clay` that answers from one JSON file. A write is an error. */
+import { appendFileSync, readFileSync } from "node:fs";
+import type { FakeWorkspace } from "./fake-workspace.ts";
+
+const [statePath, ...args] = process.argv.slice(2) as [string, ...string[]];
+const state = JSON.parse(readFileSync(statePath, "utf8")) as FakeWorkspace;
+appendFileSync(`${statePath}.calls`, `${args.join(" ")}\n`);
+const flag = (name: string) => (args.includes(`--${name}`) ? args[args.indexOf(`--${name}`) + 1] : undefined);
+const ok = (v: unknown): never => (console.log(JSON.stringify(v)), process.exit(0));
+const fail = (exit: number, code: string, message: string): never => (console.error(JSON.stringify({ error: { code, message } })), process.exit(exit));
+if (state.down) fail(4, "network_error", "Clay can't be reached");
+
+type Node = { type: string; combinationMode?: string; items?: Node[]; dataPath?: string[]; operator?: string; value?: unknown };
+const age = (v: unknown) => (Date.now() - Date.parse(String(v))) / 86_400_000;
+const test = (v: unknown, x: Node): boolean => {
+  switch (x.operator) {
+    case "True": return v === true;
+    case "False": return v === false;
+    case "Equal": return v === x.value;
+    case "WithinLast": return v !== undefined && age(v) >= 0 && age(v) <= Number(x.value);
+  }
+  return fail(2, "validation_error", `the fixture has no operator ${x.operator}`);
+};
+const matches = (r: FakeWorkspace["records"]["companies"][number], x: Node): boolean => {
+  if (x.type !== "GroupOp") return x.dataPath![0] === "opportunity" ? (r.deals ?? []).some((d) => test(d[x.dataPath![2]!], x)) : test(r.fields[x.dataPath![2]!], x);
+  const items = x.items ?? [];
+  if (x.combinationMode === "Or") return items.some((i) => matches(r, i));
+  // One And group's deal conditions hold on the same deal, as in Clay.
+  const deals = items.filter((i) => i.dataPath?.[0] === "opportunity");
+  return items.filter((i) => !deals.includes(i)).every((i) => matches(r, i)) && (!deals.length || (r.deals ?? []).some((d) => deals.every((i) => test(d[i.dataPath![2]!], i))));
+};
+
+const [group, verb] = args;
+if (group === "signals") ok({ data: [] });
+if (group === "tables") {
+  if (!state.tables) fail(3, "auth_forbidden", "this key can't read tables");
+  if (verb === "list") ok({ data: state.tables!.map(({ id, name }) => ({ id, name })) });
+  const table = state.tables!.find((t) => args.includes(t.id));
+  if (!table) fail(6, "not_found", "No table with that id");
+  if (verb === "get") ok({ type: "table", id: table!.id, name: table!.name, rowCount: table!.rows });
+  ok({ data: table!.columns.map((name, i) => ({ type: "basic", id: `f_${i}`, name })) });
+}
+if (group !== "audiences") ok({ workspace: { id: "ws_demo" } });
+if (state.noAudiences) fail(3, "plan_upgrade_required", "Audiences needs a higher plan");
+const entity = (flag("entity-type") ?? "companies") as "companies" | "people" | "deals";
+if (verb === "list") {
+  const all = state.audiences.filter((a) => a.entityType === entity).map(({ id, name, updatedAt }) => ({ id, name, updatedAt, entityType: entity }));
+  const start = Number(flag("cursor") ?? 0);
+  ok({ data: all.slice(start, start + 50), ...(start + 50 < all.length ? { cursor: String(start + 50) } : {}) });
+}
+if (verb === "get") ok(state.audiences.find((a) => a.id === args[2]) ?? fail(6, "not_found", "No audience with that id"));
+if (verb === "fields") ok({ data: state.fields[entity] ?? [] });
+if (verb === "records") {
+  if (entity === "deals") ok({ count: state.records.companies.flatMap((r) => r.deals ?? []).length });
+  const rows = state.records[entity as "companies" | "people"];
+  if (args[2] === "get") ok({ data: rows.filter((r) => flag("ids")!.split(",").includes(String(r.id))).map((r) => ({ recordId: r.id, fields: r.fields })) });
+  const id = flag("audience-id");
+  const saved = id ? state.audiences.find((a) => a.id === id) : undefined;
+  if (id && !saved) fail(6, "not_found", "No audience with that id");
+  const filter = (saved?.filter ?? (flag("filter") ? JSON.parse(flag("filter")!) : { type: "GroupOp", items: [] })) as Node;
+  const ids = rows.filter((r) => matches(r, filter)).map((r) => r.id);
+  if (args[2] === "search-count") ok({ count: ids.length });
+  if (args[2] === "search-ids") ok({ data: ids });
+}
+fail(99, "not_read_only", `the fixture only reads: ${args.join(" ")}`);
