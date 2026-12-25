@@ -135,11 +135,17 @@ describe("Document describes the audience the published workflow runs on (ORCHID
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
     // Clay unreachable when Document starts: the stage waits instead of writing docs from the plan.
-    injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
-    let play = await advance(t.f, ref, { runner: scripted, maxSteps: 10 });
+    injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset", times: 2 });
+    let written = 0;
+    const unread = runner({ document: () => void written++ });
+    let play = await advance(t.f, ref, { runner: unread, maxSteps: 10 });
     expect(play).toMatchObject({ stage: "document", status: "ready", wait: { kind: "network", source: "clay" } });
-    expect(existsSync(join(playDir(t.f, ref), "deliverables", "README.md"))).toBe(false);
     expect(JSON.stringify(readEvents(t.f, ref))).toContain(`Document needs the live trigger and its audience, but cannot count audience ${audienceId} (search-count exit 5)`);
+    // The next try reads Clay again before any agent starts: still unreachable, still nothing written from the plan.
+    play = await advance(t.f, ref, { runner: unread, maxSteps: 10 });
+    expect(play).toMatchObject({ stage: "document", status: "ready", wait: { kind: "network", tries: 2 } });
+    expect(written).toBe(0);
+    for (const file of [join("deliverables", "README.md"), LIVE_AUDIENCE_FILE]) expect(existsSync(join(playDir(t.f, ref), file))).toBe(false);
 
     // The first attempt writes the README from the plan alone (no live audience): validation names each missing fact.
     // The retry is the scripted agent as the prompt asks, copying them from audience-live.json.

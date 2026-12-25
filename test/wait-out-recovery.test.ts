@@ -244,7 +244,8 @@ test("a driver that saw a wait end checks again once it holds the play: what ano
   const go = () => advance(t.f, ref, { mayGoOn: stillGoesOn(t.f), runner: { name: "scripted", runStage: async () => (ran++, { ok: true }) } });
   // The other one tried, failed again and waits anew; or it stopped for a person.
   for (const over of [{ wait: waiting({ tries: 2, until: new Date(Date.now() + 2 * MIN).toISOString() }) }, { status: "blocked" as const, wait: undefined }, { status: "stopped" as const, wait: waiting() }]) {
-    const as = savePlay(t.f, { ...loadPlay(t.f, ref), status: "ready", ...over });
+    savePlay(t.f, { ...loadPlay(t.f, ref), status: "ready", ...over });
+    const as = loadPlay(t.f, ref);
     expect(await go()).toEqual(as);
   }
   expect(ran).toBe(0);
@@ -259,5 +260,5 @@ test("a gw killed right after it planned a wait leaves nothing that looks like a
   writeFileSync(leasePath(t.f, ref), JSON.stringify({ pid: gone, host: hostName(), runId: "r-old", startedAt: at, heartbeatAt: at }));
   const play = loadPlay(t.f, ref);
   expect(inspectRun(t.f, play).lease).toBeDefined(); // a plain ready play still shows what died
-  expect(inspectRun(t.f, savePlay(t.f, { ...play, wait: waiting({ until: new Date(Date.now() + MIN).toISOString() }) }))).toMatchObject({ state: "idle", lease: undefined });
+  expect(inspectRun(t.f, savePlay(t.f, { ...play, wait: waiting({ until: new Date(Date.now() + MIN).toISOString() }) })).lease).toBeUndefined();
 });

@@ -177,6 +177,38 @@ test("a transient Clay error in the segment count makes Spec wait, and the next 
   expect(existsSync(join(playDir(t.f, ref), ".clay-recheck.json"))).toBe(false);
 }, 30_000);
 
+test("a count that waited for Clay is read again: an earlier pass never stands in for it", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "Save a segment of existing companies", { id: "segment-02" });
+  const counted = join(playDir(t.f, ref), "segment-count.json");
+  const scripted = new ScriptedRunner("segment");
+  let first = true;
+  const runner: Runner = {
+    name: "scripted",
+    async runStage(ctx) {
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "spec" && first) {
+        first = false;
+        expect(checkSegmentCount(t.f, ref)).toEqual([]);
+        expect(existsSync(counted)).toBe(true);
+        process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"audiences records") ${network};;`);
+        t.f.config.clay = "live";
+      }
+      return r;
+    },
+  };
+  let play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "spec", status: "ready", wait: { kind: "network", source: "clay" } });
+  expect(existsSync(counted)).toBe(false);
+
+  // Clay answers now, and the segment is empty: Spec fails on what Clay says today.
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"audiences records") echo '{"count":0}';;`);
+  play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "spec", status: "manual" });
+  expect(play.attempts.at(-1)!.errors.join(" ")).toContain("Segment count 0 is outside");
+  expect(existsSync(counted)).toBe(false);
+}, 30_000);
+
 test("an unreadable test dataset after Verify makes it wait, and the next try re-checks the evidence without re-running the agent", async () => {
   process.env.GW_SCENARIO = "lookalikes";
   t = tempFactory({ gold: true });
