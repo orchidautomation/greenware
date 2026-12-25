@@ -61,6 +61,7 @@ if [ -d "$DEST" ] && [ -n "$FACTORY" ] && [ -d "$FACTORY/.greenware/locks" ]; th
     [ -n "$pid" ] && [ "$host" = "$THIS_HOST" ] && kill -0 "$pid" 2>/dev/null || continue
     play="$(basename "$lock" .lock)"
     play="${play%.build-test}"
+    play="${play%.pause}"
     RUNNING="$RUNNING
   ${play%%--*}/${play#*--} (pid $pid)"
   done

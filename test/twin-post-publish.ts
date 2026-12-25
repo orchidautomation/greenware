@@ -99,3 +99,62 @@ export function schedule(f: Factory, workflowId: string, periodUnit: string): vo
     t.settings.scheduleConfig = { recurrenceType: "simple", value: { periodUnit, startDate: "2026-11-01", timezone: "UTC" } };
   });
 }
+
+type TwinTrigger = { id: string; nodeId?: string; triggerType: string; status: string; settings: Record<string, unknown> };
+type TwinNode = Record<string, unknown> & { id: string; name: string; nodeType: string };
+type Graph = { nodes: TwinNode[]; triggers: TwinTrigger[] };
+type FullWorkflow = { id: string; name: string; publishedSnapshotId: string | null; nodes: TwinNode[]; triggers: TwinTrigger[]; publishedGraphs: Record<string, Graph>; budgetId: string | null; onNodeFailure: string | null; snapshots: unknown[] };
+type FullState = { seq: number; workflows: Record<string, FullWorkflow>; runs: Record<string, Record<string, unknown>>; sequences: Record<string, unknown>; routines: Record<string, unknown>; lifecycles?: { schedules: Record<string, unknown> } };
+
+/** Change the twin's saved state directly: what someone did in the Clay UI, or what live Clay did by itself. */
+export function editTwin(f: Factory, fn: (s: FullState) => void): void {
+  edit(f, (s) => fn(s as unknown as FullState));
+}
+
+/** What the published version holds, and what the draft holds: a change to both is one published in Clay. */
+export function editPublished(f: Factory, workflowId: string, fn: (g: Graph) => void): void {
+  editTwin(f, (s) => {
+    const w = s.workflows[workflowId]!;
+    fn(w.publishedGraphs[w.publishedSnapshotId!]!);
+    fn(w);
+  });
+}
+
+/** Someone edited the workflow in Clay and published it: the change is in a new version. */
+export function republishWith(f: Factory, workflowId: string, fn: (g: Graph) => void): string {
+  let id = "";
+  editTwin(f, (s) => {
+    const w = s.workflows[workflowId]!;
+    s.seq += 1;
+    id = `snap_twin${s.seq}`;
+    w.publishedGraphs[id] = structuredClone(w.publishedGraphs[w.publishedSnapshotId!]!);
+    w.snapshots.unshift({ id, hash: `edited-${s.seq}`, createdAt: new Date().toISOString(), nodeCount: 9, edgeCount: 8 });
+    w.publishedSnapshotId = id;
+    fn(w.publishedGraphs[id]!);
+    fn(w);
+  });
+  return id;
+}
+
+/** Another published workflow, made in Clay. `calls`: the workflow a step of it calls. */
+export function addWorkflow(f: Factory, id: string, name: string, opts: { calls?: string; fn?: boolean; nodes?: TwinNode[]; triggers?: TwinTrigger[] } = {}): void {
+  editTwin(f, (s) => {
+    const trigger = { id: `trg_${id}`, nodeId: `tn_${id}`, triggerType: "webhook", status: "live", settings: {} };
+    const nodes = opts.nodes ?? (opts.calls ? [{ id: `nd_${id}`, name: "Call it", nodeType: "subworkflow_call", nodeConfig: { subworkflowId: opts.calls } }] : []);
+    const triggers = opts.triggers ?? (opts.fn ? [] : [trigger]);
+    s.workflows[id] = {
+      id, name, createdAt: new Date().toISOString(), publishedSnapshotId: `snap_${id}`, versions: 1, budgetId: null, onNodeFailure: null, nodes, triggers, groups: [],
+      ...(opts.fn ? { type: "subworkflow" } : {}),
+      snapshots: [{ id: `snap_${id}`, hash: id, createdAt: new Date().toISOString(), nodeCount: nodes.length, edgeCount: 0 }],
+      publishedGraphs: { [`snap_${id}`]: structuredClone({ nodes, triggers }) },
+    } as unknown as FullWorkflow;
+  });
+}
+
+/** A step that sends through a tool outside Clay. */
+export const sendStep = (id: string, name: string, inputs: Record<string, string>, actionKey = "add-lead-to-campaign"): TwinNode => ({
+  id, name, nodeType: "tool", tools: [{ toolType: "clay_action", actionKey, actionPackageId: "6e7ab2da-0d97-49ab-ba78-a6b2f3bf2029", inputMappingConfig: Object.fromEntries(Object.entries(inputs).map(([k, value]) => [k, { type: "static", value }])) }],
+});
+
+/** The twin's saved state, as a person would see it in Clay. */
+export const twinState = (f: Factory) => JSON.parse(readFileSync(statePath(f), "utf8")) as unknown as FullState;

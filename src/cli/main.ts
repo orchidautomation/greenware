@@ -237,6 +237,16 @@ Decide
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
       that stopped on it carries on; at Gate A, approve next
+  gw pause <client>/<play> [--json]
+      stop a live play in Clay, now
+      pauses every trigger that starts its workflow, and those of the live
+      workflows that call it, then reads each one back. Says what still runs
+      (runs under way, people already in a sequence) and how to stop it. Exit 1
+      when something could still start it. A person's: refused inside a stage
+  gw resume <client>/<play> [--yes] [--json]
+      start again what gw pause stopped, and nothing else
+      shows what changed in Clay since, then asks. --yes answers the prompt, at
+      a terminal only
   gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
@@ -1482,6 +1492,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
       const lines = then ? [said, then] : [said];
       return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
+    }
+    case "pause": {
+      const { pauseCommand } = await import("./pause.ts");
+      return pauseCommand(f, io, existingPlay(f, need(p.positional[0], "play")));
+    }
+    case "resume": {
+      const { resumeCommand } = await import("./pause.ts");
+      const { ttyAsker } = await import("./tty.ts");
+      return resumeCommand(f, io, existingPlay(f, need(p.positional[0], "play")), { yes: p.bool("yes"), tty: process.stdin.isTTY === true, ask: ttyAsker });
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");
