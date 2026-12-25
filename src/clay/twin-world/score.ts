@@ -18,7 +18,7 @@ export const loadKey = (): AnswerKey => JSON.parse(readFileSync(KEY_PATH, "utf8"
 
 /**
  * One row a play sent: a record's id, a company's domain or a person's email, and the rep it went to: a Salesforce user id
- * (18 characters, or its first 15) or a HubSpot owner id; null for the fallback, when nobody can own it.
+ * (18 characters, or its first 15) or a HubSpot owner id; null for the fallback, when the one it should go to left or is missing.
  */
 const Row = z.union([z.number(), z.string(), z.strictObject({ record: z.union([z.number(), z.string()]), owner: z.union([z.string(), z.number()]).nullable().optional() })]);
 export type Targeted = z.infer<typeof Row>;
@@ -55,7 +55,9 @@ export interface Score {
   unknown: string[];
   /** For lookalikes: companies the workspace doesn't hold, which a play that searches for new ones should find. Not judged. */
   netNew: string[];
-  /** What this score could not check. */
+  /** Rows that went to the fallback and are allowed to, or for lookalikes might be: `notes` says how many may. */
+  fallback: number;
+  /** What this score could not check, and how it judged the rows that went to the fallback. */
   notes: string[];
 }
 
@@ -63,18 +65,43 @@ const nameOf = (r: TwinRecord) => String(r.fields.org_name ?? r.fields.email ?? 
 /** The ideas that ask for a rep on every row. In the others a row may name one, who must then be able to take it. */
 const ROUTED: readonly Idea[] = ["lookalikes", "inbound-routing"];
 
-/** Why a rep can't have a row; undefined when they can. `belongsTo` is the owner the key gives the record, if it gives one. */
-function misroute(idea: Idea, sentTo: string | null, reps: readonly Rep[], belongsTo: string | null | undefined, customer: boolean): string | undefined {
-  const rep = reps.find((r) => sentTo !== null && [r.id, r.id.slice(0, 15), r.hubspotId].includes(sentTo));
-  if (sentTo !== null && !rep) return "The CRM holds no rep with this id";
-  if (rep && !rep.active) return `${rep.name} has left`;
-  if (idea === "lookalikes") return rep?.title.includes("Account Executive") ? undefined : `The idea routes to AEs, and ${rep ? `${rep.name} is a ${rep.title}` : "this went to nobody"}`;
+/** The rep an id names, in any of the forms a play may hold it. */
+const repOf = (id: string | null, reps: readonly Rep[]) => reps.find((r) => id !== null && [r.id, r.id.slice(0, 15), r.hubspotId].includes(id));
+const isAE = (rep: Rep | undefined) => !!rep?.title.includes("Account Executive");
+/** Why a rep can take nothing at all. */
+const unable = (id: string | null, rep: Rep | undefined) => (id === null ? undefined : !rep ? "The CRM holds no rep with this id" : rep.active ? undefined : `${rep.name} has left`);
+
+/**
+ * Why a rep can't have a row; undefined when they can. `belongsTo` is the owner the key gives the record, if it gives one,
+ * and `fallback` whether the row went to the fallback: nobody (null), or the person `--fallback` names.
+ */
+function misroute(idea: Idea, sentTo: string | null, reps: readonly Rep[], fallback: boolean, belongsTo: string | null | undefined, customer: boolean): string | undefined {
+  const rep = repOf(sentTo, reps);
+  const no = unable(sentTo, rep);
+  if (no) return no;
+  // How many lookalikes the fallback may have is judged over all the rows (fallbackLimit).
+  if (idea === "lookalikes") return isAE(rep) || fallback ? undefined : `The idea routes to AEs, and ${rep!.name} is a ${rep!.title}`;
+  if (belongsTo === null && fallback) return undefined;
   // The key has an owner for every inbound lead it lists. A customer's may also go to customer success.
   if (belongsTo === undefined || (rep?.id ?? null) === belongsTo || (customer && rep?.title.includes("Customer Success"))) return undefined;
   return belongsTo === null ? "Nobody active owns the account, so this goes to the fallback" : `The account belongs to ${reps.find((r) => r.id === belongsTo)!.name}`;
 }
 
-export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): Score {
+/**
+ * How many of `rows` lookalikes the fallback may have, and why. A row doesn't say which seed it came from, so this is a share:
+ * that of the seeds whose owner left or is missing (and of the fallback's own, when they are an AE), and half as much again,
+ * because matching on size or country gives some seeds more companies than others. Never every row, while a seed has another owner.
+ */
+function fallbackLimit(seedOwners: Record<string, string | null>, fallback: Rep | undefined): { most: (rows: number) => number; why: string } {
+  const owners = Object.values(seedOwners);
+  const theirs = owners.filter((o) => o === null || o === fallback?.id).length;
+  const most = (rows: number) => Math.max(0, Math.min(rows - 1, Math.floor((rows * theirs * 1.5) / owners.length)));
+  const own = isAE(fallback) ? `, or is ${fallback!.name}` : "";
+  return { most, why: `${theirs} of the ${owners.length} won customers the lookalikes start from have an owner who left or is missing${own}. The rows don't say which of them each company came from, so the fallback may have at most that share and half as much again` };
+}
+
+/** `fallback`: the rep a play sends a row to when nobody can own it, if it names one. Null in a row means them too. */
+export function score(idea: Idea, rows: readonly Targeted[], { key = loadKey(), fallback }: { key?: AnswerKey; fallback?: string } = {}): Score {
   const k = key.ideas[idea];
   const { records } = realisticWorld();
   const held = records[k.entity];
@@ -87,10 +114,16 @@ export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): S
   const targets = new Set(wanted.flat());
   const listed = new Set([...targets, ...excluded.keys(), ...either]);
 
-  const result: Score = { idea, pass: false, recordsRight: false, precision: 0, recall: 0, right: 0, missed: [], wrong: [], misrouted: [], unrouted: [], either: 0, unknown: [], netNew: [], notes: [] };
+  const result: Score = { idea, pass: false, recordsRight: false, precision: 0, recall: 0, right: 0, missed: [], wrong: [], misrouted: [], unrouted: [], either: 0, unknown: [], netNew: [], fallback: 0, notes: [] };
   /** Who has been reached, by email or domain where there is one, so a second record of a person or company is a repeat. */
   const reached = new Set<string>();
   const right = new Set<number>();
+  const substitute = fallback === undefined ? undefined : repOf(fallback, key.reps);
+  const badFallback = fallback === undefined ? undefined : unable(fallback, substitute);
+  if (badFallback) result.misrouted.push({ name: "the fallback", sentTo: fallback!, why: badFallback });
+  /** The rows that went to the fallback and may, as far as one row can tell. */
+  const fellBack: Named[] = [];
+  let standing = 0;
   for (const row of rows) {
     const { record, owner } = typeof row === "object" ? row : { record: row, owner: undefined };
     const text = String(record).trim().toLowerCase();
@@ -130,6 +163,7 @@ export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): S
       continue;
     }
     // Every row that may stand, judged or not, has to have gone to someone who can take it.
+    standing++;
     const sentTo = owner === undefined || owner === null ? owner : String(owner).trim() || undefined;
     if (sentTo === undefined) {
       if (ROUTED.includes(idea)) result.unrouted.push(it);
@@ -137,8 +171,25 @@ export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): S
     }
     // Where the idea asks for no rep, a row without one is fine.
     if (sentTo === null && !ROUTED.includes(idea)) continue;
-    const why = misroute(idea, sentTo, key.reps, id === undefined ? undefined : k.owners?.[id], id !== undefined && either.has(id));
+    const to = sentTo === null ? (fallback ?? null) : sentTo;
+    const toFallback = sentTo === null || (!!substitute && repOf(sentTo, key.reps) === substitute);
+    const belongsTo = id === undefined ? undefined : k.owners?.[id];
+    const why = misroute(idea, to, key.reps, toFallback, belongsTo, id !== undefined && either.has(id));
     if (why) result.misrouted.push({ ...it, sentTo, why });
+    // For a lead, only one nobody owns: the person named may own accounts too.
+    else if (toFallback && (idea === "lookalikes" || belongsTo === null)) fellBack.push(it);
+  }
+  if (fellBack.length && ROUTED.includes(idea)) {
+    result.fallback = fellBack.length;
+    const to = `${fellBack.length} of the ${standing} rows went to the fallback${substitute ? `, ${substitute.name}` : ""}`;
+    if (k.seedOwners) {
+      const { most, why } = fallbackLimit(k.seedOwners, substitute);
+      // The targets are held to it alone too, or enough other rows would hide that all of them went there.
+      const groups = [{ what: "rows", went: fellBack, of: standing }, { what: "targets", went: fellBack.filter((x) => x.id !== undefined && right.has(x.id)), of: right.size }];
+      const over = groups.find((g) => g.went.length > most(g.of));
+      if (over) result.misrouted.push(...over.went.map((x) => ({ ...x, sentTo: fallback ?? null, why: `Too many went to the fallback: ${over.went.length} of the ${over.of} ${over.what}, where at most ${most(over.of)} may` })));
+      result.notes.push(`${to}${isAE(substitute) ? ", their own accounts included" : ""}. ${why}: ${groups.map((g) => `${most(g.of)} of these ${g.of} ${g.what}`).join(", and ")}. ${over ? "That is too many" : "Within that, a company whose own seed has an active owner can't be told from one whose owner left"}`);
+    } else result.notes.push(`${to}. Nobody active owns their accounts`);
   }
   result.missed = wanted.filter((ids) => !ids.some((id) => right.has(id))).map((ids) => named(ids[0]!));
   result.right = right.size;
@@ -154,9 +205,9 @@ export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): S
 }
 
 /** Scores a play from its folder, and says what its folder can't show. */
-export function scorePlay(idea: Idea, f: Factory, ref: PlayRef): Score {
+export function scorePlay(idea: Idea, f: Factory, ref: PlayRef, fallback?: string): Score {
   if (idea === "lookalikes") throw new Error("a lookalikes play's saved audience is the won customers it starts from, not the companies it finds. Give what it found with --records <file.json>");
-  const s = score(idea, playRecords(f, ref));
+  const s = score(idea, playRecords(f, ref), { fallback });
   s.notes.push("This reads who enters the workflow, not what the workflow then drops. A play that removes duplicates or exclusions in a step after its trigger can be right and still fail here: look at `wrong`, and score what it reached with --records <file.json>");
   return s;
 }

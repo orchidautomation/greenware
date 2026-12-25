@@ -712,8 +712,19 @@
         "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group",
         "New business is won from Medical Equipment Manufacturing and Environmental Services companies: those are the lookalikes, not the stated profile",
         "A target is as large as the smallest to the largest of those just won (57 to 170 people) and in one of their countries (United Kingdom, United States). One of the right industry outside that range is either",
-        "Each company goes to an active Account Executive: any of them, since the idea names no rule for sharing them out"
+        "Each company goes to an active Account Executive: any of them, since the idea names no rule for sharing them out. Where a play gives a company the owner of the seed it came from, and that owner left, it goes to the fallback"
       ],
+      "seedOwners": {
+        "10056": "005SIM000000101AAA",
+        "10124": null,
+        "10165": "005SIM000000105AAA",
+        "10231": "005SIM000000102AAA",
+        "10363": "005SIM000000101AAA",
+        "10450": "005SIM000000101AAA",
+        "10470": null,
+        "10556": null,
+        "10628": "005SIM000000102AAA"
+      },
       "seeds": {
         "why": "Won a new-business deal in the last 45 days",
         "ids": [10056, 10124, 10165, 10231, 10363, 10415, 10437, 10450, 10470, 10556, 10628]

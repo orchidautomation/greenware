@@ -7,6 +7,9 @@
  *   bun scripts/twin-world.ts score <idea> --records <file.json>     score these records: ids, domains, emails, or
  *                                                                {"record": …, "owner": "<Salesforce or HubSpot id>" or null}
  *
+ * --fallback <id>, with either: the rep the play sends a row to when its owner left or is missing. Without it, write that
+ * row's owner as null.
+ *
  * `score --play` reads the factory in GW_HOME. It can't score lookalikes, check routing or see
  * what a workflow drops after its trigger: use --records for those.
  * Both print the comparison as JSON, and exit 1 unless the play is right, or 2 when it can't be scored.
@@ -17,7 +20,10 @@ import { answerKey, IDEAS, type Idea, keyText } from "../src/clay/twin-world/key
 import { KEY_PATH, parseRecords, type Score, score, scorePlay } from "../src/clay/twin-world/score.ts";
 import { loadFactory } from "../src/core/factory.ts";
 
-const [command, idea, from, value] = process.argv.slice(2);
+const argv = process.argv.slice(2);
+const at = argv.indexOf("--fallback");
+const fallback = at < 0 ? undefined : (argv.splice(at, 2)[1] ?? "").trim();
+const [command, idea, from, value, ...rest] = argv;
 function stop(why: string): never {
   console.error(why);
   process.exit(2);
@@ -32,14 +38,16 @@ if (command === "key") {
 } else if (command === "score") {
   if (!IDEAS.includes(idea as Idea)) stop(`score needs an idea: ${IDEAS.join(", ")}`);
   if (!value || (from !== "--play" && from !== "--records")) stop("score needs --play <client>/<play> or --records <file.json>");
+  if (fallback === "" || fallback?.startsWith("--")) stop("--fallback needs a rep's id: a Salesforce user id or a HubSpot owner id");
+  if (rest.length) stop(`score does not take ${rest.join(" ")}`);
   if (from === "--play" && !process.env.GW_HOME) stop("Set GW_HOME to the factory that holds the play");
   const [client = "", play = ""] = value.split("/");
   let result: Score;
   try {
-    result = from === "--records" ? score(idea as Idea, parseRecords(readFileSync(value, "utf8"))) : scorePlay(idea as Idea, loadFactory(process.env.GW_HOME!), { client, id: play });
+    result = from === "--records" ? score(idea as Idea, parseRecords(readFileSync(value, "utf8")), { fallback }) : scorePlay(idea as Idea, loadFactory(process.env.GW_HOME!), { client, id: play }, fallback);
   } catch (e) {
     stop((e as Error).message);
   }
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.pass ? 0 : 1);
-} else stop("usage: bun scripts/twin-world.ts key [--check] | score <idea> --play <client>/<play> | score <idea> --records <file.json>");
+} else stop("usage: bun scripts/twin-world.ts key [--check] | score <idea> --play <client>/<play> | score <idea> --records <file.json> [--fallback <id>]");

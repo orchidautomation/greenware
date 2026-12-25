@@ -190,13 +190,24 @@ function assertField(scope: Scope, id: string): void {
 }
 
 /** While set, comparing a blank answers null and `not` keeps it so, as SQL does; the fields that were blank are noted. */
-let openBlanks: Set<string> | null = null;
-/** `test`, except that a blank in `field` leaves it open: in every workspace (`always`), or in one with strictBlanks. */
-const unlessBlank = (field: string, get: (r: TwinRecord) => Value, test: Test, always = false): Test => (r) => {
-  if (!openBlanks || !(always || world.strictBlanks) || !blank(get(r))) return test(r);
-  openBlanks.add(field);
+let openBlanks: Map<string, "deal" | "record"> | null = null;
+/** `test`, except that a blank in `field` leaves it open: in every workspace (`always`, and on deals), or in one with strictBlanks. */
+const unlessBlank = (field: string, get: (r: TwinRecord) => Value, test: Test, { always = false, of = "record" as "deal" | "record" } = {}): Test => (r) => {
+  if (!openBlanks || !(always || of === "deal" || world.strictBlanks) || !blank(get(r))) return test(r);
+  openBlanks.set(field, of);
   return null;
 };
+
+/** An and (`by` false) or an or (`by` true): the first part to answer `by` settles it, and else one left open leaves it open. */
+function settle(parts: readonly Test[], r: TwinRecord, by: boolean): boolean | null {
+  let open = false;
+  for (const p of parts) {
+    const v = p(r);
+    if (v === by) return by;
+    open ||= v === null;
+  }
+  return open ? null : !by;
+}
 
 /**
  * The records a condition matches. Whether Clay counts a blank as different from a value is not recorded, so where
@@ -205,21 +216,24 @@ const unlessBlank = (field: string, get: (r: TwinRecord) => Value, test: Test, a
 function matching(records: readonly TwinRecord[], test: Test, subject: string): number[] {
   const ids = records.filter((r) => test(r)).map((r) => r.id);
   const counted = new Set(ids);
-  const fields = new Set<string>();
+  const fields = new Map<string, "deal" | "record">();
   let open = 0;
   try {
     for (const r of records) {
-      openBlanks = new Set();
+      openBlanks = new Map();
       if ((test(r) ?? false) === counted.has(r.id)) continue;
       open++;
-      for (const f of openBlanks) fields.add(f);
+      for (const [f, of] of openBlanks) fields.set(f, of);
     }
   } finally {
     openBlanks = null;
   }
   if (!open) return ids;
-  const [field] = fields;
-  throw new UnmodelledScope(`a negative condition on a blank value: ${[...fields].map((f) => `"${f}"`).join(" and ")} ${fields.size > 1 ? "are" : "is"} blank on some records, which changes the answer for ${open} ${subject}, and whether Clay counts a blank as different is not recorded. Say which you want${fields.size > 1 ? ", for each" : ""}. In a query, (${field} is_null or …) keeps the blanks and (${field} is_not_null and …) leaves them out, inside the same exists(…) for a deal field. In a filter, put NotEmpty beside the condition in its And group to leave them out, or Empty beside it in an Or group to keep them`);
+  const [[field, of]] = [...fields] as [[string, "deal" | "record"]];
+  const inFilter = of === "deal"
+    ? `put NotEmpty beside the condition in its And group to leave them out. To keep them, put Empty beside it in an Or group. If that And group has other deal conditions, make it an Or of two And groups instead: those conditions with ${field} Empty, and those conditions with this one`
+    : "put NotEmpty beside the condition in its And group to leave them out, or Empty beside it in an Or group to keep them";
+  throw new UnmodelledScope(`a negative condition on a blank value: ${[...fields.keys()].map((f) => `"${f}"`).join(" and ")} ${fields.size > 1 ? "are" : "is"} blank on some records, which changes the answer for ${open} ${subject}, and whether Clay counts a blank as different is not recorded. Say which you want${fields.size > 1 ? ", for each" : ""}. In a query, (${field} is_null or …) keeps the blanks and (${field} is_not_null and …) leaves them out${of === "deal" && subject !== "deals" ? ", inside the same exists(…)" : ""}.${subject === "deals" ? "" : ` In a filter, ${inFilter}`}`);
 }
 
 const JS_TYPES: Record<string, string> = { text: "string", url: "string", email: "string", number: "number", boolean: "boolean" };
@@ -291,7 +305,7 @@ function dealTest(id: string, op: DealOp, wanted: unknown, spelled: string, spel
   return unlessBlank(id, get, (r) => {
     const v = get(r);
     return blank(v) ? NEGATIVE.has(op) : holds(v!);
-  }, true);
+  }, { of: "deal" });
 }
 
 /**
@@ -299,16 +313,16 @@ function dealTest(id: string, op: DealOp, wanted: unknown, spelled: string, spel
  * same deal. A deal left open is not one that exists, as in SQL.
  */
 function companyHasDeal(test: Test): Test {
-  type Answer = { has: Set<number>; open: Map<number, Set<string>> };
+  type Answer = { has: Set<number>; open: Map<number, string[]> };
   const read = (): Answer => {
     const answer: Answer = { has: new Set(), open: new Map() };
     const outer = openBlanks;
     for (const d of deals()) {
       if (d.companyId === null) continue;
-      if (outer) openBlanks = new Set();
+      if (outer) openBlanks = new Map();
       const v = test(d);
       if (v) answer.has.add(d.companyId);
-      else if (v === null) answer.open.set(d.companyId, new Set([...(answer.open.get(d.companyId) ?? []), ...openBlanks!]));
+      else if (v === null) answer.open.set(d.companyId, [...(answer.open.get(d.companyId) ?? []), ...openBlanks!.keys()]);
     }
     openBlanks = outer;
     return answer;
@@ -319,7 +333,7 @@ function companyHasDeal(test: Test): Test {
   return (company) => {
     const { has, open } = openBlanks ? (asked ??= read()) : (counted ??= read());
     if (has.has(company.id)) return true;
-    for (const f of open.get(company.id) ?? []) openBlanks?.add(f);
+    for (const f of open.get(company.id) ?? []) openBlanks?.set(f, "deal");
     return false;
   };
 }
@@ -550,16 +564,6 @@ function compileWhere(text: string, root: Scope): Test {
     }
     return comparison();
   };
-  /** An and (`by` false) or an or (`by` true): the first part to answer `by` settles it, and else one left open leaves it open. */
-  const settle = (parts: Test[], r: TwinRecord, by: boolean): boolean | null => {
-    let open = false;
-    for (const p of parts) {
-      const v = p(r);
-      if (v === by) return by;
-      open ||= v === null;
-    }
-    return open ? null : !by;
-  };
   const and = (): Test => {
     const parts = [unary()];
     while (word("and")) {
@@ -699,8 +703,8 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     const tests = children.filter((c) => !isDealLeaf(c)).map((c) => filterTest(c, entity, scope));
     // One And group's deal leaves match one deal, as one opportunities.exists(…) does; an Or is met by any one of them.
     const dealTests = leaves.map(dealLeafTest);
-    if (dealTests.length) tests.push(companyHasDeal((d) => (or ? dealTests.some((t) => t(d)) : dealTests.every((t) => t(d)))));
-    return or ? (r) => tests.some((i) => i(r)) : (r) => tests.every((i) => i(r));
+    if (dealTests.length) tests.push(companyHasDeal((d) => settle(dealTests, d, or)));
+    return (r) => settle(tests, r, or);
   }
   if (n.type !== "BinOp") {
     if (n.type === "ColOp" && pathOf(n)[0] === "opportunity") throw new InvalidScope('a ColOp cannot collect "opportunity"; put the deal fields\' BinOps directly in the And group');
@@ -723,10 +727,12 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     return unlessBlank(key, value, (r) => {
       const at = instant(value(r));
       return (at !== null && at >= from && at <= to) !== negative;
-    }, negative);
+    }, { always: negative });
   }
   const type = scope.types.get(key);
-  if (type === "date" && !/^(?:Not)?Empty$/.test(String(n.operator))) assertComparable(key, type, [target ?? String(n.operator)]);
+  // Equal and NotEqual null ask about blanks, on a date too.
+  const asksBlank = target === null && /^(?:Not)?Equal$/.test(String(n.operator));
+  if (type === "date" && !asksBlank && !/^(?:Not)?Empty$/.test(String(n.operator))) assertComparable(key, type, [target ?? String(n.operator)]);
   if (/^(?:Not)?Equal$|^(?:Greater|Less)Than/.test(String(n.operator))) assertComparable(key, type, [target]);
   switch (n.operator) {
     case "Equal": return (r) => value(r) === target;

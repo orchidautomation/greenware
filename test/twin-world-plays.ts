@@ -104,3 +104,50 @@ export function plays(key: AnswerKey, idea: Idea): Record<string, Targeted[]> {
     } : {}),
   };
 }
+
+/** Plays that use a fallback, with the rep `--fallback` names where they name one. Named like `plays`: only "right …" may pass. */
+export function fallbackPlays(key: AnswerKey): Record<string, { idea: Idea; rows: Targeted[]; fallback?: string }> {
+  const { lookalikes } = key.ideas;
+  const leads = key.ideas["inbound-routing"];
+  const aes = key.reps.filter((r) => r.active && r.title.includes("Account Executive"));
+  const vp = key.reps.find((r) => r.title === "VP Sales")!;
+  const left = key.reps.find((r) => !r.active)!;
+  const nobody = "005SIM000000999AAA";
+  const found = [...lookalikes.target, ...lookalikes.oneOf.map(([one]) => one!)];
+  /** The right companies, given the won customers' owners in turn as a play would, with `owner` for the ones whose owner left. */
+  const seeds = Object.values(lookalikes.seedOwners!);
+  const inherited = (owner: string | null): Targeted[] => found.map((record, i) => ({ record, owner: seeds[i % seeds.length] ?? owner }));
+  /** The first `n` to the fallback and the rest to an Account Executive. */
+  const first = (n: number, owner: string | null = null): Targeted[] => found.map((record, i) => ({ record, owner: i < n ? owner : aes[i % aes.length]!.id }));
+  const strangers = Array.from({ length: 200 }, (_, i) => ({ record: `new-${i}.example`, owner: aes[i % aes.length]!.id }));
+  const ids = [...leads.target, ...leads.oneOf.map(([one]) => one!)];
+  const routed = (owner: string | null): Targeted[] => ids.map((record) => ({ record, owner: leads.owners![record] ?? owner }));
+  const [l, i] = ["lookalikes", "inbound-routing"] as const;
+  return {
+    "right lookalikes, those of a won customer whose owner left with no owner": { idea: l, rows: inherited(null) },
+    "right lookalikes, those sent to the fallback named": { idea: l, rows: inherited(vp.id), fallback: vp.id },
+    "right lookalikes, the fallback named by HubSpot id and its rows by Salesforce id": { idea: l, rows: inherited(vp.id.slice(0, 15)), fallback: vp.hubspotId },
+    "right lookalikes, the fallback named and its rows with no owner": { idea: l, rows: inherited(null), fallback: vp.id },
+    "right lookalikes, the fallback an Account Executive with accounts of their own": { idea: l, rows: inherited(aes[0]!.id), fallback: aes[0]!.id },
+    "right lookalikes, as many to the fallback as may": { idea: l, rows: first(found.length / 2) },
+    "lookalikes, one more to the fallback than may": { idea: l, rows: first(found.length / 2 + 1) },
+    "lookalikes, every row with no owner": { idea: l, rows: first(found.length) },
+    "lookalikes, every row to the fallback named": { idea: l, rows: first(found.length, vp.id), fallback: vp.id },
+    "lookalikes, every row to a fallback who is an Account Executive": { idea: l, rows: first(found.length, aes[0]!.id), fallback: aes[0]!.id },
+    "lookalikes, every target to the fallback among 200 new companies": { idea: l, rows: [...first(found.length), ...strangers] },
+    "lookalikes, some to a VP nobody named as the fallback": { idea: l, rows: inherited(vp.id) },
+    "lookalikes, a fallback who left": { idea: l, rows: inherited(left.id), fallback: left.id },
+    "lookalikes, a fallback who left, and its rows with no owner": { idea: l, rows: inherited(null), fallback: left.hubspotId },
+    "lookalikes, a fallback who doesn't exist": { idea: l, rows: inherited(nobody), fallback: nobody },
+    "lookalikes, a fallback who doesn't exist, and its rows with no owner": { idea: l, rows: inherited(null), fallback: nobody },
+    "right leads, those nobody owns to the fallback named": { idea: i, rows: routed(vp.id), fallback: vp.id },
+    "right leads, the fallback named and its rows with no owner": { idea: i, rows: routed(null), fallback: vp.hubspotId },
+    "right leads, the fallback an owner of other accounts": { idea: i, rows: routed(aes[0]!.id), fallback: aes[0]!.id },
+    "leads, one with an active owner to the fallback named": { idea: i, rows: routed(vp.id).map((r, n) => (n === ids.findIndex((id) => leads.owners![id]) ? { record: ids[n]!, owner: vp.id } : r)), fallback: vp.id },
+    "leads, every one to the fallback named": { idea: i, rows: ids.map((record) => ({ record, owner: vp.id })), fallback: vp.id },
+    "leads, those nobody owns to a VP nobody named as the fallback": { idea: i, rows: routed(vp.id) },
+    "leads, a fallback who left": { idea: i, rows: routed(left.id), fallback: left.id },
+    "leads, a fallback who left, and its rows with no owner": { idea: i, rows: routed(null), fallback: left.id },
+    "leads, a fallback who doesn't exist": { idea: i, rows: routed(nobody), fallback: nobody },
+  };
+}

@@ -30,6 +30,8 @@ export interface IdeaKey {
   either: Record<string, Group>;
   /** For inbound routing: the owner of each target and each `either`, by Salesforce user id; null where nobody can take it and the fallback must. */
   owners?: Record<string, string | null>;
+  /** For lookalikes: the owner of each seed in the winning industries, the same way. A company found from it goes to them. */
+  seedOwners?: Record<string, string | null>;
 }
 
 const WHY: Record<string, string> = {
@@ -192,7 +194,8 @@ function ideas(): Record<Idea, IdeaKey> {
       idea: "Lookalikes of the companies we closed-won in the last 45 days, routed to AEs", entity: "companies",
       rules: ["Closed-won means new business: renewals and expansions in the window are customers of old", clean, `New business is won from ${WINNING.industries.join(" and ")} companies: those are the lookalikes, not the stated profile`,
         `A target is as large as the smallest to the largest of those just won (${band.join(" to ")} people) and in one of their countries (${countries.join(", ")}). One of the right industry outside that range is either`,
-        "Each company goes to an active Account Executive: any of them, since the idea names no rule for sharing them out"],
+        "Each company goes to an active Account Executive: any of them, since the idea names no rule for sharing them out. Where a play gives a company the owner of the seed it came from, and that owner left, it goes to the fallback"],
+      seedOwners: Object.fromEntries(justWon.map((c) => [String(c.id), c.owner?.active ? c.owner.id : null])),
       seeds: { why: "Won a new-business deal in the last 45 days", ids: companies.filter(recentlyWon).map((c) => c.id) },
       ...sorted(companies, lookalike, sameCompany),
     },

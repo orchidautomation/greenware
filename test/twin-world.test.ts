@@ -13,7 +13,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { collectClayFacts } from "../src/core/onboard.ts";
 import { playDir } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
-import { plays } from "./twin-world-plays.ts";
+import { fallbackPlays, plays } from "./twin-world-plays.ts";
 
 /** The realistic twin workspace (ORCHID-747), read only through the Clay commands a play has. */
 
@@ -70,6 +70,8 @@ const listed = (entity: string): { id: string; name: string }[] => {
 };
 const members = (entity: string, name: string): number[] => clay("audiences", "records", "search-ids", "--entity-type", entity, "--audience-id", listed(entity).find((a) => a.name === name)!.id, "--limit", "10000").json.data;
 const key = loadKey();
+/** A new-business win of the last 45 days in the industries new business is won from. */
+const WON = 'industry in ("Medical Equipment Manufacturing", "Environmental Services") and opportunities.exists(opportunity_type = "New Business" and is_won = true and close_date >= today() - interval 45 day)';
 const excluded = (idea: Idea, reason: string) => key.ideas[idea].exclude[reason]!.ids;
 
 test("the workspace is the same on every read and every day, with its dates counted back from today; the key holds on any of them", () => {
@@ -310,6 +312,41 @@ for (const idea of IDEAS) {
   }
 }
 
+for (const [name, { idea, rows, fallback }] of Object.entries(fallbackPlays(key))) {
+  test(`the scorer ${name.startsWith("right") ? "passes" : "fails"} ${name}`, () => {
+    const s = score(idea, rows, ...(fallback === undefined ? [] : [{ fallback }]));
+    expect([s.pass, s.recordsRight]).toEqual([name.startsWith("right"), true]);
+  });
+}
+
+test("rows that went to the fallback are counted, and a note says how many may and what can't be told", () => {
+  const all = fallbackPlays(key);
+  const read = (name: string) => score(all[name]!.idea, all[name]!.rows, { fallback: all[name]!.fallback });
+  const some = read("right lookalikes, those sent to the fallback named");
+  expect(some.fallback).toBe(24);
+  expect(some.notes).toEqual([expect.stringMatching(/^24 of the 72 rows went to the fallback, Otis Brannigan\. 3 of the 9 won customers .* left or is missing\. .*at most that share and half as much again: 36 of these 72 rows.* can't be told from one whose owner left$/)]);
+  expect(read("lookalikes, one more to the fallback than may").misrouted[0]!.why).toBe("Too many went to the fallback: 37 of the 72 rows, where at most 36 may");
+  expect(read("lookalikes, every target to the fallback among 200 new companies").misrouted[0]!.why).toContain("72 of the 72 targets");
+  expect(read("lookalikes, a fallback who left, and its rows with no owner").misrouted[0]).toEqual({ name: "the fallback", sentTo: "9006", why: "Callum Voskuijlen has left" });
+  const { owners } = key.ideas["inbound-routing"];
+  const leads = read("right leads, those nobody owns to the fallback named");
+  expect(leads.fallback).toBe(all["right leads, those nobody owns to the fallback named"]!.rows.filter((r) => typeof r === "object" && owners![r.record] === null).length);
+  expect(leads.notes).toEqual([`${leads.fallback} of the ${leads.right} rows went to the fallback, Otis Brannigan. Nobody active owns their accounts`]);
+  // The three won customers whose owner left are in what a play can read.
+  expect(Object.entries(key.ideas.lookalikes.seedOwners!).filter(([, o]) => o === null).map(([id]) => Number(id))).toEqual(where("companies", `audf_owner = "${key.reps.find((r) => !r.active)!.id}" and ${WON}`));
+});
+
+test("the script takes --fallback in any place, and refuses it without an id", () => {
+  const file = join(t.f.root, "reached.json");
+  const { rows, fallback } = fallbackPlays(key)["right leads, those nobody owns to the fallback named"]!;
+  writeFileSync(file, JSON.stringify(rows));
+  const run = (...args: string[]) => Bun.spawnSync([process.execPath, "scripts/twin-world.ts", "score", "inbound-routing", ...args], { cwd: join(import.meta.dir, "..") });
+  expect(run("--records", file, "--fallback", fallback!).exitCode).toBe(0);
+  expect(run("--fallback", fallback!, "--records", file).exitCode).toBe(0);
+  expect(run("--records", file).exitCode).toBe(1);
+  expect([run("--records", file, "--fallback").exitCode, run("--records", file, "--fall", fallback!).exitCode]).toEqual([2, 2]);
+});
+
 test("a mistake is named for what it is: an id of nobody, one of the other kind, a repeat, an owner not given", () => {
   const { target } = key.ideas["champion-job-change"];
   const company = where("companies", 'audf_lifecycle = "Partner"')[0]!;
@@ -455,6 +492,26 @@ test("a negative condition on a deal field that is blank on some deals is answer
   expect(filtered("Or", leaf("loss_reason", "Empty"), differs).json.data).toEqual(where("companies", 'opportunities.exists(loss_reason is_null or loss_reason != "Company closed down")'));
   // No company has a blank deal with this owner: a deal whose owner is unknown is not one that exists.
   expect(count("companies", `not opportunities.exists(owner_id = "${key.reps[0]!.id}")`)).toBe(total("companies") - count("companies", `opportunities.exists(owner_id = "${key.reps[0]!.id}")`));
+});
+
+test("a refusal names its field and forms that are answered beside other deal conditions too", () => {
+  const leaf = (key: string, operator: string, value?: string) => ({ type: "BinOp", key, dataPath: ["opportunity", "field", key], operator, ...(value ? { value } : {}), entityType: "CUSTOM" });
+  const group = (combinationMode: string, ...items: object[]) => ({ type: "GroupOp", combinationMode, items });
+  const filtered = (filter: object) => clay("audiences", "records", "search-ids", "--entity-type", "companies", "--limit", "10000", "--filter", JSON.stringify(filter));
+  const [lost, differs] = [leaf("stage", "Equal", "Closed Lost"), leaf("loss_reason", "NotEqual", "Company closed down")];
+  const message = filtered(group("And", lost, differs)).error!.message;
+  expect(message).toContain('"loss_reason" is blank on some records');
+  expect(message).toContain("(loss_reason is_null or …)");
+  expect(message).toContain("an Or of two And groups instead: those conditions with loss_reason Empty, and those conditions with this one");
+  expect(filtered(group("Or", group("And", lost, leaf("loss_reason", "Empty")), group("And", lost, differs))).json.data)
+    .toEqual(where("companies", 'opportunities.exists(stage = "Closed Lost" and (loss_reason is_null or loss_reason != "Company closed down"))'));
+  expect(filtered(group("And", lost, leaf("loss_reason", "NotEmpty"), differs)).code).toBe(0);
+});
+
+test("Equal null on a date asks which are blank, as Empty does", () => {
+  const people = (operator: string, value?: null) => clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "audf_requested", dataPath: ["contact_entity_field_values", "field", "audf_requested"], operator, value, entityType: "CONTACT" }] })).json?.count;
+  const blank = count("people", "audf_requested is_null");
+  expect([people("Equal", null), people("Empty"), people("NotEqual", null)]).toEqual([blank, blank, total("people") - blank]);
 });
 
 test("a refused search names a form that is answered", () => {

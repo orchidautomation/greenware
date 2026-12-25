@@ -10,6 +10,7 @@ import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGN
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
+import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
@@ -1076,7 +1077,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
       checkInPlaceUpdates(dir, errors, prereqs);
-      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...checkFieldMap(dir, prereqs));
+      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...fieldFilterErrors(prereqs), ...checkFieldMap(dir, prereqs));
       if (prereqs?.fields.length) {
         try {
           const { fresh, total, clashes } = planFieldBudget(dir, prereqs.fields, play);
