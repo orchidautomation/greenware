@@ -291,6 +291,11 @@ describe("the ruling a finding cites is checked against what the person ruled on
       expect(await audit(ref, human({ area: "style", finding: "The step names are too long to read", ruling }))).toMatchObject({ stage: "audit", status: "manual" });
       resetForRetry(t.f, ref, "audit");
     }
+    // Nor one that keeps the area and not how serious it was.
+    const now = loadPlay(t.f, ref);
+    savePlay(t.f, { ...now, accepted: now.accepted!.map((r) => (r.findingText ? { ...r, area: "style" } : r)) });
+    expect(await audit(ref, human({ area: "style", finding: "The step names are too long to read", ruling: id }))).toMatchObject({ stage: "audit", status: "manual" });
+    resetForRetry(t.f, ref, "audit");
     // The same finding, in another place in the report: the play isn't stuck on an older ruling.
     expect(await audit(ref, human({ severity: "suggestion", finding: "Shorter" }), human({ area: "style", finding: "The step names are a bit long", ruling: id }))).toMatchObject({ stage: "gate_b", status: "gate" });
   });
