@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { followable, plain, short } from "./open-decisions.ts";
+import { followable, openInSpec, plain, short } from "./open-decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { asksToWait, isYes, oneLine } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
@@ -193,6 +193,10 @@ export function renderDecisions(dir: string, kind: Deliverable, before: string |
   return [];
 }
 
+/** A spec without the unknowns (`U1: …`) that say which of these decisions asks for them. */
+const namedAway = (spec: string, ids: ReadonlySet<string>): string =>
+  spec.split("\n").filter((line) => !(/^\s*(?:[-*+]\s+)?(?:\*\*)?U\d+\b/.test(line) && [...line.matchAll(/`([^`]+)`/g)].some((m) => ids.has(m[1]!)))).join("\n");
+
 const EXAMPLE = '{"id":"watch-scope","question":"Who is watched?","options":[{"id":"all","action":"approve","what":"Watch everyone at customer accounts"},{"id":"champions","action":"later","what":"Load the champion list, then watch only champions"}],"recommended":"all"}';
 
 /**
@@ -233,8 +237,14 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
   if (kind === "workflow" && !entries.length && existsSync(join(dir, "needs-ruling.md"))) {
     errors.push(`needs-ruling.md is written by Greenware from ${file} "decisions". Delete it and put each question there, with a recommended answer that works if the person approves: ${EXAMPLE}`);
   }
-  if (buildsFunction(kind) && existsSync(join(dir, "spec.md")) && /^#{2,6}\s+Open decisions\b/im.test(readFileSync(join(dir, "spec.md"), "utf8"))) {
+  const spec = buildsFunction(kind) && existsSync(join(dir, "spec.md")) ? readFileSync(join(dir, "spec.md"), "utf8") : "";
+  if (/^#{2,6}\s+Open decisions\b/im.test(spec)) {
     errors.push(`spec.md: leave out "## Open decisions". Put each one in ${file} "decisions", and Greenware shows them to the person: ${EXAMPLE}`);
+  } else if (entries.length) {
+    // Gate A asks the data and nothing else, so a question that is only in the text would never be asked.
+    for (const q of openInSpec(namedAway(spec, ids))) {
+      errors.push(`spec.md asks the person something ${file} "decisions" doesn't: "${short(q.question)}". Gate A asks only what is in "decisions": put it there. If a decision there already asks it, write that decision's id in backticks on its U line. If it is settled, state it as an assumption, under a heading that doesn't say open, decision or ruling`);
+    }
   }
   return errors;
 }

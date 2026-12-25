@@ -342,6 +342,20 @@ test("a function's and a routine's decisions are in contract.json, bound to the 
   }
   expect(decisionErrors(folder([mail], { "spec.md": "## Goal\nx\n## Open decisions\n1. Another? Recommended: yes\n" }, "contract.json"), "function").join()).toContain('leave out "## Open decisions"');
 });
+test("a question a function's spec asks only in its text is never skipped beside its decisions", () => {
+  const spec = (body: string, decisions: Raw[] = [mail]) => decisionErrors(folder(decisions, { "spec.md": `## Goal\nx\n${body}\n## Acceptance criteria\n1. Normalizes a domain. (A1)\n` }, "contract.json"), "function").join("\n");
+  // Each of these is asked at Gate A when the spec has no decisions, so beside them it has to fail Spec.
+  for (const body of [
+    "## Decisions for the client\n1. Cap at 5 credits?",
+    "## Scope\n1. On a miss? Recommendation: null.",
+    "## Assumptions\nU1: which cap? Needs your ruling.",
+    "## Assumptions\nU1: which cap? Needs your ruling, unlike `another-one`.",
+  ]) {
+    expect([body, spec(body)]).toEqual([body, expect.stringContaining("Gate A asks only what is in \"decisions\"")]);
+    expect([body, spec(body, [])]).toEqual([body, ""]);
+  }
+  for (const body of ["## Assumptions\nU1: needs a ruling: asked at Gate A in `personal-email`", "## Assumptions\nU1: only work domains count.", "## Scope\n1. Trim the domain.\n2. Lowercase it."]) expect([body, spec(body)]).toEqual([body, ""]);
+});
 
 describe("no stage after the approval changes what was decided", () => {
   /** The sample play of `kind`, past Gate A, with an agent that also does `edit` to the decisions on its first try at `stage`. */
