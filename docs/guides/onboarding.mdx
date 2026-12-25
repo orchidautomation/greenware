@@ -226,50 +226,61 @@ A client's stated customer profile is often older than its sales. `gw client icp
 gw client icp acme
 ```
 
-On an invented client that says it sells to construction companies and mostly loses there (shortened):
+On an invented client that says it sells to construction companies and hospitals:
 
 ```txt
-acme's customer profile and its wins disagree: one decision for you.
+Acme: should plays stop targeting Construction?
 
-Acme wins far less often in part of its stated profile: Construction and
-201–2,000 employees. Most of its wins come from 51–200 employees; Field Services
-or Hospital and Health Care. Is the gap on purpose, such as moving upmarket, or
-should plays follow the wins?
-  - Focus on where it wins: 51–200 employees; Field Services or Hospital and
-  Health Care. Holds 88% of past wins (51 of 58) and wins 62% of the companies
-  inside (51 of 82). (recommended)
-  - Widen the stated profile: 51–2,000 employees; Construction or Hospital and
-  Health Care. Holds 81% of past wins (47 of 58) and wins 28% of the companies
-  inside (47 of 167).
-  - Keep the stated profile: 200–2,000 employees; Construction. Holds 12% of
-  past wins (7 of 58) and wins 7% of the companies inside (7 of 97).
+Construction: won 5 of 135 (4%) in the last 12 months. Everyone else: 70 of 130
+(54%).
+No single quarter explains it, and it is 7% of the value won.
 
-? Industry: Field Services or Hospital and Health Care (stated: Construction)
-  The stated Construction: 7 of 58 won companies (12%) are inside. Win rate: 7%
-  (7 of 97) inside, 62% (51 of 82) outside. Most won: Hospital and Health Care
-  (40), Field Services (11), Construction (7). Won far less often than the rest,
-  all year: Construction (7 won, 90 lost). Won far more often: Field Services
-  (11 won, 1 lost), Hospital and Health Care (40 won, 30 lost). Field Services
-  is a small group, but clearly ahead even allowing for chance.
+1. Stop targeting Construction (recommended)
+   Plays target: 51–500 employees; United States or Canada; Hospital and Health
+   Care (130 companies in Clay).
+   Gives up 5 past wins, 7% of the value won. Holds 70 of 75 past wins, and won
+   70 of 130 (54%) of such companies.
 
-next: gw client icp acme --accept
-  or  gw client icp acme --accept --set rule=wider
-  or  gw client icp acme --accept --set rule=stated
-  or, to correct a part first:  gw client icp acme --accept --set size=50-1,000
+2. Keep what was stated
+   Plays target: 51–500 employees; United States or Canada; Hospital and Health
+   Care or Construction (277 companies in Clay).
+   Plays keep going where 130 of 135 were lost. Holds 75 of 75 past wins, and
+   won 75 of 265 (28%) of such companies.
+
+Kept as stated, and in no filter: exclude our customers.
+
+Check first
+- 12 companies there have an open deal: plays would stop finding more like them.
+- Canada stays: 1 of 41 won, but nearly all in the industries it loses in
+  anyway, so the deals can't say the country is the reason.
+
+Option 1:  gw client icp acme --accept --expect c8cccd651bfc515502e1ea3328c62ad1d2313a206c9e47403741935ec17a9809
+Option 2:  gw client icp acme --accept --expect c8cccd651bfc515502e1ea3328c62ad1d2313a206c9e47403741935ec17a9809 --set rule=stated
+To correct a part, add for example: --set size=50-1,000
+next: gw client icp acme --details
 ```
 
-The wins open the decision; you make it. Each option shows the share of past wins it holds and how often the client wins inside it. Read three things before you answer:
+The wins open the decision; you make it. Copy the command under the option you want: the hash in it is the profile you just read, and gw saves nothing if that changed in the meantime. Three things to think of before you answer:
 
-- **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same proposals.
-- **What was left out?** Blank fields, duplicates, deals with no company and renewals are listed with their numbers, never counted as evidence.
-- **Is it new business?** When Clay's deal types don't say, the output does, and names them. Tell it once, look at the new counts, then approve:
+- **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
+- **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
+- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, look at the new counts, then approve with the hash printed there:
 
 ```bash
-gw client icp acme --accept --set deal_type="New Logo, Outbound"
-gw client icp acme --accept
+gw client icp acme --accept --expect <hash> --set deal_type="New Logo, Outbound"
 ```
 
-Your yes saves one profile as the `icp.company.default` standard, with a filter Clay has counted. Decompose, Research, Spec and Plan read it with the other standards, and a play that aims outside it says so in one line at [Gate A](/guides/running-plays#gate-a). All flags: [`gw client icp`](/reference/cli#gw-client-icp).
+What the client rules out ("never contact union contractors") is kept word for word whichever option you take, and never proposed as a market. If gw can't match an exclusion to a value in Clay ("no agencies"), it proposes no new market at all.
+
+Your yes saves one profile as the `icp.company.default` standard, with a filter Clay has counted, and names the plays that were planned for another profile:
+
+```txt
+1 play was planned for another profile and needs a replan:
+  acme/p-01  at Gate B
+    gw reject acme/p-01 --gate B --to plan --comment "plan it for the approved customer profile"
+```
+
+Decompose, Research, Spec and Plan read it with the other standards, and a play that aims outside it says so in one line at [Gate A](/guides/running-plays#gate-a). All flags: [`gw client icp`](/reference/cli#gw-client-icp).
 
 ### Functions that write to a system of record
 
@@ -456,7 +467,7 @@ The suppression row appears as a gap only when the client's Clay plan has no Aud
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
 | `clients/<id>/fields.yaml` | the client's own field for each concept | `gw client decide <id> fields.<concept>`, or accepting research's proposal |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
-| `clients/<id>/icp.json` | the approved customer profile, with its filter, count and date | `gw client icp <id> --accept` |
+| `clients/<id>/icp.json` | the approved customer profile, with its filter, count and date | `gw client icp <id>`, then the `--accept` command it prints |
 | `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |
 
 ## MCP servers for research

@@ -302,6 +302,9 @@ export function parseWriteSwitch(spec: string): WriteSwitch {
   return { function: m[1]!, writesWhen };
 }
 
+/** How the approved customer profile's standard starts its implementation (icp.ts writes it). */
+export const ICP_FILTER = "Filter on companies: `";
+
 /** Parse `--precedes "t_freecheck before findymail"`. */
 export function parsePrecedes(spec: string): Precedes {
   const m = /^\s*(.+?)\s+before\s+(.+?)\s*$/.exec(spec);
@@ -337,10 +340,12 @@ export function setStandard(
     const requiresInput = keep(s.requiresInput, prev?.requiresInput);
     const precedes = keep(s.precedes, prev?.precedes);
     const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
+    // The customer profile's filter was counted for its rule: a rule typed by hand doesn't keep it.
+    const kept = prev?.implementation.startsWith(ICP_FILTER) && rule.trim() !== prev.rule ? "" : prev?.implementation;
     const next = Standard.parse({
       key: s.key,
       rule: rule.trim(),
-      implementation: (s.implementation ?? prev?.implementation ?? "").trim(),
+      implementation: (s.implementation ?? kept ?? "").trim(),
       golden: s.golden ?? prev?.golden ?? [],
       ...(requiresInput?.length ? { requiresInput } : {}),
       ...(precedes?.length ? { precedes } : {}),

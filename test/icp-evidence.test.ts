@@ -1,177 +1,159 @@
-/** What may be dropped from a stated customer profile, and when dropping is recommended (ORCHID-745). */
-import { afterAll, afterEach, expect, test } from "bun:test";
-import { type Factory, loadClient } from "../src/core/factory.ts";
-import { approvedProfile, ICP_STANDARD, icpPart } from "../src/core/icp.ts";
-import { type Band, type Company, focusOn, ICP_LIMITS, shareRange } from "../src/core/icp-evidence.ts";
-import type { Rule } from "../src/core/icp-rule.ts";
-import { setStandard } from "../src/core/standards.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
-import { fakeCrm, type Scenario } from "./icp-clay.ts";
-
-const made: TempFactory[] = [];
-const before = process.env.GW_CLAY_BIN;
-afterEach(() => {
-  if (before === undefined) delete process.env.GW_CLAY_BIN;
-  else process.env.GW_CLAY_BIN = before;
-});
-afterAll(() => made.forEach((t) => t.cleanup()));
-
-async function read(name: Scenario["name"], stated: string): Promise<{ f: Factory; collect: () => Promise<string[]>; fact: (key: string) => { says: string; evidence: string; ask?: { question: string; options: string[]; recommended: string } } }> {
-  const t = tempFactory();
-  made.push(t);
-  t.f.config.clay = "live";
-  process.env.GW_CLAY_BIN = fakeCrm(t.f.root, { name }).bin;
-  setStandard(t.f, "acme", { key: ICP_STANDARD, rule: stated });
-  const collect = () => icpPart.collect(t.f, loadClient(t.f, "acme"));
-  await collect();
-  return { f: t.f, collect, fact: (key) => icpPart.section(t.f, "acme")!.facts.find((x) => x.key === key)! };
-}
-
-test("a stated industry and size that lose all year: focus is recommended, beside the wider and the stated profile, each with its numbers", async () => {
-  const { f, collect, fact } = await read("losesWhereItSays", "Construction, 200-2,000 employees");
-  const ask = fact("rule").ask!;
-  expect(ask.options).toEqual([
-    "Focus on where it wins: 51–200 employees; Field Services or Hospital and Health Care. Holds 88% of past wins (51 of 58) and wins 62% of the companies inside (51 of 82).",
-    "Widen the stated profile: 51–2,000 employees; Construction or Hospital and Health Care. Holds 81% of past wins (47 of 58) and wins 28% of the companies inside (47 of 167).",
-    "Keep the stated profile: 200–2,000 employees; Construction. Holds 12% of past wins (7 of 58) and wins 7% of the companies inside (7 of 97).",
-  ]);
-  expect(ask.recommended).toBe(ask.options[0]!);
-  expect(ask.question).toBe("Acme wins far less often in part of its stated profile: Construction and 201–2,000 employees. Most of its wins come from 51–200 employees; Field Services or Hospital and Health Care. Is the gap on purpose, such as moving upmarket, or should plays follow the wins?");
-  expect(fact("industries").evidence).toContain("Won far less often than the rest, all year: Construction (7 won, 90 lost). Won far more often: Field Services (11 won, 1 lost), Hospital and Health Care (40 won, 30 lost). Field Services is a small group, but clearly ahead even allowing for chance.");
-  expect(fact("rule").evidence).toContain("The sizes and industries it wins least in are mostly the same companies, so the deals can't say which of them is the cause.");
-  // A person may take any of the three. What they turned down isn't asked again, nor is widening the narrow one they chose.
-  icpPart.accept(f, "acme", { rule: "wider" }, "dana");
-  expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 51, max: 2000 } });
-  await collect();
-  expect(fact("rule").ask).toBeUndefined();
-  icpPart.accept(f, "acme", { rule: "focus" }, "dana");
-  expect(approvedProfile(f, "acme")).toMatchObject({ rule: { size: { min: 51, max: 200 }, industries: ["hospital and health care", "field services"] }, cut: { count: 82 } });
-  await collect();
-  expect(fact("rule").ask).toBeUndefined();
-});
-
-test("a person who chose the narrow profile isn't asked to widen it at the next reading", async () => {
-  const { f, collect, fact } = await read("twoMarkets", "Construction, 200-2,000 employees");
-  expect(fact("rule").ask!.recommended).toStartWith("Focus on where it wins: 51–200 employees; Hospital and Health Care. Holds 54% of past wins");
-  icpPart.accept(f, "acme", { rule: fact("rule").ask!.recommended }, "dana");
-  await collect();
-  expect(fact("rule")).toMatchObject({ says: "Companies with 51–200 employees; industry: Hospital and Health Care." });
-  expect(fact("rule").ask).toBeUndefined();
-});
-
-const keeps: Array<[string, Scenario["name"], string, { size?: [number, number]; industries: string[]; note?: string }]> = [
-  ["a market just entered, with nine closed deals", "newMarket", "Hospital and Health Care, 1,000-5,000 employees", { size: [1000, 5000], industries: ["Hospital and Health Care"], note: "Too few to judge, so kept: Hospital and Health Care (1 won, 8 lost)." }],
-  ["a market entered five months ago, with many quick losses", "newMarketFast", "Hospital and Health Care, 1,000-5,000 employees", { size: [1000, 5000], industries: ["Hospital and Health Care"], note: "one quarter explains it or its deals are too recent, so kept: Hospital and Health Care (2 won, 48 lost)" }],
-  ["losses that all came in one bad quarter", "badQuarter", "Construction, 200-2,000 employees", { size: [200, 2000], industries: ["Construction"], note: "so kept: Construction (9 won, 54 lost)" }],
-  ["a bad quarter among ordinary ones", "badQuarterMild", "Construction, 200-2,000 employees", { size: [200, 2000], industries: ["Construction"], note: "so kept: Construction (18 won, 52 lost)" }],
-  ["only won deals recorded", "wonOnly", "Construction, 200-2,000 employees", { size: [200, 2000], industries: ["Construction"] }],
-  ["losses recorded by one team only", "lossesInOnePlace", "Field Services or Construction", { industries: ["Field Services", "Construction"] }],
-  ["15 closed deals", "fifteen", "Construction, 200-2,000 employees", { size: [200, 2000], industries: ["Construction"] }],
-  ["a stated profile that is right, one half weaker than the other", "right", "Field Services or Construction, 200-2,000 employees", { size: [200, 2000], industries: ["Field Services", "Construction"] }],
-];
-for (const [what, scenario, stated, kept] of keeps) {
-  test(`never proposes dropping what was stated: ${what}`, async () => {
-    const { f, fact } = await read(scenario, stated);
-    expect((fact("rule").ask?.options ?? []).filter((o) => o.startsWith("Focus"))).toEqual([]);
-    if (kept.note) expect(fact("industries").evidence).toContain(kept.note);
-    icpPart.accept(f, "acme", {}, "dana");
-    const rule = approvedProfile(f, "acme")!.rule;
-    for (const x of kept.industries) expect(rule.industries).toContain(x.toLowerCase());
-    if (kept.size) expect([rule.size!.min! <= kept.size[0], rule.size!.max! >= kept.size[1]]).toEqual([true, true]);
-  });
-}
-
-test("a profile nothing could be judged against says why, and counts nothing as judged", async () => {
-  expect((await read("wonOnly", "Construction")).fact("rule").evidence).toContain("Nothing stated was judged for dropping: no lost deals are recorded.");
-  const few = await read("fifteen", "Construction");
-  expect(few.fact("rule").evidence).toContain("with 15 companies that closed a deal, there are too few to judge");
-  expect(few.fact("industries").evidence).not.toContain("Too few to judge");
-  expect((await read("opaqueTypes", "200-2,000 employees")).fact("rule").evidence).toContain("renewals and expansions may be mixed in");
-});
-
-test("a country whose losses come from an industry that is dropped anyway is kept when its other companies buy", async () => {
-  const { fact } = await read("notTheCause", "Field Services or Construction in the United States or Canada");
-  expect(fact("rule").ask!.recommended).toStartWith("Focus on where it wins: United States or Canada; Field Services. Holds 96% of past wins");
-});
-
-// The judging alone: no Clay.
+/** What the deals can and can't settle about a stated customer profile (ORCHID-745): the judging alone, with no Clay. */
+import { expect, test } from "bun:test";
+import { type Band, clear, type Company, extend, ICP_LIMITS, judge, shareRange, without } from "../src/core/icp-evidence.ts";
+import { type Bars, barsIn, type Rule } from "../src/core/icp-rule.ts";
 
 const BANDS: Band[] = [{ lo: 1, hi: 50 }, { lo: 51, hi: 200 }, { lo: 201, hi: 500 }, { lo: 501, hi: 1000 }, { lo: 1001, hi: 5000 }];
-const group = (industry: string, size: number, won: number, lost: number): Company[] =>
-  Array.from({ length: won + lost }, (_, i) => ({ won: i < won, quarters: [0, 1, 2, 3].map((q) => (q === i % 4 ? i < won : null)), size: { lo: size, hi: size }, countries: "US", industries: industry }));
+const group = (industry: string, size: number, won: number, lost: number, more: Partial<Company> = {}): Company[] =>
+  Array.from({ length: won + lost }, (_, i) => ({ won: i < won, quarters: [0, 1, 2, 3].map((q) => (q === i % 4 ? i < won : null)), size: { lo: size, hi: size }, countries: "US", industries: industry, ...more }));
 const rule = (over: Partial<Rule>): Rule => ({ size: null, countries: null, industries: null, also: [], ...over });
-const focus = (companies: Company[], stated: Rule, wider = stated, barred: (k: string) => boolean = () => false) => focusOn(companies, stated, wider, BANDS, barred);
+const AB = rule({ industries: ["a", "b"] });
+const deals = { priced: false, untyped: [] };
+const drops = (companies: Company[], stated: Rule, read: Parameters<typeof judge>[3] = deals) => judge(companies, stated, BANDS, read).dropped.map((x) => x.key);
+const why = (companies: Company[], stated: Rule, read: Parameters<typeof judge>[3] = deals) => judge(companies, stated, BANDS, read).kept.map((x) => [x.key, x.why]);
+const NONE: Bars = barsIn([], []);
+const adds = (companies: Company[], stated: Rule, bars = NONE) => extend(companies, stated, BANDS, bars).added.map((x) => x.key);
 
 test("29 companies are never dropped, however bad; 30 are", () => {
   const rest = group("a", 100, 40, 40);
-  const few = focus([...rest, ...group("b", 100, 0, 29)], rule({ industries: ["a", "b"] }));
-  expect(few.rule).toBeNull();
-  expect(few.parts.industries.few).toEqual([{ key: "b", won: 0, lost: 29 }]);
-  expect(focus([...rest, ...group("b", 100, 0, 30)], rule({ industries: ["a", "b"] })).rule!.industries).toEqual(["a"]);
+  expect(drops([...rest, ...group("b", 100, 0, 29)], AB)).toEqual([]);
+  expect(why([...rest, ...group("b", 100, 0, 29)], AB)).toEqual([["b", "few"]]);
+  expect(drops([...rest, ...group("b", 100, 0, 30)], AB)).toEqual(["b"]);
 });
 
 test("a weaker industry, won over half as often as the rest, is ordinary variation", () => {
-  expect(focus([...group("a", 100, 200, 200), ...group("b", 100, 108, 292)], rule({ industries: ["a", "b"] })).rule).toBeNull();
-  expect(focus([...group("a", 100, 200, 200), ...group("b", 100, 80, 320)], rule({ industries: ["a", "b"] })).rule!.industries).toEqual(["a"]);
+  expect(drops([...group("a", 100, 200, 200), ...group("b", 100, 108, 292)], AB)).toEqual([]);
+  expect(drops([...group("a", 100, 200, 200), ...group("b", 100, 80, 320)], AB)).toEqual(["b"]);
 });
 
 test("a group isn't judged against others with no losses recorded", () => {
-  expect(focus([...group("a", 100, 60, 0), ...group("b", 100, 6, 50)], rule({ industries: ["a", "b"] })).rule).toBeNull();
-});
-
-test("a focus that would leave out most of the wins is shown, not recommended", () => {
-  const f = focus([...group("a", 100, 2, 60), ...group("b", 100, 30, 5), ...["c", "d", "e"].flatMap((k) => group(k, 100, 15, 45))], rule({ industries: ["a", "b"] }));
-  expect(f).toMatchObject({ clear: false, rule: { industries: ["b"] } });
+  expect(drops([...group("a", 100, 60, 0), ...group("b", 100, 6, 50)], AB)).toEqual([]);
 });
 
 test("a gap that chance could explain drops nothing", () => {
   // 7% against 25%, on 30 and 80 companies: the two ranges overlap. On ten times as many they don't.
-  const at = (times: number) => focus([...group("a", 100, 20 * times, 60 * times), ...group("b", 100, 2 * times, 28 * times)], rule({ industries: ["a", "b"] })).rule;
-  expect(at(1)).toBeNull();
-  expect(at(10)!.industries).toEqual(["a"]);
+  const at = (times: number) => drops([...group("a", 100, 20 * times, 60 * times), ...group("b", 100, 2 * times, 28 * times)], AB);
+  expect(at(1)).toEqual([]);
+  expect(at(10)).toEqual(["b"]);
 });
 
-test("a small group is added only when its record is lopsided, never when it is excluded or tiny", () => {
-  const base = [...group("a", 100, 30, 60), ...group("b", 100, 2, 60)];
-  const with_ = (won: number, lost: number, barred?: (k: string) => boolean) => focus([...base, ...group("c", 100, won, lost)], rule({ industries: ["a", "b"] }), undefined, barred).parts.industries.added.map((x) => x.key);
-  expect(with_(22, 2)).toEqual(["c"]);
-  // Over twice the others' rate, on 12 companies: chance could do that.
-  expect(with_(6, 6)).toEqual([]);
-  expect(with_(9, 0)).toEqual([]);
-  expect(with_(22, 2, (k) => k === "c")).toEqual([]);
+test("one bad quarter among ordinary ones drops nothing", () => {
+  const bad = group("b", 100, 0, 22).map((c) => ({ ...c, quarters: [null, false, null, null] }));
+  expect(why([...group("a", 100, 70, 30), ...group("b", 100, 18, 30), ...bad], AB)).toEqual([["b", "unsteady"]]);
 });
 
-test("the size range follows where wins outnumber losses, not the span from the smallest win to the largest", () => {
-  const companies = [...group("a", 20, 1, 10), ...group("a", 120, 40, 30), ...group("a", 300, 1, 11), ...group("a", 800, 2, 24), ...group("a", 1500, 4, 50)];
-  expect(focus(companies, rule({ size: { min: 200, max: 2000 } })).rule!.size).toEqual({ min: 51, max: 200 });
-  // A band in the middle that does fine is not swept out with its poor neighbours.
+const inCanada = { countries: "CA" };
+const TWO = rule({ industries: ["a", "b"], countries: ["US", "CA"] });
+test("each drop is judged outside the others, and stays when fewer than 30 companies are left", () => {
+  const base = [...group("a", 100, 60, 40), ...group("b", 100, 3, 70), ...group("b", 100, 2, 60, inCanada)];
+  expect(drops([...base, ...group("a", 100, 0, 29, inCanada)], TWO)).toEqual(["b"]);
+  expect(why([...base, ...group("a", 100, 0, 29, inCanada)], TWO)).toEqual([["CA", "shadowed"]]);
+  // With 60 companies of its own that lose as well, Canada is poor by itself.
+  expect(drops([...base, ...group("a", 100, 2, 58, inCanada)], TWO)).toEqual(["b", "CA"]);
+});
+
+test("two that lose only together both stay: the deals can't say which is the reason", () => {
+  const companies = [...group("a", 100, 60, 40), ...group("b", 100, 2, 80, inCanada)];
+  expect(drops(companies, TWO)).toEqual([]);
+  expect(why(companies, TWO)).toEqual([["b", "shadowed"], ["CA", "shadowed"]]);
+});
+
+test("a country that loses because of its industries stays, stated or not", () => {
+  const companies = [...group("a", 100, 60, 40), ...group("b", 100, 1, 20), ...group("b", 100, 2, 60, inCanada), ...group("a", 100, 6, 4, inCanada)];
+  expect(why(companies, rule({ countries: ["US", "CA"] }))).toEqual([["CA", "explained"]]);
+});
+
+test("a drop says when another part of the profile can't be told apart from it", () => {
+  const { dropped } = judge([...group("a", 100, 60, 40), ...group("b", 800, 4, 80)], AB, BANDS, deals);
+  expect(dropped.map((x) => [x.key, x.by])).toEqual([["b", "size"]]);
+  expect(judge([...group("a", 100, 60, 40), ...group("b", 100, 4, 80)], AB, BANDS, deals).dropped[0]!.by).toBeUndefined();
+});
+
+test("what brings half as much money for each company as the rest stays", () => {
+  const worth = (value: number) => [...group("a", 100, 40, 40).map((c) => ({ ...c, value: 1000 })), ...group("b", 100, 4, 76).map((c) => ({ ...c, value }))];
+  expect(drops(worth(4_000), AB, { ...deals, priced: true })).toEqual(["b"]);
+  expect(why(worth(6_000), AB, { ...deals, priced: true })).toEqual([["b", "money"]]);
+  // With no amounts read, the money can't speak.
+  expect(drops(worth(6_000), AB)).toEqual(["b"]);
+});
+
+test("wins with no known type stop a drop when they could turn it", () => {
+  const companies = [...group("a", 100, 40, 40), ...group("b", 100, 4, 76)];
+  expect(drops(companies, AB, { ...deals, untyped: group("b", 100, 5, 0) })).toEqual(["b"]);
+  expect(why(companies, AB, { ...deals, untyped: group("b", 100, 40, 0) })).toEqual([["b", "untyped"]]);
+  // The same when they are companies already counted as lost.
+  expect(why(companies.map((c, i) => (c.industries === "b" && !c.won && i % 2 ? { ...c, maybeWon: true as const } : c)), AB)).toEqual([["b", "untyped"]]);
+});
+
+test("a stated range is cut only where the rest of it does well", () => {
+  const size = (min: number, max: number) => rule({ size: { min, max } });
+  expect(drops([...group("a", 120, 40, 30), ...group("a", 300, 40, 40), ...group("a", 800, 3, 60)], size(201, 1000))).toEqual([{ min: 501, max: 1000 }]);
+  // All of it is poor: dropping half of a losing range is no profile.
+  expect(drops([...group("a", 120, 40, 30), ...group("a", 300, 2, 40), ...group("a", 800, 3, 60)], size(201, 1000))).toEqual([]);
+  // A band in the middle that does fine isn't swept out with its poor neighbours.
   const fine = [...group("a", 120, 40, 30), ...group("a", 300, 1, 40), ...group("a", 800, 6, 5), ...group("a", 1500, 1, 40)];
-  const kept = focus(fine, rule({ size: { min: 201, max: 2000 } }));
-  expect(kept.rule!.size!.max).toBe(1000);
+  expect(without(size(51, 5000), judge(fine, size(51, 5000), BANDS, deals).dropped).size!.max).toBeGreaterThanOrEqual(1000);
+  // Nobody bought at 501–5,000 yet: no reason to cut it.
+  expect(drops([...group("a", 300, 40, 60), ...group("b", 300, 2, 60)], rule({ size: { min: 51, max: 5000 }, industries: ["a", "b"] }))).toEqual(["b"]);
 });
 
-test("dropping an industry doesn't widen the sizes unless the new ones win far more often", () => {
-  const companies = [...group("a", 300, 40, 60), ...group("a", 100, 12, 15), ...group("b", 300, 2, 60)];
-  expect(focus(companies, rule({ size: { min: 201, max: 1000 }, industries: ["a", "b"] })).rule).toMatchObject({ industries: ["a"], size: { min: 201, max: 1000 } });
+test("each market is added for its own record, never on the strength of another", () => {
+  const stated = rule({ countries: ["US"] });
+  const at = (country: string, won: number, lost: number) => group("a", 100, won, lost, { countries: country });
+  const base = [...at("US", 40, 60), ...at("DE", 29, 10)];
+  expect(adds([...base, ...at("FR", 30, 200)], stated)).toEqual(["DE"]);
+  expect(adds([...base, ...at("FR", 30, 60)], stated)).toEqual(["FR", "DE"]);
+  // A poor market with many wins doesn't stand in for a good one with fewer.
+  expect(adds([...at("US", 40, 60), ...at("DE", 15, 5), ...at("FR", 45, 400)], stated)).toEqual(["DE"]);
+  // Nine companies that all bought are too few to see that the rest wouldn't.
+  expect(adds([...at("US", 40, 60), ...at("DE", 9, 0), ...at("FR", 30, 200)], stated)).toEqual([]);
 });
 
-test("a stated size with no closed deals is never cut by itself", () => {
-  // 501–1,000 and 1,001–5,000 have none; 201–500 loses and 51–200 wins.
-  const b = [...group("b", 100, 2, 60)];
-  expect(focus([...group("a", 300, 40, 60), ...b], rule({ size: { min: 51, max: 5000 }, industries: ["a", "b"] })).rule!.size!.max).toBe(5000);
+test("a country whose wins are all in one industry isn't added beside another", () => {
+  const stated = rule({ countries: ["US"], industries: ["a"] });
+  const companies = [...group("a", 100, 60, 40), ...group("b", 100, 5, 20), ...group("b", 100, 40, 10, { countries: "DE" }), ...group("a", 100, 1, 30, { countries: "DE" })];
+  // Germany wins on "b" alone. If "b" can't come in, neither can Germany.
+  expect(extend(companies, stated, BANDS, { ...NONE, industries: ["b"] }).rule).toMatchObject({ countries: ["US"], industries: ["a"] });
+  expect(extend(companies, stated, BANDS, NONE).rule).toMatchObject({ countries: ["US", "DE"], industries: ["a", "b"] });
 });
 
-test("when the wins are spread out, what is recommended is the wider profile without what was dropped", () => {
-  const spread = ["b", "c", "d", "e"].flatMap((k) => group(k, 100, 20, 30));
-  const f = focus([...group("a", 100, 2, 60), ...spread], rule({ industries: ["a", "b"] }), rule({ industries: ["a", "b", "c", "d", "e"] }));
-  expect(f).toMatchObject({ clear: true, rule: { industries: ["b", "c", "d", "e"] } });
-  // Too little left to stand on: shown, not recommended.
-  expect(focus([...group("a", 100, 2, 60), ...spread], rule({ industries: ["a", "b"] })).clear).toBe(false);
+test("sizes are added only while each does well by itself", () => {
+  const stated = rule({ size: { min: 201, max: 500 } });
+  const reach = (companies: Company[]) => extend(companies, stated, BANDS, NONE).rule.size;
+  expect(reach([...group("a", 300, 10, 20), ...group("a", 100, 40, 60)])).toEqual({ min: 51, max: 500 });
+  expect(reach([...group("a", 300, 10, 20), ...group("a", 100, 40, 900)])).toEqual({ min: 201, max: 500 });
+  // The band beyond holds many wins too, at a rate nobody would choose.
+  expect(reach([...group("a", 300, 10, 20), ...group("a", 100, 40, 60), ...group("a", 800, 30, 800)])).toEqual({ min: 51, max: 500 });
 });
 
-test("a profile with nothing left after dropping stays as stated", () => {
-  const f = focus([...group("a", 100, 2, 60), ...["b", "c", "d"].flatMap((k) => group(k, 100, 15, 25))], rule({ industries: ["a"] }));
-  expect(f.rule).toBeNull();
+test("nothing ruled out is added, and nothing at all when an exclusion can't be matched", () => {
+  const stated = rule({ industries: ["a"] });
+  const companies = [...group("a", 100, 20, 20), ...group("b", 100, 30, 10), ...group("c", 100, 30, 10)];
+  const known = ["a", "b", "c", "software"];
+  expect(adds(companies, stated)).toEqual(["b", "c"]);
+  expect(adds(companies, stated, { ...NONE, industries: ["b"] })).toEqual(["c"]);
+  expect(adds(companies, stated, barsIn(["never software or our customers"], known))).toEqual(["b", "c"]);
+  const { refused, added } = extend(companies, stated, BANDS, barsIn(["exclude agencies"], known));
+  expect([added, refused.map((x) => [x.key, x.why])]).toEqual([[], [["b", "unsettled"], ["c", "unsettled"]]]);
+  const sizes = [...group("a", 300, 10, 20), ...group("a", 100, 40, 60)];
+  expect(adds(sizes, rule({ size: { min: 201, max: 500 } }), barsIn(["never under 100 employees"], known))).toEqual([]);
+});
+
+test("what was dropped never comes back as an addition", () => {
+  const companies = [...group("a", 100, 10, 200), ...group("b", 100, 40, 20), ...group("c", 100, 9, 120)];
+  const { dropped } = judge(companies, rule({ industries: ["a"] }), BANDS, deals);
+  expect(dropped.map((x) => x.key)).toEqual(["a"]);
+  const { rule: next, refused } = extend(companies, without(rule({ industries: ["a"] }), dropped), BANDS, NONE, { dropped });
+  // Nor as something that wasn't good enough to add.
+  expect([next.industries, refused.map((x) => x.key)]).toEqual([["b"], ["c"]]);
+});
+
+test("a profile that would leave out most of the wins, or of the money, isn't clear enough to recommend", () => {
+  const companies = [...group("a", 100, 2, 60), ...group("b", 100, 30, 5), ...["c", "d", "e"].flatMap((k) => group(k, 100, 15, 45))];
+  expect(clear(companies, rule({ industries: ["b"] }), AB, false)).toBe(false);
+  const most = [...group("a", 100, 2, 60), ...group("b", 100, 40, 20)];
+  expect(clear(most, rule({ industries: ["b"] }), AB, false)).toBe(true);
+  expect(clear(most.map((c) => ({ ...c, value: c.industries === "a" ? 90_000 : 1000 })), rule({ industries: ["b"] }), AB, true)).toBe(false);
 });
 
 test("the range of a share narrows with the sample", () => {
@@ -179,7 +161,5 @@ test("the range of a share narrows with the sample", () => {
   expect(few.high - few.low).toBeGreaterThan(0.3);
   expect(many.high - many.low).toBeLessThan(0.07);
   expect(shareRange(0, 0)).toEqual({ low: 0, high: 1 });
-  // What the comment on minClear says.
-  expect(shareRange(22, 24).low).toBeGreaterThan(0.74);
-  expect(ICP_LIMITS.minClear).toBe(10);
+  expect(ICP_LIMITS.minAdded).toBe(10);
 });

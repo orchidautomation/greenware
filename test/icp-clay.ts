@@ -15,7 +15,19 @@ interface Crm {
 }
 
 export interface Scenario {
-  name: keyof typeof SCENARIOS;
+  name: keyof typeof SCENARIOS | "made";
+  /** The companies of a "made" scenario. */
+  groups?: Group[];
+  /** Queries Clay refuses, as a pattern. */
+  refuses?: string;
+  /** Company records past this id can't be read. */
+  unreadPast?: number;
+  /** The deals have no amount. */
+  noAmount?: true;
+  /** The ideal customer profile in Clay's business context. */
+  context?: string;
+  /** That context can't be read. */
+  noContext?: true;
   /** Clay's filter count disagrees with its query count. */
   filterReadsWrong?: true;
   /** The first records read is refused with a rate limit. */
@@ -27,20 +39,31 @@ export interface Scenario {
 }
 
 const INDUSTRIES = ["Field Services", "Construction", "Hospital and Health Care"];
-/** `won` and `lost` new-business companies in each size, spread over the industries given. */
-function crm(groups: Array<{ size: number | string | null; country?: string | null; industry?: string | null; won: number; lost: number; days?: number[] }>, type: string | null = "New Business"): Crm {
+/** `won`, `lost` and `open` companies of one kind. Without `days`, their deals all closed 30 days ago; `type` null is a blank one. */
+export interface Group {
+  size: number | string | null;
+  country?: string | null;
+  industry?: string | null;
+  won: number;
+  lost: number;
+  open?: number;
+  days?: number[];
+  type?: string | null;
+  amount?: number | null;
+}
+function crm(groups: Group[], type: string | null = "New Business"): Crm {
   const out: Crm = { companies: [], deals: [] };
   for (const g of groups) {
-    for (let i = 0; i < g.won + g.lost; i++) {
+    const days = g.days ?? [30];
+    for (let i = 0; i < g.won + g.lost + (g.open ?? 0); i++) {
       const id = out.companies.length + 1;
+      const closed = i < g.won + g.lost;
       out.companies.push({ id, org_name: `Company ${id}`, domain: `company${id}.example`, phone: "+1 555 0100", employees: g.size, country: g.country === undefined ? "United States" : g.country, industry: g.industry === undefined ? INDUSTRIES[0]! : g.industry });
-      out.deals.push({ id: 10_000 + id, companyId: id, is_closed: true, is_won: i < g.won, close_date: -(g.days ?? [30])[i % (g.days ?? [30]).length]!, opportunity_type: type });
+      out.deals.push({ id: 10_000 + id, companyId: id, is_closed: closed, is_won: i < g.won, close_date: -days[i % days.length]!, opportunity_type: g.type === undefined ? type : g.type, amount: g.amount === undefined ? 1000 : g.amount });
     }
   }
   return out;
 }
-/** One day in each quarter of the last year. Won and lost companies both cycle through them. */
-const YEAR = [30, 120, 210, 300];
 const deal = (c: Crm, companyId: number | null, over: Row) => c.deals.push({ id: 90_000 + c.deals.length, companyId, is_closed: true, is_won: true, close_date: -30, opportunity_type: "New Business", ...over });
 
 export const SCENARIOS = {
@@ -48,36 +71,6 @@ export const SCENARIOS = {
   smaller: () => crm([{ size: 120, won: 44, lost: 90 }, { size: 400, won: 30, lost: 60 }, { size: 900, won: 16, lost: 30 }, { size: 3000, won: 10, lost: 20 }]),
   /** The same wins, but smaller companies lose nine times in ten. */
   poorOutside: () => crm([{ size: 120, won: 54, lost: 900 }, { size: 400, won: 30, lost: 30 }, { size: 900, won: 16, lost: 14 }]),
-  /** The stated sizes hold few wins and lose nine times in ten. */
-  poorInside: () => crm([{ size: 120, won: 54, lost: 60, days: YEAR }, { size: 400, won: 10, lost: 90, days: YEAR }]),
-  /** Stated construction of 200–2,000 loses all year; hospitals win, and field services is 12 companies that nearly all bought. */
-  losesWhereItSays: () => crm([
-    { size: 400, industry: "Construction", won: 4, lost: 50, days: YEAR }, { size: 900, industry: "Construction", won: 3, lost: 40, days: YEAR },
-    { size: 120, industry: "Hospital and Health Care", won: 40, lost: 30, days: YEAR }, { size: 120, industry: "Field Services", won: 11, lost: 1, days: YEAR },
-  ]),
-  /** Just moved into hospitals: nine closed deals there. */
-  newMarket: () => crm([{ size: 120, won: 50, lost: 60, days: YEAR }, { size: 1500, industry: "Hospital and Health Care", won: 1, lost: 8 }]),
-  /** Moved in five months ago, and the quick answers were no. */
-  newMarketFast: () => crm([{ size: 120, won: 50, lost: 60, days: YEAR }, { size: 1500, industry: "Hospital and Health Care", won: 2, lost: 48, days: [30, 120] }]),
-  /** Construction lost 45 deals in one quarter and does well in the others. */
-  badQuarter: () => crm([{ size: 120, won: 50, lost: 60, days: YEAR }, { size: 400, industry: "Construction", won: 9, lost: 9, days: YEAR }, { size: 400, industry: "Construction", won: 0, lost: 45, days: [120] }]),
-  /** As above, with fewer than half of its deals in the bad quarter. */
-  badQuarterMild: () => crm([{ size: 120, won: 70, lost: 30, days: YEAR }, { size: 400, industry: "Construction", won: 18, lost: 30, days: YEAR }, { size: 400, industry: "Construction", won: 0, lost: 22, days: [120] }]),
-  /** Hospitals win, construction doesn't, and a third market holds many of the wins at a poor rate: a focus leaves nearly half of the wins out. */
-  twoMarkets: () => crm([{ size: 400, industry: "Construction", won: 4, lost: 90, days: YEAR }, { size: 120, industry: "Hospital and Health Care", won: 40, lost: 20, days: YEAR }, { size: 3000, won: 30, lost: 300, days: YEAR }]),
-  /** Nobody records a loss. */
-  wonOnly: () => crm([{ size: 120, won: 60, lost: 0, days: YEAR }, { size: 400, industry: "Construction", won: 4, lost: 0, days: YEAR }]),
-  /** Losses recorded only by the construction team. */
-  lossesInOnePlace: () => crm([{ size: 400, won: 60, lost: 0, days: YEAR }, { size: 400, industry: "Construction", won: 6, lost: 50, days: YEAR }]),
-  /** 15 closed deals, all but one of the stated kind lost. */
-  fifteen: () => crm([{ size: 120, won: 5, lost: 0, days: YEAR }, { size: 400, industry: "Construction", won: 1, lost: 9, days: YEAR }]),
-  /** The stated profile is right: one stated industry is weaker than the other, and what is outside is poor. */
-  right: () => crm([{ size: 400, won: 60, lost: 60, days: YEAR }, { size: 900, industry: "Construction", won: 20, lost: 40, days: YEAR }, { size: 120, industry: "Hospital and Health Care", won: 5, lost: 60, days: YEAR }]),
-  /** Canada looks poor because construction is there; its field-services companies buy as often as any. */
-  notTheCause: () => crm([
-    { size: 400, won: 45, lost: 30, days: YEAR }, { size: 400, country: "Canada", won: 4, lost: 4, days: YEAR },
-    { size: 400, country: "Canada", industry: "Construction", won: 1, lost: 60, days: YEAR }, { size: 400, industry: "Construction", won: 1, lost: 10, days: YEAR },
-  ]),
   agrees: () => crm([{ size: 120, won: 5, lost: 9 }, { size: 400, won: 60, lost: 80 }, { size: 900, won: 35, lost: 40 }]),
   /** All its wins are outside, and there are nine of them. */
   few: () => crm([{ size: 40, won: 9, lost: 3 }, { size: 400, won: 0, lost: 2 }]),
@@ -129,7 +122,7 @@ function where(text: string): (r: Row) => boolean {
     .replace(/today\(\) - interval (\d+) day/g, "-$1")
     .replace(/(\w+) in \(([^)]*)\)/g, "[$2].includes(r.$1)")
     .replace(/(\w+) is_null/g, "(r.$1 ?? null) === null")
-    .replace(/(?<![.\w§])(?!true\b|false\b|and\b|or\b|null\b)([a-z_]\w*) (>=|<=|<|=) /g, (_, f: string, op: string) => `(r.${f} ?? NaN) ${op === "=" ? "===" : op} `)
+    .replace(/(?<![.\w§])(?!true\b|false\b|and\b|or\b|null\b)([a-z_]\w*) (>=|<=|<|>|=) /g, (_, f: string, op: string) => `(r.${f} ?? NaN) ${op === "=" ? "===" : op} `)
     .replace(/ and /g, " && ")
     .replace(/ or /g, " || ")
     .replace(/§(\d+)§/g, (_, i: string) => strings[Number(i)]!);
@@ -148,7 +141,7 @@ function matches(node: { type: string; combinationMode?: string; items?: never[]
 
 const FIELDS = {
   companies: [["org_name", "Name", "text", 100], ["domain", "Domain", "url", 100], ["employees", "Employee Count", "number", 90], ["audf_old_size", "Company Size", "text", 3], ["country", "Country", "text", 95], ["industry", "Industry", "text", 95]],
-  deals: [["stage", "Stage", "text"], ["opportunity_type", "Opportunity Type", "text"], ["close_date", "Close Date", "date"], ["is_closed", "Is Closed", "boolean"], ["is_won", "Is Won", "boolean"]],
+  deals: [["stage", "Stage", "text"], ["opportunity_type", "Opportunity Type", "text"], ["close_date", "Close Date", "date"], ["is_closed", "Is Closed", "boolean"], ["is_won", "Is Won", "boolean"], ["amount", "Amount", "number"]],
 } as const;
 
 /** One call of the fake, run by the script `fakeCrm` writes. */
@@ -163,13 +156,14 @@ export function answer(argv: string[], s: Scenario, log: string): void {
   };
   const command = argv.filter((a, i) => !a.startsWith("--") && !argv[i - 1]?.startsWith("--")).join(" ");
   if (command === "whoami") return ok({ workspace: { id: "ws_demo", name: "Acme" } });
-  if (command === "knowledge-hub business-context get") return ok({ sections: [] });
+  if (command === "knowledge-hub business-context get" && s.noContext) return fail(5, "server_error", "boom");
+  if (command === "knowledge-hub business-context get") return ok({ sections: s.context ? [{ id: "ideal-customer-profile", body: s.context }] : [] });
   if (s.noAudiences) return fail(3, "auth_forbidden", "Audiences is not enabled for this workspace");
-  const data = SCENARIOS[s.name]();
+  const data = s.name === "made" ? crm(s.groups!) : SCENARIOS[s.name]();
   const entity = flag("--entity-type") as "companies" | "deals" | undefined;
   if (command === "audiences fields list") {
     const text = data.companies.some((c) => typeof c.employees === "string");
-    return ok({ data: FIELDS[entity!].map(([id, name, dataType, fill]) => ({ id, name, dataType: text && id === "employees" ? "text" : dataType, fillRate: fill === undefined ? undefined : { percentage: fill } })) });
+    return ok({ data: FIELDS[entity!].filter(([id]) => !(s.noAmount && id === "amount")).map(([id, name, dataType, fill]) => ({ id, name, dataType: text && id === "employees" ? "text" : dataType, fillRate: fill === undefined ? undefined : { percentage: fill } })) });
   }
   if (command.startsWith("audiences fields list-values")) {
     const counts = new Map<unknown, number>();
@@ -182,6 +176,7 @@ export function answer(argv: string[], s: Scenario, log: string): void {
       return fail(4, "rate_limited", "Slow down", { retryAfter: 0 });
     }
     const ids = new Set(flag("--ids")!.split(",").map(Number));
+    if (s.unreadPast && entity === "companies" && [...ids][0]! > s.unreadPast) return fail(5, "server_error", "boom");
     if (ids.size > 100) return fail(2, "validation_error", "--ids accepts at most 100 ids");
     return ok({
       data: data[entity!].filter((r) => ids.has(Number(r.id))).map(({ id, companyId, ...fields }) => ({
@@ -190,13 +185,15 @@ export function answer(argv: string[], s: Scenario, log: string): void {
     });
   }
   const query = flag("--query");
+  if (query && s.refuses && new RegExp(s.refuses).test(query)) return fail(2, "validation_error", "Clay refused this query");
   let rows: Row[];
   if (query) {
     const [, root, condition] = /^(?:count|select) from (\w+) where (.*)$/.exec(query)!;
-    const exists = /^opportunities\.exists\((.*)\)$/.exec(condition!)?.[1];
+    // A company's own conditions, if any, come before the deal it has to have.
+    const [, own, exists] = /^(?:(.*) and )?opportunities\.exists\((.*)\)$/.exec(condition!) ?? [];
     if (exists) {
       const companies = new Set(data.deals.filter(where(exists)).map((d) => d.companyId));
-      rows = data.companies.filter((c) => companies.has(c.id!));
+      rows = data.companies.filter((c) => companies.has(c.id!) && (!own || where(own)(c)));
     } else rows = (root === "companies" ? data.companies : data.deals).filter(where(condition!));
   } else rows = data.companies.filter((c) => matches(JSON.parse(flag("--filter")!), c));
   if (command === "audiences records search-count") return ok({ count: rows.length + (s.filterReadsWrong && !query ? 5 : 0) });

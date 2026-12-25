@@ -1570,6 +1570,24 @@ The published workflow, the plan, or the client's standards or decisions changed
 
 The sample play reuses a saved closed-won audience that only the seeded twin has. At Gate A (`plan.md reuses audseg_closedwon45d, which Clay doesn't have in this workspace`): `export GW_TWIN_WORKSPACE=seeded` and approve again. At Plan, with the play in `manual` (`plan.md "## Audiences" names audseg_closedwon45d, which isn't in the workspace (workspace.json)`), the client's workspace facts were read from the empty twin: `export GW_TWIN_WORKSPACE=seeded`, `gw client refresh <client>`, then `gw retry <client>/<play>`.
 
+### `gw client icp`: "Not saved: this isn't the profile you read"
+
+`--accept` saves only the profile whose hash you give with `--expect`. Between your reading and your yes, somebody took a new reading (`the deals were read again`), approved a profile (`… approved a profile on …`), or changed what the client states (`the profile stated for … changed since you read it`). Nothing was saved. The message shows what you read and what it is now. Run `gw client icp <id>` again (with `--refresh` when the message says so), read it, and copy the command it prints.
+
+`say which profile you read, with --expect <hash>` and `--expect wants the 64-character hash` mean the hash is missing or cut short. Copy the whole command from `gw client icp <id>`.
+
+### `gw client icp`: "Not saved: it would target …, which the profile rules out"
+
+Your correction targets a country, industry or size that the client's own words exclude, and the message quotes them. Correct something else, or, if the exclusion no longer holds, give every condition that still does with `--set also="…"`, separated by `;`.
+
+### "The profile … approved on … is no longer in force"
+
+Someone changed the rule or the filter of the `icp.company.default` standard after a profile was approved. Plays follow the standard as it is now, without the approval behind it, and Gate A no longer compares them with a profile. Run `gw client icp <id>` and approve one again.
+
+### "can't say whether this play departs from …'s approved customer profile"
+
+The play's own copy of the approved profile, which the line names, is damaged. The client's profile is fine, and the rest of the Gate A review stands. A replan (`gw reject <client>/<play> --gate A --comment "…"`) writes the copy again.
+
 ### `gw client icp`: "Not saved: a play couldn't run this profile"
 
 The message says why.
@@ -1577,6 +1595,7 @@ The message says why.
 - `Clay counts … companies for its filter and … for the same rule as a query`: Clay read the two forms differently, usually because a size field holds text such as `51-200`. gw won't give plays a filter it can't trust. If the client has a number field for size, map it with `gw client decide <id> fields.company_size "<field name>"`, then `gw client icp <id> --refresh`.
 - `it sets no size, country or industry limit`: give one, for example `--set rule="50-1,000 employees in the United States"`.
 - `no company in Clay has …`: use a value the message lists.
+- `what the profile says beyond size, country and industry is … characters`: every play reads those words whole, so gw won't shorten them. Shorten them yourself with `gw client standard <id> icp.company.default --rule "…"`.
 
 ### `gw client icp`: "wins couldn't be read" or "Couldn't be read"
 

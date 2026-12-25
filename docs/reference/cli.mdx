@@ -392,31 +392,31 @@ Lists the standards in force, then any that onboarding proposed and nobody has a
 ### gw client icp
 
 ```bash
-gw client icp <id> [--refresh] [--accept [--set <key>=<value>...]] [--json]
+gw client icp <id> [--refresh] [--details] [--accept --expect <hash> [--set <key>=<value>...]] [--json]
 ```
 
-Shows the client's stated customer profile (ICP) beside the companies it won and lost in the last 12 months, and approves the profile every play follows. The first run reads Clay (free, read-only); later runs show that reading until `--refresh` takes a new one. When the wins contradict the stated profile it asks one question with up to three options, each with the share of past wins it holds and the win rate inside it, and recommends one. How the counts are made, and the thresholds: [Customer profile](/concepts#customer-profile).
+Shows the client's stated customer profile (ICP) beside the companies it won and lost in the last 12 months, and approves the profile every play follows. The first run reads Clay (free, read-only); later runs show that reading until `--refresh` takes a new one, or the stated profile changes. It prints one decision: the question, two lines of evidence, at most two options with what plays would target and what each costs, what to check first, and the whole command for each option. `--details` adds every count behind it. How the counts are made, and the thresholds: [Customer profile](/concepts#customer-profile).
 
-`--accept` approves what is shown. With a question open, it takes the recommended answer. `--set` corrects a part first, and can be repeated:
+`--accept` approves the profile you read and needs `--expect <hash>`, which the printed commands already carry. The hash covers the options, the recommendation, the stated text and the approval in force. If any of them changed, because somebody took a new reading, answered first or edited the standard, nothing is saved, and gw shows what you read and what it is now. Without `--set`, it takes the recommended option. `--set` picks another or corrects a part, and can be repeated:
 
 | Key | Value |
 | --- | --- |
-| `rule` | one of the options shown: `focus` (only where the client wins), `wider` (the stated profile widened to hold the wins) or `stated`; or a profile of your own: `"50-1,000 employees in the United States"` |
+| `rule` | one of the options shown: `focus` (stop targeting what keeps losing), `wider` (also target where it wins) or `stated` (keep what was stated); or limits of your own: `"50-1,000 employees in the United States"`. The client's other conditions are kept beside them |
 | `size` | one range: `50-1,000`, `200+`, or `any` for no limit |
 | `countries`, `industries` | names separated by commas, as Clay holds them, or `any` |
-| `also` | what no filter can check, in words, or `none` |
-| `deal_type` | the deal types that are new business, when gw can't tell. On its own: it changes every count, so gw reads again and you approve after |
+| `also` | every condition no filter can check, exclusions included, separated by `;`, or `none`. It replaces them all |
+| `deal_type` | the deal types that are new business, separated by commas, when gw can't tell. On its own: it changes every count, so gw reads again and you approve after |
 
 ```bash
-gw client icp acme                                         # look
-gw client icp acme --accept                                # take the recommendation
-gw client icp acme --accept --set rule=stated              # keep the stated profile
-gw client icp acme --accept --set size=50-1,000 --set countries="United States, Canada"
+gw client icp acme                                                     # look
+gw client icp acme --accept --expect <hash>                            # take the recommendation
+gw client icp acme --accept --expect <hash> --set rule=stated          # keep the stated profile
+gw client icp acme --accept --expect <hash> --set size=50-1,000 --set countries="United States, Canada"
 ```
 
-A corrected profile is counted by Clay as it is saved, and refused if Clay's filter and query disagree on the count. Approving saves the profile as the `icp.company.default` [standard](#gw-client-standards) and needs a person outside a play stage. Changing that standard later with `gw client standard` replaces the approval; `gw client standards --accept` doesn't, and keeps the approved profile.
+A corrected profile is counted by Clay as it is saved. It is refused if Clay's filter and query disagree on the count, or if it would target something the client's own words rule out. Approving saves the profile as the `icp.company.default` [standard](#gw-client-standards), needs a person outside a play stage, and names every play in flight that was planned for another profile, those waiting at Gate B included, with the command that has it planned again. Changing that standard's rule or filter later with `gw client standard` ends the approval, and says so; `gw client standards --accept` doesn't, and keeps the approved profile.
 
-`--json`: `{client, section, evidence, problems}`. `section` is `{id, title, hash, facts: [{key, says, evidence, asOf, state, ask?}]}` with `state` one of `confirmed`, `proposed` or `gap`, `evidence` is the won and lost tables, and `problems` is what couldn't be read. Exits 1 when nothing could be read. See [Onboarding](/guides/onboarding#check-the-customer-profile-against-the-wins).
+`--json`: `{client, decision, section, evidence, problems}`. `decision` is `{title, evidence, options: [{choice, label, targets, cost, rule, recommended}], words, checks, state, nameTypes, hash, restated, accept}`, with `accept` the command that takes the recommendation, or null. `section` is `{id, title, hash, facts: [{key, says, evidence, asOf, state, ask?}]}` with `state` one of `confirmed`, `proposed` or `gap`, `evidence` is the won and lost tables, and `problems` is what couldn't be read. After `--accept` there is also `replan`: `[{ref, at, next}]`. Exits 1 when nothing could be read. See [Onboarding](/guides/onboarding#check-the-customer-profile-against-the-wins).
 
 ### gw client decide
 

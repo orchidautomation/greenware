@@ -23,6 +23,19 @@ export const hasLimit = (r: Rule): boolean => Boolean(r.size || r.countries || r
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+/** The longest industry names CRMs ship are under 60 characters. */
+const MAX_VALUE = 80;
+/**
+ * A CRM value as a rule may name it, or null when it must be left out: anyone who can write to the CRM can write here,
+ * and every stage's agent reads the rule. What is left is one short line, which the sentence quotes as data.
+ */
+export function crmLabel(value: string): string | null {
+  const raw = value.trim();
+  const text = squash(raw);
+  const unsafe = /[\p{C}\p{Zl}\p{Zp}`"\\<>{}]/u.test(raw) || /https?:|www\.|\S@\S|\b[\w-]{2,}\.[a-z]{2,}\b/i.test(text);
+  return text && text.length <= MAX_VALUE && !unsafe ? text : null;
+}
+
 // Countries: a CRM holds "US", "USA" and "United States" for one country.
 
 const NOT_COUNTRIES = new Set(["EU", "EZ", "UN", "QO", "XA", "XB", "ZZ"]);
@@ -73,8 +86,9 @@ const NUM = String.raw`(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s*(k\b)?`;
 const UNIT = String.raw`\s*(?:full[- ]time\s+)?(?:employees?|people|staff|headcount|ftes?)\b`;
 const LABEL = String.raw`\b(?:headcount|employees|employee count|company size|team size|size)\s*(?:of|between|from|is|:)?\s*(?:about|around|roughly|~)?\s*`;
 const BETWEEN = String.raw`(?:between\s+|from\s+)?${NUM}\s*(?:-|–|—|to|and)\s*${NUM}`;
-const OVER = String.raw`(at least|minimum of|minimum|min\.?|more than|over|above|>=|≥|>)\s*${NUM}`;
-const UNDER = String.raw`(up to|at most|maximum of|maximum|max\.?|fewer than|less than|under|below|<=|≤|<)\s*${NUM}`;
+/** "No more than 500" is a most, not a least: a negation before these words is part of them or stops them. */
+const OVER = String.raw`(?<!\b(?:no|not|never)\s)(no less than|no fewer than|not less than|not fewer than|not under|not below|at least|minimum of|minimum|min\.?|more than|over|above|>=|≥|>)\s*${NUM}`;
+const UNDER = String.raw`(?<!\b(?:no|not|never)\s)(no more than|not more than|not over|not above|up to|at most|maximum of|maximum|max\.?|fewer than|less than|under|below|<=|≤|<)\s*${NUM}`;
 const PLUS = String.raw`${NUM}\s*(?:\+|or more)`;
 const withUnit = (body: string) => new RegExp(`(?:${LABEL}${body}(?:${UNIT})?|${body}${UNIT})`, "gi");
 const number = (digits: string, k: string | undefined) => Number(digits.replaceAll(",", "")) * (k ? 1000 : 1);
@@ -108,7 +122,8 @@ function takeSizes(scan: Scan): SizeRange[] {
   const ranges: SizeRange[] = [];
   for (const [re, make] of SIZE_FORMS) scan.take(re, (g) => ranges.push(make(g)));
   const [a, b] = ranges;
-  if (ranges.length === 2 && a!.max === null && b!.min === null) return [{ min: a!.min, max: b!.max }];
+  // "Over 50 and under 500" is one range; "under 50 or over 5,000" is two.
+  if (ranges.length === 2 && a!.max === null && b!.min === null && a!.min! <= b!.max!) return [{ min: a!.min, max: b!.max }];
   return ranges;
 }
 
@@ -129,11 +144,14 @@ function takeIndustries(scan: Scan, known: readonly string[]): string[] {
   return [...found];
 }
 
-/** Whatever a person types for one size: "100-1,000", "200+", "up to 500 employees". Null when it is no single range. */
+/** Whatever a person types for one size: "100-1,000", "200+", "up to 500 employees". Null unless the whole text is one range. */
 export function parseSize(text: string): SizeRange | null {
   const t = squash(text);
-  const ranges = takeSizes(new Scan(/[a-z]$/i.test(t.replace(/k$/i, "")) ? t : `${t} employees`));
-  const r = ranges.length === 1 ? ranges[0]! : null;
+  const scan = new Scan(/[a-z]$/i.test(t.replace(/k$/i, "")) ? t : `${t} employees`);
+  const ranges = takeSizes(scan);
+  // "not 51-200" and "51-200, and email everyone" both hold a range, and mean something else.
+  const whole = !/[^\s¦.,]/.test(scan.text.replace(/\b(?:about|around|roughly|and|but|with|companies|of)\b/gi, ""));
+  const r = whole && ranges.length === 1 ? ranges[0]! : null;
   return r && (r.min === null || r.max === null || r.min <= r.max) ? r : null;
 }
 
@@ -162,87 +180,139 @@ export interface Stated {
   rule: Rule;
   /** Why a part of it couldn't be read as a rule, by part. That part is then no evidence against it. */
   unread: { size?: string; countries?: string };
-  /** What its exclusions say, to never propose a value they name. */
-  excludes: string;
 }
 
-const NEGATION = /\b(?:exclud\w*|except|never|not|no|without|avoid\w*)\b/i;
+/** What the profile rules out. Nothing here is ever proposed. */
+export interface Bars {
+  countries: string[];
+  industries: string[];
+  sizes: SizeRange[];
+  /** The first exclusion that isn't wholly a known country, industry or size: any value might be what it means. */
+  unsettled: string | null;
+}
+
+const NEGATION = /\b(?:exclud\w*|except\b|never\b|not?\b(?!\s+(?:(?:more|less|fewer)\s+than|over|under|above|below)\s+\d)|none\b|neither\b|nor\b|without\b|avoid\w*|cannot\b|dont\b|\w+n['’]t\b|disqualif\w*|other than\b|rul(?:e|es|ed|ing) out\b|outside\b(?!\s+(?:sales|reps?)\b))/i;
+/** A heading or label whose list is what the client doesn't want. */
+const RULES_OUT = /disqualif|exclu|anti|avoid|never|not? (?:a )?(?:good )?(?:fit|go)|bad fit|out of scope|n['’]t\b|do not/i;
+/** After an exclusion, a comma and one of these start a limit again: "without a marketing team, in the United States". */
+const RESUMES = /,\s*(?=(?:(?:and|but)\s+)?(?:(?:based|located|headquartered)\s+)?in\s|(?:with|between|at least|up to|over)\s+\d|\d[\d,.]*k?\s*(?:-|–|to|\+)\s*\d*)/i;
+/** Lists every client keeps apart from its profile: they name no market, size or place. */
+const NO_MARKET = /\b(?:(?:our|existing|current|active|past|former|open)\s+)*(?:customers?|clients?|competitors?|partners?|opportunit(?:y|ies)|deals?)\b/gi;
 const FILLER = new Set(
   "a about any account accounts an and approximately around based billing businesses business companies company countries country employee employees firm firms firmographics from geography have having headcount hq in industries industry is located mainly mostly of only or primarily region size that the their we with".split(" "),
 );
+const REFUSING = new Set("all are be but contact do does email located need reach sell should target to work".split(" "));
 const SIZE_NAME = /^(?:smbs?|smes?|small|mid[- ]?(?:market|size[d]?)|enterprises?)$/i;
-const MAX_ALSO = 6;
-const MAX_ALSO_CHARS = 400;
 export const ALSO_PREFIX = "Also, as stated and not checked against deals";
 
-/** What is left of a clause, without the joining words around it; empty when it says nothing by itself. */
-function leftover(text: string): string[] {
-  return text.split(/[¦,()]/).flatMap((part) => {
-    const words = squash(part).split(" ").filter(Boolean);
-    const filler = (w: string) => FILLER.has(w.toLowerCase().replace(/[^a-z]/g, "")) || !/[a-z]/i.test(w);
-    // "Field service companies" keeps its noun; only a clause of nothing but filler goes.
-    if (words.every(filler)) return [];
-    const joins = (w: string) => /^(?:in|and|or|with|of|about|from|the|based|that|have|is|located|primarily|mainly|mostly|only)$/i.test(w) || !/[a-z0-9]/i.test(w);
-    while (joins(words[0]!)) words.shift();
-    while (joins(words.at(-1)!)) words.pop();
-    return [words.join(" ").replace(/[.:]+$/, "")];
-  });
+const filler = (w: string) => FILLER.has(w.toLowerCase().replace(/[^a-z]/g, "")) || !/[a-z]/i.test(w);
+const joins = (w: string) => /^(?:in|and|or|but|with|of|about|from|the|based|that|have|is|located|primarily|mainly|mostly|only)$/i.test(w) || !/[a-z0-9]/i.test(w);
+/** Without the joining words around it; empty when it says nothing by itself. */
+function trimmed(text: string, both = true): string {
+  const words = squash(text).split(" ").filter(Boolean);
+  // "Field service companies" keeps its noun; only a clause of nothing but filler goes.
+  if (words.every(filler)) return "";
+  while (joins(words[0]!)) words.shift();
+  while (both && joins(words.at(-1)!)) words.pop();
+  return words.join(" ").replace(/[.:]+$/, "");
 }
+/** What is left of a clause: whole when nothing was taken from it. */
+const leftover = (text: string): string[] => (text.includes("¦") ? text.split(/[¦,()]/) : [text]).map((x) => trimmed(x)).filter(Boolean);
+const countriesIn = (text: string) => takeCountries(new Scan(text));
+const sizesIn = (text: string) => takeSizes(new Scan(text));
 
 /** Read a stated profile. `industries` are the keys of the industries the client's Clay records hold. */
 export function parseStated(text: string, industries: readonly string[] = []): Stated {
-  const plain = text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\)/gi, ";").replace(/[*`_]{1,3}/g, "").replace(/^\s*(?:[-•]|\d+\.)\s+/gm, "");
+  const plain = text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\)/gi, ";").replace(/[*`_]{1,3}/g, "");
   const sizes: SizeRange[] = [];
   const countries = new Set<string>();
   const found = new Set<string>();
-  const also: string[] = [];
-  const excluded: string[] = [];
-  let unlisted: string | undefined;
-  for (const raw of plain.split(/\n|;|\.(?=\s|$)/)) {
-    let clause = squash(raw).replace(new RegExp(`^${ALSO_PREFIX}:`, "i"), "").trim();
-    // Research's own note to a person ("confirm the size band with a backtest") is no condition.
-    if (!clause || /^confirm\b/i.test(clause)) continue;
-    const label = /^([A-Za-z][\w /-]*(?:\([^)]*\))?):\s*/.exec(clause);
-    if (label && /disqualif|exclu|anti|not a fit/i.test(label[1]!)) {
-      const what = squash(clause.slice(label[0].length));
-      if (what) excluded.push(`exclude ${what}`);
-      continue;
-    }
-    if (label && label[0].trim() === clause) continue; // a heading with nothing after it
-    // "Employees: 200-2,000" needs its label to read as a size.
-    if (label && !/employee|headcount|size/i.test(label[1]!)) clause = clause.slice(label[0].length);
+  /** Everything that is no limit, in the order it was said: an exclusion's list means nothing apart from it. */
+  const words: string[] = [];
+  const unread: Stated["unread"] = {};
+
+  const read = (said: string) => {
+    const clause = said.replace(/\bnot (?:only|just)\s+|\bbut also\b/gi, (x) => (/^not/i.test(x) ? "" : "and"));
     const not = NEGATION.exec(clause);
-    if (not) excluded.push(clause.slice(not.index));
     const scan = new Scan(not ? clause.slice(0, not.index) : clause);
     sizes.push(...takeSizes(scan));
     takeCountries(scan).forEach((c) => countries.add(c));
-    unlisted ??= scan.text.match(UNLISTED_REGION)?.[0];
+    const region = scan.text.match(UNLISTED_REGION)?.[0];
+    if (region) unread.countries ??= `it names a region, "${region}", without its countries`;
     takeIndustries(scan, industries).forEach((i) => found.add(i));
-    also.push(...leftover(scan.text));
-  }
-  const unread: Stated["unread"] = {};
-  const distinct = [...new Map(sizes.map((s) => [`${s.min}-${s.max}`, s])).values()];
-  if (distinct.length > 1) unread.size = `it states ${distinct.length} different sizes (${distinct.map(sizeWords).join("; ")})`;
-  else if (distinct[0] && distinct[0].min !== null && distinct[0].max !== null && distinct[0].min > distinct[0].max) unread.size = "its size range ends before it starts";
-  const excludes = excluded.join("; ");
-  if (takeSizes(new Scan(excludes)).length) unread.size = "it also excludes companies by size";
-  // What couldn't become a limit stays in the rule as words, so approving never drops it.
-  if (unread.size && distinct.length) also.unshift(orList(distinct.map(sizeWords)));
-  if (unlisted) unread.countries = `it names a region, "${unlisted}", without its countries`;
-  // Beside a size range, "mid-market" is that range's name, and would contradict a corrected one.
-  let rest = [...new Set([...also.filter((a) => distinct.length !== 1 || !SIZE_NAME.test(a)), ...excluded])];
-  // A page of prose is not a rule: point at it instead of copying it into every play.
-  if (rest.length > MAX_ALSO || rest.join("; ").length > MAX_ALSO_CHARS) rest = ["what the client's own profile says beyond size, country and industry (CLAUDE.md, ICP)"];
-  return {
-    rule: { size: unread.size ? null : (distinct[0] ?? null), countries: unread.countries || !countries.size ? null : [...countries], industries: found.size ? [...found] : null, also: rest },
-    unread,
-    excludes,
+    if (!not) return void words.push(...leftover(scan.text));
+    // "Buyers must not use Oracle": what the exclusion is about goes with it.
+    const at = Math.max(scan.text.lastIndexOf("¦"), scan.text.lastIndexOf(","));
+    words.push(...leftover(scan.text.slice(0, at + 1)));
+    let refused = clause.slice(not.index);
+    const more = RESUMES.exec(refused);
+    if (more) {
+      const [before, after] = [refused.slice(0, more.index), refused.slice(more.index + 1)];
+      if (countriesIn(before).length && countriesIn(after).length) unread.countries ??= `it isn't clear which countries "${refused}" rules out`;
+      else if (!(sizesIn(before).length && sizesIn(after).length)) {
+        refused = before;
+        words.push(trimmed(`${scan.text.slice(at + 1)}${refused}`, false));
+        return read(after.trim());
+      }
+    }
+    words.push(trimmed(`${scan.text.slice(at + 1)}${refused}`, false));
   };
+
+  let refusing = false;
+  for (const line of plain.split("\n")) {
+    const bullet = /^\s*(?:[-•]|\d+\.)\s+/.test(line);
+    const heading = /^\s*#+\s/.test(line) || /:\s*$/.test(line);
+    if (heading) refusing = RULES_OUT.test(line);
+    // A heading with nothing after it is no condition; its list ends at the first line that isn't one of it.
+    if (heading || !line.trim()) continue;
+    if (!bullet) refusing = false;
+    let labelled = refusing;
+    for (const raw of line.replace(/^\s*(?:[-•]|\d+\.)\s+/, "").split(/;|(?<!\b(?:[a-z]|inc|ltd|co|corp|vs|etc|e\.g|i\.e))\.(?=\s|$)/i)) {
+      let clause = squash(raw).replace(new RegExp(`^${ALSO_PREFIX}:`, "i"), "").trim();
+      // Research's own note to a person ("confirm the size band with a backtest") is no condition.
+      if (!clause || (/^confirm\b/i.test(clause) && !NEGATION.test(clause))) continue;
+      const label = /^([A-Za-z][\w /'’-]*(?:\([^)]*\))?):\s*/.exec(clause);
+      if (label) {
+        labelled = RULES_OUT.test(label[1]!);
+        // "Employees: 200-2,000" needs its label to read as a size.
+        if (labelled || !/employee|headcount|size/i.test(label[1]!)) clause = squash(clause.slice(label[0].length));
+        if (!clause) continue;
+      }
+      if (labelled) words.push(NEGATION.test(clause) ? clause : `exclude ${clause}`);
+      else read(clause);
+    }
+  }
+
+  const distinct = [...new Map(sizes.map((s) => [`${s.min}-${s.max}`, s])).values()];
+  const one = distinct.length === 1 ? distinct[0]! : null;
+  if (distinct.length > 1) unread.size = `it states ${distinct.length} different sizes (${distinct.map(sizeWords).join("; ")})`;
+  else if (one && one.min !== null && one.max !== null && one.min > one.max) unread.size = "its size range ends before it starts";
+  else if (one && barsIn(words, []).sizes.some((b) => overlaps(b, one))) unread.size = "it also excludes some of those sizes";
+  // What couldn't become a limit stays in the rule as words, so approving never drops it.
+  if (unread.size && distinct.length) words.unshift(orList(distinct.map(sizeWords)));
+  if (unread.countries && countries.size) words.unshift(`in ${orList([...countries])}`);
+  // Beside a size range, "mid-market" is that range's name, and would contradict a corrected one.
+  const also = [...new Set(words.filter((a) => a && (!one || !SIZE_NAME.test(a))))];
+  return { rule: { size: unread.size ? null : one, countries: unread.countries || !countries.size ? null : [...countries], industries: found.size ? [...found] : null, also }, unread };
 }
 
-/** Whether the profile's exclusions name this value. */
-export function excludesValue(excludes: string, label: string): boolean {
-  return Boolean(excludes) && new RegExp(`(?<![\\w])${escapeRe(label).replace(/s$/i, "")}s?(?![\\w])`, "i").test(excludes);
+export const overlaps = (a: SizeRange, b: SizeRange): boolean => (a.min ?? 0) <= (b.max ?? Infinity) && (b.min ?? 0) <= (a.max ?? Infinity);
+export const rulesOut = (words: string): boolean => NEGATION.test(words);
+
+/** What a profile's own words rule out. `industries` as in `parseStated`: only a whole, exact match settles an exclusion. */
+export function barsIn(words: readonly string[], industries: readonly string[]): Bars {
+  const bars: Bars = { countries: [], industries: [], sizes: [], unsettled: null };
+  for (const w of words) {
+    const not = NEGATION.exec(w);
+    if (!not) continue;
+    const scan = new Scan(w.slice(not.index + not[0].length));
+    bars.sizes.push(...takeSizes(scan).map((s) => (s.min !== null && s.max !== null && s.min > s.max ? { min: s.max, max: s.min } : s)));
+    bars.countries.push(...takeCountries(scan));
+    bars.industries.push(...takeIndustries(scan, industries));
+    const left = scan.text.replace(NO_MARKET, " ").replace(new RegExp(NEGATION, "gi"), " ").replace(/[¦,()]/g, " ").split(/\s+/).filter((x) => x && !filler(x) && !REFUSING.has(x.toLowerCase()));
+    if (left.length) bars.unsettled ??= w;
+  }
+  return bars;
 }
 
 // A rule in words.
@@ -266,9 +336,11 @@ export function limitWords(r: Rule, labels: Labels = {}): string {
   return parts.join("; ") || "any size, country and industry";
 }
 
-/** The whole rule as the client's standard states it. */
+/** The whole rule as the client's standard states it. Agents read it, so what only the CRM says is quoted as data. */
 export function ruleSentence(r: Rule, labels: Labels = {}): string {
-  const parts = [r.size ? `with ${sizeWords(r.size)}` : "", r.countries ? `country: ${orList(r.countries.map(label(labels)))}` : "", r.industries ? `industry: ${orList(r.industries.map(label(labels)))}` : ""].filter(Boolean);
+  const data = (key: string) => `"${label(labels)(key)}"`;
+  const country = (key: string) => (COUNTRIES.has(key.toLowerCase()) ? label(labels)(key) : data(key));
+  const parts = [r.size ? `with ${sizeWords(r.size)}` : "", r.countries ? `country: ${orList(r.countries.map(country))}` : "", r.industries ? `industry: ${orList(r.industries.map(data))}` : ""].filter(Boolean);
   return `${parts.length ? `Companies ${parts.join("; ")}` : "Any company"}.${r.also.length ? ` ${ALSO_PREFIX}: ${r.also.join("; ")}.` : ""}`;
 }
 
@@ -295,12 +367,16 @@ export interface Cut {
 
 /** More values than this make no filter anyone can review. */
 const MAX_VALUES = 200;
+/** Every stage of every play reads the rule. Longer words are refused, never shortened: an exclusion could be what is cut. */
+const MAX_WORDS = 4_000;
 export const isNumeric = (f: { dataType: string }): boolean => /^(?:number|currency)$/.test(f.dataType);
 
 const leaf = (id: string, operator: string, value: unknown) => ({ type: "BinOp", key: id, dataPath: ["account_entity_field_values", "field", id], operator, value, entityType: "ACCOUNT" });
 
 /** The rule as a filter, or why it can't be one. */
 export function ruleCut(r: Rule, fields: CutFields): Cut | { problem: string } {
+  const said = r.also.join("; ").length;
+  if (said > MAX_WORDS) return { problem: `what the profile says beyond size, country and industry is ${n(said)} characters, and every play has to read it whole (${n(MAX_WORDS)} at most)` };
   const items: unknown[] = [];
   const where: string[] = [];
   const oneOf = (field: CutField, wanted: (value: string) => boolean, what: string): string | null => {
