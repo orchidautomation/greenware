@@ -4,7 +4,7 @@
  * state.json from the first write, and everything that starts ready plays without naming one passes it by, an older gw
  * included. Only a person naming the play clears it (releaseHold).
  */
-import { type Factory, FactoryError, listClients } from "./factory.ts";
+import { type Factory, FactoryError, listClients, newIdProblem } from "./factory.ts";
 import { withPlayLease } from "./lease.ts";
 import type { Next } from "./next.ts";
 import { assertNotRetired, listPlays, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
@@ -12,6 +12,24 @@ import { listed } from "./printable.ts";
 import type { PlayState } from "./schemas.ts";
 
 export const isHeld = (play: Pick<PlayState, "stage" | "status">): boolean => play.stage === "decompose" && play.status === "waiting_human";
+
+/**
+ * The play a held play's words were moved to, or null. Known from both ends, because a move can be cut short between any
+ * two of its writes: the held play names the new one before it exists, and the new one names the play it came from.
+ * `finished`: the held play was stopped after it, so holding it again is a new question.
+ */
+export function movedTo(f: Factory, play: PlayState): { ref: PlayRef; exists: boolean; finished: boolean } | null {
+  const name = refString(play);
+  const events = readEvents(f, play);
+  const at = events.map((e) => e.type === "note" && typeof e.data.movingTo === "string").lastIndexOf(true);
+  const finished = events.slice(at + 1).some((e) => e.type === "note" && Boolean(e.data.stopped));
+  const copy = listPlays(f).find((p) => p.client !== play.client && p.idea === play.idea && readEvents(f, p).some((e) => e.type === "play.created" && e.data.movedFrom === name));
+  if (copy) return { ref: { client: copy.client, id: copy.id }, exists: true, finished };
+  const [client, id] = (events[at]?.data.movingTo as string | undefined)?.split("/") ?? [];
+  if (!client || !id || newIdProblem(id) || !listClients(f).includes(client)) return null;
+  const there = listPlays(f, client).find((p) => p.id === id);
+  return there && there.idea !== play.idea ? null : { ref: { client, id }, exists: Boolean(there), finished };
+}
 
 /** A held play and the two commands that settle it. */
 export interface Held {

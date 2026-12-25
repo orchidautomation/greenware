@@ -25,14 +25,14 @@ import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPl
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
-import { hideSecrets, refuseSplitSecret, shownBack, type Vouched } from "../core/secrets.ts";
+import { hideSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
 import { damagedPlays } from "../core/inbox.ts";
-import { type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError } from "./args.ts";
+import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
@@ -484,7 +484,7 @@ function needFor(command: string) {
 
 function gateArg(v: string | undefined): "A" | "B" {
   const g = v?.toUpperCase();
-  if (g !== "A" && g !== "B") throw new UsageError(v === undefined ? "Missing --gate A|B" : `--gate must be A or B, got "${v}"`);
+  if (g !== "A" && g !== "B") throw new UsageError(v === undefined ? "Missing --gate A|B" : "--gate must be A or B");
   return g;
 }
 
@@ -537,7 +537,7 @@ function existingPlay(f: Factory, text: string): PlayRef {
 function stageArg(v: string | undefined): StageId | undefined {
   if (v === undefined) return undefined;
   const s = v.toLowerCase();
-  if (!(AGENT_STAGES as readonly string[]).includes(s)) throw new UsageError(`--from must be a stage: ${AGENT_STAGES.join(", ")}; got "${v}"`);
+  if (!(AGENT_STAGES as readonly string[]).includes(s)) throw new UsageError(`--from must be a stage: ${AGENT_STAGES.join(", ")}`);
   return s as StageId;
 }
 
@@ -666,7 +666,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}   # ${a.reason}`), width, "  "));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "show");
@@ -731,7 +731,9 @@ function makeIo(argv: string[]): Io {
 }
 
 async function main(argv: string[], io: Io): Promise<number> {
-  const [cmd, ...rest] = argv;
+  const cmd = argv[0];
+  let rest = argv.slice(1);
+  if (cmd === "help" && rest.includes("#")) rest = rest.slice(0, rest.indexOf("#"));
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     if (cmd === "help" && rest.length === 1 && rest[0] === "all") console.log(HELP.trimEnd());
     else if (cmd === "help" && rest.length) return printCommandHelp(rest);
@@ -783,6 +785,10 @@ async function main(argv: string[], io: Io): Promise<number> {
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
   if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd));
+  // Every word the person typed is kept, or the command is refused, before anything else looks at it.
+  const named = commandOf(argv);
+  if (named) argv.splice(named.words, Infinity, ...withoutOwnComment(named.command, named.spec, argv.slice(named.words)));
+  rest = argv.slice(1);
   refuseSplitRef(cmd, rest);
   // Every flag and argument is checked against the command's spec (src/cli/args.ts) before anything runs.
   const p = parseCommand(cmd, cmd === "action" ? options : rest, (sub) => unknownSubcommand(cmd, sub, rest));
@@ -1411,7 +1417,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print("");
       if (open.length) {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"`, hint: open.length > 1 ? `then ${open.slice(1).map((x) => x.id).join(", ")}` : undefined }, width));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"`, hint: open.length > 1 ? "then answer the rest" : undefined }, width));
       } else {
         const step = humanNext(play, nextStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1963,7 +1969,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const key = need(p.positional[1], "recipe key (e.g. audience.source.closed-won)");
     const gone = forgetRecipe(f, cid, key);
     console.log(`Forgot ${cid}'s audience recipe ${gone.key} (${gone.name}, ${gone.audienceId}); audiences.md no longer offers it. The saved audience in Clay is unchanged.`);
-    console.log(nextCommand(`gw client audience list ${cid}`, "see what's left"));
+    console.log(nextCommand(`gw client audience list ${cid}`, "see what is left"));
     return 0;
   }
   if (sub === "audience list") {
@@ -2263,7 +2269,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const check = loadCheck(f, cid);
     const callers = functionCallers(f, cid, fn, check?.plays ?? [], check?.checkedAt ?? null);
     if (io.json) {
-      io.emit({ client: cid, function: fn, callers });
+      io.emit({ client: cid, function: shownBack(fn, Infinity), callers });
       return 0;
     }
     if (!callers.length) {
@@ -2408,6 +2414,7 @@ function classify(e: unknown): { exit: number; code: string; message: string; de
 /** One line on stderr (and with --json the same error as JSON on stdout); returns the exit code. */
 function reportError(e: unknown, io: Io): number {
   const c = classify(e);
+  c.message = withoutTypedSecrets(c.message, argv);
   const docs = docsFor(c.message, c.code);
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);

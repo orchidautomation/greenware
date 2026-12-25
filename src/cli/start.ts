@@ -218,7 +218,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     if (missing("login")) {
       if (!clay && f.config.clay !== "twin") {
         log(failed("The Clay CLI is needed to sign in"));
-        return finish(log, "gw doctor --fix", cid, "installs the pinned Clay CLI; then gw start again");
+        return finish(log, "gw doctor --fix", cid, "installs the pinned Clay CLI, then run gw start again");
       }
       if (!(await yes(`  Sign in to ${cid}'s Clay workspace now?`))) return finish(log, `gw client login ${cid}`, cid);
       try {
@@ -245,7 +245,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       if (await yes("  Accept them?")) {
         acceptProposedStandards(f, cid);
         log(done("Standards accepted"));
-      } else return finish(log, `gw client standards ${cid} --accept`, cid, `after reviewing clients/${cid}/standards.proposed.json`);
+      } else return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {
@@ -269,7 +269,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     if (!pick) return finish(log, `gw idea ${cid} "<the raw ask>"`, cid);
     const idea = /^\d+$/.test(pick) && ideas[Number(pick) - 1] ? ideas[Number(pick) - 1]! : pick;
     (deps.startPlay ?? startPlay)(f, cid, idea);
-    return finish(log, `gw status ${cid}`, cid, "where the play is and what it's waiting on");
+    return finish(log, `gw status ${cid}`, cid, "where the play is and what it is waiting on");
   } finally {
     r.close();
   }

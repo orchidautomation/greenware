@@ -105,6 +105,6 @@ describe("an expired Clay login the ledger already shows", () => {
   test("a play blocked on it names the login beside the retry", () => {
     t = tempFactory();
     const play = savePlay(t.f, { ...loadPlay(t.f, createPlay(t.f, "acme", "one", { id: "p1" })), stage: "build", status: "blocked", statusMessage: "Clay session expired or was rejected; run `gw client login acme`" });
-    expect(humanNext(play, nextStep(t.f, play), "board")).toEqual({ command: "gw retry acme/p1", hint: "once you've signed in: gw client login acme" });
+    expect(humanNext(play, nextStep(t.f, play), "board")).toEqual({ command: "gw retry acme/p1", hint: "after signing in with gw client login" });
   });
 });

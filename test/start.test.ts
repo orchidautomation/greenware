@@ -81,7 +81,7 @@ test("gw start: a first run goes from nothing to a ready client and a first play
   expect(lines[0]).toBe("Greenware setup");
   expect(lines.filter((l) => l.length > 80 && !l.includes(home))).toEqual([]);
   expect(lines).toContain("  ✓ acme is ready for plays");
-  expect(lines.at(-1)).toBe("next: gw status acme   # where the play is and what it's waiting on");
+  expect(lines.at(-1)).toBe("next: gw status acme   # where the play is and what it is waiting on");
   expect(lines.join("\n")).not.toContain("\x1b[");
 });
 

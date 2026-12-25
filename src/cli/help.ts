@@ -55,8 +55,9 @@ export function suggestCommand(help: string, typed: string): string | null {
 export function otherWordCommand(argv: string[]): string | null {
   const [cmd = "", ...typed] = argv;
   if (!Object.hasOwn(OTHER_WORDS, cmd.toLowerCase())) return null;
-  const rest = typed.includes("#") ? typed.slice(0, typed.indexOf("#")) : typed;
   const to = OTHER_WORDS[cmd.toLowerCase()]!;
+  // gw status only shows things; for the others the words after a # go along, and that command says what becomes of them.
+  const rest = to === "status" && typed.includes("#") ? typed.slice(0, typed.indexOf("#")) : typed;
   if (rest[0] === "client" || rest[0] === "clients") {
     if (to === "status") return "gw client list";
     if (to === "idea") return `${gwCommand(["client", "add", ...rest.slice(1)])}${rest.length > 1 ? "" : " <id>"}`;
@@ -143,7 +144,7 @@ export function helpOverview(help: string, width = termWidth()): string {
     }
     out.push("");
   }
-  out.push(nextLine("gw help <command>", "its flags and details; gw help all for everything"));
+  out.push(nextLine("gw help <command>", "its flags and details, or gw help all for everything"));
   return out.join("\n");
 }
 

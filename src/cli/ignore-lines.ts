@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { commented } from "../core/comments.ts";
 import { diskProblem } from "../core/disk.ts";
 import { addMissingIgnores, type Factory, listClients, loadClient, loadFactory, loginFolder, missingIgnores } from "../core/factory.ts";
 import { playDirs } from "../core/play.ts";
@@ -143,7 +144,7 @@ function exposed(f: Factory): Exposed {
       if (at) byHand.add(`delete line ${at.line} of ${printable(at.file)} (${printable(at.pattern)}), which lets git commit ${printable(dirname(s.path) === "." ? s.path : at.dir)}`);
       else missing.add(s.pattern); // never there, or undone in the factory's own file, where a line at the end wins
     }
-    if (isLink(f.root)) byHand.add(".gitignore is a link, and git doesn't read one through a link: put the file itself there");
+    if (isLink(f.root)) byHand.add(".gitignore is a link, and git doesn't read one through a link: put the file itself there, then run gw doctor --fix");
     return { inGit, key: open.some((s) => s.key), missing: [...missing], byHand: [...byHand] };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -195,7 +196,7 @@ export function ignoreLinesCheck(f: Factory): Check | null {
       name: NAME,
       ok: false,
       detail: refused ? refused.message : `${path} can't be read, so git may commit files that hold client data or logins: ${(e as Error).message}`,
-      fix: refused ? "gw doctor   # again, once that is done" : `restore ${path} from git, or move it aside, then run gw doctor --fix`,
+      fix: refused ? commented("gw doctor", "again, once that is done") : `restore ${path} from git, or move it aside, then run gw doctor --fix`,
     };
   }
   const { missing, byHand } = x;
@@ -203,21 +204,21 @@ export function ignoreLinesCheck(f: Factory): Check | null {
   const detail = [
     ...(missing.length ? [`git would commit files that hold client data or logins, because ${missing.length === 1 ? "a line is" : `${missing.length} lines are`} missing or undone further down: ${missing.map(printable).join(", ")}`] : []),
     ...(byHand.length ? [`${missing.length ? "and by hand: " : "git would commit files that hold client data or logins: "}${byHand.join("; ")}`] : []),
-    ...(had.length ? [`git already has ${had.length === 1 ? "a file" : `${had.length} files`} of a login or secret, which ignoring doesn't take out: ${printable(had[0]!)}${had.length > 1 ? ", …" : ""}`] : []),
+    ...(had.length ? [`git already has ${had.length === 1 ? "a file" : `${had.length} files`} of a login or secret, which ignoring doesn't take out: ${printable(had[0]!)}${had.length > 1 ? ", …" : ""} (if it was ever pushed, sign in again too)`] : []),
   ].join("; ");
   const fix = isLink(f.root)
     ? copyInPlace(f.root)
     : missing.length
-      ? "gw doctor --fix   # adds the missing lines at the end and changes nothing else"
+      ? commented("gw doctor --fix", "adds the missing lines at the end and changes nothing else")
       : byHand.length
         ? `${byHand[0]!.replace(/, which lets .*/, "")}, then run gw doctor again`
-        : `git -C ${shellArg(f.root)} rm -r --cached -- ${[...new Set(had.map((p) => shellArg(dirname(p))))].slice(0, 5).join(" ")} && git -C ${shellArg(f.root)} commit -m "stop tracking logins"   # then sign in again if it was ever pushed`;
+        : `git -C ${shellArg(f.root)} rm -r --cached -- ${[...new Set(had.map((p) => shellArg(dirname(p))))].slice(0, 5).join(" ")} && git -C ${shellArg(f.root)} commit -m "stop tracking logins"`;
   return { name: NAME, ok: x.inGit && (x.key || had.length > 0) ? false : null, detail, fix };
 }
 
 function copyInPlace(root: string): string {
   const path = join(root, ".gitignore");
-  return `cp ${shellArg(path)} ${shellArg(`${path}.new`)} && mv ${shellArg(`${path}.new`)} ${shellArg(path)}   # then gw doctor --fix`;
+  return `cp ${shellArg(path)} ${shellArg(`${path}.new`)} && mv ${shellArg(`${path}.new`)} ${shellArg(path)}`;
 }
 
 /** What `gw doctor --fix` did about it, for a person. Null when there was nothing to do. */

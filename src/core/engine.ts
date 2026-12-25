@@ -16,7 +16,7 @@ export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { isHeld, stoppedWhileHeld } from "./hold.ts";
+import { isHeld, movedTo, stoppedWhileHeld } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
@@ -1504,25 +1504,33 @@ function recordStop(f: Factory, play: PlayState, by: string, comment: string): P
 }
 
 /** Refuses to move a play that isn't waiting for a person to say which client it is for. */
-export function assertHeld(play: PlayState): void {
+export function assertHeld(f: Factory, play: PlayState): void {
   const name = refString(play);
+  const moved = isHeld(play) ? null : movedTo(f, play);
+  if (moved?.exists) throw new FactoryError(`${name} was moved to ${refString(moved.ref)} already, so nothing was started.\nnext: gw show ${refString(moved.ref)}`);
   if (!isHeld(play)) throw new FactoryError(`--from takes a play that waits for you to say which client it is for, and ${name} isn't one, so nothing was started.\nnext: gw show ${name}`);
 }
 
 /**
  * `gw idea <client> --from <client>/<play>`: a person says a held play is for another client. Its words, as the engine
  * signed them, start a play there, then the held one is stopped. In that order, under its lease: when the new play can't
- * be created, the held one still waits and nothing is lost.
+ * be created, the held one still waits and nothing is lost. Cut short in between, the same command finishes the move: the
+ * play it had started is taken up, never made twice.
  */
 export function moveHeld(f: Factory, ref: PlayRef, client: string, opts: { id?: string; by?: string } = {}): PlayState {
   refuseInStage("Which client an idea is for");
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
     const name = refString(play);
-    assertHeld(play);
+    assertHeld(f, play);
+    const begun = movedTo(f, play);
+    if (begun?.exists && !begun.finished && client !== begun.ref.client) {
+      throw new FactoryError(`${name} was being moved to ${refString(begun.ref)}, which has its words already, so nothing was started for ${client}.\nnext: gw idea ${begun.ref.client} --from ${name}`);
+    }
     if (client === play.client) throw new FactoryError(`${name} is ${client}'s already, so nothing was moved.\nnext: gw run ${name}`);
     // Its words were checked, or cleared by a person, when they were saved. A known key is refused all the same.
-    const moved = createPlay(f, client, play.idea, { id: opts.id, notASecret: true });
+    const again = begun?.ref.client === client ? begun.ref.id : undefined;
+    const moved = begun?.exists && again ? loadPlay(f, begun.ref) : createPlay(f, client, play.idea, { id: opts.id ?? again, notASecret: true, movedFrom: ref });
     recordStop(f, play, opts.by ?? process.env.USER ?? "human", `Moved to ${refString(moved)}`);
     return moved;
   });

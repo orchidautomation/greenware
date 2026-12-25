@@ -9,8 +9,10 @@
  * is text, not a flag. Inside free text, a single-dash token that isn't one of the command's short flags
  * (`-n`, `-3`, `-`) is text too.
  *
- * A lone `#` where an argument would start ends the command: gw prints `next: gw …   # why`, and an interactive zsh
- * passes the comment on as arguments. A quoted value with a # in it, a flag's value and anything after `--` are kept.
+ * gw prints `next: gw …   # why`, and an interactive zsh passes the comment on as arguments. Words after a lone `#` are
+ * dropped only when they are exactly a comment gw prints with that command (src/core/comments.ts), or when the command
+ * only shows things. In free text a `#` is a word like any other; everywhere else the command is refused with the words
+ * in it, so nothing a person typed is lost. A flag's value and anything after `--` are never looked at.
  *
  * Long dashes and curly quotes that a chat app or a document put in place of `--` and `"` are named, with the command
  * as it should be, wherever they would otherwise be saved as text or refused without saying why.
@@ -21,6 +23,7 @@
  */
 import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
+import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
@@ -133,6 +136,15 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 /** Commands whose first argument picks a subcommand spec (`client add`, `herdr open`). */
 export const SUBCOMMANDS: readonly string[] = ["client", "herdr", "blueprint", "todo", "bench", "skills"];
 
+/** The command a line names and how many of its words that takes (`client login`, 2), or null. `argv` starts at the command. */
+export function commandOf(argv: readonly string[]): { command: string; spec: CommandSpec; words: number } | null {
+  for (let words = 3; words > 0; words--) {
+    const command = argv.slice(0, words).join(" ");
+    if (argv.length >= words && Object.hasOwn(SPECS, command)) return { command, spec: SPECS[command]!, words };
+  }
+  return null;
+}
+
 /** The subcommands SPECS declares for `cmd` (`client` → add, research, …). */
 export function subcommands(cmd: string): string[] {
   return Object.keys(SPECS)
@@ -185,7 +197,6 @@ function straightened(command: string, spec: CommandSpec, argv: readonly string[
   const out: string[] = [];
   let open: string[] | null = null; // the words since a curly quote the shell split at spaces
   for (const a of argv) {
-    if (a === "#") break;
     if (open) open.push(a);
     else if (OPENS_CURLY.test(a)) open = [a];
     else {
@@ -201,11 +212,61 @@ function straightened(command: string, spec: CommandSpec, argv: readonly string[
   return `next: ${gwCommand([...command.split(" "), ...out])}`;
 }
 
+/** The flags that keep a person's own words, for the ones left after a `#`. */
+const KEEPS_WORDS = ["comment", "note", "reason"] as const;
+
+/** The arguments without a pasted comment of gw's own. Throws when a lone `#` is followed by words that would be lost. */
+export function withoutOwnComment(command: string, spec: CommandSpec, argv: readonly string[]): readonly string[] {
+  const words = [...command.split(" "), ...argv];
+  const text: string[] = []; // the free text so far
+  let n = 0;
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]!;
+    if (a === "--") break;
+    if (a === "#") {
+      const after = argv.slice(i + 1).join(" ");
+      // A lone - means "read it from the input" or "take the default", so more words would change what it is.
+      const isText = spec.rest && n >= spec.positionals.length - 1 && !(text.length === 1 && text[0] === "-");
+      if (onlyShows(words) || isOwnComment(words, after) || (!after && !isText)) return argv.slice(0, i);
+      if (!isText) throw lostWords(command, spec, argv, i);
+    }
+    const flag = /^--([A-Za-z0-9][\w-]*)(=)?/.exec(a);
+    const name = flag ? flag[1]! : /^-[A-Za-z]$/.test(a) ? spec.short?.[a[1]!] : undefined;
+    const kind = name && kindOf(spec, name);
+    if (kind) {
+      if (kind !== "boolean" && !flag?.[2]) i++;
+      continue;
+    }
+    if (++n >= spec.positionals.length && spec.rest) text.push(a);
+  }
+  return argv;
+}
+
+function lostWords(command: string, spec: CommandSpec, argv: readonly string[], at: number): UsageError {
+  const before = argv.slice(0, at);
+  const after = argv.slice(at + 1).join(" ");
+  const flag = KEEPS_WORDS.find((x) => spec.value?.includes(x));
+  // Read without the #, which can stand between "password:" and the password.
+  const secret = holdsSecret([...before, after]);
+  const hash = secret ? "" : "# ";
+  const kept = [...before];
+  if (flag) {
+    // Behind words they already gave, the # stays: it is how they wrote it. So does one that is a number's: "# 1 account".
+    const i = before.findIndex((a) => a === `--${flag}` || a.startsWith(`--${flag}=`));
+    if (i < 0) kept.push(`--${flag}`, /^\d/.test(after) ? `${hash}${after}` : after);
+    else kept[before[i] === `--${flag}` ? i + 1 : i] += ` ${hash}${after}`;
+  }
+  return new UsageError(
+    `Everything after the # would be lost, so nothing was done${secret ? "" : `: "${printable(after)}"`}. ${flag ? `--${flag} keeps it.` : spec.rest ? "With a - there is no place for it; put it in the text itself." : `gw ${command} has no place for it.`}\nnext: ${gwCommand([...command.split(" "), ...kept])}`,
+  );
+}
+
 /**
  * Parse `argv` (everything after the command word, and after the subcommand for `client`/`herdr`) against
  * `spec`. `command` is used in messages (`gw approve`).
  */
-export function parseArgs(command: string, spec: CommandSpec, argv: readonly string[]): Parsed {
+export function parseArgs(command: string, spec: CommandSpec, typed: readonly string[]): Parsed {
+  const argv = withoutOwnComment(command, spec, typed);
   const positional: string[] = [];
   const values = new Map<string, string[]>();
   const bools = new Set<string>();
@@ -250,7 +311,6 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
 
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]!;
-    if (a === "#") break;
     if (a === "--") {
       for (const rest of argv.slice(i + 1)) addPositional(rest);
       break;
@@ -337,7 +397,6 @@ function extraPositionals(command: string, spec: CommandSpec, extras: (string | 
  * subcommand; an unknown one throws a UsageError built by `unknownSub`.
  */
 export function parseCommand(cmd: string, argv: readonly string[], unknownSub: (sub: string | undefined) => UsageError): Parsed {
-  if (argv[0] === "#") argv = [];
   if (SUBCOMMANDS.includes(cmd)) {
     const [sub, sub2, ...rest2] = argv;
     if (sub !== undefined && sub2 !== undefined) {

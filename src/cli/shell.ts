@@ -4,10 +4,11 @@ import { findSecrets, hideSecrets, NOT_A_SECRET } from "../core/secrets.ts";
 
 /**
  * `gw …` as it must be typed to run with exactly these arguments. A password or key is left out, never printed, and the
- * arguments are read together: in `password: …` typed without quotes, no word alone looks like one.
+ * arguments are read together: in `password: …` typed without quotes, no word alone looks like one. What is left out is a
+ * `<…>` blank, which gw takes for no answer, so the line can't run as it is.
  */
 export function gwCommand(args: readonly string[]): string {
-  return ["gw", ...hideSecrets(args).filter((a, i, all) => a !== null || all[i - 1] !== null).map((a) => (a === null ? '"…"' : shellArg(a)))].join(" ");
+  return ["gw", ...hideSecrets(args).filter((a, i, all) => a !== null || all[i - 1] !== null).map((a) => (a === null ? '"<the same words>"' : shellArg(a)))].join(" ");
 }
 
 /** What gw itself knows of a refused command, so what can be printed of it. */
@@ -35,7 +36,7 @@ export function sameWordsAgain(command: string, spec: CommandSpec, args: readonl
     out.push(i === 0 ? known.subject : i === free ? blank("words") : shown(typed, (spec.positionals[i] ?? "words").replace(/[<>]/g, "")));
   };
   let end = -1;
-  for (let i = 0; i < args.length && (end >= 0 || args[i] !== "#"); i++) {
+  for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     const [, name = "", value] = (end < 0 && /^--([A-Za-z0-9][\w-]*)(=[^]*)?$/.exec(a)) || [];
     if (end < 0 && a === "--") end = out.push("--") - 1;

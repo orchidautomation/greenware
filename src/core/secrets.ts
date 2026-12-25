@@ -477,13 +477,28 @@ export function holdsSecret(args: readonly string[]): boolean {
 }
 
 /**
+ * An error's text without any secret that was typed in the command, however it got there: an id, a gate or a date gw
+ * couldn't use is named in many messages, and in lower case in some.
+ */
+export function withoutTypedSecrets(message: string, args: readonly string[]): string {
+  if (!holdsSecret(args)) return message;
+  const typed = new Set<string>();
+  for (const said of [args.join(" "), typedWords(args).join(" "), ...typedWords(args)]) {
+    const text = plain(said);
+    for (const x of findSecrets(said)) for (const part of [text.slice(x.start, x.end), ...text.slice(x.start, x.end).split(/\s+/)]) if (part.length > 3) typed.add(part);
+  }
+  const all = [...typed].sort((a, b) => b.length - a.length).map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
+}
+
+/**
  * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong
- * to it is a guess: only flag names, a gate, and the command with the client or play it starts with are kept.
+ * to it is a guess: only flag names, a gate, a question id, and the command with the client or play it starts with are kept.
  */
 export function hideSecrets(args: readonly string[]): (string | null)[] {
   if (!holdsSecret(args)) return [...args];
   const start = args.findIndex((a, i) => i > 2 || !/^[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)?$/.test(a) || (i === 2 && !a.includes("/")));
   const first = start < 0 ? args.length : start;
   const safe = holdsSecret(args.slice(0, first)) ? 0 : first;
-  return args.map((a, i) => (i < safe || a.replace(FLAG, "") === "" || /^[AB]$/.test(a) ? a : null));
+  return args.map((a, i) => (i < safe || a.replace(FLAG, "") === "" || /^(?:[AB]|Q\d{1,3})$/.test(a) ? a : null));
 }

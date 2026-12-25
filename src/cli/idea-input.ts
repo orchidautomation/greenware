@@ -7,12 +7,13 @@ import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
 import { assertHeld, moveHeld } from "../core/engine.ts";
+import { commented } from "../core/comments.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, waysOn } from "../core/hold.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
-import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, shownBack } from "../core/secrets.ts";
+import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, refuseSplitSecret, shownBack } from "../core/secrets.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { type Parsed, UsageError } from "./args.ts";
 import { carryOn, type Io } from "./drive.ts";
@@ -35,10 +36,12 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   let notASecret = p.bool("not-a-secret");
   const id = p.str("id");
   const flags = [...(id ? ['--id "<the same id>"'] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
-  const goOn = `gw idea ${named ?? "<client>"} -${flags.map((x) => ` ${x}`).join("")} ${NOT_A_SECRET}   # and the same idea again`;
+  const goOn = commented(`gw idea ${named ?? "<client>"} -${flags.map((x) => ` ${x}`).join("")} ${NOT_A_SECRET}`, "and the same idea again");
   const atTerminal = !io.json && process.stdin.isTTY === true && process.stdout.isTTY === true;
   // Before anything else: an error below may show the idea back in the command to run.
   if (!named || !atTerminal) refuseSecrets(p.positional.join(" "), "This idea", { notASecret, goOn });
+  // "password is" as the idea and the password as its --id, typed in either order.
+  if (id) for (const args of [[...p.positional, id], [id, ...p.positional]]) refuseSplitSecret(args, [p.positional.join(" "), id], { notASecret, goOn });
 
   const piped = stdinIsPiped();
   if (!first) throw new UsageError(`Name the client, then the idea.\nnext: gw idea ${onlyClient(f) ?? "<client>"} ${piped ? "-" : ASK}`);
@@ -114,7 +117,7 @@ async function moveCommand(f: Factory, p: Parsed, io: Io, from: PlayRef, opts: {
   const [first, ...words] = p.positional;
   const typed = first === undefined ? null : findClient(f, first);
   if (words.length) throw new UsageError(`--from takes the play's own words, so leave the idea out.\nnext: gw idea ${typed ? `${typed} ` : ""}${move}`);
-  assertHeld(loadPlay(f, from));
+  assertHeld(f, loadPlay(f, from));
   const client = first === undefined ? await targetClient(f, from, io, opts.asker ?? ttyAsker) : clientArg(f, first, ["idea", first, "--from", refString(from)]);
   if (!client) {
     io.print("Nothing was started.");
@@ -309,8 +312,7 @@ export function clientArg(f: Factory, typed: string | undefined, argv: readonly 
   const [near, ...more] = nearestClients(f, typed);
   const at = argv.indexOf(typed);
   if (!near || more.length || at < 0) return resolveClient(f, typed);
-  const end = argv.indexOf("#");
-  throw new NotFoundError(`Unknown client "${shownBack(typed)}". Did you mean ${near}?\nnext: ${gwCommand([...argv.slice(0, at), near, ...argv.slice(at + 1, end < 0 ? undefined : end)])}`);
+  throw new NotFoundError(`Unknown client "${shownBack(typed)}". Did you mean ${near}?\nnext: ${gwCommand([...argv.slice(0, at), near, ...argv.slice(at + 1)])}`);
 }
 
 /** Something was piped or redirected in. A socket or an inherited terminal isn't: waiting on one could wait forever. */

@@ -27,11 +27,8 @@ export function refuseSplitRef(cmd: string, argv: readonly string[]): void {
   } catch {
     return; // the command itself reports a factory it can't read
   }
-  if (ref) throw new UsageError(`A play is written <client>/<play>, with a slash.\nnext: ${gwCommand([cmd, ...argv.slice(0, words), ref, ...typed(argv.slice(words + 2))])}`);
+  if (ref) throw new UsageError(`A play is written <client>/<play>, with a slash.\nnext: ${gwCommand([cmd, ...argv.slice(0, words), ref, ...argv.slice(words + 2)])}`);
 }
-
-/** The arguments without a pasted `# why` comment. */
-const typed = (argv: readonly string[]) => (argv.includes("#") ? argv.slice(0, argv.indexOf("#")) : argv);
 
 /** `gw approve acme/la-01` with no --gate: names the gate the play is at and the same command with it. */
 export function gateMissing(f: Factory, play: PlayState, cmd: string, argv: readonly string[]): UsageError {
@@ -39,7 +36,7 @@ export function gateMissing(f: Factory, play: PlayState, cmd: string, argv: read
   const gate = play.status === "gate" ? (play.stage === "gate_a" ? "A" : play.stage === "gate_b" ? "B" : null) : null;
   if (gate) {
     const comment = cmd === "reject" && !argv.some((a) => /^--comment(=|$)/.test(a)) ? ' --comment "<what to change>"' : "";
-    return new UsageError(`Missing --gate: ${ref} is at Gate ${gate}.\nnext: ${gwCommand([cmd, ...typed(argv), "--gate", gate])}${comment}`);
+    return new UsageError(`Missing --gate: ${ref} is at Gate ${gate}.\nnext: ${gwCommand([cmd, ...argv, "--gate", gate])}${comment}`);
   }
   let step: string | null = null;
   try {

@@ -6,6 +6,7 @@ import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, write
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
+import { commented } from "./comments.ts";
 import { listed, printable } from "./printable.ts";
 import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
@@ -200,16 +201,18 @@ export function playSlug(idea: string, max = 40): string {
  * `notASecret`: a person says that what looks like one isn't; a known key is refused all the same.
  */
 export function checkIdea(idea: string, client = "<client>", opts: { notASecret?: boolean } = {}): void {
-  refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: `gw idea ${client} - ${NOT_A_SECRET}   # and the same idea again` });
+  refuseSecrets(idea, "This idea", { notASecret: opts.notASecret, goOn: commented(`gw idea ${client} - ${NOT_A_SECRET}`, "and the same idea again") });
   if (!/[\p{L}\p{N}]/u.test(idea)) throw new FactoryError(`An idea needs words; ${idea.trim() ? "this one has no letters or numbers" : "this one is empty"}, so nothing was started.\nnext: gw idea ${client} "<raw idea>"`);
 }
 
 /**
  * Starts a play from the person's own words, which are saved exactly as given. With `namesClients` (other clients the
- * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts.
+ * idea names, and nobody said which one it is for) the play is held from its first write: see hold.ts. `movedFrom` is
+ * the held play whose words these are.
  */
-export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[] } = {}): PlayState {
+export function createPlay(f: Factory, named: string, idea: string, opts: { id?: string; notASecret?: boolean; namesClients?: readonly { id: string; name: string }[]; movedFrom?: PlayRef } = {}): PlayState {
   checkIdea(idea, findClient(f, named) ?? undefined, opts);
+  refuseSecrets(opts.id, "The --id");
   const problem = opts.id === undefined ? null : newIdProblem(opts.id);
   if (problem) throw new UsageError(`"${printable(opts.id!)}" can't be a play id: ${problem}. Use --id ${slugify(opts.id!)}, or leave --id out and gw names the play from the idea.`);
   const client = resolveClient(f, named); // validates the client exists
@@ -241,9 +244,12 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
     createdAt: ts,
     updatedAt: ts,
   });
+  // The play it comes from says where its words went before they are there, so a move that is cut short can be finished.
+  const from = opts.movedFrom;
+  if (from) appendEvent(f, from, "note", { movingTo: refString(ref) });
   writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
-  appendEvent(f, ref, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}) });
+  appendEvent(f, ref, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}), ...(from ? { movedFrom: refString(from) } : {}) });
   return state;
 }
 

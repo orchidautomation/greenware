@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { Glob } from "bun";
 import ts from "typescript";
 import { parseCommand, SPECS, SUBCOMMANDS, UsageError } from "../src/cli/args.ts";
+import { canFollow } from "../src/core/comments.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -229,5 +230,38 @@ test("every command gw prints as a next step is one gw accepts as pasted", () =>
     const why = broken(text);
     return why ? [`${at}  ${text}\n    ${why}`] : [];
   });
+  expect(failures).toEqual([]);
+});
+
+test("what gw says after a command (`# why`) is on the list its parser reads, so it pastes back and is never left off", () => {
+  const WITH: Record<string, [command: number, comment: number]> = { nextLine: [0, 1], nextCommand: [0, 1], commented: [0, 1], finish: [1, 3] };
+  const seen: string[] = [];
+  const failures: string[] = [];
+  const check = (sf: ts.SourceFile, n: ts.Node, command?: ts.Expression, comment?: ts.Expression) => {
+    if (!command || !comment) return;
+    const at = `${sf.fileName}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+    // A comment only known at run time (the name of a readiness step) is left off when it isn't on the list.
+    for (const why of variants(comment).filter((x) => x && x !== VALUE)) {
+      seen.push(why);
+      for (const line of variants(command)) if (!canFollow(line, why)) failures.push(`${at}  ${line}   # ${why}`);
+    }
+  };
+  for (const sf of sources) {
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && Object.hasOwn(WITH, n.expression.text)) {
+        const [command, comment] = WITH[n.expression.text]!;
+        check(sf, n, n.arguments[command], n.arguments[comment]);
+      }
+      if (ts.isObjectLiteralExpression(n)) {
+        const of = (name: string) => n.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && p.name.getText() === name)?.initializer;
+        check(sf, n, of("command"), of("hint"));
+      }
+      // Written into the command itself, a comment would pass neither the list nor this test.
+      if ((ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) && variants(n).some((v) => /^gw .* # /.test(v))) failures.push(`${sf.fileName}: ${n.getText()}`);
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  expect(seen.length).toBeGreaterThan(50);
   expect(failures).toEqual([]);
 });

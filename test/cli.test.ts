@@ -426,7 +426,7 @@ test("gw doctor reports what is missing and how to fix it", () => {
   expect(out).toContain("✓ factory");
   expect(out).toContain("✗ client acme");
   expect(out).toContain("no clayWorkspaceId pinned");
-  expect(out).toContain("gw client login acme   # checklist: gw client status acme");
+  expect(out).toContain("gw client login acme   # the checklist is in gw client status");
 });
 
 test("gw idea refuses an unpinned client; reading, stop and retry are wired", () => {

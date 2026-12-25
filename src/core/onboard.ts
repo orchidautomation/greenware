@@ -206,27 +206,43 @@ export function workspaceRefusal(client: ClientConfig, workspace: { id: string; 
 /** Words that say nothing about whose workspace it is. */
 const GENERIC_WORDS = new Set(["inc", "llc", "ltd", "corp", "co", "com", "io", "ai", "the", "and", "workspace", "team", "company", "group", "hq", "gtm", "clay"]);
 
-function words(s: string, min = 3): string[] {
+function words(s: string): string[] {
   return s
     .toLowerCase()
     .split(/[^a-z0-9]+/)
-    .filter((w) => w.length >= min && !GENERIC_WORDS.has(w));
+    .filter((w) => w.length >= 3 && !GENERIC_WORDS.has(w));
 }
+
+/** "P&G", "Go To", "IBM": no piece of it is long enough to know a company by. */
+const isShort = (name: string) => !words(name).some((w) => w.length > 3);
+
+/** A whole name to compare: letters and digits, without what companies and Clay add to one, or the twin's own mark. */
+const wholeName = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/ \(twin\)$/, "")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((w) => !/^(inc|llc|ltd|corp|co|clay|workspace|team)$/.test(w))
+    .join("");
 
 /**
  * Why a Clay workspace may not belong to the client, or null when its name looks like the client's. Signing
  * in with a personal account pins the operator's own workspace otherwise, and every play then targets it.
  * The twin is checked like live: it names its workspace after the client, or after GW_TWIN_WORKSPACE_NAME.
+ *
+ * A name of short pieces ("P&G", "AB") passes only as the whole workspace name: "AB Growth" can be another company, and
+ * asking a person once costs less than building in the wrong client's workspace.
  */
 export function workspaceMismatch(client: ClientConfig, workspaceName: string | null | undefined): string | null {
   if (!workspaceName) return "Clay didn't say what this workspace is called";
   if (/\bpersonal\b/i.test(workspaceName)) return `"${workspaceName}" looks like a personal workspace`;
   const flat = workspaceName.toLowerCase().replace(/[^a-z0-9]/g, "");
   const names = [client.name, client.id, ...(client.domain ? [client.domain.split(".")[0]!] : [])];
-  const clientWords = names.flatMap((n) => words(n));
-  if (clientWords.some((w) => flat.includes(w))) return null;
-  // A client with only a short name ("ab", "3M") matches it as a whole word: "ab" is in "AB Growth", never in "Fabrikam".
-  if (!clientWords.length && names.flatMap((n) => words(n, 1)).some((w) => words(workspaceName, 1).includes(w))) return null;
+  const [short, long] = [names.filter(isShort), names.filter((n) => !isShort(n))];
+  if (long.flatMap(words).some((w) => flat.includes(w))) return null;
+  const whole = wholeName(workspaceName);
+  if (whole && short.some((n) => wholeName(n) === whole)) return null;
+  if (!long.length) return `${client.name} is too short a name to know its workspace by unless the names are the same, and this one is "${workspaceName}"`;
   return `"${workspaceName}" shares no name with ${client.name}${client.domain ? ` (${client.domain})` : ""}`;
 }
 

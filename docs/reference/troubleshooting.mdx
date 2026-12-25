@@ -178,6 +178,18 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
 
+### "Everything after the # would be lost, so nothing was done"
+
+You put words after a `#`, and zsh, or an agent that runs `gw` without a shell, handed them to `gw` instead of dropping them. `gw` doesn't act on half of what you typed, so nothing changed. The line shows the words and, when the command has a place for them, the same command with them in it:
+
+```text
+$ gw approve acme/lookalikes-01 --gate A # but only after Dana signs off
+gw: Everything after the # would be lost, so nothing was done: "but only after Dana signs off". --comment keeps it.
+next: gw approve acme/lookalikes-01 --gate A --comment "but only after Dana signs off"
+```
+
+In an idea, an answer or a client decision the `#` and what follows are part of your text. A comment `gw` printed itself (`next: gw retry acme/lookalikes-01   # resumes a stopped play`) pastes back as it is, and commands that only show something ignore a comment.
+
 ### `GW_CLAY must be one of live, twin` (exit 2)
 
 `GW_CLAY` and `GW_RUNNER` take only their exact values: `GW_CLAY` is `live` or `twin`; `GW_RUNNER` is `headless`, `herdr` or `scripted`. `TWIN`, `1` or `true` stop every command instead of quietly running live. Fix or unset the variable.
@@ -232,7 +244,7 @@ No client has that name. The error names the closest one or lists the ones you h
 
 ### "This idea looks like it holds …, so nothing was saved"
 
-The idea has something shaped like a password, an API key, a token, a private key or a link with a login in it. An idea is saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and on which line, and never prints it. Answers, corrections, gate comments and reasons, stop comments, to-do values and client decisions are checked the same way. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
+The idea has something shaped like a password, an API key, a token, a private key or a link with a login in it. An idea is saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and on which line, and never prints it. A secret typed as an id, a gate or any other argument isn't printed back either. Answers, corrections, gate comments and reasons, stop comments, to-do values and client decisions are checked the same way. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
 
 A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
@@ -262,7 +274,7 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 ### "--from takes a play that waits for you to say which client it is for"
 
-`gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, it was stopped, or its idea was moved before (`gw show <client>/<play>` then reads `Moved to …`). Nothing was started. To start the same words for another client anyway, paste them into `gw idea <client> -`.
+`gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When its idea was moved before, gw says so instead ("… was moved to globex/lookalikes-01 already") and names the play that has it. "… was being moved to …" means an earlier move was cut short: the command in `next:` finishes it, with the play it had started. To start the same words for another client anyway, paste them into `gw idea <client> -`.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 
@@ -276,7 +288,7 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 ### "… would put …'s Clay login in …, where git would commit it"
 
-`gw client add --clay-config-home` was given a folder inside the factory that git doesn't ignore. Name it `.clay-<something>` (`--clay-config-home .clay-login`), or give a path outside the factory.
+`gw client add --clay-config-home` was given a folder inside the factory that git doesn't ignore, or a link that leads to one. Name it `.clay-<something>` (`--clay-config-home .clay-login`), or give a path outside the factory.
 
 ### "Claude Code … is older than 2.1.314"
 
@@ -349,7 +361,9 @@ gw client login acme --workspace <the client's workspace id>
 gw client status acme      # shows "workspace <id> (<name>)"
 ```
 
-`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal.
+`gw client pin`, `gw client research` and `gw idea` refuse a workspace whose name doesn't look like the client's until you've confirmed it with `gw client login <id>` in your own terminal. An agent can't: `--yes` is refused without a terminal. `gw doctor` lists a pin nobody has confirmed as `client <id> workspace`.
+
+"… is too short a name to know its workspace by" is the same check for a name made of pieces of three letters or fewer (`P&G`, `IBM`, `AB`). It passes only when the workspace has the same whole name, leaving out words like Inc, Clay, Workspace and Team: `AB Growth` can be another company, so `gw` asks once.
 
 ### "workspace check failed" / `workspace_mismatch` (exit 78)
 
@@ -1329,7 +1343,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 

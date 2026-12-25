@@ -16,7 +16,7 @@ import { gwCommand } from "../src/cli/shell.ts";
 import { gateMissing, refuseSplitRef } from "../src/cli/slips.ts";
 import { runStart } from "../src/cli/start.ts";
 import { saidYes, yesOr } from "../src/cli/yes.ts";
-import { addClient, clientDir, type Factory, findClient, initFactory, listClients, loadClient, loadFactory, rememberFactory, stateDir } from "../src/core/factory.ts";
+import { addClient, clientDir, type Factory, findClient, initFactory, listClients, loadClient, loadFactory, parseDomain, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { workspaceMismatch } from "../src/core/onboard.ts";
 import { createPlay, listPlays, loadPlay, parseRef, playDir, playDirs, refString, resolveRef, savePlay, setStatus } from "../src/core/play.ts";
 import { advance, moveHeld, resetForRetry } from "../src/core/engine.ts";
@@ -306,12 +306,12 @@ describe("3. a pasted password or key is refused before anything is written", ()
   });
 
   test("a corrected command never repeats one", () => {
-    expect(gwCommand(["idea", "acme", `use ${FAKE["a GitHub token"]}`])).toBe('gw idea acme "…"');
+    expect(gwCommand(["idea", "acme", `use ${FAKE["a GitHub token"]}`])).toBe('gw idea acme "<the same words>"');
     // Typed without quotes, no word alone looks like a password. Which ones belong to it is a guess, so none is shown.
     const words = ["idea", "acme", "sync", "deals,", "password:", ["hunt", "er2"].join(""), "thanks"];
-    expect(gwCommand(words)).toBe('gw idea acme "…"');
+    expect(gwCommand(words)).toBe('gw idea acme "<the same words>"');
     // What comes after it on the command line doesn't make it read like a sentence.
-    expect(gwCommand(["approve", "acme/p-01", "--waive-gold", "the login is password: goodbye", "--no-run"])).toBe('gw approve acme/p-01 --waive-gold "…" --no-run');
+    expect(gwCommand(["approve", "acme/p-01", "--waive-gold", "the login is password: goodbye", "--no-run"])).toBe('gw approve acme/p-01 --waive-gold "<the same words>" --no-run');
     expect(message(() => parseCommand("status", ["acme", "password:", words[5]!], () => new UsageError("sub")))).not.toContain(words[5]!);
   });
 
@@ -494,6 +494,8 @@ describe("6. gw start", () => {
     const again = await wizard(["acmecom", "acme.com", "", null]);
     expect(again.out).toContain(`"acmecom" isn't a web domain; one looks like acme.com.`);
     expect(listClients(again.f)).toEqual(["acme"]);
+    // An address or a port is not a domain, also with a letter in it that a URL would convert.
+    for (const typed of ["jürgen@acme.com", "münchen.de@acme.com", "münchen.de:8080", "mün chen.de", "acme.com"]) expect([typed, parseDomain(typed)]).toEqual([typed, typed === "acme.com" ? "acme.com" : null]);
   });
 
   test("an id an earlier client left behind is asked for again", async () => {
@@ -606,12 +608,12 @@ describe("7. slips on the command line", () => {
     }
   });
 
-  test("D: a pasted `# why` is not an argument, and a quoted # is", () => {
-    expect(parse("retry", "acme/la-01", "#", "resumes", "the", "same", "attempt").positional).toEqual(["acme/la-01"]);
+  test("D: gw's own pasted `# why` is not an argument, and a quoted # is", () => {
+    expect(parse("retry", "acme/la-01", "#", "resumes", "a", "stopped", "play").positional).toEqual(["acme/la-01"]);
     expect(parse("answer", "acme/la-01", "Q1", "# of employees").text()).toBe("# of employees");
     expect(parse("answer", "acme/la-01", "Q1", "tier", "#1").text()).toBe("tier #1");
     expect(parse("answer", "acme/la-01", "Q1", "--", "#", "of", "employees").text()).toBe("# of employees");
-    expect(parse("reject", "acme/la-01", "--gate", "A", "--comment", "#", "#", "why").str("comment")).toBe("#");
+    expect(parse("reject", "acme/la-01", "--gate", "A", "--comment", "#").str("comment")).toBe("#");
   });
 
   test("the same slips through gw itself", () => {
@@ -632,7 +634,8 @@ describe("8. two-letter client ids", () => {
   const client = (id: string, name: string, domain?: string) => ClientConfig.parse({ schema: "greenware.client/v1", id, name, domain });
 
   test("gw client login takes an id gw client add takes", () => {
-    expect(workspaceMismatch(client("ab", "Ab", "ab.com"), "AB Growth")).toBeNull();
+    expect(workspaceMismatch(client("ab", "Ab", "ab.com"), "AB")).toBeNull();
+    expect(workspaceMismatch(client("ab", "Ab", "ab.com"), "AB Growth")).toContain("too short a name");
     expect(workspaceMismatch(client("3m", "3M"), "3M")).toBeNull();
     // Still a guard: letters inside another name, and a short word next to a real name, prove nothing.
     expect(workspaceMismatch(client("ab", "Ab", "ab.com"), "Fabrikam")).not.toBeNull();
@@ -872,7 +875,7 @@ describe("a held idea never starts by accident", () => {
     expect(readFileSync(join(playDir(f, { client: "globex", id: "p-01" }), "idea.md"), "utf8")).toBe(`# Idea\n\n${words}\n`);
     expect(loadPlay(f, held)).toMatchObject({ status: "stopped", statusMessage: expect.stringContaining("Moved to globex/p-01") });
     // Pasted twice, it doesn't start a second one. A retry of the old play holds it again.
-    expect(gw(f.root, ["idea", "globex", "--from", "acme/held-01"])).toMatchObject({ code: 1, err: expect.stringContaining("acme/held-01 isn't one, so nothing was started.\nnext: gw show acme/held-01") });
+    expect(gw(f.root, ["idea", "globex", "--from", "acme/held-01"])).toMatchObject({ code: 1, err: expect.stringContaining("acme/held-01 was moved to globex/p-01 already, so nothing was started.\nnext: gw show globex/p-01") });
     expect(listPlays(f)).toHaveLength(2);
     expect(isHeld(resetForRetry(f, held))).toBe(true);
   });

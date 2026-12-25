@@ -66,7 +66,8 @@ test("nextCommand wraps a long gw command at its flags and a step in words at it
   const was = process.env.COLUMNS;
   process.env.COLUMNS = "60";
   try {
-    expect(nextCommand("gw client research acme", "onboarding")).toBe("next: gw client research acme   # onboarding");
+    expect(nextCommand("gw client research acme", "client context")).toBe("next: gw client research acme   # client context");
+    expect(nextCommand("gw client research acme", "words not on the list")).toBe("next: gw client research acme"); // src/core/comments.ts
     const words = nextCommand("merge clients/acme/CLAUDE.proposed.md into clients/acme/CLAUDE.md with your editor").split("\n");
     expect(words[0]).toStartWith("next: merge");
     for (const l of words) expect(l.length).toBeLessThanOrEqual(60);

@@ -1,12 +1,12 @@
-import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
 import { isThere } from "./disk.ts";
 import { closest, FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
 import { printable, shellArg } from "./printable.ts";
-import { shownBack } from "./secrets.ts";
+import { refuseSecrets, shownBack } from "./secrets.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
 
 /** Root of the installed greenware package (prompts, blueprints, knowledge, fixtures live here). */
@@ -347,6 +347,12 @@ export function addMissingIgnores(root: string, patterns: readonly string[] = mi
  */
 export function loginFolder(f: Factory, client: ClientConfig): string | null {
   const home = resolve(clayConfigHome(f, client));
+  // Where its files land says more than its name: a link outside the factory, or one git ignores, can lead to plays/.
+  return insideFactory(f, followLinks(home)) ?? insideFactory(f, home);
+}
+
+/** A path from the factory's root, or null when it is outside it. */
+function insideFactory(f: Factory, home: string): string | null {
   const root = resolve(f.root);
   const factory = folderId(root);
   // The folder itself, by whatever path it is reached: a link, or another spelling of its name.
@@ -354,6 +360,29 @@ export function loginFolder(f: Factory, client: ClientConfig): string | null {
     if (at === root || (factory !== null && folderId(at) === factory)) return relative(at, home).split(sep).join("/");
     if (dirname(at) === at) return null;
   }
+}
+
+/** A path with each link in it followed, also where nothing exists yet. Not realpathSync, for the reason below. */
+function followLinks(path: string): string {
+  const left = resolve(path).split(sep).slice(1);
+  let at = parse(resolve(path)).root;
+  for (let links = 0; left.length; ) {
+    const next = join(at, left.shift()!);
+    let target: string | null = null;
+    try {
+      target = readlinkSync(next);
+    } catch {
+      /* no link, or nothing there */
+    }
+    if (target === null) at = next;
+    else if (++links > 40) return path; // a link to itself
+    else {
+      const to = resolve(at, target);
+      left.unshift(...to.split(sep).slice(1));
+      at = parse(to).root;
+    }
+  }
+  return at;
 }
 
 /**
@@ -575,6 +604,7 @@ export function addClient(
   input: { id: string; name?: string; domain?: string; clayWorkspaceId?: string | null; clayConfigHome?: string },
 ): ClientConfig {
   const { id } = input;
+  refuseSecrets(id, "This id");
   const problem = newIdProblem(id);
   if (problem) {
     throw new UsageError(`"${printable(id)}" can't be a client id: ${problem}.\nnext: gw client add ${cleanClientId(id) || "<id>"} --domain <company.com>`);
@@ -615,7 +645,8 @@ export function normalizeDomain(input: string): string {
     .replace(/^[a-z]+:\/\//, "")
     .replace(/[/?#].*$/, "")
     .replace(/^www\./, "");
-  if (!/[^\u0000-\u007f]/.test(host)) return host;
+  // Letters, digits, dots and dashes only: "jürgen@acme.com" is an address, and a URL would read acme.com out of it.
+  if (!/[^\u0000-\u007f]/.test(host) || !/^[\p{L}\p{N}\p{M}.。-]+$/u.test(host)) return host;
   try {
     return new URL(`http://${host}`).hostname;
   } catch {

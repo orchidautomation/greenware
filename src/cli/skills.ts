@@ -11,6 +11,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readlinkSync, realpathSync, statSync, symlinkSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
+import { commented } from "../core/comments.ts";
 import { FactoryError, PACKAGE_ROOT } from "../core/factory.ts";
 import { VERSION } from "../version.ts";
 import type { Parsed } from "./args.ts";
@@ -167,7 +168,7 @@ export function skillLinksCheck(o: SkillFolders = skillFolders()): Check {
   } catch (e) {
     return { name, ok: null, detail: `not checked: ${(e as Error).message}` };
   }
-  if (!links.length) return { name, ok: false, detail: `this gw has no skills in ${o.source}`, fix: "gw update   # reinstalls Greenware" };
+  if (!links.length) return { name, ok: false, detail: `this gw has no skills in ${o.source}`, fix: commented("gw update", "reinstalls Greenware") };
   if (neverLinked(links)) return { name, ok: null, detail: "not linked (optional: only Codex and OpenCode need it)", fix: "gw skills link" };
   const of = (state: SkillLinkState) => links.filter((l) => l.state === state).map((l) => l.name);
   const conflicts = of("conflict");
@@ -250,7 +251,7 @@ function printLinked(before: SkillLink[], after: SkillLink[], where: string, say
   for (const l of removed) say(dim(`  ${l.name}: removed (this gw has no such skill)`));
   if (changed.length) say(dim("  Codex and OpenCode read that folder; restart an open session to see them."));
   if (!conflicts.length) return 0;
-  say(nextLine("gw skills link", "after you move or rename what's there"));
+  say(nextLine("gw skills link", "after you move or rename what is there"));
   return 1;
 }
 
