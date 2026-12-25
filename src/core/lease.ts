@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { hostname, uptime } from "node:os";
 import { join } from "node:path";
 import { FactoryError, nowIso } from "./fsutil.ts";
@@ -37,6 +37,8 @@ export interface LeaseInfo {
   bootId?: string;
   /** The owner process's start time, so a reused pid is never mistaken for the run. Absent on older files. */
   pidStart?: string | null;
+  /** Set where a taker is told who is in its way: this process runs nothing, it stopped part way through clearing an earlier lock. Never written. */
+  clearing?: true;
 }
 
 export interface Lease {
@@ -59,8 +61,21 @@ export class PlayBusyError extends FactoryError {
     readonly lease: LeaseInfo,
     hint = `wait for it: gw wait ${refString(ref)}; or stop it: gw stop ${refString(ref)} --force --comment "<why>"`,
   ) {
-    super(`${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`);
+    const stuck = clearingHint(lease);
+    super(
+      stuck
+        ? `${refString(ref)} can't be taken yet: pid ${lease.pid} on ${lease.host} began to clear an earlier run's lock at ${lease.startedAt} and hasn't finished${unsure(lease)}. ${stuck}`
+        : `${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`,
+    );
   }
+}
+
+/** What a person does about a process that stopped part way through clearing a lock, or null when it is not that. */
+export function clearingHint(lease: LeaseInfo): string | null {
+  if (!lease.clearing) return null;
+  if (!onThisHost(lease)) return `It is on another computer: wait ${STALE_MS / 60_000} minutes, then run this again`;
+  const look = leaseDoubt(lease) ? `See whether it is gw first: ps -p ${lease.pid} -o command=. If it is, a` : "A";
+  return `${look} person lets it go on with: kill -CONT ${lease.pid} (it may be suspended). If that doesn't help, end it with: kill -9 ${lease.pid}. Then run this again`;
 }
 
 export function hostName(): string {
@@ -435,10 +450,19 @@ export function leaseDoubt(lease: LeaseInfo): string | null {
   return `a process with that pid is running, but gw couldn't tell whether it is this run (${why})`;
 }
 
+/** After this, a `.reclaim` file, or a claim that names nobody, is what a process that died left. v0.20.1 uses the same limit for the first. */
+const RECLAIM_MS = 10_000;
+
 /** Create `path` with `content` only if it doesn't exist, atomically and never half-written. */
-export function createExclusive(path: string, content: string): boolean {
+export function createExclusive(path: string, content: string, durable = false): boolean {
   const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  writeFileSync(tmp, content, { flag: "wx" });
+  const fd = openSync(tmp, "wx");
+  try {
+    writeSync(fd, content);
+    if (durable) fsyncSync(fd); // on disk before it has its name: a power cut can't leave the name on an empty file
+  } finally {
+    closeSync(fd);
+  }
   try {
     linkSync(tmp, path); // atomic: fails with EEXIST if another process created it first
     return true;
@@ -462,16 +486,49 @@ function textAt(path: string): string | null {
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
 
+/** How long ago a file was written, whichever way the clock moved since; null when it is gone. */
+function ageOf(path: string): number | null {
+  const at = statSync(path, { throwIfNoEntry: false });
+  return at ? Math.abs(Date.now() - at.mtimeMs) : null;
+}
+
+/** Who wrote a claim; null when the text doesn't say. */
+function claimant(text: string): ProcessRef | null {
+  try {
+    const rec = JSON.parse(text) as { pid?: unknown; host?: unknown } & Parameters<typeof readIdentity>[0];
+    return typeof rec.pid === "number" && typeof rec.host === "string" ? { pid: rec.pid, host: rec.host, ...readIdentity(rec) } : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Whether the process that wrote this claim may still act on it: only one known to be gone may not. */
 function claimantMayAct(at: string, text: string): boolean {
-  try {
-    const rec = JSON.parse(text) as { pid: number; host: string } & Parameters<typeof readIdentity>[0];
-    const who: ProcessRef = { pid: rec.pid, host: rec.host, ...readIdentity(rec) };
-    // Another machine's process can't be looked at; removing a file takes milliseconds, and leases give it this long too.
-    return onThisHost(who) ? mayStillRun(who) : Date.now() - statSync(at).mtimeMs < STALE_MS;
-  } catch {
-    return true;
+  const who = claimant(text);
+  if (who && onThisHost(who)) return mayStillRun(who);
+  const age = ageOf(at);
+  // Another machine's process can't be looked at; removing a file takes milliseconds, and leases give it this long too.
+  // A claim that names nobody was cut short by a crash or edited: gw gives it its name only once it is whole.
+  return age === null || age < (who ? STALE_MS : RECLAIM_MS);
+}
+
+const claimName = (path: string, key: string) => `${path}.${hash(key)}`;
+
+/** The process that is part way through removing the lock `key` names, as a lease for the message about it; null when none is. */
+export function clearerOf(path: string, key: string): LeaseInfo | null {
+  const base = claimName(path, key);
+  for (let at = `${base}.gone`; ; ) {
+    const text = textAt(at);
+    if (text === null) return null;
+    const who = claimant(text);
+    if (claimantMayAct(at, text)) return who && clearing(at, who);
+    at = `${base}.${hash(text)}.gone`;
   }
+}
+
+function clearing(at: string, { start, ...who }: ProcessRef): LeaseInfo {
+  const since = (statSync(at, { throwIfNoEntry: false })?.mtime ?? new Date()).toISOString();
+  return { ...who, runId: "", startedAt: since, heartbeatAt: since, pidStart: start ?? null, clearing: true };
 }
 
 /**
@@ -482,15 +539,15 @@ function claimantMayAct(at: string, text: string): boolean {
  * whoever removes a lock first claims that very lock, with a file named after its key that only one process can create.
  * While the claim is held nobody else removes the lock, and nobody can create one over it, so what is checked is what is
  * removed. A claim made too late finds another key at `path` and lets go. A claimant that died hands on to one successor,
- * whose claim is named after the dead one's, so clearing up after it can't let two in.
+ * whose claim is named after the dead one's, so clearing up after it can't let two in. `durable`: see createExclusive.
  */
-export function removeExactly(path: string, key: string, keyNow: () => string | null): boolean {
+export function removeExactly(path: string, key: string, keyNow: () => string | null, durable = true): boolean {
   if (keyNow() !== key) return true;
   const mine = JSON.stringify({ pid: process.pid, host: hostName(), ...identityFields(), nonce: Math.random().toString(36).slice(2) });
-  const base = `${path}.${hash(key)}`;
+  const base = claimName(path, key);
   const claims = [`${base}.gone`];
   let before: string | null = null;
-  while (!createExclusive(claims.at(-1)!, mine)) {
+  while (!createExclusive(claims.at(-1)!, mine, durable)) {
     const theirs = textAt(claims.at(-1)!);
     if (theirs === null) continue; // let go this instant
     if (claimantMayAct(claims.at(-1)!, theirs)) return false;
@@ -519,9 +576,6 @@ function removeLease(path: string, lease: LeaseInfo): boolean {
     return now && leaseKey(now);
   });
 }
-
-/** After this, a `.reclaim` file is what a process that died holding it left. v0.20.1 uses the same limit. */
-const RECLAIM_MS = 10_000;
 
 /**
  * v0.20.1's mutex, for a driver of that version still in memory: under it, that version removes whatever lease is there,
@@ -563,6 +617,17 @@ export interface AcquireOptions {
   settleMs?: number;
 }
 
+/** Who keeps this lease from being taken: its live holder, or the process part way through clearing a dead one. */
+function inTheWay(path: string): LeaseInfo | null {
+  const cur = readLeaseFile(path);
+  if (cur && !leaseExpiry(cur)) return cur;
+  const clearer = cur && clearerOf(path, leaseKey(cur));
+  if (clearer) return clearer;
+  const mutex = `${path}.reclaim`;
+  const pid = Number.parseInt(textAt(mutex) ?? "", 10);
+  return pid !== process.pid && pidAlive(pid) ? clearing(mutex, { pid, host: hostName() }) : cur;
+}
+
 /**
  * Take the play's run lease for `runId`. A lease left by a dead process on this host, or one whose
  * heartbeat is older than STALE_MS, is reclaimed; a live one returns `{ busy }`. Not reentrant: a second
@@ -589,7 +654,7 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
         letGo();
       }
     }
-    if (Date.now() >= until) return { busy: readLeaseFile(path) ?? cur ?? info };
+    if (Date.now() >= until) return { busy: inTheWay(path) ?? cur ?? info };
     Bun.sleepSync(1 + Math.random() * 4);
   }
 }

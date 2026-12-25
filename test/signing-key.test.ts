@@ -262,3 +262,38 @@ test("the command that brings the key over is for a person: a stage's agent neve
     }
   }
 });
+
+test("no new key is made while anything signed is left, though no play is", () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  for (const left of [join("plays", "acme", play.id, "approvals", "gate-a.json"), join("clients", "acme", "audience-recipes.json"), join("old", "acme", "approval.json")]) {
+    const copy = clone();
+    rmSync(join(copy.root, "plays", "acme", play.id, "state.json"));
+    mkdirSync(join(copy.root, left, ".."), { recursive: true });
+    writeFileSync(join(copy.root, left), JSON.stringify(signRecord(t.f.root, { gate: "A", by: "someone" }), null, 2));
+    expect(() => createPlay(copy, "acme", "route demo requests to reps")).toThrow(`${left} was signed with it`);
+    expect(() => createPlay(copy, "acme", "route demo requests to reps")).toThrow(/^No play was started: .*is missing.*\n.*scp /);
+    expect(existsSync(secret(copy))).toBe(false);
+    expect(factorySecretCheck(copy)).toMatchObject({ ok: false, detail: expect.stringContaining(left), fix: expect.stringContaining("copy the original") });
+    rmSync(join(copy.root, left));
+    expect(factorySecretCheck(copy)).toBeNull();
+    // A link, an archive or an idea nobody signed is no reason to refuse a factory its first key.
+    symlinkSync("client.yaml", join(copy.root, "clients", "acme", "link.yaml"));
+    writeFileSync(join(copy.root, "clients", "acme", "brief.zip"), "PK");
+    createPlay(copy, "acme", "route demo requests to reps");
+    expect(existsSync(secret(copy))).toBe(true);
+  }
+});
+
+test("a folder gw can't look into stops a new key, and the message names it", () => {
+  t = tempFactory();
+  const closed = join(t.f.root, "clients", "acme", "closed");
+  mkdirSync(closed, { mode: 0 });
+  try {
+    expect(() => createPlay(t.f, "acme", "lookalikes off closed-won")).toThrow(/^No play was started: .*couldn't check whether anything here was signed with it \(.*closed/);
+    expect(factorySecretCheck(t.f)).toMatchObject({ ok: false, detail: expect.stringContaining("closed") });
+    expect(existsSync(secret(t.f))).toBe(false);
+  } finally {
+    chmodSync(closed, 0o700);
+  }
+});

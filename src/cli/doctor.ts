@@ -15,6 +15,7 @@ import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { isThere } from "../core/disk.ts";
 import { hasFactorySecret, secretHint, secretPath } from "../core/integrity.ts";
+import { signedFile } from "../core/signed-files.ts";
 import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
 import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
@@ -458,8 +459,16 @@ export function stageSettingsCheck(f: Factory): Check | null {
  */
 export function factorySecretCheck(f: Factory): Check | null {
   const empty = !playDirs(f).length;
-  if (hasFactorySecret(f.root) || (empty && !isThere(secretPath(f.root)))) return null;
-  const hint = secretHint(f.root);
+  if (hasFactorySecret(f.root)) return null;
+  const absent = !isThere(secretPath(f.root));
+  let signed: string | null = null;
+  try {
+    if (empty && absent) signed = signedFile(f.root);
+  } catch (e) {
+    return { name: "factory secret", ok: false, detail: `it is missing, and gw couldn't check whether anything here was signed with it: ${(e as Error).message}`, fix: "make that readable, then run gw doctor again" };
+  }
+  if (empty && absent && !signed) return null;
+  const hint = `${secretHint(f.root)}${signed ? `. ${signed} was signed with it` : ""}`;
   const unreadable = hint.includes("can't be read");
   const { unverified } = listPlaysWithProblems(f);
   const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
@@ -470,7 +479,7 @@ export function factorySecretCheck(f: Factory): Check | null {
     name: "factory secret",
     ok: false,
     detail: `${hint}.${plays}`,
-    fix: unreadable ? "chmod 700 .greenware && chmod 600 .greenware/secret   # in the factory's folder; with sudo chown first if another user owns them" : empty ? "gw doctor --fix" : "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+    fix: unreadable ? "chmod 700 .greenware && chmod 600 .greenware/secret   # in the factory's folder; with sudo chown first if another user owns them" : empty && !signed ? "gw doctor --fix" : "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
   };
 }
 

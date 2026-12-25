@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname } from "node:path";
-import { createExclusive, hostName, mayStillRun, pidAlive, procStartTime, removeExactly } from "../core/lease.ts";
+import { clearerOf, clearingHint, createExclusive, hostName, mayStillRun, pidAlive, procStartTime, removeExactly } from "../core/lease.ts";
 
 /**
  * The twin's cross-process lock. Every twin call is one read-modify-write of `.greenware/twin/state.json`,
@@ -49,12 +49,16 @@ export function withTwinLock<T>(lockPath: string, fn: () => T): T {
   const deadline = Date.now() + WAIT_MS;
   ownStart ??= procStartTime(process.pid);
   const mine = `${process.pid}:${Math.random().toString(36).slice(2)}${ownStart ? `:${ownStart}` : ""}`;
-  const remove = (text: string) => removeExactly(lockPath, text, () => readText(lockPath));
+  // Not synced to disk, unlike a play's: every simulated call takes this lock, and a claim a power cut empties expires.
+  const remove = (text: string) => removeExactly(lockPath, text, () => readText(lockPath), false);
   for (;;) {
     const seen = readText(lockPath);
     if (seen === null && createExclusive(lockPath, mine)) break;
     if (seen !== null && !held(lockPath, seen) && remove(seen)) continue;
-    if (Date.now() > deadline) throw new Error(`The twin store is locked by another process (${lockPath})`);
+    if (Date.now() > deadline) {
+      const stuck = seen === null ? null : clearerOf(lockPath, seen);
+      throw new Error(stuck ? `The twin store can't be used yet: pid ${stuck.pid} on ${stuck.host} began to clear an earlier call's lock and hasn't finished. ${clearingHint(stuck)}.` : `The twin store is locked by another process (${lockPath})`);
+    }
     sleepSync(5);
   }
   try {

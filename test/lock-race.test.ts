@@ -2,7 +2,10 @@ import { afterAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { Lease } from "../src/core/lease.ts";
+import { stopPlay } from "../src/core/engine.ts";
+import { type Lease, PlayBusyError, withPlayLease } from "../src/core/lease.ts";
+import { createPlay } from "../src/core/play.ts";
+import { tempFactory } from "./helpers.ts";
 
 /**
  * Two processes must never hold one lock (ORCHID-759). Each "process" here is its own copy of the lock code, whose every
@@ -18,13 +21,14 @@ const dir = mkdtempSync(join(tmpdir(), "gw-lock-race-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 /** Called before each file operation of a copy with the copy's number. */
-const stops: { at: ((who: number) => void) | null; pids: Record<number, number> } = { at: null, pids: {} };
+const stops: { at: ((who: number, op: string, paths: string) => void) | null; pids: Record<number, number> } = { at: null, pids: {} };
 Object.assign(globalThis, { gwStops: stops });
 
 let copies = 0;
 function shims(who: number): void {
-  const ops = ["closeSync", "existsSync", "linkSync", "mkdirSync", "openSync", "readFileSync", "readdirSync", "rmSync", "statSync", "writeFileSync", "writeSync"];
-  const hooked = ops.map((op) => `export const ${op} = ((...a: any[]) => { if (!String(a[0]).startsWith("/proc")) stops.at?.(${who}); return (fs.${op} as any)(...a); }) as typeof fs.${op};`);
+  const ops = ["closeSync", "existsSync", "fsyncSync", "linkSync", "mkdirSync", "openSync", "readFileSync", "readdirSync", "rmSync", "statSync", "writeFileSync", "writeSync"];
+  // A real sync is slow and changes nothing another process sees: here it is only a stop.
+  const hooked = ops.map((op) => `export const ${op} = ((...a: any[]) => { if (!String(a[0]).startsWith("/proc")) stops.at?.(${who}, "${op}", a.slice(0, 2).filter((x) => typeof x === "string").join(" ")); return ${op === "fsyncSync" ? "undefined" : `(fs.${op} as any)(...a)`}; }) as typeof fs.${op};`);
   writeFileSync(join(dir, `fs-${who}.ts`), `import * as fs from "node:fs";\nconst stops = (globalThis as any).gwStops;\n${hooked.join("\n")}\n`);
   writeFileSync(join(dir, `fsutil-${who}.ts`), `import * as u from "${SRC}/core/fsutil.ts";\nexport * from "${SRC}/core/fsutil.ts";\nexport const writeAtomic = ((...a: any[]) => { (globalThis as any).gwStops.at?.(${who}); return (u.writeAtomic as any)(...a); }) as typeof u.writeAtomic;\n`);
 }
@@ -342,7 +346,6 @@ test("neither letting go nor a heartbeat touches a lock another process has take
 
 test("a process killed at any step of taking a lock leaves it to exactly one other", async () => {
   const [d, b, c] = [await proc("new"), await proc("new"), await proc("new")];
-  const problems: string[] = [];
   let tried = 0;
   for (let k = 0; ; k++) {
     let killed = false;
@@ -369,13 +372,120 @@ test("a process killed at any step of taking a lock leaves it to exactly one oth
       const all = interleave(b, () => void h.take(b, "run-b", 200), [[j, () => void h.take(c, "run-c", 200)]]);
       if (!all) break;
       tried++;
-      if (h.most !== 1 || !h.got[0]!.held()) problems.push(`killed at ${k}, taken at ${j}: ${h.most} holders`);
+      expect(h.most === 1 && h.got[0]!.held(), `killed at ${k}, taken at ${j}: ${h.most} holders`).toBe(true);
       for (const l of [...h.got]) h.release(l);
     }
     if (!killed) break;
   }
   expect(tried).toBeGreaterThan(100);
-  expect(problems).toEqual([]);
+});
+
+/** B is killed holding the claim on a dead process's lock. Returns the claim's file. */
+function leaveClaim(b: Proc): string {
+  fresh();
+  leaveDeadLease(b);
+  let killed = false;
+  stops.at = (who, op, paths) => {
+    if (killed || (who === b.who && op === "rmSync" && paths === leaseFile(b))) {
+      killed = true;
+      throw new Error("killed");
+    }
+  };
+  expect(() => b.lib.acquireLease(f(), ref, "run-killed", { settleMs: 0 })).toThrow("killed");
+  stops.at = null;
+  rmSync(`${leaseFile(b)}.reclaim`);
+  return join(dirname(leaseFile(b)), locks().find((n) => n.endsWith(".gone"))!);
+}
+
+test("a claim that names nobody, as a power cut leaves it, blocks for 10 seconds and not for good", async () => {
+  const [b, c] = [await proc("new"), await proc("new")];
+  for (const text of ["", "{", "{}", "null"]) {
+    const claim = leaveClaim(b);
+    writeFileSync(claim, text);
+    expect(c.lib.acquireLease(f(), ref, "run-c", { settleMs: 0 })).toHaveProperty("busy");
+    // Ahead of the clock too: a computer can come back from a power cut with its clock behind.
+    for (const at of [Date.now() - 11_000, Date.now() + 3_600_000]) {
+      writeFileSync(claim, text);
+      utimesSync(claim, new Date(at), new Date(at));
+      if (at > Date.now()) leaveDeadLease(b);
+      const l = c.lib.acquireLease(f(), ref, "run-c", { settleMs: 50 });
+      expect(l, JSON.stringify(text)).not.toHaveProperty("busy");
+      (l as Lease).release();
+      expect(locks().filter((n) => n !== basename(claim))).toEqual([]);
+    }
+  }
+});
+
+test("a claim is on disk before it has its name, so a power cut can't leave it empty", async () => {
+  const b = await proc("new");
+  fresh();
+  leaveDeadLease(b);
+  const ops: string[] = [];
+  stops.at = (who, op, paths) => void (who === b.who && ops.push(`${op} ${paths}`));
+  const l = b.lib.acquireLease(f(), ref, "run-b") as Lease;
+  stops.at = null;
+  l.release();
+  const named = ops.findIndex((x) => /^linkSync .*\.gone$/.test(x));
+  const opened = ops.slice(0, named).map((x) => x.startsWith("openSync")).lastIndexOf(true);
+  expect(ops.slice(opened, named).map((x) => x.split(" ")[0])).toEqual(["openSync", "writeSync", "fsyncSync", "closeSync"]);
+});
+
+test("the twin's lock: a claim that names nobody blocks it for 10 seconds and not for good", async () => {
+  const { withTwinLock } = await import("../src/clay/twin-store.ts");
+  const { createHash } = await import("node:crypto");
+  fresh();
+  mkdirSync(root, { recursive: true });
+  const lock = join(root, "twin.lock");
+  const dead = `${deadPid}:dead`;
+  writeFileSync(lock, dead);
+  const claim = `${lock}.${createHash("sha256").update(dead).digest("hex").slice(0, 16)}.gone`;
+  writeFileSync(claim, "");
+  const old = new Date(Date.now() - 8_000);
+  utimesSync(claim, old, old);
+  const started = Date.now();
+  expect(withTwinLock(lock, () => "ran")).toBe("ran");
+  expect(Date.now() - started).toBeGreaterThan(1_000);
+  expect(readdirSync(root)).toEqual([]);
+});
+
+test("a process suspended while it clears a lock is the one named, and each command in the message frees the play", async () => {
+  const b = await proc("new");
+  const t = tempFactory();
+  try {
+    createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" });
+    root = t.f.root;
+    for (const command of ["CONT", "9"]) {
+      leaveDeadLease(b);
+      const child = Bun.spawn([process.execPath, "-e", `
+        const lock = ${JSON.stringify(leaseFile(b))};
+        globalThis.gwStops = { pids: {}, at: (who, op, paths) => { if (op === "rmSync" && paths === lock && !globalThis.once) { globalThis.once = true; process.kill(process.pid, "SIGSTOP"); } } };
+        const lib = await import(${JSON.stringify(join(dir, `lease-${b.who}.ts`))});
+        const l = lib.acquireLease({ root: ${JSON.stringify(root)} }, ${JSON.stringify(ref)}, "run-suspended");
+        if (!("busy" in l)) l.release();`], { stdout: "inherit", stderr: "inherit" });
+      const state = () => Bun.spawnSync(["ps", "-o", "stat=", "-p", String(child.pid)]).stdout.toString().trim();
+      for (const until = Date.now() + 20_000; !state().startsWith("T") && Date.now() < until; ) await Bun.sleep(20);
+      const refusal = (act: () => unknown): string => {
+        try {
+          act();
+        } catch (e) {
+          expect(e).toBeInstanceOf(PlayBusyError);
+          return (e as Error).message;
+        }
+        throw new Error("it was not refused");
+      };
+      for (const said of [refusal(() => withPlayLease(t.f, ref, () => {})), refusal(() => stopPlay(t.f, ref, { comment: "stuck", force: true }))]) {
+        expect(said).toContain(`pid ${child.pid} on `);
+        expect(said).not.toContain(String(deadPid));
+        expect(said).not.toMatch(/gw (stop|wait)/);
+        expect(said).toContain(`kill -${command} ${child.pid}`);
+      }
+      expect(Bun.spawnSync(["sh", "-c", `kill -${command} ${child.pid}`]).exitCode).toBe(0);
+      await child.exited;
+      expect(withPlayLease(t.f, ref, () => "ran")).toBe("ran");
+    }
+  } finally {
+    t.cleanup();
+  }
 });
 
 test("the twin's lock: a dead owner's is cleared without touching the one taken in between, in every order", async () => {

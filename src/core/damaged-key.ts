@@ -1,15 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { existsSync, linkSync, readFileSync, renameSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { isThere } from "./disk.ts";
 import { COPY_ORIGINAL, ensureSigningKey, hasFactorySecret, isWholeKey, keyText, secretPath } from "./integrity.ts";
 import { nowIso } from "./fsutil.ts";
 import { refuseInStage } from "./questions.ts";
+import { firstFile, isSigned } from "./signed-files.ts";
 
-/** Folders that never hold a record gw signed: git's own store (asked below), packages, and the clients' Clay logins. */
-const NOT_OURS = /^(\.git|node_modules|\.clay.*|clay-login)$/;
 const PACKED = /\.(zip|tar|tgz|gz|bz2|xz|7z)$/i;
-const SIGNED = /"mac"\s*:\s*"[0-9a-f]{64}"/i;
 
 /**
  * The first thing in this factory that the old key may have signed, in words, or null when there is none: a play (whole,
@@ -17,22 +15,13 @@ const SIGNED = /"mac"\s*:\s*"[0-9a-f]{64}"/i;
  * Whatever can't be read throws, so "nothing was signed" is never a guess.
  */
 export function signedWork(root: string): string | null {
-  const walk = (dir: string): string | null => {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      const path = join(dir, e.name);
-      const rel = relative(root, path);
-      if (path === secretPath(root) || NOT_OURS.test(e.name)) continue;
-      if (e.isDirectory()) {
-        const found = walk(path);
-        if (found) return found;
-      } else if (!e.isFile()) return `${rel} (gw doesn't look behind it)`;
-      else if (/^plays\//.test(rel) ? ![".gitkeep", ".DS_Store"].includes(e.name) : e.name === "state.json" && !rel.startsWith(".greenware/")) return rel;
-      else if (PACKED.test(e.name)) return `${rel} (it may hold plays)`;
-      else if (e.name.endsWith(".json") && SIGNED.test(readFileSync(path, "utf8"))) return rel;
-    }
-    return null;
-  };
-  return walk(root) ?? playInHistory(root);
+  const found = firstFile(root, (rel, e, path) => {
+    if (!e.isFile()) return `${rel} (gw doesn't look behind it)`;
+    if (/^plays\//.test(rel) ? ![".gitkeep", ".DS_Store"].includes(e.name) : e.name === "state.json" && !rel.startsWith(".greenware/")) return rel;
+    if (PACKED.test(e.name)) return `${rel} (it may hold plays)`;
+    return isSigned(e, path) ? rel : null;
+  });
+  return found ?? playInHistory(root);
 }
 
 /** A play committed on any branch of the git repository this factory is in: checking it out brings back its signatures. */

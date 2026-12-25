@@ -1284,6 +1284,14 @@ When gw can't tell whether the process with that pid is the run (`ps` is refused
 pid 4242 was not signalled: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p 4242
 ```
 
+A `gw` that was suspended (Ctrl-Z, a paused container) while it cleared a dead run's lock keeps that play from starting, and the message names it:
+
+```text
+gw: acme/lookalikes-01 can't be taken yet: pid 4242 on mac.local began to clear an earlier run's lock at 2026-12-25T18:40:00.000Z and hasn't finished. A person lets it go on with: kill -CONT 4242 (it may be suspended). If that doesn't help, end it with: kill -9 4242. Then run this again
+```
+
+`gw stop --force` can't end that process, because it isn't running the play. One left by a crash or a power cut clears by itself: run the command again after 10 seconds.
+
 ### "the factory's signing secret (.greenware/secret) is missing"
 
 Every play's `state.json`, approvals and `setup.json` are signed with the factory's secret, which git never carries. A clone or a restored folder without it (a teammate's checkout, your second machine) refuses to run or verify anything, and `gw doctor` fails `factory secret`. Starting a play there is refused too ("No play was started"), because a new secret would make every play look forged. Nothing is changed.
@@ -1295,6 +1303,8 @@ mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenw
 ```
 
 A USB drive or a password manager works too. Never put it in a chat, an email or git: whoever has it can forge an approval. If the original is gone for good, these plays can't be run again: move `plays/` out of the factory, and gw makes a new secret with the next play.
+
+gw also refuses when no play is left but something else here was signed, such as an approval whose play lost its `state.json`, or a client's `audience-recipes.json`. The message then ends with `<file> was signed with it`. Copy the original over in the same way, or, if it is gone for good, move that file out of the factory too.
 
 Reading never mints a replacement: only a write the engine signs creates a secret, so reading a clone (even `gw doctor`) leaves it missing and says so. If a command recreated the secret on a clone that already did, remove that new file and copy the original over the top; records it signed in between are ignored.
 

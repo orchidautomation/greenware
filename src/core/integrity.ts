@@ -3,6 +3,7 @@ import { chmodSync, closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdir
 import { dirname, join } from "node:path";
 import { isThere } from "./disk.ts";
 import { FactoryError } from "./fsutil.ts";
+import { signedFile } from "./signed-files.ts";
 
 /**
  * Integrity for engine-owned records that live inside a play folder (state.json, approvals, snapshot.json).
@@ -84,9 +85,9 @@ export function secretHint(root: string): string {
  * The hint, with the command that brings the secret over from the computer that has it. The command is for a person: a
  * stage's agent, which reads what gw prints inside its stage, never sees it, and neither does one whose key only can't be read.
  */
-export function secretHelp(root: string): string {
-  const hint = secretHint(root);
-  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF || !hint.includes(COPY_ORIGINAL.slice(1)) || !holdsPlays(root)) return hint;
+export function secretHelp(root: string, signed: string | null = null): string {
+  const hint = `${secretHint(root)}${signed ? `. ${signed} was signed with it` : ""}`;
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF || !hint.includes(COPY_ORIGINAL.slice(1)) || !(signed || holdsPlays(root))) return hint;
   return `${hint}. A person runs this in their own terminal, from this factory's folder, with the other computer and its factory folder filled in:
   mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
 Don't paste it into a chat or an email, and don't commit it: whoever has it can forge an approval.`;
@@ -123,11 +124,22 @@ export function ensureSigningKey(root: string, undone?: string): Buffer {
   const have = readFactorySecret(root);
   if (have) return have;
   const path = secretPath(root);
+  const before = readFactorySecret(root);
+  if (before) return before;
+  const no = undone ? `${undone}: ` : "";
   const plays = holdsPlays(root);
+  let signed: string | null = null;
+  if (!plays && !isThere(path)) {
+    try {
+      signed = signedFile(root);
+    } catch (e) {
+      throw new FactoryError(`${no}the factory's signing secret (.greenware/secret) is missing, and gw couldn't check whether anything here was signed with it (${(e as Error).message}), so it made no new one. Make that readable, then run the command again`);
+    }
+  }
   // Another gw may have made the key and its first play between the two reads: look again before refusing.
   const since = readFactorySecret(root);
   if (since) return since;
-  if (plays || isThere(path)) throw new FactoryError(`${undone ? `${undone}: ` : ""}${secretHelp(root)}`);
+  if (plays || signed || isThere(path)) throw new FactoryError(`${no}${secretHelp(root, signed)}`);
   mkdirSync(dirname(path), { recursive: true });
   // Written whole beside it, then linked into place: the link fails when another process got there first, and nobody
   // can read half a key. Both processes then sign with the one that is there.
