@@ -688,5 +688,8 @@ test("the examples in the prompts pass every check they teach", () => {
     expect(gateDecisions(folder(example, {}, "contract.json"), kind)[0]!.follow).toBe(true);
   }
   const plan = JSON.parse(/One right example[^\n]*\n```json\n([\s\S]*?)```/.exec(read("plan"))![1]!);
-  expect(decisionErrors(folder(plan.decisions), "workflow")).toEqual([]);
+  const dir = folder(plan.decisions);
+  // The answer in Clarify the example names.
+  writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q2", question: "Which rep gets each lead?", why: "Routing", default: "By territory", source: "human", priority: "P0", status: "answered", answer: "By territory", answeredBy: "human" }] }));
+  expect(decisionErrors(dir, "workflow")).toEqual([]);
 });
