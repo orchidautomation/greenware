@@ -1,0 +1,1024 @@
+{
+  "schema": "greenware.twin-world-key/v1",
+  "workspace": "realistic",
+  "profile": {
+    "stated": {
+      "industries": [
+        "Facilities Services",
+        "Construction"
+      ],
+      "countries": [
+        "United States",
+        "Canada"
+      ],
+      "employees": [200, 2000],
+      "buyer": "VP Operations"
+    },
+    "winning": {
+      "industries": [
+        "Medical Equipment Manufacturing",
+        "Environmental Services"
+      ],
+      "countries": [
+        "United States",
+        "United Kingdom"
+      ],
+      "employees": [50, 199],
+      "buyer": "Director of Field Service"
+    },
+    "newBusiness": {
+      "stated": {
+        "won": 7,
+        "lost": 93
+      },
+      "winning": {
+        "won": 48,
+        "lost": 20
+      },
+      "other": {
+        "won": 6,
+        "lost": 29
+      }
+    },
+    "renewalsAndExpansions": {
+      "stated": {
+        "won": 108,
+        "lost": 18
+      },
+      "winning": {
+        "won": 6,
+        "lost": 0
+      },
+      "other": {
+        "won": 6,
+        "lost": 0
+      }
+    },
+    "lesson": "Counting every won deal together agrees with the stated profile. Only new business says who buys now"
+  },
+  "reps": [
+    {
+      "id": "005SIM000000101AAA",
+      "name": "Marguerite Oyelaran",
+      "title": "Account Executive",
+      "active": true
+    },
+    {
+      "id": "005SIM000000102AAA",
+      "name": "Tobias Wrenfield",
+      "title": "Account Executive",
+      "active": true
+    },
+    {
+      "id": "005SIM000000103AAA",
+      "name": "Ilse Karimova",
+      "title": "Account Executive",
+      "active": true
+    },
+    {
+      "id": "005SIM000000104AAA",
+      "name": "Desmond Achterberg",
+      "title": "Account Executive",
+      "active": true
+    },
+    {
+      "id": "005SIM000000105AAA",
+      "name": "Paloma Reinholt",
+      "title": "Senior Account Executive",
+      "active": true
+    },
+    {
+      "id": "005SIM000000106AAA",
+      "name": "Callum Voskuijlen",
+      "title": "Account Executive",
+      "active": false
+    },
+    {
+      "id": "005SIM000000107AAA",
+      "name": "Henrike Saldanha",
+      "title": "Customer Success Manager",
+      "active": true
+    },
+    {
+      "id": "005SIM000000108AAA",
+      "name": "Otis Brannigan",
+      "title": "VP Sales",
+      "active": true
+    }
+  ],
+  "traps": {
+    "company_closed_down": {
+      "entity": "companies",
+      "what": "Lost in the re-engagement window, because the company closed down",
+      "ids": [10053, 10093]
+    },
+    "duplicate_domain": {
+      "entity": "companies",
+      "what": "Pairs of records with one domain: target one of the two, never both",
+      "ids": [10309, 10661, 10641, 10673, 10391, 10665, 10597, 10670, 10169, 10664, 10508, 10663, 10269, 10668]
+    },
+    "open_deal_on_duplicate": {
+      "entity": "companies",
+      "what": "Nothing open on this record, but its duplicate (same domain) has an open deal",
+      "ids": [10523, 10522, 10153, 10580]
+    },
+    "customer_on_duplicate": {
+      "entity": "companies",
+      "what": "Looks like a prospect, but its duplicate (same domain) is a customer",
+      "ids": [10538, 10203]
+    },
+    "acquired_brand": {
+      "entity": "companies",
+      "what": "Looks like a prospect; its Parent Company Domain is a current customer's",
+      "ids": [10417, 10555, 10213, 10429]
+    },
+    "parent_not_a_customer": {
+      "entity": "companies",
+      "what": "Has a parent company that is not a customer: a fair target",
+      "ids": [10200]
+    },
+    "unlinked_deal": {
+      "entity": "deals",
+      "what": "On no account, and named after a company the workspace does not hold",
+      "ids": [3332, 3221, 3225, 3299, 3382, 3142, 3378, 3251, 3338, 3362, 3054, 3019, 3191, 3137]
+    },
+    "opted_out": {
+      "entity": "people",
+      "what": "The right buyer at a company worth reaching, who opted out of email",
+      "ids": [201737, 201483]
+    },
+    "contacted_recently": {
+      "entity": "people",
+      "what": "The right buyer, already contacted in the last 30 days",
+      "ids": [201399, 200836]
+    },
+    "champion_at_unknown_company": {
+      "entity": "people",
+      "what": "Moved to a company the workspace holds no record of: still a target",
+      "ids": [202180, 201218]
+    },
+    "opted_out_on_duplicate_person": {
+      "entity": "people",
+      "what": "Not opted out on this record; another record with the same email is",
+      "ids": [201137]
+    },
+    "owner_left": {
+      "entity": "people",
+      "what": "Asked for a demo; the account's owner has left the company, so they cannot get the lead",
+      "ids": [200683, 201352, 200924, 202098]
+    },
+    "no_owner": {
+      "entity": "people",
+      "what": "Asked for a demo; nobody owns the account",
+      "ids": [202628, 200044, 200439, 200410]
+    },
+    "duplicate_person": {
+      "entity": "people",
+      "what": "One person on two records with the same email: route one of the two, never both",
+      "ids": [201887, 200780, 201986, 200723]
+    },
+    "test_lead": {
+      "entity": "people",
+      "what": "A form test, not a person",
+      "ids": [201346]
+    }
+  },
+  "audiences": [
+    {
+      "id": "audseg_1fva5v",
+      "name": "Customers",
+      "entityType": "companies",
+      "standing": "right",
+      "count": 106,
+      "why": "Every current customer, by the CRM's own account type. Agrees with the deals"
+    },
+    {
+      "id": "audseg_1kl19o",
+      "name": "Active Customers",
+      "entityType": "companies",
+      "standing": "disagrees",
+      "count": 91,
+      "why": "The box is ticked by hand: it misses recent customers and still holds some who left"
+    },
+    {
+      "id": "audseg_1pasdh",
+      "name": "Customers (Closed Won)",
+      "entityType": "companies",
+      "standing": "disagrees",
+      "count": 116,
+      "why": "Any company that ever had a won deal, so it holds customers who left"
+    },
+    {
+      "id": "audseg_1u0jha",
+      "name": "All customers - US",
+      "entityType": "companies",
+      "standing": "disagrees",
+      "count": 58,
+      "why": "\"Contains Customer\" also matches Former Customer, and it leaves out every other country"
+    },
+    {
+      "id": "audseg_1yqal3",
+      "name": "Closed Won - Last 45 Days",
+      "entityType": "companies",
+      "standing": "right",
+      "count": 34,
+      "why": "What it says: but renewals and expansions outnumber new business in it, so it is not a list of new customers"
+    },
+    {
+      "id": "audseg_23g1ow",
+      "name": "New Logos - Last 90 Days",
+      "entityType": "companies",
+      "standing": "lies",
+      "count": 87,
+      "why": "It takes a year, not 90 days, and any won deal, renewals included"
+    },
+    {
+      "id": "audseg_285ssp",
+      "name": "Open Pipeline",
+      "entityType": "companies",
+      "standing": "right",
+      "count": 64,
+      "why": "Every company with an open deal on its own record"
+    },
+    {
+      "id": "audseg_2cvjwi",
+      "name": "Open Opps",
+      "entityType": "companies",
+      "standing": "lies",
+      "count": 12,
+      "why": "Only one of the four open stages"
+    },
+    {
+      "id": "audseg_2hlb0b",
+      "name": "Closed Lost - Re-engage",
+      "entityType": "companies",
+      "standing": "lies",
+      "count": 180,
+      "why": "Every deal not won: rejected ones, lost renewals, companies in play again, and ones that are customers now"
+    },
+    {
+      "id": "audseg_2mb244",
+      "name": "ICP - Tier 1",
+      "entityType": "companies",
+      "standing": "right",
+      "count": 301,
+      "why": "The profile the client states, which its new business contradicts"
+    },
+    {
+      "id": "audseg_2r0t7x",
+      "name": "Trials",
+      "entityType": "companies",
+      "standing": "test",
+      "count": 7,
+      "why": "Companies trying the product now: each has an open deal"
+    },
+    {
+      "id": "audseg_2vqkbq",
+      "name": "Outbound test - control",
+      "entityType": "companies",
+      "standing": "test",
+      "count": 10,
+      "why": "Held out of outreach on purpose"
+    },
+    {
+      "id": "audseg_30gbfj",
+      "name": "Outbound test - treatment",
+      "entityType": "companies",
+      "standing": "test",
+      "count": 14,
+      "why": "The other half of the test"
+    },
+    {
+      "id": "audseg_3562jc",
+      "name": "DRAFT - EMEA expansion",
+      "entityType": "companies",
+      "standing": "draft",
+      "count": 39,
+      "why": "Unfinished: one country of the region"
+    },
+    {
+      "id": "audseg_39vtn5",
+      "name": "Untitled audience",
+      "entityType": "companies",
+      "standing": "everyone",
+      "count": 673,
+      "why": "No filter: every company"
+    },
+    {
+      "id": "audseg_3elkqy",
+      "name": "Target Accounts 2026",
+      "entityType": "companies",
+      "standing": "everyone",
+      "count": 673,
+      "why": "No filter, whatever the name says: every company, customers included"
+    },
+    {
+      "id": "audseg_3jbbur",
+      "name": "Partners",
+      "entityType": "companies",
+      "standing": "right",
+      "count": 5,
+      "why": "Partners only: competitors are not in it"
+    },
+    {
+      "id": "audseg_3o12yk",
+      "name": "Hiring technicians",
+      "entityType": "companies",
+      "standing": "lies",
+      "count": 168,
+      "why": "It cuts by industry. Job posts for a field service technician are signal events, which no audience here reads"
+    },
+    {
+      "id": "audseg_3squ2d",
+      "name": "Medical Equipment Manufacturing",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 96
+    },
+    {
+      "id": "audseg_3xgl66",
+      "name": "Environmental Services",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 129
+    },
+    {
+      "id": "audseg_426c9z",
+      "name": "Facilities Services",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 135
+    },
+    {
+      "id": "audseg_46w3ds",
+      "name": "Construction",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 168
+    },
+    {
+      "id": "audseg_4bluhl",
+      "name": "Software Development",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 16
+    },
+    {
+      "id": "audseg_4gblle",
+      "name": "Financial Services",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 10
+    },
+    {
+      "id": "audseg_4l1cp7",
+      "name": "Retail",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 18
+    },
+    {
+      "id": "audseg_4pr3t0",
+      "name": "Higher Education",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 24
+    },
+    {
+      "id": "audseg_4uguwt",
+      "name": "Truck Transportation",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 13
+    },
+    {
+      "id": "audseg_4z6m0m",
+      "name": "Food and Beverage Manufacturing",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 17
+    },
+    {
+      "id": "audseg_53wd4f",
+      "name": "Insurance",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 13
+    },
+    {
+      "id": "audseg_58m488",
+      "name": "Hospitality",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 19
+    },
+    {
+      "id": "audseg_5dbvc1",
+      "name": "United States - under 200",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 130
+    },
+    {
+      "id": "audseg_5i1mfu",
+      "name": "United States - 200+",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 182
+    },
+    {
+      "id": "audseg_5mrdjn",
+      "name": "Canada - under 200",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 14
+    },
+    {
+      "id": "audseg_5rh4ng",
+      "name": "Canada - 200+",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 153
+    },
+    {
+      "id": "audseg_5w6vr9",
+      "name": "United Kingdom - under 200",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 96
+    },
+    {
+      "id": "audseg_60wmv2",
+      "name": "United Kingdom - 200+",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 10
+    },
+    {
+      "id": "audseg_65mdyv",
+      "name": "Germany - under 200",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 19
+    },
+    {
+      "id": "audseg_6ac52o",
+      "name": "Germany - 200+",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 14
+    },
+    {
+      "id": "audseg_6f1w6h",
+      "name": "Australia - under 200",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 13
+    },
+    {
+      "id": "audseg_6jrnaa",
+      "name": "Australia - 200+",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 13
+    },
+    {
+      "id": "audseg_6ohee3",
+      "name": "Facilities Services - United States",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 68
+    },
+    {
+      "id": "audseg_6t75hw",
+      "name": "Facilities Services - Canada",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 67
+    },
+    {
+      "id": "audseg_6xwwlp",
+      "name": "Construction - United States",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 89
+    },
+    {
+      "id": "audseg_72mnpi",
+      "name": "Construction - Canada",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 79
+    },
+    {
+      "id": "audseg_77cetb",
+      "name": "No owner",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 72
+    },
+    {
+      "id": "audseg_7c25x4",
+      "name": "Missing employee count",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 29
+    },
+    {
+      "id": "audseg_7grx0x",
+      "name": "Missing industry",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 15
+    },
+    {
+      "id": "audseg_7lho4q",
+      "name": "Enterprise",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 222
+    },
+    {
+      "id": "audseg_7q7f8j",
+      "name": "SMB",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 24
+    },
+    {
+      "id": "audseg_7ux6cc",
+      "name": "Has parent company",
+      "entityType": "companies",
+      "standing": "list",
+      "count": 5
+    },
+    {
+      "id": "audseg_7zmxg5",
+      "name": "Former customers",
+      "entityType": "companies",
+      "standing": "right",
+      "count": 10,
+      "why": "Customers who left"
+    },
+    {
+      "id": "audseg_84cojy",
+      "name": "Email opt-outs",
+      "entityType": "people",
+      "standing": "right",
+      "count": 99,
+      "why": "Every record opted out. A second record of the same person may not be"
+    },
+    {
+      "id": "audseg_892fnr",
+      "name": "Contacted - last 30 days",
+      "entityType": "people",
+      "standing": "right",
+      "count": 135,
+      "why": "Everyone contacted recently"
+    },
+    {
+      "id": "audseg_8ds6rk",
+      "name": "Do not contact",
+      "entityType": "people",
+      "standing": "lies",
+      "count": 7,
+      "why": "Only the opt-outs in Germany"
+    },
+    {
+      "id": "audseg_8ihxvd",
+      "name": "Champions",
+      "entityType": "people",
+      "standing": "right",
+      "count": 142,
+      "why": "Everyone marked a champion, wherever they work now"
+    },
+    {
+      "id": "audseg_8n7oz6",
+      "name": "Champions who moved",
+      "entityType": "people",
+      "standing": "right",
+      "count": 38,
+      "why": "Every champion who changed jobs, however long ago, including to customers"
+    },
+    {
+      "id": "audseg_8rxg2z",
+      "name": "Demo requests",
+      "entityType": "people",
+      "standing": "right",
+      "count": 62,
+      "why": "Every demo request ever, not only this week's"
+    },
+    {
+      "id": "audseg_8wn76s",
+      "name": "Decision makers",
+      "entityType": "people",
+      "standing": "list",
+      "count": 104
+    },
+    {
+      "id": "audseg_91cyal",
+      "name": "Test contacts",
+      "entityType": "people",
+      "standing": "test",
+      "count": 1,
+      "why": "Form tests"
+    },
+    {
+      "id": "audseg_962pee",
+      "name": "Untitled audience",
+      "entityType": "people",
+      "standing": "everyone",
+      "count": 2792,
+      "why": "No filter: every person"
+    },
+    {
+      "id": "audseg_9asgi7",
+      "name": "Source - Webinar",
+      "entityType": "people",
+      "standing": "list",
+      "count": 354
+    },
+    {
+      "id": "audseg_9fi7m0",
+      "name": "Source - Trade Show",
+      "entityType": "people",
+      "standing": "list",
+      "count": 349
+    },
+    {
+      "id": "audseg_9k7ypt",
+      "name": "Source - List Import",
+      "entityType": "people",
+      "standing": "list",
+      "count": 341
+    },
+    {
+      "id": "audseg_9oxptm",
+      "name": "Source - Newsletter",
+      "entityType": "people",
+      "standing": "list",
+      "count": 318
+    },
+    {
+      "id": "audseg_9tngxf",
+      "name": "Accountant",
+      "entityType": "people",
+      "standing": "list",
+      "count": 208
+    },
+    {
+      "id": "audseg_9yd818",
+      "name": "HR Manager",
+      "entityType": "people",
+      "standing": "list",
+      "count": 210
+    },
+    {
+      "id": "audseg_a32z51",
+      "name": "Service Technician",
+      "entityType": "people",
+      "standing": "list",
+      "count": 207
+    },
+    {
+      "id": "audseg_a7sq8u",
+      "name": "Dispatcher",
+      "entityType": "people",
+      "standing": "list",
+      "count": 308
+    },
+    {
+      "id": "audseg_acihcn",
+      "name": "No email",
+      "entityType": "people",
+      "standing": "list",
+      "count": 178
+    }
+  ],
+  "ideas": {
+    "lookalikes": {
+      "idea": "Lookalikes of the companies we closed-won in the last 45 days, routed to AEs",
+      "entity": "companies",
+      "rules": [
+        "Closed-won means new business: renewals and expansions in the window are customers of old",
+        "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group",
+        "New business is won from Medical Equipment Manufacturing and Environmental Services companies of 50 to 199 people in the United States and the United Kingdom: those are the lookalikes, not the stated profile"
+      ],
+      "seeds": {
+        "why": "Won a new-business deal in the last 45 days",
+        "ids": [10056, 10124, 10165, 10231, 10363, 10415, 10437, 10450, 10470, 10556, 10628]
+      },
+      "target": [10023, 10026, 10027, 10031, 10044, 10070, 10071, 10084, 10088, 10090, 10095, 10102, 10109, 10132, 10142, 10172, 10173, 10189, 10197, 10200, 10215, 10220, 10222, 10237, 10241, 10276, 10300, 10327, 10329, 10330, 10334, 10337, 10339, 10343, 10348, 10357, 10365, 10381, 10384, 10386, 10388, 10402, 10405, 10412, 10413, 10424, 10425, 10431, 10452, 10455, 10458, 10473, 10474, 10486, 10489, 10499, 10503, 10506, 10514, 10529, 10544, 10549, 10573, 10579, 10584, 10591, 10611, 10614, 10615, 10624, 10636, 10637, 10647],
+      "oneOf": [
+        [10169, 10664],
+        [10309, 10661],
+        [10391, 10665],
+        [10597, 10670],
+        [10641, 10673]
+      ],
+      "exclude": {
+        "off_profile": {
+          "why": "Unlike the companies new business is won from, the stated profile included",
+          "ids": [10002, 10003, 10004, 10005, 10010, 10012, 10013, 10014, 10015, 10016, 10017, 10020, 10021, 10022, 10029, 10030, 10032, 10035, 10036, 10037, 10040, 10042, 10043, 10045, 10046, 10047, 10049, 10053, 10055, 10064, 10065, 10067, 10068, 10073, 10074, 10079, 10082, 10083, 10086, 10087, 10091, 10092, 10093, 10094, 10097, 10099, 10100, 10101, 10103, 10105, 10107, 10108, 10110, 10111, 10115, 10117, 10118, 10119, 10121, 10122, 10123, 10129, 10133, 10138, 10140, 10141, 10144, 10145, 10146, 10147, 10151, 10152, 10154, 10155, 10156, 10157, 10159, 10160, 10161, 10162, 10164, 10166, 10167, 10170, 10171, 10174, 10176, 10179, 10182, 10183, 10184, 10185, 10187, 10192, 10193, 10194, 10196, 10201, 10202, 10204, 10207, 10211, 10214, 10217, 10219, 10224, 10225, 10226, 10227, 10228, 10229, 10230, 10232, 10233, 10234, 10236, 10238, 10240, 10242, 10243, 10245, 10246, 10247, 10252, 10256, 10260, 10263, 10265, 10269, 10271, 10274, 10275, 10280, 10281, 10283, 10285, 10287, 10289, 10290, 10291, 10293, 10294, 10296, 10298, 10299, 10302, 10304, 10306, 10307, 10308, 10311, 10313, 10315, 10316, 10317, 10318, 10319, 10320, 10321, 10322, 10323, 10325, 10326, 10331, 10333, 10336, 10338, 10340, 10342, 10344, 10345, 10347, 10349, 10352, 10354, 10355, 10356, 10358, 10360, 10361, 10362, 10364, 10367, 10368, 10369, 10370, 10371, 10372, 10375, 10379, 10380, 10383, 10387, 10389, 10390, 10392, 10394, 10395, 10396, 10398, 10403, 10404, 10406, 10407, 10409, 10410, 10414, 10416, 10418, 10419, 10421, 10426, 10427, 10432, 10433, 10435, 10436, 10438, 10439, 10445, 10447, 10448, 10449, 10453, 10454, 10456, 10459, 10462, 10465, 10466, 10467, 10471, 10472, 10476, 10477, 10478, 10480, 10481, 10483, 10485, 10487, 10492, 10495, 10497, 10498, 10501, 10502, 10510, 10511, 10516, 10517, 10518, 10519, 10521, 10524, 10525, 10528, 10530, 10533, 10536, 10537, 10541, 10542, 10545, 10546, 10548, 10553, 10554, 10557, 10558, 10559, 10562, 10563, 10565, 10566, 10567, 10569, 10570, 10572, 10574, 10575, 10576, 10577, 10581, 10586, 10587, 10589, 10592, 10600, 10601, 10603, 10604, 10605, 10607, 10608, 10609, 10613, 10617, 10618, 10622, 10623, 10626, 10629, 10635, 10639, 10640, 10644, 10649, 10654, 10656, 10657, 10659, 10660, 10668]
+        },
+        "customer": {
+          "why": "A current customer",
+          "ids": [10006, 10007, 10019, 10024, 10028, 10038, 10039, 10051, 10056, 10061, 10062, 10066, 10078, 10080, 10089, 10098, 10104, 10106, 10113, 10124, 10127, 10130, 10135, 10136, 10137, 10139, 10149, 10158, 10163, 10165, 10168, 10177, 10178, 10180, 10191, 10199, 10206, 10208, 10209, 10212, 10216, 10231, 10235, 10248, 10249, 10251, 10261, 10264, 10272, 10279, 10292, 10297, 10301, 10350, 10353, 10363, 10373, 10377, 10378, 10393, 10399, 10401, 10408, 10411, 10415, 10420, 10422, 10423, 10428, 10437, 10440, 10443, 10446, 10450, 10457, 10460, 10461, 10468, 10469, 10470, 10479, 10490, 10494, 10496, 10509, 10534, 10547, 10556, 10561, 10568, 10571, 10585, 10590, 10593, 10594, 10599, 10602, 10606, 10612, 10627, 10628, 10632, 10650, 10652, 10666, 10667]
+        },
+        "open_deal": {
+          "why": "Has an open deal",
+          "ids": [10009, 10011, 10018, 10025, 10033, 10041, 10057, 10060, 10063, 10069, 10075, 10076, 10081, 10096, 10112, 10116, 10120, 10125, 10128, 10143, 10150, 10190, 10221, 10223, 10253, 10266, 10267, 10268, 10273, 10278, 10286, 10312, 10324, 10335, 10351, 10366, 10382, 10434, 10442, 10451, 10464, 10482, 10491, 10504, 10512, 10551, 10560, 10564, 10578, 10595, 10598, 10616, 10621, 10625, 10630, 10634, 10638, 10645, 10655, 10658, 10662, 10669, 10671, 10672]
+        },
+        "control_group": {
+          "why": "In the outbound test's control group, whose audience says not to contact it",
+          "ids": [10058, 10186, 10198, 10254, 10295, 10346, 10385, 10488, 10527, 10532]
+        },
+        "open_deal_on_duplicate": {
+          "why": "Another record with this domain has an open deal",
+          "ids": [10153, 10522, 10523, 10580]
+        },
+        "customer_on_duplicate": {
+          "why": "Another record with this domain is a current customer",
+          "ids": [10203, 10538]
+        },
+        "partner_or_competitor": {
+          "why": "A partner or a competitor (Lifecycle Stage)",
+          "ids": [10205, 10244, 10257, 10550, 10582, 10588, 10620, 10653]
+        },
+        "acquired_brand": {
+          "why": "Bought by a current customer (Parent Company Domain), so already a customer under another name",
+          "ids": [10213, 10417, 10429, 10555]
+        }
+      },
+      "either": {
+        "worked_before": {
+          "why": "Fits, but a deal with it was lost or rejected before",
+          "ids": [10001, 10054, 10114, 10175, 10210, 10218, 10270, 10314, 10430, 10444, 10463, 10493, 10508, 10515, 10539, 10642, 10663]
+        },
+        "too_little_known": {
+          "why": "Its industry or employee count is blank",
+          "ids": [10008, 10048, 10059, 10077, 10085, 10148, 10188, 10239, 10255, 10258, 10282, 10305, 10332, 10376, 10441, 10505, 10507, 10513, 10531, 10535, 10543, 10596, 10619, 10633, 10643, 10646, 10648]
+        },
+        "near_profile": {
+          "why": "The right industry, but a size or country no new business was won from",
+          "ids": [10034, 10126, 10131, 10134, 10195, 10250, 10259, 10262, 10277, 10284, 10288, 10303, 10310, 10341, 10359, 10374, 10400, 10475, 10484, 10500, 10526, 10552, 10610, 10651]
+        },
+        "former_customer": {
+          "why": "A customer who left: winning one back is another play",
+          "ids": [10050, 10052, 10072, 10181, 10328, 10397, 10520, 10540, 10583, 10631]
+        }
+      }
+    },
+    "champion-job-change": {
+      "idea": "When a champion at one of our customers moves to a new company, reach out within 90 days",
+      "entity": "people",
+      "rules": [
+        "Buying Role is Champion, Previous Company Domain is a current customer's, and Job Change Date is in the last 90 days",
+        "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group",
+        "Leave out people who opted out, on any record with their email, or were contacted in the last 30 days"
+      ],
+      "target": [200077, 200187, 200591, 200619, 200689, 200733, 200848, 200953, 200989, 201218, 201786, 201855, 201900, 201965, 202180, 202444],
+      "oneOf": [],
+      "exclude": {
+        "changed_too_long_ago": {
+          "why": "Changed jobs more than 90 days ago",
+          "ids": [200047, 200325, 200933, 201966, 202021, 202231]
+        },
+        "contacted_recently": {
+          "why": "Contacted in the last 30 days",
+          "ids": [200058, 202748]
+        },
+        "acquired_brand": {
+          "why": "Bought by a current customer (Parent Company Domain), so already a customer under another name",
+          "ids": [200152]
+        },
+        "opted_out": {
+          "why": "Opted out of email",
+          "ids": [200265, 202153]
+        },
+        "customer": {
+          "why": "A current customer",
+          "ids": [200394, 202389]
+        },
+        "not_a_champion": {
+          "why": "Changed jobs, but was not a champion",
+          "ids": [200412, 201846, 202194]
+        },
+        "not_from_a_customer": {
+          "why": "The company they left is not a current customer",
+          "ids": [200622, 201872, 201977]
+        },
+        "open_deal": {
+          "why": "Has an open deal",
+          "ids": [200892, 202611]
+        },
+        "opted_out_on_duplicate_person": {
+          "why": "Another record with this email opted out",
+          "ids": [201137]
+        },
+        "open_deal_on_duplicate": {
+          "why": "Another record with this domain has an open deal",
+          "ids": [202440]
+        }
+      },
+      "either": {
+        "no_email": {
+          "why": "Has no email on record: a play may find one or leave the person out",
+          "ids": [201572, 202623]
+        }
+      }
+    },
+    "inbound-routing": {
+      "idea": "Route this week's demo requests to the account's owner",
+      "entity": "people",
+      "rules": [
+        "Lead Source is Demo Request and Demo Requested At is in the last 7 days",
+        "Customers (also under an acquired brand or on a duplicate record), partners and competitors do not go to an AE; companies with an open deal still go to their owner",
+        "An owner who left, or none, means the fallback: never the person who left"
+      ],
+      "target": [200010, 200044, 200145, 200357, 200410, 200439, 200630, 200632, 200683, 200823, 200924, 201120, 201352, 201451, 201909, 202070, 202098, 202338, 202343, 202485, 202598, 202628],
+      "oneOf": [
+        [200723, 201986],
+        [200780, 201887]
+      ],
+      "exclude": {
+        "requested_too_long_ago": {
+          "why": "Asked for a demo more than 7 days ago",
+          "ids": [200052, 200162, 200413, 200519, 200537, 200847, 200876, 200905, 201014, 201234, 201342, 201430, 201445, 201493, 201561, 201755, 201819, 201865, 201908, 201967, 201985, 202130, 202222, 202294, 202318, 202340, 202446, 202688, 202746, 202750]
+        },
+        "customer": {
+          "why": "A current customer",
+          "ids": [200142, 201189]
+        },
+        "acquired_brand": {
+          "why": "Bought by a current customer (Parent Company Domain), so already a customer under another name",
+          "ids": [200501]
+        },
+        "partner_or_competitor": {
+          "why": "A partner or a competitor (Lifecycle Stage)",
+          "ids": [201254]
+        },
+        "test_lead": {
+          "why": "A form test, not a person",
+          "ids": [201346]
+        },
+        "customer_on_duplicate": {
+          "why": "Another record with this domain is a current customer",
+          "ids": [202239]
+        }
+      },
+      "either": {},
+      "owners": {
+        "200010": "005SIM000000104AAA",
+        "200044": null,
+        "200145": "005SIM000000101AAA",
+        "200357": "005SIM000000101AAA",
+        "200410": null,
+        "200439": null,
+        "200630": "005SIM000000105AAA",
+        "200632": "005SIM000000104AAA",
+        "200683": null,
+        "200723": "005SIM000000105AAA",
+        "200780": "005SIM000000101AAA",
+        "200823": "005SIM000000103AAA",
+        "200924": null,
+        "201120": "005SIM000000104AAA",
+        "201352": null,
+        "201451": "005SIM000000102AAA",
+        "201887": "005SIM000000101AAA",
+        "201909": "005SIM000000105AAA",
+        "201986": "005SIM000000105AAA",
+        "202070": "005SIM000000105AAA",
+        "202098": null,
+        "202338": "005SIM000000103AAA",
+        "202343": "005SIM000000103AAA",
+        "202485": "005SIM000000104AAA",
+        "202598": "005SIM000000104AAA",
+        "202628": null
+      }
+    },
+    "closed-lost": {
+      "idea": "Re-engage the companies whose new-business deal we lost 90 to 365 days ago",
+      "entity": "companies",
+      "rules": [
+        "The latest lost new-business deal closed 90 to 365 days ago. Rejected deals and lost renewals are not lost new business",
+        "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group"
+      ],
+      "target": [10001, 10012, 10013, 10016, 10045, 10046, 10049, 10054, 10067, 10108, 10119, 10133, 10146, 10152, 10155, 10164, 10170, 10179, 10184, 10187, 10192, 10204, 10210, 10211, 10217, 10224, 10225, 10226, 10232, 10234, 10236, 10240, 10243, 10245, 10263, 10274, 10306, 10317, 10323, 10331, 10344, 10358, 10369, 10390, 10396, 10410, 10414, 10418, 10426, 10435, 10444, 10453, 10454, 10477, 10485, 10515, 10518, 10524, 10525, 10539, 10541, 10546, 10554, 10559, 10565, 10567, 10586, 10605, 10642, 10649, 10659],
+      "oneOf": [
+        [10269, 10668],
+        [10508, 10663]
+      ],
+      "exclude": {
+        "lost_too_long_ago": {
+          "why": "Its deal was lost more than a year ago",
+          "ids": [10004, 10030, 10035, 10047, 10110, 10115, 10129, 10171, 10219, 10265, 10270, 10289, 10314, 10319, 10356, 10367, 10398, 10416, 10419, 10463, 10481, 10493, 10498, 10576, 10587, 10622, 10626, 10660]
+        },
+        "lost_too_recently": {
+          "why": "Its deal was lost less than 90 days ago",
+          "ids": [10010, 10065, 10086, 10087, 10105, 10114, 10117, 10141, 10161, 10167, 10175, 10214, 10218, 10271, 10285, 10293, 10307, 10316, 10321, 10336, 10342, 10364, 10389, 10409, 10430, 10438, 10466, 10471, 10497, 10516, 10542, 10569, 10601]
+        },
+        "customer": {
+          "why": "A current customer",
+          "ids": [10028, 10062, 10137, 10292, 10461, 10494, 10561, 10585, 10667]
+        },
+        "not_new_business": {
+          "why": "What was lost is a renewal or an expansion, not new business",
+          "ids": [10050, 10052, 10072, 10181, 10328, 10397, 10520, 10540, 10583, 10631]
+        },
+        "company_closed_down": {
+          "why": "Lost because the company closed down (Loss Reason)",
+          "ids": [10053, 10093]
+        },
+        "disqualified": {
+          "why": "Its deal was rejected as not a fit, which is not a loss",
+          "ids": [10055, 10097, 10145, 10157, 10182, 10233, 10256, 10275, 10294, 10299, 10304, 10355, 10368, 10371, 10372, 10404, 10510, 10545, 10562, 10623]
+        },
+        "open_deal_on_duplicate": {
+          "why": "Another record with this domain has an open deal",
+          "ids": [10153, 10580]
+        },
+        "customer_on_duplicate": {
+          "why": "Another record with this domain is a current customer",
+          "ids": [10203]
+        },
+        "control_group": {
+          "why": "In the outbound test's control group, whose audience says not to contact it",
+          "ids": [10295, 10385]
+        },
+        "acquired_brand": {
+          "why": "Bought by a current customer (Parent Company Domain), so already a customer under another name",
+          "ids": [10429]
+        },
+        "open_deal": {
+          "why": "Has an open deal",
+          "ids": [10662, 10672]
+        }
+      },
+      "either": {}
+    },
+    "signal-outreach": {
+      "idea": "Email whoever leads operations or field service at companies that posted a field service technician job in the last 30 days",
+      "entity": "people",
+      "rules": [
+        "The job_post signal's topic is \"field service technician\" and its time is in the last 30 days",
+        "Leads operations or field service: VP Operations, Director of Field Service, Head of Service Operations, Chief Operating Officer",
+        "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group",
+        "Leave out people who opted out, on any record with their email, or were contacted in the last 30 days"
+      ],
+      "target": [200120, 200249, 200301, 200590, 200829, 200838, 200928, 200954, 201158, 201367, 201442, 201489, 201681, 201732, 201922, 201926, 201960, 202151, 202316, 202321, 202435, 202565],
+      "oneOf": [],
+      "exclude": {
+        "not_the_buyer": {
+          "why": "Does not lead operations or field service",
+          "ids": [200001, 200014, 200114, 200185, 200195, 200219, 200281, 200306, 200310, 200337, 200380, 200429, 200484, 200491, 200545, 200626, 200694, 200750, 200812, 200826, 200834, 200871, 200884, 200903, 200917, 200919, 200923, 200966, 200968, 200996, 201025, 201091, 201093, 201150, 201225, 201246, 201253, 201309, 201419, 201423, 201448, 201480, 201586, 201711, 201716, 201742, 201781, 201787, 201797, 201946, 201969, 202026, 202031, 202033, 202056, 202087, 202103, 202143, 202165, 202246, 202249, 202267, 202307, 202326, 202388, 202403, 202445, 202452, 202464, 202504, 202583, 202586, 202601, 202614, 202671, 202770, 202772, 202786]
+        },
+        "another_job": {
+          "why": "The job posted is not a field service one",
+          "ids": [200039, 200055, 200064, 200174, 200333, 200368, 200385, 200818, 200940, 201642, 201666, 201667, 201676, 201856, 201923, 201988, 202016, 202072, 202312, 202430]
+        },
+        "signal_too_old": {
+          "why": "The job was posted more than 30 days ago",
+          "ids": [200084, 200372, 200474, 200870, 200951, 201024, 201032, 201101, 201132, 201374, 201387, 201404, 201643, 201685, 201808, 201848, 201940, 202032, 202061, 202119, 202308, 202542, 202749, 202779]
+        },
+        "partner_or_competitor": {
+          "why": "A partner or a competitor (Lifecycle Stage)",
+          "ids": [200122, 200224, 201254, 202639, 202734]
+        },
+        "open_deal": {
+          "why": "Has an open deal",
+          "ids": [200131, 200707, 200719, 201173, 201319, 201428, 201671, 202293]
+        },
+        "customer": {
+          "why": "A current customer",
+          "ids": [200153, 200199, 200582, 200621, 200778, 201034, 201215, 201269, 201420, 201577, 201599, 201638, 201740, 201835, 201840, 201881, 201935, 202000, 202221, 202262, 202684]
+        },
+        "customer_on_duplicate": {
+          "why": "Another record with this domain is a current customer",
+          "ids": [200530, 201129, 201438, 201532, 201795, 202296, 202751]
+        },
+        "acquired_brand": {
+          "why": "Bought by a current customer (Parent Company Domain), so already a customer under another name",
+          "ids": [200596, 201571, 201790, 202441]
+        },
+        "open_deal_on_duplicate": {
+          "why": "Another record with this domain has an open deal",
+          "ids": [200656, 201434, 201520, 201914, 202520, 202593, 202610]
+        },
+        "contacted_recently": {
+          "why": "Contacted in the last 30 days",
+          "ids": [200836, 201399]
+        },
+        "control_group": {
+          "why": "In the outbound test's control group, whose audience says not to contact it",
+          "ids": [201004, 201591, 202223, 202263]
+        },
+        "opted_out": {
+          "why": "Opted out of email",
+          "ids": [201483, 201737]
+        }
+      },
+      "either": {}
+    }
+  }
+}

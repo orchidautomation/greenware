@@ -48,6 +48,21 @@ The CLI is Clay's published code running as you: the empty `HOME` keeps a login 
 
 Finish with `bun run check:changed`. `test/clay-maintenance.test.ts` fails when the pin, the catalog, the twin recording and the skills' minimum CLI disagree. The pull request is a one-way door (`src/clay/**`): it gets a security review and Brandon merges it.
 
+## The realistic twin workspace and its answer key
+
+`GW_TWIN_WORKSPACE=realistic` loads the invented client in `src/clay/twin-world/` (what it holds: `docs/concepts.mdx`). `fixtures/twin/realistic/answer-key.json` says which records are right for five play ideas: `lookalikes`, `champion-job-change`, `inbound-routing`, `closed-lost` and `signal-outreach`. For each it lists the targets, pairs of which only one is a target, the excluded records with the reason, and the ones a sound play could treat either way. It also names every planted trap, and says which saved audiences can be trusted.
+
+Score a play that a real model ran on it, from the play's saved audiences (sources without suppressions) or from a list of what it reached:
+
+```bash
+GW_HOME=<factory> bun scripts/twin-world.ts score closed-lost --play acme/<play>
+bun scripts/twin-world.ts score inbound-routing --records reached.json   # [{"record": "<email, domain or id>", "owner": "<CRM user id>"}, …]
+```
+
+It prints `pass`, `precision`, `recall`, and each missed, wrong or misrouted record with the reason, and exits 1 unless the play is right. `--play` can't see what the workflow drops after its trigger; use `--records` for such a play. Records not in the workspace, such as net-new companies, are listed as `unknown` and not judged.
+
+Everything is generated from a fixed seed, so a change to `generate.ts` moves record ids. After one, run `bun scripts/twin-world.ts key` and read the diff; `test/twin-world.test.ts` fails while the key is out of date. The key is for scoring: never put it, or what it says, where a stage agent reads.
+
 ## The real-plan corpus
 
 `fixtures/real-plans/` keeps Gate A plans, with client specifics scrubbed, as a regression suite for plan validation and Gate A's checks. `test/real-plans.test.ts` runs `validateStage("plan", …)` and Gate A's own re-check (`gateAArtifactErrors` in `src/core/gates.ts`) over every entry and compares the exact errors with the entry's `expected.json`. A change that moves an entry's verdict fails that test, naming the entry and the errors that appeared or went, until `expected.json` records the change and why. Hand-made fixtures fit the rules they were written against; real plans are what catch a check that is wrong for them.

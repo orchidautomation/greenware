@@ -1,18 +1,19 @@
 import type { Deal, TwinWorld } from "../twin-records.ts";
 import { AUDIENCES, DEAL_FIELDS, FIELDS } from "./audiences.ts";
-import { type Company, type Generated, generated, type Person, STATED } from "./generate.ts";
+import { crmOf } from "./crm.ts";
+import { type Company, generated, type Person, STATED } from "./generate.ts";
 
 /**
  * The realistic twin workspace (`GW_TWIN_WORKSPACE=realistic`, ORCHID-747): an invented client with hundreds of
  * companies, thousands of people and the mess of a real CRM. generate.ts builds it, audiences.ts saves its audiences,
- * key.ts holds the right answers. twin.ts loads it through the functions below and needs nothing else from here.
+ * crm.ts gives the simulated CRM the same accounts, and key.ts holds the right answers. twin.ts loads it through the functions below and needs nothing else from here.
  */
 export const REALISTIC = "realistic";
 
 const DAY = 24 * 3600_000;
 const midnight = (now: number) => Math.floor(now / DAY) * DAY;
 
-export function companyFields(c: Company) {
+function companyFields(c: Company) {
   return {
     org_name: c.name, domain: c.domain, industry: c.industry, country: c.country, employees: c.employees, audf_lifecycle: c.lifecycle, audf_customer: c.activeCustomer,
     audf_owner: c.owner?.id ?? null, audf_parent: c.parent, audf_crm_id: c.crmId, audf_experiment: c.experiment,
@@ -40,6 +41,7 @@ export function realisticWorld(now = Date.now()): TwinWorld {
     deals: () => deals,
     calls: g.calls.map((c) => ({ id: c.id, companyId: c.company.id, activity_type: "call", activity_timestamp: on(c.ago)!, summary: c.summary })),
     signals: g.signals.map((s) => ({ companyId: s.company.id, type: s.type, activity_time: on(s.ago)!, topics: s.topic })),
+    crm: crmOf(g, (ago) => on(ago)!),
   };
   loaded = { day, world };
   return world;
@@ -93,5 +95,3 @@ function businessContext() {
     ],
   };
 }
-
-export type { Generated };
