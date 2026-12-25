@@ -67,10 +67,10 @@ import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type Tes
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
+import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteDraftSteps, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
 import { draftFacts } from "./draft-reach.ts";
-import { listensToSignal, loadMadeEvents, ungatedWrites } from "./made-guard.ts";
+import { listensToSignal, loadMadeEvents, neverLiveErrors, ungatedWrites } from "./made-guard.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -798,6 +798,7 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
+  noteDraftSteps(f, play);
   return moveOn(f, play);
 }
 
@@ -1117,7 +1118,8 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
 
 /**
  * What Build left undone, read from the draft in Clay: every value a person owes is an empty, held setting
- * (settingsGraphErrors), and every step that writes or sends is held off in a test (ungatedWrites).
+ * (settingsGraphErrors), every step known to write or send is held off in a test (ungatedWrites), and golive.md opens
+ * every live-run gate (neverLiveErrors).
  */
 function draftErrors(f: Factory, play: PlayState): string[] {
   const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
@@ -1133,7 +1135,9 @@ function draftErrors(f: Factory, play: PlayState): string[] {
     const r = read(args);
     return r.exitCode === 0 ? r.json : undefined;
   });
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play))];
+  const edits = goLiveEdits(f, play);
+  const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
+  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */

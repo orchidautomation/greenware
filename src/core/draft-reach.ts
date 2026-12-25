@@ -5,7 +5,7 @@ import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { covers, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, whatClayShows } from "./read-only-functions.ts";
+import { covers, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 
 /**
@@ -42,12 +42,16 @@ export type ReadJson = (args: string[]) => unknown;
 export type WriteKind = "sends" | "saves" | "changes" | "unproven" | "unsure" | "unread";
 /** What a step is known to do. Only for telling a table's writing column from one a person may settle. */
 const KNOWN: ReadonlySet<WriteKind> = new Set(["sends", "saves", "changes"]);
+/** Whether a step is known to send or write, rather than one Greenware can't judge. */
+export const isKnown = (w: Pick<WriteStep, "kind">): boolean => KNOWN.has(w.kind);
 /** What is known to stay inside Clay. Any other finding may leave it. */
 export const STAYS_IN_CLAY: ReadonlySet<WriteKind> = new Set(["saves", "changes"]);
 /** Whether what a step may do could leave Clay. What Greenware can't tell counts. The one policy for made events, typed rows and every test. */
 export const leavesClay = (w: Pick<WriteStep, "kind">): boolean => !STAYS_IN_CLAY.has(w.kind);
 
 export interface WriteStep {
+  /** The step's id in the draft; none when the draft itself is what can't be read. */
+  id?: string;
   name: string;
   /** In plain words, after the step's name: `writes to Audiences`. */
   why: string;
@@ -102,7 +106,7 @@ function onlyGets(v: unknown, action: string): boolean {
   return Object.values(v).every((x) => onlyGets(x, action));
 }
 
-type Finding = Omit<WriteStep, "name">;
+type Finding = Omit<WriteStep, "name" | "id">;
 
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
@@ -119,8 +123,9 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */
 function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly string[]): WriteStep[] {
   const { nodeType, tools = [] } = nodeFacts(body);
-  const name = str(body.name).trim() || idOf(body) || "a step with no name";
-  if (!nodeType) return [{ name, why: "is of a type Greenware doesn't know", kind: "unsure" }];
+  const id = idOf(body);
+  const name = nameOf(body);
+  if (!nodeType) return [{ id, name, why: "is of a type Greenware doesn't know", kind: "unsure" }];
   // Every call it makes is a function a declared switch holds in dry run, in every place the step holds its input.
   if (tools.length && tools.every((x) => FUNCTION.test(x)) && !outsideSteps([body], [], facts.switches).length && switchedOff(body, tools, facts.switches)) return [];
   const found: Finding[] = tools.flatMap((tool): Finding[] => {
@@ -136,8 +141,10 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   if (nodeType === "agent") found.push(...agentWrites(body, facts));
   else if (!tools.length && !nodeReach(nodeType, []).inside) found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
   // One finding of a kind is enough to name the step.
-  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { name, ...x }])).values()];
+  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { id, name, ...x }])).values()];
 }
+
+const nameOf = (body: Raw) => str(body.name).trim() || idOf(body) || "a step with no name";
 
 /** Whether every place the step holds a declared switch's input holds it at its dry-run value. */
 const switchedOff = (body: Raw, tools: readonly string[], switches: readonly DoorSwitch[]): boolean =>
@@ -169,7 +176,7 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   const graph = facts.read(["workflows", "graph", "get", id, "--mode", "full"]);
   if (!isRecord(graph) || !isRecord(graph.summary) || graph.summary.workflowId !== id) return unread;
   // What the caller fixes on the function's inputs is what its own routes see.
-  return reached(graph, null, facts, inputs, [...seen, id]).map(({ name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name.replaceAll('"', "'")}", which ${w.why}` }));
+  return reached(graph, null, facts, inputs, [...seen, id]).map(({ id: _, name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name.replaceAll('"', "'")}", which ${w.why}` }));
 }
 
 /**
@@ -183,7 +190,7 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
   const known: Finding[] = [];
   let unclear: string | undefined;
   for (const c of columns) {
-    if (c.type === "basic" || c.type === "source") continue;
+    if (c.type === "basic" || c.type === "source" || (c.type === "formula" && showsFormula(c))) continue;
     const settings = isRecord(c.settings) ? c.settings : {};
     const key = str(settings.actionKey);
     const column = `"${(str(c.name).trim() || str(c.id)).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 80)}"`;
@@ -255,7 +262,7 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
     // Clay's reference says only that the summary's label is a text: it may be the rule's id or its name.
     const label = str(e.routingCriteria);
     const rule = e.ruleId ?? e.routeId ?? (label ? rules.get(from)?.find((r) => r.id === label || r.name === label)?.id : undefined);
-    return [{ from, to, ...(typeof rule === "string" ? { rule } : {}), isDefault: e.isDefaultRoute === true || /^default$/i.test(label) }];
+    return [{ from, to, ...(typeof rule === "string" ? { rule } : {}), isDefault: e.isDefaultRoute === true || (rule === undefined && /^(?:default|else)$/i.test(label)) }];
   };
   const edges = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   const own = nodes.flatMap((n) => edges(n.incomingEdges).flatMap((e) => route(e, edgeSource(e), idOf(n))));
@@ -282,54 +289,69 @@ const idOf = (n: Raw) => str(n.id) || str(n.nodeId);
 /** A draft's steps by id, its triggers, and what the caller fixes on their inputs when the draft is a function's. */
 interface Draft { byId: ReadonlyMap<string, Raw>; triggers: ReadonlySet<string>; given: Given }
 
-/** A code step's output: this text, or nothing when the step fails. So it can be told from another value, never relied on. */
-class AtMost { constructor(readonly text: string) {} }
+/** A settings step's value, or nothing when the step fails. So it can be told from another value, never relied on. */
+class AtMost { constructor(readonly held: string | number | boolean | null) {} }
+
+/** What the settings step holds, as its message to Build shows it. */
+export const settingsStep = (key: string, value: unknown) => `def handler(context):\n    return {${JSON.stringify(key)}: ${typeof value === "boolean" ? (value ? "True" : "False") : JSON.stringify(value)}}`;
 
 /**
- * The one text a code step gives a field, or undefined. Only one shape proves it: the step's whole body is a single
- * `return` of an object written out with quoted keys, and the field is there once with a plain quoted text. Whatever
- * else code does, a row may reach the field through it, so it isn't fixed.
+ * The fixed values of a settings step, by name, or null when a code step is anything else. One shape proves them: the
+ * whole body is `def handler(context)` (or `main`) with one `return` of an object written out, and every value in it is
+ * written out too. Whatever else code does, a row may reach a field through it, so nothing it gives is fixed.
  */
-function onlyText(code: string, field: string): AtMost | undefined {
-  // An escape, a triple quote or a template could write a key or a text another way than it reads.
-  if (/\\|"""|'''|`/.test(code)) return undefined;
-  const text = code.replace(/^[ \t]*#[^\n]*$/gm, "");
-  const open = /^\s*(?:def[ \t]+main[ \t]*\([^()]*\)[ \t]*:\s*)?return[ \t]*\{/.exec(text)?.[0].length;
-  if (!open) return undefined;
-  const values: string[] = [];
-  let at = open;
-  const skip = () => { while (/\s/.test(text[at] ?? "")) at++; };
-  /** The end of the quoted text that starts here, or -1. */
-  const quoted = (from: number): number => {
-    const end = text.indexOf(text[from]!, from + 1);
-    return end < 0 || text.slice(from, end).includes("\n") ? -1 : end;
+export function settingsOf(code: string): ReadonlyMap<string, AtMost | undefined> | null {
+  const text = code.replace(/\r\n/g, "\n");
+  // An escape, a triple quote or a template could write a key or a text another way than it reads. So could a line
+  // break Python takes for one and a person doesn't, or the other way round, or a character nobody sees.
+  if (/\\|"""|'''|`/.test(text) || /[^\n\t\P{C}]|[\u2028\u2029]/u.test(text)) return null;
+  let at = 0;
+  const take = (is: RegExp): string | undefined => {
+    is.lastIndex = at;
+    const found = is.exec(text)?.[0];
+    at += found?.length ?? 0;
+    return found;
   };
-  for (;;) {
-    skip();
-    if (text[at] === "}") break;
-    if (text[at] !== '"' && text[at] !== "'") return undefined;
-    const end = quoted(at);
-    if (end < 0) return undefined;
-    const key = text.slice(at + 1, end);
-    at = end + 1;
-    skip();
-    if (text[at++] !== ":") return undefined;
-    const from = at;
-    const inside: string[] = [];
-    for (; inside.length || (text[at] !== "," && text[at] !== "}"); at++) {
-      const c = text[at];
-      if (c === undefined || c === "#") return undefined;
-      if (c === '"' || c === "'") {
-        at = quoted(at);
-        if (at < 0) return undefined;
-      } else if ("([{".includes(c)) inside.push(c);
-      else if (")]}".includes(c) && inside.pop() !== { ")": "(", "]": "[", "}": "{" }[c]) return undefined;
+  const skip = () => void take(/(?:[ \t\n]|#[^\n]*)*/y);
+  const quoted = () => take(/"[^"\n]*"|'[^'\n]*'/y)?.slice(1, -1);
+  /** One value written out: `held` for a text, a number or a yes or no, nothing for a list or an object. False for anything else. */
+  const literalAt = (): { held?: AtMost } | false => {
+    const said = quoted();
+    if (said !== undefined) return isTemplate(said) ? {} : { held: new AtMost(said) };
+    const word = take(/(?:-?(?:0|[1-9]\d*)(?:\.\d+)?|True|False|None)(?![\w.])/y);
+    if (word) return { held: new AtMost(word === "None" ? null : word === "True" || word === "False" ? word === "True" : Number(word)) };
+    if (text[at] === "[") return items("]", () => literalAt() !== false) ? {} : false;
+    return text[at] === "{" && fields() ? {} : false;
+  };
+  const items = (close: string, one: () => boolean): boolean => {
+    for (at++; ; ) {
+      skip();
+      if (text[at] === close) return !!++at;
+      if (!one()) return false;
+      skip();
+      if (text[at] === ",") at++;
+      else if (text[at] !== close) return false;
     }
-    if (key === field) values.push(text.slice(from, at).trim());
-    if (text[at] === ",") at++;
-  }
-  const only = values.length === 1 && /^\s*(?:#[^\n]*)?\s*$/.test(text.slice(at + 1)) ? /^(["'])([^"']*)\1$/.exec(values[0]!)?.[2] : undefined;
-  return only === undefined ? undefined : new AtMost(only);
+  };
+  const fields = (): Map<string, AtMost | undefined> | null => {
+    const out = new Map<string, AtMost | undefined>();
+    return items("}", () => {
+      const key = quoted();
+      skip();
+      if (key === undefined || out.has(key) || text[at++] !== ":") return false;
+      skip();
+      const value = literalAt();
+      if (value) out.set(key, value.held);
+      return value !== false;
+    }) ? out : null;
+  };
+  skip();
+  if (!take(/def[ \t]+(?:handler|main)[ \t]*\([ \t]*(?:[A-Za-z_]\w*[ \t]*(?:,[ \t]*[A-Za-z_]\w*[ \t]*)*)?\)[ \t]*:/y)) return null;
+  skip();
+  if (!take(/return[ \t]*(?=\{)/y)) return null;
+  const out = fields();
+  skip();
+  return at === text.length ? out : null;
 }
 
 /** A text Clay fills in when the step runs. */
@@ -362,7 +384,7 @@ function placesOf(body: Raw, is: (key: string) => boolean): { mapped: unknown[];
 /** One value held in several places: theirs when they all agree on one that is known, else undefined. */
 function agreed(values: unknown[]): unknown {
   const [first, ...rest] = values;
-  const same = (v: unknown) => (first instanceof AtMost ? v instanceof AtMost && v.text === first.text : v === first);
+  const same = (v: unknown) => (first instanceof AtMost ? v instanceof AtMost && v.held === first.held : v === first);
   return first !== undefined && rest.every(same) ? first : undefined;
 }
 
@@ -388,7 +410,7 @@ function fixedInput(node: Raw, input: string, draft: Draft, depth = 0): unknown 
     if (!source || path.includes(".")) return undefined;
     if (source.nodeType === "code") {
       const codes = everyField(source).filter(([k]) => k === "code");
-      return codes.every(([, v]) => v === source.code) ? onlyText(str(source.code), path) : undefined;
+      return codes.every(([, v]) => v === source.code) ? settingsOf(str(source.code))?.get(path) : undefined;
     }
     if (source.nodeType !== "merge") return undefined;
     depth += 1;
@@ -432,8 +454,9 @@ function settled(condition: unknown, value: (input: string) => unknown): boolean
   }
   if (condition.type !== "BinOp" || !Array.isArray(condition.dataPath) || condition.dataPath.length !== 1 || isTemplate(condition.value)) return null;
   const held = value(String(condition.dataPath[0]));
-  // A code step that only ever says "live" can't make a rule for "off" true. It can fail, so it makes none true either.
-  if (held instanceof AtMost) return condition.operator === "Equal" && ["string", "number"].includes(typeof condition.value) && String(condition.value).trim() !== "" && !alike(held.text, condition.value as Held) ? false : null;
+  // A settings step that says "live" can't make a rule for "off" true. It can fail and leave the field empty, so it
+  // makes none true, and proves nothing of a rule that an empty field would meet.
+  if (held instanceof AtMost) return settled(condition, () => null) === false && settled(condition, () => held.held) === false ? false : null;
   // An empty value equals no value and is not true.
   if (held === null) return condition.operator === "True" || (condition.operator === "Equal" && ["string", "number"].includes(typeof condition.value) && String(condition.value).trim() !== "") ? false : null;
   if (!["string", "number", "boolean"].includes(typeof held) || (typeof held === "string" && !held.trim())) return null;
@@ -469,43 +492,172 @@ export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, fa
   return steps.length === ids.size ? steps.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, [])) : null;
 }
 
-/** draftWrites, for a draft or for a function's published steps, whose caller may fix its inputs. */
-function reached(graph: unknown, start: readonly string[] | null, facts: DraftFacts, given: Given, seen: readonly string[]): WriteStep[] {
+/** A draft and the way through it, for one trigger or any. Null when its steps can't be read. */
+interface Way {
+  draft: Draft;
+  steps: Raw[];
+  /** Null when a connection can't be read, and then every step counts as reached. */
+  routes: Route[] | null;
+  /** Whether the values the draft fixes close this route. */
+  blocked: (e: Route) => boolean;
+  /** The steps a run gets to, when it takes the routes `open` allows. */
+  run: (open: (e: Route) => boolean) => Set<string>;
+  /** A connection leads to a step that isn't there. */
+  missing: (run: ReadonlySet<string>) => boolean;
+}
+
+function wayThrough(graph: unknown, start: readonly string[] | null, given: Given): Way | null {
   const nodes = isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? (graph.nodes as Raw[]) : null;
-  if (!nodes || !isRecord(graph) || !isRecord(graph.summary) || !nodes.every(idOf)) return [UNREAD];
+  if (!nodes || !isRecord(graph) || !isRecord(graph.summary) || !nodes.every(idOf)) return null;
   const byId = new Map(nodes.map((n) => [idOf(n), n]));
   const triggers = new Set([...list(graph.summary.triggers).flatMap((t) => [str(t.id), str(t.nodeId)]), ...nodes.filter((n) => n.nodeType === "trigger").map(idOf)].filter(Boolean));
   const draft: Draft = { byId, triggers: start ? new Set(start) : triggers, given };
   const routes = routesOf(nodes, graph.summary.edges);
   const steps = nodes.filter((n) => n.nodeType !== "trigger");
-  const writes = (ns: readonly Raw[]) => ns.flatMap((n) => writesOf(n, facts, (path) => (path.includes(".") ? undefined : fixedInput(n, path, draft)), seen));
-  if (!routes) return [UNREAD, ...writes(steps)];
   const blocked = (e: Route): boolean => {
     const from = byId.get(e.from);
-    if (!from || from.nodeType !== "conditional" || from.conditionalMode !== "rules") return false;
-    const rules = isRecord(from.rulesConditionalConfig) ? list(from.rulesConditionalConfig.rules) : [];
-    const is = (r: Raw) => settled(r.condition, (input) => fixedInput(from, input, draft));
+    const is = (r: Raw) => settled(r.condition, (input) => fixedInput(from!, input, draft));
     // The default route runs only when no rule is true.
-    if (e.isDefault) return !e.rule && rules.some((r) => is(r) === true);
-    const matching = rules.filter((r) => r.id === e.rule);
-    return !!e.rule && matching.length === 1 && is(matching[0]!) === false;
+    if (from && e.isDefault) return !e.rule && rulesOf(from).some((r) => is(r) === true);
+    const rule = from && ruleOf(from, e);
+    return !!rule && is(rule) === false;
   };
   const walk = (from: Iterable<string>, open: (e: Route) => boolean) => {
     const met = new Set(from);
-    for (const id of met) for (const e of routes) if (e.from === id && open(e)) met.add(e.to);
+    for (const id of met) for (const e of routes ?? []) if (e.from === id && open(e)) met.add(e.to);
     return met;
   };
   const isStep = (id: string) => byId.has(id) && byId.get(id)!.nodeType !== "trigger";
   // What starts a run: this trigger, when the wiring shows it. Only a known trigger is left out as another way in, and
   // steps no way in leads to count too.
-  const entries = new Set(routes.map((e) => e.from).filter((id) => !isStep(id)));
+  const entries = new Set((routes ?? []).map((e) => e.from).filter((id) => !isStep(id)));
   const mine = start?.filter((id) => entries.has(id)) ?? [];
   const starts = [...entries].filter((id) => !mine.length || mine.includes(id) || !triggers.has(id));
   const led = walk(entries, () => true);
   const orphans = steps.map(idOf).filter((id) => !led.has(id));
-  const run = walk([...starts, ...orphans], (e) => !blocked(e));
-  const missing = [...run].some((id) => !byId.has(id) && !entries.has(id));
-  return [...(missing ? [UNREAD] : []), ...writes(steps.filter((n) => run.has(idOf(n))))];
+  return { draft, steps, routes, blocked, run: (open) => walk([...starts, ...orphans], open), missing: (run) => [...run].some((id) => !byId.has(id) && !entries.has(id)) };
+}
+
+/** The rules of a rules conditional; none for any other step. */
+const rulesOf = (n: Raw): Raw[] => (n.nodeType === "conditional" && n.conditionalMode === "rules" && isRecord(n.rulesConditionalConfig) ? list(n.rulesConditionalConfig.rules) : []);
+/** The one rule a route stands for, when it does and isn't the default one. */
+const ruleOf = (from: Raw, e: Route): Raw | undefined => {
+  const matching = e.rule && !e.isDefault ? rulesOf(from).filter((r) => r.id === e.rule) : [];
+  return matching.length === 1 ? matching[0] : undefined;
+};
+
+/** draftWrites, for a draft or for a function's published steps, whose caller may fix its inputs. */
+function reached(graph: unknown, start: readonly string[] | null, facts: DraftFacts, given: Given, seen: readonly string[]): WriteStep[] {
+  const way = wayThrough(graph, start, given);
+  if (!way) return [UNREAD];
+  const run = way.routes ? way.run((e) => !way.blocked(e)) : null;
+  const steps = way.steps.filter((n) => !run || run.has(idOf(n)));
+  const writes = steps.flatMap((n) => writesOf(n, facts, (path) => (path.includes(".") ? undefined : fixedInput(n, path, way.draft)), seen));
+  return [...(!run || way.missing(run) ? [UNREAD] : []), ...writes];
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What holds a step off, for the message to Build
+
+/** One comparison of a gate's rule: the input it reads, what it is compared with, and what the draft gives it. */
+export interface Check {
+  gate: string;
+  gateId: string;
+  input: string;
+  operator: string;
+  wanted: unknown;
+  /** Whether the step sits on the default route, which needs the rule to be true to stay shut. */
+  onDefault: boolean;
+  /** The value the draft fixes, undefined when nothing does. */
+  held?: unknown;
+  /** The step the value comes from, when the draft says. */
+  from?: { name: string; nodeType: string };
+}
+
+const comparisons = (condition: unknown): Raw[] => (!isRecord(condition) ? [] : condition.type === "BinOp" ? [condition] : Array.isArray(condition.items) ? condition.items.flatMap(comparisons) : []);
+
+function checksOf(way: Way, e: Route): Check[] {
+  const gate = way.draft.byId.get(e.from);
+  if (!gate) return [];
+  const rule = ruleOf(gate, e);
+  return (e.isDefault ? rulesOf(gate) : rule ? [rule] : []).flatMap((r) => comparisons(r.condition)).map((c): Check => {
+    const input = String(Array.isArray(c.dataPath) ? c.dataPath[0] : "");
+    const held = fixedInput(gate, input, way.draft);
+    const { pins } = placesOf(gate, (k) => k === input);
+    const source = pins.length === 1 ? way.draft.byId.get(str(pins[0]!.sourceNodeId)) : undefined;
+    return {
+      gate: nameOf(gate), gateId: idOf(gate), input, operator: str(c.operator), wanted: c.value, onDefault: e.isDefault,
+      ...(held === undefined ? {} : { held: held instanceof AtMost ? held.held : held }),
+      ...(source ? { from: { name: nameOf(source), nodeType: str(source.nodeType) } } : {}),
+    };
+  });
+}
+
+/** The checks every way to a step goes through, which hold nothing off as the draft stands. */
+export function checksBefore(graph: unknown, id: string): Check[] {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  if (!way?.routes) return [];
+  const same = (a: Route, b: Route) => a.from === b.from && a.rule === b.rule && a.isDefault === b.isDefault;
+  const seen: Route[] = [];
+  return way.routes.flatMap((e) => {
+    if (seen.some((x) => same(x, e))) return [];
+    seen.push(e);
+    const checks = checksOf(way, e);
+    return checks.length && !way.run((x) => !same(x, e) && !way.blocked(x)).has(id) ? checks : [];
+  });
+}
+
+/** Steps that would never run once live, because the same gate keeps them off before and after the go-live edits. */
+export interface NeverLive {
+  /** The step that calls the function they are in, when they are in one. */
+  inside?: string;
+  /** What keeps the route shut after the go-live edits. */
+  checks: Check[];
+  steps: { name: string; write?: WriteStep }[];
+}
+
+/**
+ * What stays off for good: `graph` is the tested draft and `live` the same draft with golive.md's edits. A route shut in
+ * both is one nothing opens, and `is` says which of those to look at. A step any other way leads to isn't listed. The
+ * published steps of a workflow function count with the values each caller fixes.
+ */
+export const neverLive = (graph: unknown, live: unknown, facts: DraftFacts, is: (check: Check) => boolean): NeverLive[] =>
+  shutInBoth(wayThrough(graph, null, NOTHING_FIXED), wayThrough(live, null, NOTHING_FIXED), facts, is, []);
+
+function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is: (check: Check) => boolean, seen: readonly string[]): NeverLive[] {
+  if (!before?.routes || !after?.routes) return [];
+  const key = (e: Route) => JSON.stringify([e.from, e.to, e.rule ?? "", e.isDefault]);
+  const shut = new Set(before.routes.filter(before.blocked).map(key));
+  const closers = new Map<Route, Check[]>();
+  for (const e of after.routes) {
+    if (!shut.has(key(e)) || !after.blocked(e)) continue;
+    const checks = checksOf(after, e).filter((c) => c.held !== undefined && settled({ type: "BinOp", dataPath: [c.input], operator: c.operator, value: c.wanted }, () => c.held) === e.isDefault && is(c));
+    if (checks.length) closers.set(e, checks);
+  }
+  const runs = after.run((e) => !closers.has(e));
+  const off = new Map(after.steps.filter((n) => !runs.has(idOf(n))).map((n) => [idOf(n), n]));
+  const told = new Set<string>();
+  const here = [...closers].flatMap(([e, checks]): NeverLive[] => {
+    const behind = new Set([e.to]);
+    for (const id of behind) for (const x of after.routes!) if (x.from === id) behind.add(x.to);
+    const steps = [...behind].filter((id) => off.has(id) && !told.has(id));
+    for (const id of steps) told.add(id);
+    return steps.length ? [{ checks, steps: steps.map((id) => {
+      const write = writesOf(off.get(id)!, facts, NOTHING_FIXED, []).find(isKnown);
+      return { name: nameOf(off.get(id)!), ...(write ? { write } : {}) };
+    }) }] : [];
+  });
+  const inside = after.steps.filter((n) => runs.has(idOf(n))).flatMap((n) => {
+    const was = before.draft.byId.get(idOf(n));
+    return (nodeFacts(n).tools ?? []).flatMap((tool): NeverLive[] => {
+      const fn = /^wf_[A-Za-z0-9_-]+$/.exec(FUNCTION.exec(tool)?.[1] ?? FUNCTION.exec(tool)?.[2] ?? "")?.[0];
+      if (!fn || !was || seen.includes(fn) || seen.length >= MAX_DEPTH) return [];
+      const graph = facts.read(["workflows", "graph", "get", fn, "--mode", "full"]);
+      const as = (node: Raw, way: Way) => wayThrough(graph, null, (path) => (path.includes(".") ? undefined : fixedInput(node, path, way.draft)));
+      return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n) }));
+    });
+  });
+  return [...here, ...inside];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

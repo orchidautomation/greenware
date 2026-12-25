@@ -19,7 +19,7 @@ import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
+import { type DraftSteps, draftSteps, madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
@@ -379,6 +379,8 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
+  /** Workflows: the steps no test of something invented ran through, and those that stay off after go-live. */
+  draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
   /** A person's rulings about this snapshot (see currentRulings): accepted, sent to Build and not yet confirmed, and confirmed fixed by a later passing run. */
@@ -489,6 +491,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
+    ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what}` })) : [],
@@ -524,6 +527,12 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
+  for (const x of r.draftSteps?.off ?? []) lines.push({ text: `  Stays off after go-live: "${x.name}": ${x.why}. golive.md doesn't change that`, tone: "warn" });
+  if (r.draftSteps?.unjudged.length) {
+    const n = r.draftSteps.unjudged.length;
+    lines.push({ text: `Not tested: ${n} step${n === 1 ? "" : "s"} Greenware can't judge. It ran no made event and no typed row through ${n === 1 ? "it" : "them"}, so what ${n === 1 ? "it does" : "they do"}, and what comes after, isn't proven unless a real record ran there:`, tone: "heading" });
+    for (const x of r.draftSteps.unjudged) lines.push({ text: `  "${x.name}" ${x.why}`, tone: "warn" });
+  }
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

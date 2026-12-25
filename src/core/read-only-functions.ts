@@ -76,12 +76,16 @@ const COUNTS = new Set(["numSourceRecords", "numRecords", "rowCount", "lastRunAt
 const without = (v: unknown, drop: ReadonlySet<string>): unknown =>
   Array.isArray(v) ? v.map((x) => without(x, drop)) : isRecord(v) ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (drop.has(k) ? [] : [[k, without(x, drop)]]))) : v;
 
-/** Whether an action column shows what it is set to do, and leaves nothing to another function or agent. */
+/** Whether a formula column says what it computes. */
+export const showsFormula = (column: Raw): boolean => isRecord(column.settings) && Object.entries(column.settings).some(([k, v]) => /formula/i.test(k) && typeof v === "string" && v.trim() !== "");
+
+/** Whether a column shows what it is set to do, and leaves nothing to another function, agent or connection. */
 function showsItself(column: Raw): boolean {
-  if (column.type !== "action") return column.type === "basic" || column.type === "source";
   const settings = isRecord(column.settings) ? column.settings : {};
+  // Clay may call a formula column plain and say so elsewhere.
+  if (column.type !== "action") return column.type === "formula" || /formula/i.test(JSON.stringify([column.dataType ?? "", Object.keys(column), settings])) ? showsFormula(column) : (column.type === "basic" || column.type === "source") && isRecord(column.settings);
   const inputs = Object.entries(settings).some(([k, v]) => /input|param|config|mapping|binding/i.test(k) && (Array.isArray(v) || isRecord(v)) && Object.keys(v).length > 0);
-  return inputs && typeof settings.actionKey === "string" && !/subroutine|claygent|agent|routine|(?:^|[^A-Za-z0-9])(?:t|c|wf)_[A-Za-z0-9]{3}/i.test(JSON.stringify(settings));
+  return inputs && typeof settings.actionKey === "string" && !/subroutine|claygent|agent|routine|mcp|(?:^|[^A-Za-z0-9])(?:t|c|wf)_[A-Za-z0-9]{3}/i.test(JSON.stringify(settings));
 }
 
 /** Read what Clay shows of it. A read that fails is part of the fingerprint, so an answer given then never fits a later, fuller one. */

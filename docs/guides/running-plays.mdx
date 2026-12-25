@@ -355,19 +355,40 @@ These events are made, not observed. They can pass an assertion, but they never 
 | A step that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
 | A step that writes or sends outside Clay, one that would add a record to Audiences, or anything Greenware can't tell that about (an action or a connection it doesn't know, any call to a web address, a function or an agent Clay doesn't show in full), with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
 
-A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that a code step works out: only a step whose whole code is one `return` of an object written out, with the value typed in, counts as fixed. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` until `golive.md` changes it, while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that comes from an ordinary code step, however sure it looks: only a settings step counts, whose whole code is `def handler(context):` and one `return` of an object with every value typed in. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented.
 
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
 
-You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay, or one Greenware can't tell that about, can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
+Build is held to the writes Greenware knows. When a test can reach a step known to send, enroll or write outside Clay, on any play, Build fails its check, is told the step and the exact fix, and tries again:
 
 ```txt
 The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a
 test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that
-rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let
-golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off
+rule's route and not to the default one. Read run_mode from "Play settings", where golive.md changes it from "test" to
+"live", and make "test" the only value that step gives it. One read from a row or a workflow input holds nothing off
+```
+
+When the gate is there but its value comes from a code step that does more than hold fixed values, the message gives the step to add, with its code:
+
+```txt
+"Create Task now?" is meant to hold it off until golive.md changes "off" to "live" there, but its task_release comes from
+"Build Task payload", a code step that does more than hold fixed values, so Greenware can't tell what it says in a test.
+Put task_release = "live" in a step of its own before "Create Task now?", and have "Create Task now?" read task_release
+from it. That step is a merge step, or a code step whose whole code is this:
+def handler(context):
+    return {"task_release": "live"}
+```
+
+**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
+
+**A step Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. Greenware sends no made event and no typed row through one, and Gate B lists it:
+
+```txt
+Not tested: 1 step Greenware can't judge. It ran no made event and no typed row through it, so what it does, and what
+comes after, isn't proven unless a real record ran there:
+  "Look up the domain" calls a web address, and Greenware can't prove that it only reads
 ```
 
 A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.

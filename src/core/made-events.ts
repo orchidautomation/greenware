@@ -10,9 +10,10 @@ import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { draftFacts, type ReadJson, signalTriggers } from "./draft-reach.ts";
-import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
+import { goLiveEdits } from "./golive.ts";
+import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, staysOff, stricter, unjudged } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
-import { appendEvent, playDir, refString } from "./play.ts";
+import { appendEvent, playDir, readEvents, refString } from "./play.ts";
 import { Contract, type PlayState, Verification } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -442,6 +443,41 @@ export function madeEventsNote(f: Factory, play: PlayState): string | null {
   if (!rec || rec.workflowId !== snapshotOf(f, play)?.workflowId) return null;
   if (rec.source === "none") return `Greenware sent no made-up signal event: ${rec.why}. What only such an event can show is not proven.`;
   return rec.source === "sample" && rec.events.length ? `The signal events Greenware made hold no real record: ${rec.why}.` : null;
+}
+
+/** A step of the finished draft, by name, with what is to be said of it. */
+interface Told { name: string; why: string }
+export interface DraftSteps {
+  /** Greenware can't judge it, so nothing invented ran through it. */
+  unjudged: Told[];
+  /** A switch keeps it off after go-live too. */
+  off: Told[];
+}
+
+/** Read the finished draft for what Gate B has to say about its steps. Called when a play reaches Gate B. */
+export function noteDraftSteps(f: Factory, play: PlayState): void {
+  const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
+  if (!workflowId) return;
+  const read: ReadJson = (args) => {
+    try {
+      const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
+      return r.exitCode === 0 ? r.json : undefined;
+    } catch {
+      return undefined; // unread: the list then says so itself
+    }
+  };
+  const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
+  const facts = draftFacts(f, play, read);
+  const edits = goLiveEdits(f, play);
+  const told = (all: Told[]) => all.map((x) => ({ name: oneLineOf(x.name).slice(0, 100), why: oneLineOf(x.why) }));
+  appendEvent(f, play, "note", { draftSteps: { unjudged: told(unjudged(graph, facts)), off: told(staysOff(graph, facts, typeof edits === "string" ? [] : edits)) } });
+}
+
+/** What noteDraftSteps last found. */
+export function draftSteps(f: Factory, play: PlayState): DraftSteps {
+  const told = (v: unknown): Told[] => (Array.isArray(v) ? v.filter((x): x is Told => isRecord(x) && typeof x.name === "string" && typeof x.why === "string") : []);
+  const last = readEvents(f, play).flatMap((e) => (e.type === "note" && isRecord((e.data as Raw).draftSteps) ? [(e.data as Raw).draftSteps as Raw] : [])).at(-1);
+  return { unjudged: told(last?.unjudged), off: told(last?.off) };
 }
 
 /** The assertions that passed on made events alone, with what they say. */

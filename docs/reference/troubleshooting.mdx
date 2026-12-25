@@ -656,12 +656,24 @@ The play doesn't stop. Verify reports what the test would have shown as `unverif
 ### Build fails: "nothing holds it off in a test"
 
 ```txt
-The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off
+The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Read run_mode from "Play settings", where golive.md changes it from "test" to "live", and make "test" the only value that step gives it. One read from a row or a workflow input holds nothing off
 ```
 
 A test of this draft would really create the task. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. Only a value the draft fixes holds a step off, on every play. A play built by an older `gw` whose gate reads `run_mode` from the row meets this error the next time Build runs, and the retry fixes it. On a play that listens to a signal the check also covers writes to Audiences.
 
-A step that `may write or send: Greenware can't prove it only reads` is held to the same rule: a call to a web address, a Use AI step with tools or an MCP connection, or an action Clay's catalog doesn't list. Greenware counts what it can't tell as leaving Clay.
+The message can also name a gate that is there and proves nothing, because its value comes from the row or from a code step that does more than hold fixed values. It then prints the step to add. Build does that alone and records the added step in `build.json` `planDeltas`, so Gate B shows it.
+
+`Build can't settle this one` means `golive.md` has no edit that would turn the step on after Gate B, and only Plan writes that file. Run the `gw reopen … --gate A` command it prints; approving the new plan starts Build again.
+
+A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. Gate B lists it under `Not tested`.
+
+### Build fails: "would never run live"
+
+```txt
+"Create AE task" would never run live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that.
+```
+
+The step sits behind the gate that keeps tests from sending, and no `golive.md` edit opens it, so the published workflow would skip it for good. Build gets its retry when it can fix this: a step that only looks something up comes off that route, and a write reads the value `golive.md` does change. When `golive.md` has no such edit, the message prints the `gw reopen … --gate A` command for you.
 
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
