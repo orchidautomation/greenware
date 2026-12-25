@@ -1061,11 +1061,11 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     if (!r.ok && !r.draft && !r.unclear) return setStatus(f, { ...loadPlay(f, ref), ...(r.waits ? { refusalWaits: r.waits } : {}) }, "blocked", `Publish: ${r.error}`);
     if (play.refusalWaits) savePlay(f, { ...loadPlay(f, ref), refusalWaits: undefined });
     if (!r.ok && r.draft) return draftRefused(f, loadPlay(f, ref), r.draft);
-    if (!r.ok && r.unclear) {
+    if (!r.ok) {
       // Kept for a person who reopens Gate B: Build then gets Clay's reasons beside their words.
       const at = loadPlay(f, ref);
-      clayList(f, at, "publish", "a person decides what to do", r.unclear);
-      return setStatus(f, { ...at, publishRefused: refusedDraft(snapshotOf(f, at)!, r.unclear) }, "blocked", `Publish: ${r.error}`);
+      clayList(f, at, "publish", "a person decides what to do", r.unclear!);
+      return setStatus(f, { ...at, publishRefused: refusedDraft(snapshotOf(f, at)!, r.unclear!) }, "blocked", `Publish: ${r.error}`);
     }
     refreshOwedDocs(f, ref);
     noteMadeInOps(f, loadPlay(f, ref));
