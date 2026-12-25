@@ -14,7 +14,7 @@ import { FactoryError } from "./factory.ts";
  */
 const YESES = new Set(
   `yes|y|yep|yeah|yup|yes...|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
-approve|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
+approve|approve it|approve this|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
 lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|looks good to go|ok looks good|sounds good|sounds good to me|all good|great work|works for me|fine by me|+1
 go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|ship it|ship it now|publish|please publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
 👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅
