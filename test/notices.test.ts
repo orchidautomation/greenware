@@ -625,6 +625,22 @@ describe("a play whose run was cut short", () => {
     expect(await said()).toEqual(["acme/killed stopped | Audit was interrupted, and nothing is running it. Run: gw herdr open acme/killed"]);
   });
 
+  test("each interruption is told about once, also one that comes before the next stage starts", async () => {
+    factory();
+    const ref = put("p", "build", "running", "Build");
+    const interrupt = async (runId: string) => {
+      await Bun.sleep(2);
+      acquireLease(t.f, ref, runId);
+      interruptCurrentRun(t.f, ref, "gw received SIGTERM");
+    };
+    const notice = ["acme/p stopped | Build was interrupted, and nothing is running it. Run: gw run acme/p"];
+    await interrupt("run-1");
+    expect([await said(), await said()]).toEqual([notice, []]);
+    await interrupt("run-2"); // the play was ready all along
+    savePlay(t.f, { ...loadPlay(t.f, ref), herdr: { ...loadPlay(t.f, ref).herdr, tabId: "9" } }); // a later write is no new interruption
+    expect([await said(), await said()]).toEqual([notice, []]);
+  });
+
   test("a play waiting its turn, or running, is in neither", async () => {
     factory();
     createPlay(t.f, "acme", "lookalikes", { id: "new" });

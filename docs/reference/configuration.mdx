@@ -184,7 +184,7 @@ clayConfigHome: .clay
 | `GW_CLAY_BIN` | The Clay CLI binary (default: Greenware's own pinned launcher, `~/.greenware/clay-cli/bin/clay`). Give an absolute path |
 | `HERDR_SESSION` | The Herdr session when `herdr.session` is unset |
 | `GW_NO_UPDATE_CHECK` | Set to anything to turn off the once-a-day check for a newer release (it's also off in CI, in pipes and in stage agents) |
-| `GW_SLACK_WEBHOOK_URL` | Your Slack incoming webhook: [notices](/guides/running-plays#in-slack-too) go there too. It is a password for that channel, so gw never writes it down or shows it, and its agents never get it |
+| `GW_SLACK_WEBHOOK_URL` | Your Slack incoming webhook: [notices](/guides/running-plays#in-slack-too) go there too. It is a password for that channel, so gw never writes it down or shows it, and starts its agents without it. One exception: a `~/.zshenv`, or a file `BASH_ENV` points to, that exports it reaches the `gw` process an agent starts, though the agent can't read it. Export it in `~/.zshrc` or `~/.bashrc` instead, or for cron on a line of its own in the crontab |
 | `GW_NO_NOTICES` | Set to anything to send no notices at all |
 | `GW_WAIT_IDLE_MS` | How long `gw wait` watches a ready play that nothing runs before it reports it (default `10000`, in milliseconds). The test suite shortens it |
 | `GW_PLUGIN_PAUSE` | How long a Herdr popup keeps a Greenware launch error on screen before it closes (default `3`, in seconds). The test suite shortens it |

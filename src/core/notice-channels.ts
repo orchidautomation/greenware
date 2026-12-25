@@ -13,7 +13,8 @@ import type { FactoryConfig } from "./schemas.ts";
 /**
  * The variable that holds the Slack address. No agent gets it: headless ones start with it empty (engine.ts, stageEnv,
  * and runClaude), Herdr's panes empty it before the agent starts (factory.ts, shimExportCommand), and every agent's
- * settings file empties it for what the agent runs (headless.ts, writeAgentSettings).
+ * settings file empties it for what the agent runs (headless.ts, writeAgentSettings). A `~/.zshenv` or BASH_ENV file that
+ * exports it still hands it to the `gw` an agent starts, though not to the agent: the guides say where to put it instead.
  */
 export const SLACK_ENV = "GW_SLACK_WEBHOOK_URL";
 

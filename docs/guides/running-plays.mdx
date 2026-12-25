@@ -78,7 +78,7 @@ acme/p-01 was not started: its idea names globex too. If it is for acme: gw run 
 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 
-- `--id <play-id>` names the play (otherwise one is made from the idea, without the email addresses and phone numbers in it).
+- `--id <play-id>` names the play (otherwise one is made from the idea, usually without the email addresses and phone numbers in it).
 - `--no-run` creates it without starting it. `gw run` starts every ready play later (never one whose idea names another client), or `gw run <client>/<play>` one.
 - `--detach` starts it in the background and returns at once; `gw wait <client>/<play>` then waits until it stops moving. See [Long runs, detach and wait](/reference/cli#long-runs-detach-and-wait).
 - Under Herdr, the play opens in its own tab instead of running in your terminal. See [Herdr](/guides/herdr).
@@ -1246,7 +1246,7 @@ It names the play, what it needs and the one command to run:
 | was interrupted, and nothing is running it | `Build was interrupted, and nothing is running it. Run: gw run acme/lookalikes-01` (with Herdr: `gw herdr open acme/lookalikes-01`) |
 | has a file gw can't read | `One of its files can't be read. Run: gw doctor` |
 
-A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It leaves email addresses and phone numbers out of the name, but a person's or a company's name you type there can be in it. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.
+A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.
 
 A play that comes back to the same gate with a new plan is a new wait, so you get a new notice. A play that is running, or whose approval is being applied, sends none until that ends. Nor does one that is ready and waiting its turn. A play you stopped yourself, or one you acknowledged in the inbox, sends none. A machine without a desktop shows none, and that is no error.
 
@@ -1258,7 +1258,7 @@ Make an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-usi
 export GW_SLACK_WEBHOOK_URL="https://hooks.slack.com/services/XXX/YYY/ZZZ"
 ```
 
-Anyone who has the address can post to that channel, so Greenware reads it from there only: it writes it to no file, log or error, and its agents never get it, in the background or in a Herdr pane. If you set it in a shell startup file, use `~/.zshrc` or `~/.bashrc`, not `~/.zshenv`: zsh reads that one again for every command an agent runs.
+Anyone who has the address can post to that channel, so Greenware reads it from there only: it writes it to no file, log or error, and starts its agents without it, in the background or in a Herdr pane. If you set it in a shell startup file, use `~/.zshrc` or `~/.bashrc`. Don't use `~/.zshenv` or a file `BASH_ENV` points to: the shell reads those again for every command, so the address reaches the `gw` process an agent starts, though the agent can't read it.
 
 For a play driven in Herdr, set it before you open Herdr. The play's own tab sends the notice, not the maestro's pane, which doesn't have the address. So when you start an idea from the maestro's pane and it names another client, you get the desktop notice at once, and the Slack one from the next `gw inbox --notify`. The message names the client's id, so pick a channel only your team sees.
 

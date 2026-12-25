@@ -13,7 +13,9 @@ const WAITING: readonly PlayState["status"][] = ["waiting_human", "gate", "manua
 
 /**
  * When the play reached the status it has now: the first of the trailing status changes to it, so a second message
- * about the same gate doesn't restart the clock. Read from the end of the log, which can hold every Clay call.
+ * about the same gate doesn't restart the clock. A `ready` play waits only once its run is cut short, and stays `ready`
+ * when that happens again before a stage starts, so there it is the latest one. Read from the end of the log, which can
+ * hold every Clay call.
  */
 function enteredAt(f: Factory, play: PlayState): string | undefined {
   const path = join(playDir(f, play), "events.jsonl");
@@ -28,6 +30,7 @@ function enteredAt(f: Factory, play: PlayState): string | undefined {
       if (e.data?.to !== play.status) break;
       const ts = new Date(String(e.ts));
       if (!Number.isNaN(ts.getTime())) at = ts.toISOString();
+      if (at && play.status === "ready") break;
     } catch {
       /* a line cut short */
     }
