@@ -282,31 +282,3 @@ describe("a value a person owes", () => {
     expect(faked.errors.join()).toContain("doesn't hold settings.py as Greenware wrote it");
   });
 });
-
-test("Verify on a signal trigger runs on the plan's own events, asking the person for none", async () => {
-  t = tempFactory();
-  const signal = new ScriptedRunner("signal");
-  const at = async (id: string, extra: object) => {
-    const ref = createPlay(t.f, "acme", "lookalikes", { id });
-    const over = { plan: (async (ctx) => {
-      const r = await signal.runStage(ctx);
-      save(ctx.dir, "prereqs.json", { ...json(ctx.dir, "prereqs.json"), ...extra });
-      return r;
-    }) as Stage };
-    const seen: string[] = [];
-    const go: Runner = { name: "scripted", runStage: async (ctx) => (seen.push(ctx.stage), ctx.stage === "plan" ? over.plan(ctx) : signal.runStage(ctx)) };
-    await advance(t.f, ref, { runner: go });
-    acceptAllDefaults(t.f, ref);
-    await advance(t.f, ref, { runner: go });
-    const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n");
-    approveA(ref);
-    await advance(t.f, ref, { runner: go, maxSteps: 2 });
-    return { play: loadPlay(t.f, ref), seen, lines };
-  };
-  const old = await at("p", {});
-  expect(old.play.statusMessage).toStartWith("Verify needs real signal events");
-  expect(old.seen).not.toContain("verify");
-  const fresh = await at("q", { testCases: [{ id: "funding", asserts: ["A1"], inputs: { fields: { domain: "northwind.example" }, signal: { type: "News" } }, expect: "is posted for review" }] });
-  expect(fresh.seen).toContain("verify");
-  expect(fresh.lines).toContain("Greenware writes its test events from the plan's cases");
-});

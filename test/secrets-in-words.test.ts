@@ -278,6 +278,7 @@ test("a secret in any position and form of any command that takes words is in no
     [["stop", "acme/p-01"], ["comment"]],
     [["todo", "done", "acme/p-01", "slack"], ["value"]],
     [["client", "decide", "acme", "outreach.sequencer", "Outreach"], ["note"]],
+    [["client", "read-only", "acme", "t_suppress", "--play", "p-01"], ["note"]],
     [["client", "standard", "acme", "customer.definition"], ["rule", "impl"]],
     [["client", "standard", "acme", "customer.definition", "--rule", "Active accounts"], ["golden", "requires-input", "precedes", "write-switch"]],
     [["client", "resolve-call", "acme", "c-1", "happened"], ["note"]],

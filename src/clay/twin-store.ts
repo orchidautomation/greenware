@@ -8,7 +8,8 @@ import { pidAlive } from "../core/lease.ts";
  * an exclusive lock file. A lock whose owner died is taken over; a live owner is waited for.
  */
 
-const WAIT_MS = 20_000;
+/** Longer than any twin call holds the lock: its code may take CODE_WALL_MS (twin-code.ts) by the clock. */
+const WAIT_MS = 50_000;
 /** Even a live pid is treated as gone when its lock is older than this: no twin call runs this long. */
 const LOCK_STALE_MS = 60_000;
 /** A lock file that exists but is still empty belongs to a process between open and write. */

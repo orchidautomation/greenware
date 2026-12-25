@@ -59,7 +59,7 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
  * one (Plan rewrites what Spec wrote). Attempts record `engine` since ORCHID-569; before that the `stage.started`
  * event carries it (since v0.16.0); older plays have neither.
  */
-function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnder: string | null; olderUnknown: boolean } {
+export function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnder: string | null; olderUnknown: boolean } {
   const stages = new Set<StageId>(from === "spec" ? ["spec", "plan"] : ["plan"]);
   // The signed attempt record names it since ORCHID-569; older attempts fall back to their stage.started event.
   const attempt = play.attempts.filter((a) => stages.has(a.stage)).at(-1);

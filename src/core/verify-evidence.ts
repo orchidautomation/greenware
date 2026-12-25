@@ -4,13 +4,16 @@ import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
-import { type LedgerCall, readLedger, signalEventRowIds } from "./ledger.ts";
+import { canonical } from "./integrity.ts";
+import { type LedgerCall, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
-import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
+import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
+import { madeEventRows } from "./made-events.ts";
 import { Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
+import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
 
@@ -78,13 +81,14 @@ export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
 
 interface Dataset {
   /** Each test row's origin, and the trigger whose dataset holds it. */
-  rows: Map<string, { origin: string; trigger: string }>;
+  rows: Map<string, { origin: string; trigger: string; source: RowSource }>;
   triggers: Array<{ id: string; nodeId?: string; type: string }>;
 }
 
 function readDataset(f: Factory, play: PlayState): Dataset {
   const snap = snapshotOf(f, play);
   if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
+  const sourceOf = rowSources(f, play, snap.workflowId);
   const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; nodeId?: string; triggerType?: string }[] } } | undefined;
   if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");
   const rows: Dataset["rows"] = new Map();
@@ -102,14 +106,16 @@ function readDataset(f: Factory, play: PlayState): Dataset {
     if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read ${what}`);
     for (const r of result.data) {
       if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
-      rows.set(r.id, { origin: r.origin, trigger });
+      // A row an agent typed counts as typed, whatever it said of itself.
+      const source = sourceOf(r);
+      rows.set(r.id, { origin: isRealOrigin(r.origin) && source === "typed" ? "manual" : r.origin, trigger, source });
     }
   }
   return { rows, triggers };
 }
 
 /**
- * Whether only a person's signal events can give this play real rows: the plan listens to a signal, no other declared
+ * Whether only signal events can give this play rows a pass can rest on, so the engine makes them (made-events.ts): the plan listens to a signal, no other declared
  * trigger has real rows of its own, and some assertion isn't a node or code test.
  */
 export function needsSignalEvents(f: Factory, play: PlayState): boolean {
@@ -118,23 +124,6 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
   if (!triggers.some((t) => t.type === SIGNAL_EVENT_TRIGGER)) return false;
   if (countableTriggers(triggers.filter((t) => t.type !== SIGNAL_EVENT_TRIGGER)).length) return false;
   return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool));
-}
-
-/** How the engine's Verify stop for missing signal events starts; `next.ts` reads it. */
-export const SIGNAL_EVENTS_STOP = "Verify needs real signal events: ";
-
-/**
- * Why Verify can't start yet (GitHub #196): the dataset holds fewer of a person's signal events than a pass needs.
- * Stopping here spends no agent run and no test credits on verdicts that could only be unverified.
- */
-export function missingSignalEvents(f: Factory, play: PlayState, datasetRowIds: readonly string[]): string | null {
-  if (!needsSignalEvents(f, play)) return null;
-  const supplied = signalEventRowIds(f, play.client, refString(play), f.config.clay);
-  const have = datasetRowIds.filter((id) => supplied.has(id)).length;
-  const need = f.config.minRealRowsPerAssertion;
-  if (have >= need) return null;
-  const ref = refString(play);
-  return `${SIGNAL_EVENTS_STOP}the draft listens to a signal, which has no test rows of its own, and its dataset holds ${have} of the ${need} a pass needs. A person adds them with ${signalEventCommand(ref)}, then gw retry ${ref}`;
 }
 
 /** Every run of the workflow on one snapshot, from `runs list --snapshot-id`: live `runs get` names no snapshot, so this is the only proof a cited run tested that draft. */
@@ -168,13 +157,14 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const covered = new Set<string>();
   const real = new Set<string>();
   const byNode = new Map<string, Set<string>>();
-  /** Real rows by the trigger they entered through: a finished run on a trigger's row started at that trigger. */
+  /** Rows by the trigger they entered through, the events Greenware made included: a finished run on a trigger's row started at that trigger. */
   const byTrigger = new Map<string, Set<string>>();
   const nodeNames = new Map(Object.entries(snap.draftNodes ?? {}).filter(([id]) => !id.startsWith("(")).map(([id, n]) => [id, n.name]));
   const dataset = new Map(play.attempts.at(-1)?.testDataRows?.map(({ id, origin }) => [id, origin]));
   const held = readDataset(f, play);
   for (const [id, { origin }] of held.rows) dataset.set(id, origin);
   const signalRows = signalEventRowIds(f, play.client, refString(play), f.config.clay);
+  const made = madeEventRows(f, play);
   const draft = readClay(f, play, ["workflows", "snapshots", "list", snap.workflowId]) as { data?: { id?: string }[] } | undefined;
   if (draft?.data?.[0]?.id !== snap.snapshotId) return [`The draft changed during Verify (snapshot.json records ${snap.snapshotId}, latest is ${draft?.data?.[0]?.id ?? "unknown"}). Verify never edits the draft: send the change back to Build in your fix list, or retry Verify on the recorded snapshot`];
   const onTested = runsOnSnapshot(f, play, tested.workflowId, tested.snapshotId);
@@ -209,8 +199,10 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     covered.add(rowId);
-    if (!isRealOrigin(dataset.get(rowId)!) && !signalRows.has(rowId)) continue;
-    real.add(rowId);
+    const isReal = isRealOrigin(dataset.get(rowId)!) || signalRows.has(rowId);
+    // An event Greenware made can support a verdict, but it is never one of the real records tested.
+    if (!isReal && !made.has(rowId)) continue;
+    if (isReal) real.add(rowId);
     const entered = held.rows.get(rowId)?.trigger;
     if (entered) byTrigger.set(entered, (byTrigger.get(entered) ?? new Set<string>()).add(rowId));
     for (const n of result.nodes ?? []) {
@@ -269,7 +261,10 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const rowErrors = rowless ? [] : byRows();
     if (rowless || rowErrors.length) errors.push(...new Set([...graphErrors, ...rowErrors]));
   }
-  if (!errors.length) recordRealRows(playDir(f, play), real.size);
+  if (!errors.length) {
+    const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
+    recordRealRows(playDir(f, play), real.size, toldRows(f, play, [...real].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; })));
+  }
   return errors;
 }
 
@@ -281,17 +276,34 @@ function rowsThroughAll(nodeId: string, path: readonly string[][], byNode: Reado
 
 const REAL_ROWS_HEADING = "## Real records tested";
 
+type ToldRows = Pick<Verification, "csvRows" | "ownRows" | "runRows">;
+
+/** What Gate B has to say of the counted rows that aren't plainly the client's own records: whose file they came from, or that they were copied from a run. */
+export function toldRows(f: Factory, play: PlayRef, rows: readonly { source: RowSource; trigger: string }[]): ToldRows {
+  const from = (source: RowSource) => rows.filter((r) => r.source === source);
+  const csv = from("csv");
+  return {
+    ...(csv.length ? { csvRows: { rows: csv.length, files: [...new Set(csv.map((r) => r.trigger))].flatMap((t) => uploadedFiles(f, play.client, t)) } } : {}),
+    ...(from("person").length ? { ownRows: from("person").length } : {}),
+    ...(from("run").length ? { runRows: from("run").length } : {}),
+  };
+}
+
 /**
  * Write the engine's own count of distinct real rows over Verify's (ORCHID-733): the engine reads the runs, so a wrong or
  * missing `realRecordsTested` is never a reason to fail, and Gate B must show the counted number. verification.md
  * gets a line saying so, since its prose may still give the other one.
  */
-export function recordRealRows(dir: string, counted: number): void {
+export function recordRealRows(dir: string, counted: number, told: ToldRows = {}): void {
   const file = join(dir, "verification.json");
   const report = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-  if (report.realRecordsTested === counted) return;
+  // Where the rows came from is the engine's to say too, never Verify's.
+  const { csvRows, ownRows, runRows, ...rest } = report;
+  const right = report.realRecordsTested === counted;
+  const next = { ...rest, realRecordsTested: counted, ...told };
+  if (canonical(report) !== canonical(next)) writeJson(file, next);
+  if (right) return;
   const said = typeof report.realRecordsTested === "number" ? `verification.json said ${report.realRecordsTested}` : "verification.json gave no number";
-  writeJson(file, { ...report, realRecordsTested: counted });
   const prose = join(dir, "verification.md");
   if (!existsSync(prose)) return;
   const note = `Greenware counted ${counted} distinct real record${counted === 1 ? "" : "s"} in the cited runs (${said}).`;

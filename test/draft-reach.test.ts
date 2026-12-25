@@ -1,0 +1,344 @@
+/**
+ * The reader of a draft (src/core/draft-reach.ts): what a run of the whole draft may write, what a test of one step may,
+ * and what a table function's columns and an agent's tools say. What the answers allow is tested in made-guard.test.ts.
+ */
+import { describe, expect, test } from "bun:test";
+import { type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
+import { whatClayShows } from "../src/core/read-only-functions.ts";
+
+const lit = (value: unknown) => ({ type: "static", value });
+const ref = (expression: string) => ({ type: "reference", expression });
+const action = (actionKey: string, inputMappingConfig: object = {}) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey, inputMappingConfig }] });
+const TASK = action("salesforce-create-task");
+type Body = Record<string, unknown> & { from?: string | object };
+const draft = (steps: Record<string, Body>, id = "wf_1") => ({
+  summary: { workflowId: id, triggers: [{ id: "trg_1", nodeId: "tn" }], edges: [] as object[] },
+  nodes: Object.entries(steps).map(([name, { from = "tn", ...body }]) => ({ id: name, name, ...body, incomingEdges: [typeof from === "string" ? { sourceNode: from } : from] })),
+});
+const factsOf = (over: Partial<DraftFacts> = {}): DraftFacts => ({ switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined, ...over });
+/** What a person's word about `id` looks like, given while Clay answered as `read` does: for this play when Clay doesn't show it in full. */
+const word = (id: string, read: DraftFacts["read"], play = "p"): DraftFacts["readOnly"] => {
+  const { seen, showed, whole } = whatClayShows(id, read);
+  return [{ id, by: "pat", at: "2026-01-01T00:00:00Z", seen, showed, ...(whole ? {} : { play }) }];
+};
+const whole = (graph: unknown, facts = factsOf()) => draftWrites(graph, null, facts);
+const pin = (key: string, from: string) => ({ properties: { [key]: { sourceNodeId: from, sourcePath: `$.${key}` } } });
+const when = (key: string, value: unknown, operator = "Equal") => ({ rules: [{ id: "go", condition: { type: "BinOp", dataPath: [key], operator, value } }] });
+/** A task behind one rule, whose value `source` brings. */
+const behind = (source: Body, key: string, value: unknown, operator?: string) => draft({
+  source,
+  gate: { from: "source", nodeType: "conditional", conditionalMode: "rules", inputSchema: pin(key, "source"), rulesConditionalConfig: when(key, value, operator) },
+  task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
+});
+
+describe("a settings step's fixed value", () => {
+  const code = (body: string) => behind({ nodeType: "code", code: body }, "release", "off");
+  const closed = (body: string) => whole(code(body)).length === 0;
+  const live = 'def handler(context):\n    return {"release": "live"}';
+
+  // Clay's own shape is `def handler(context)` (fixtures/plays/inbound-routing).
+  test("a whole body that is one return of values written out closes a rule for another value", () => {
+    for (const body of [
+      live, live.replace("handler", "main"), `${live}\n`, live.replaceAll("\n", "\r\n"),
+      'def handler(context):\n    return {"owner": "005", "release": "live", "limit": -2.5, "on": True, "note": None, "a": [1, {"b": "x"}]}',
+      "# settings\n\ndef handler(context):\n    # fixed until go-live\n    return {\n        'release': 'live',  # golive.md\n        'note': 'a } in, # text',\n    }  # done\n",
+      'def handler(context): return {"release": "live"}',
+    ]) expect([body, closed(body)]).toEqual([body, true]);
+  });
+
+  // Many of these passed for fixed once: a loop, another name, a method, a built key, one value read from the row.
+  test("any other body leaves the rule open, however sure its text looks", () => {
+    const def = (body: string) => `def handler(context):\n${body.split("\n").map((l) => `    ${l}`).join("\n")}`;
+    const out = 'out = {"release": "live"}\n';
+    for (const body of [
+      'return {"release": "live"}', "", 'x = 1\n' + live, `${live}\nx = 1`, `${live}\n${live}`, `import os\n${live}`, `@late\n${live}`, `async ${live}`,
+      live.replace("handler", "helper"), live.replace("(context)", "(context=late())"), live.replace("def handler", "class A:\n  def handler"), live.replace("return", "yield"),
+      ...[
+        'return {"release": "live", "owner": context.get_input("owner")}', 'return {"release": "live", "n": 1 + 1}', 'return {"release": "live", "n": 1_000}', 'return {"release": "live", "n": x}', 'return {"release": "live", "n": Truely}',
+        `${out}for k in ["release"]:\n    out[k] = row["mode"]\nreturn out`, `${out}alias = out\nalias["release"] = row["mode"]\nreturn out`, `${out}out["rel" + "ease"] = row["mode"]\nreturn out`, `${out}return out`,
+        'if x:\n    return {"release": "live"}\nreturn {"release": "live"}', 'return {"release": "live"}\nreturn row', 'return {"release": "live"}.get("x", row)', 'return {"release": "live"} if ok else row', 'return {"release": "live"} | row',
+        'return {"release": "live", "release": row["mode"]}', 'return {"release": "live", "release": "live"}', 'return {"release": "live", "rel\\x65ase": "off"}', 'return {"release": """live"""}', 'return {"release": f"live"}', 'return {"release": "li" "ve"}', 'return {"release": "live", **row}',
+        'return {"release": "live", key: "x"}', 'return {"release": "live", "rel" "ease": "x"}', 'return {"release": "live" "x": 1}', 'return {"release": "live",, "x": 1}', 'return {"release": "{{mode}}"}', 'return ({"release": "live"})', 'return {"release": ["live"]}', 'return {"other": "live"}',
+        '"""notes"""\nreturn {"release": "live"}', 'print("x")\nreturn {"release": "live"}',
+      ].map(def),
+    ]) expect([body, closed(body)]).toEqual([body, false]);
+    expect(closed(undefined as unknown as string)).toBe(false);
+    // Clay may keep the code twice.
+    expect(whole(behind({ nodeType: "code", code: live, nodeConfig: { code: "return row" } }, "release", "off"))).toHaveLength(1);
+  });
+
+  // Python ends a comment at a lone carriage return, and a person reading the step doesn't see one.
+  test("a lone carriage return, or any other line break or character a person can't see, proves nothing", () => {
+    for (const c of ["\r", "\v", "\f", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029", "\u200b", "\0"]) {
+      for (const body of [`# note${c}    return row\n${live}`, live.replace(":\n", `: # note${c}    return row\n`), live.replace(' "live"', `${c}"live"`), `${live}${c}`]) expect([c.codePointAt(0), closed(body)]).toEqual([c.codePointAt(0), false]);
+    }
+  });
+
+  test("a switch and a number close a rule too; a step can fail and leave the field empty, so nothing it says opens one", () => {
+    const at = (said: string, value: unknown, operator?: string) => whole(behind({ nodeType: "code", code: `def handler(context):\n    return {"release": ${said}}` }, "release", value, operator)).length;
+    expect([at("False", undefined, "True"), at('"off"', "on"), at("0", 1), at("None", "live")]).toEqual([0, 0, 0, 0]);
+    expect([at('"live"', "live"), at('"live"', " LIVE"), at('"live"', "live", "NotEqual"), at('"live"', ""), at("True", undefined, "False"), at("True", undefined, "True"), at("1", "1.0"), at('"live"', "off", "Contains")]).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+    // The default route behind a rule that seems always true.
+    const other = behind({ nodeType: "code", code: live }, "release", "live");
+    other.nodes[2]!.incomingEdges = [{ sourceNode: "gate", isDefaultRoute: true }];
+    expect(whole(other)).toHaveLength(1);
+  });
+
+  test("a rule compared with a row's or an input's value is never closed", () => {
+    const g = behind({ nodeType: "code", code: live }, "release", "off");
+    (g.nodes[1] as Record<string, unknown>).inputSchema = pin("release", "tn");
+    expect(whole(g)).toHaveLength(1);
+  });
+});
+
+describe("a value the draft seems to fix", () => {
+  const settings = (value: unknown) => behind({ nodeType: "merge", mergeInputMappingConfig: { run_mode: value } }, "run_mode", "live");
+
+  test("a text Clay fills in when the step runs isn't fixed", () => {
+    expect(whole(settings(lit("test")))).toEqual([]);
+    for (const value of ["{{signal.mode}}", "x{{mode}}", "${mode}", "{% if x %}live{% endif %}"]) expect(whole(settings(lit(value)))).toHaveLength(1);
+    const g = settings(lit("test"));
+    (g.nodes[1] as unknown as { rulesConditionalConfig: object }).rulesConditionalConfig = when("run_mode", "{{signal.mode}}");
+    expect(whole(g)).toHaveLength(1);
+  });
+
+  test("a function's input counts wherever Clay keeps it, and two places that differ settle nothing", () => {
+    const inside = draft({
+      gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: pin("run_mode", "tn"), rulesConditionalConfig: when("run_mode", "live") },
+      task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
+    }, "wf_fn");
+    const facts = factsOf({ read: (args) => (args[1] === "graph" ? inside : args[1] === "snapshots" ? { data: [{ id: "s2" }] } : { publishedSnapshotId: "s2" }) });
+    const call = (over: object) => whole(draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", ...over } }), facts).length;
+    const mode = (value: string) => ({ inputMappingConfig: { run_mode: lit(value) } });
+    expect(call(mode("test"))).toBe(0);
+    expect(call({ nodeConfig: mode("test") })).toBe(0);
+    expect(call({ ...mode("test"), nodeConfig: mode("test") })).toBe(0);
+    for (const over of [{ ...mode("test"), nodeConfig: mode("live") }, { ...mode("live"), nodeConfig: mode("test") }, { ...mode("test"), tools: [{ toolType: "clay_function", tableId: "wf_fn", ...mode("live") }] }, { ...mode("test"), nodeConfig: { inputs: { run_mode: "live" } } }]) expect(call(over)).toBeGreaterThan(0);
+  });
+
+  test("a declared write switch held off in one place and on in another isn't off", () => {
+    const switches = [{ function: "wf_crm", writesWhen: { dry_run: false }, label: "x" }];
+    const call = (over: object) => whole(draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_crm", inputMappingConfig: { dry_run: lit(true) }, ...over } }), factsOf({ switches })).length;
+    expect(call({})).toBe(0);
+    expect(call({ nodeConfig: { inputMappingConfig: { "Dry Run": lit(false) } } })).toBe(1);
+    expect(call({ nodeConfig: { inputs: { dryRun: false } } })).toBe(1);
+  });
+
+  test("a route that only the draft's summary lists counts", () => {
+    const g = settings(lit("test"));
+    const add = (edge: object) => ({ ...g, summary: { ...g.summary, edges: [edge] } });
+    (g.nodes[1] as unknown as { rulesConditionalConfig: { rules: object[] } }).rulesConditionalConfig.rules.push({ id: "r_2", name: "Otherwise live", condition: { type: "BinOp", dataPath: ["tier"], operator: "Equal", value: "1" } });
+    // The same connection again, with its route, a label that names none, or neither.
+    for (const edge of [{ sourceNodeId: "gate", targetNodeId: "task", ruleId: "go" }, { sourceNodeId: "gate", targetNodeId: "task", routingCriteria: "go" }, { sourceNodeId: "gate", targetNodeId: "task", routingCriteria: "run_mode is live" }, { sourceNodeId: "gate", targetNodeId: "task" }]) expect(whole(add(edge))).toEqual([]);
+    for (const other of [{ isDefaultRoute: true }, { routingCriteria: "Default" }, { routingCriteria: "Else" }, { ruleId: "r_2" }, { routingCriteria: "r_2" }, { routingCriteria: "Otherwise live" }]) expect(whole(add({ sourceNodeId: "gate", targetNodeId: "task", ...other }))).toHaveLength(1);
+    expect(whole({ ...g, summary: { ...g.summary, edges: [{ sourceNodeId: "gate", targetNodeId: "task" }, { sourceNodeId: "gate", targetNodeId: "task" }] } })).toHaveLength(1);
+    expect(whole(add({ sourceNodeId: "source", targetNodeId: "task" }))).toHaveLength(1);
+  });
+});
+
+describe("a test of one step", () => {
+  const inside = { graph: draft({
+    gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: pin("run_mode", "tn"), rulesConditionalConfig: when("run_mode", "live") },
+    task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
+  }, "wf_fn") };
+  const read = (args: string[]): unknown => (args[1] === "graph" ? inside.graph : args[1] === "snapshots" ? { data: [{ id: "s2" }] } : { publishedSnapshotId: "s2" });
+
+  test("a published function whose versions come back empty wasn't read: it counts as a write only until it is", () => {
+    const g = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { run_mode: lit("test") } } });
+    const failed = (part: string, body: unknown) => whole(g, factsOf({ read: (args) => (args[1] === part ? body : read(args)) }));
+    for (const [part, body] of [["snapshots", { data: [] }], ["snapshots", undefined]] as const) expect(failed(part, body)).toMatchObject([{ failed: true }]);
+  });
+
+  test("nothing the draft fixes proves anything: --inputs and --source-run bring other values", () => {
+    const g = draft({ call: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { run_mode: lit("test") } } });
+    const facts = factsOf({ read });
+    expect(whole(g, facts)).toEqual([]);
+    for (const fromHere of [false, true]) expect(stepWrites(g, "call", fromHere, facts)).toEqual([expect.objectContaining({ name: "call", kind: "sends", why: expect.stringContaining('runs "task"') })]);
+  });
+
+  test("nor does a declared write switch at its dry-run value", () => {
+    const g = draft({ crm: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "t_crm", inputMappingConfig: { Production: lit(false) } }] } });
+    const facts = factsOf({ switches: [{ function: "t_crm", writesWhen: { Production: true }, label: "x" }] });
+    expect(whole(g, facts)).toEqual([]);
+    expect(stepWrites(g, "crm", false, facts)).toEqual([expect.objectContaining({ kind: "unproven", declare: "t_crm" })]);
+  });
+
+  test("from here on, every later step counts, whatever routes lie between", () => {
+    const g = behind({ nodeType: "merge", mergeInputMappingConfig: { run_mode: lit("test") } }, "run_mode", "live");
+    expect(whole(g)).toEqual([]);
+    expect(stepWrites(g, "source", false, factsOf())).toEqual([]);
+    expect(stepWrites(g, "gate", false, factsOf())).toEqual([]);
+    expect(stepWrites(g, "source", true, factsOf())).toEqual([expect.objectContaining({ name: "task", kind: "sends" })]);
+  });
+
+  test("a step or a wiring that can't be read is no answer", () => {
+    const g = draft({ a: TASK });
+    expect(stepWrites(g, "gone", false, factsOf())).toBeNull();
+    expect(stepWrites(undefined, "a", false, factsOf())).toBeNull();
+    g.summary.edges.push({ sourceNodeId: "a" });
+    expect(stepWrites(g, "a", true, factsOf())).toBeNull();
+    expect(stepWrites({ ...g, nodes: [...g.nodes, null] }, "a", false, factsOf())).toBeNull();
+  });
+});
+
+describe("inside a table function", () => {
+  const g = draft({ check: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
+  const column = (name: string, type: string, actionKey?: string) => ({ id: `f_${name}`, name, type, settings: actionKey ? { actionPackageId: "pkg_clay", actionKey } : {} });
+  const facts = (columns: unknown, declared = false) => {
+    const read: DraftFacts["read"] = (a) => (a.join(" ") === "tables columns get t_1" ? columns ?? null : null);
+    return factsOf({ readOnly: declared ? word("t_1", read) : [], read });
+  };
+
+  test("columns that only read prove it, with nothing declared", () => {
+    expect(whole(g, facts({ data: [column("Domain", "basic"), column("Source", "source"), column("Find", "action", "lookup-audiences-record")] }))).toEqual([]);
+  });
+
+  test("a column that writes decides, and a declaration never overrides it", () => {
+    for (const declared of [false, true]) {
+      expect(whole(g, facts({ data: [column("Domain", "basic"), column("Make task", "action", "salesforce-create-task")] }, declared))).toEqual([{ id: "check", name: "check", kind: "sends", why: 'calls the table function t_1, whose column "Make task" writes or sends outside Clay (salesforce-create-task)' }]);
+      expect(whole(g, facts({ data: [column("Save", "action", "upsert-audiences-record")] }, declared))[0]!.kind).toBe("saves");
+    }
+  });
+
+  test("what the columns leave open, or columns that can't be read, a person may settle", () => {
+    const open = [undefined, { data: [column("Call", "action", "http-api")] }, { data: [column("New", "action", "some-new-thing")] }, { data: [column("Fn", "action", "execute-subroutine")] }, { data: [column("Odd", "teleport")] }, { data: [column("Bare", "action")] }];
+    for (const columns of open) {
+      expect(whole(g, facts(columns))).toEqual([expect.objectContaining({ kind: "unproven", declare: "t_1", why: expect.stringContaining("gw client read-only acme t_1") })]);
+      expect(whole(g, facts(columns, true))).toEqual([]);
+    }
+    // Clay answered nothing, so nobody can say what it is now.
+    for (const columns of [{}, { data: [] }, { data: [null] }, { error: { code: "internal_error" } }]) for (const declared of [false, true]) {
+      expect(whole(g, facts(columns, declared))).toEqual([expect.objectContaining({ kind: "unproven", failed: true, why: expect.stringContaining("Clay gave no answer about it just now") })]);
+    }
+  });
+
+  // Two that passed for shown in full: a formula with no settings, and a Use AI column that names its MCP servers.
+  test("a formula nobody can read, or an agent's connections, make the word hold for one play", () => {
+    const ai = (more: object) => ({ id: "f_ai", name: "Label", type: "action", settings: { actionPackageId: "pkg_clay", actionKey: "use-ai", inputsBinding: [{ name: "prompt", formulaText: "Label it" }], ...more } });
+    const shownWhole = (data: object[]) => whatClayShows("t_1", () => ({ data })).whole;
+    const web = http("GET").data[0]!;
+    expect([shownWhole([web, column("Domain", "basic")]), shownWhole([ai({})])]).toEqual([true, true]);
+    expect(shownWhole([web, { id: "f_2", name: "Score", type: "formula", settings: { formulaText: "{{a}} + 1" } }])).toBe(true);
+    for (const c of [{ id: "f_2", name: "Score", type: "formula", settings: {} }, { id: "f_2", name: "Score", type: "formula" }, { id: "f_2", name: "Score", type: "basic", dataType: "formula", settings: {} }, { id: "f_2", name: "Score", type: "basic" }, ai({ mcpServers: ["slack"] }), ai({ inputsBinding: [{ name: "mcp", formulaText: "slack" }] })]) expect([c, shownWhole([web, c])]).toEqual([c, false]);
+    expect(whole(g, facts({ data: [{ id: "f_2", name: "Score", type: "formula", settings: { formulaText: "1" } }] }))).toEqual([]);
+    expect(whole(g, facts({ data: [{ id: "f_2", name: "Score", type: "formula", settings: {} }] }))).toHaveLength(1);
+  });
+
+  type Column = { id: string; name: string; type: string; updatedAt?: string; settings: object };
+  const http = (method: string, more: Column[] = []): { data: Column[] } => ({ data: [{ id: "f_1", name: "Partner list", type: "action", updatedAt: "1", settings: { actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputsBinding: [{ name: "method", formulaText: method }] } }, ...more] });
+  const now = (columns: unknown, readOnly: DraftFacts["readOnly"], play = "p") => whole(g, { ...facts(columns), readOnly, play }).map((w) => w.kind);
+
+  test("a person's word is about the columns as they were: a GET made a POST, or one more column, and it says nothing", () => {
+    const said = facts(http("GET"), true).readOnly;
+    expect(said[0]!.play).toBeUndefined();
+    // Every play of the client, for as long as nothing decides otherwise.
+    expect([now(http("GET"), said), now(http("GET"), said, "another")]).toEqual([[], []]);
+    const touched = http("GET");
+    touched.data[0]!.updatedAt = "2";
+    expect(now(touched, said)).toEqual([]);
+    expect(now(http("POST"), said)).toEqual(["unproven"]);
+    expect(now(http("GET", [column("Domain", "basic")]), said)).toEqual(["unproven"]);
+    expect(now(undefined, said)).toEqual(["unproven"]);
+  });
+
+  test("where Clay doesn't show a column's settings, or it calls something else, the word holds for one play", () => {
+    const calls = { data: [{ ...http("GET").data[0]!, settings: { ...http("GET").data[0]!.settings, actionKey: "execute-subroutine" } }] };
+    const names = { data: [{ ...http("GET").data[0]!, settings: { ...http("GET").data[0]!.settings, inputsBinding: [{ name: "agent", formulaText: "c_abc123" }] } }] };
+    for (const columns of [undefined, { data: [column("Call", "action", "http-api")] }, calls, names]) {
+      const said = facts(columns, true).readOnly;
+      expect(said[0]!.play).toBe("p");
+      expect(now(columns, said)).toEqual([]);
+      expect(now(columns, said, "next")).toEqual(["unproven"]);
+    }
+    // It is asked for with the play in the command, and a table shown in full without it.
+    expect(whole(g, facts(undefined))[0]!.why).toEndWith("say so with gw client read-only acme t_1 --play p");
+    expect(whole(g, facts(http("GET")))[0]!.why).toEndWith("say so with gw client read-only acme t_1");
+  });
+
+  test("what `functions get` shows counts too when the columns can't be read", () => {
+    const read = (schema: string): DraftFacts["read"] => (a) => (a.join(" ") === "functions get t_1" ? { id: "t_1", schema } : null);
+    const said = word("t_1", read("GET"));
+    expect(whole(g, factsOf({ readOnly: said, read: read("GET") }))).toEqual([]);
+    expect(whole(g, factsOf({ readOnly: said, read: read("POST") }))).toHaveLength(1);
+  });
+
+  test("while a read fails, no word given earlier counts", () => {
+    const shows: DraftFacts["read"] = (a) => (a[0] === "functions" ? { id: "t_1" } : null);
+    const said = word("t_1", shows);
+    const down = (which: string): DraftFacts["read"] => (a) => (a[0] === which ? undefined : shows(a));
+    expect(whole(g, factsOf({ readOnly: said, read: shows }))).toEqual([]);
+    for (const which of ["tables", "functions"]) expect(whole(g, factsOf({ readOnly: said, read: down(which) }))).toHaveLength(1);
+  });
+
+  test("a write beside an unclear column still decides", () => {
+    expect(whole(g, facts({ data: [column("New", "action", "some-new-thing"), column("Tell", "action", "slack-send-message")] }, true))[0]).toMatchObject({ kind: "sends" });
+  });
+});
+
+describe("an agent", () => {
+  const agent = (over: object = {}) => draft({ research: { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [], ...over } });
+  const facts = (over: object | null, declared: boolean | DraftFacts["readOnly"] = false) => {
+    const read: DraftFacts["read"] = (a) => (over && a.join(" ") === "claygents get c_1" ? { id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], ...over } : null);
+    return factsOf({ readOnly: Array.isArray(declared) ? declared : declared ? word("c_1", read) : [], read });
+  };
+  const kinds = (g: unknown, f: DraftFacts) => whole(g, f).map((w) => w.kind);
+
+  test("searching the web and reading documents are safe, any other tool is a write no declaration overrides", () => {
+    expect(kinds(agent(), facts({ tools: [{ type: "document_source" }] }))).toEqual([]);
+    for (const type of ["mcp_server", "routine", "integration", undefined]) expect(kinds(agent(), facts({ tools: [{ type }] }, true))).toEqual(["sends"]);
+  });
+
+  test("a saved Claygent counts only as the version the step uses", () => {
+    const second = { version: { id: "v_2", number: 2 } };
+    expect(whole(agent(), facts(second))).toEqual([expect.objectContaining({ kind: "unproven", declare: "c_1" })]);
+    expect(kinds(agent(), facts(second, true))).toEqual([]);
+    expect(kinds(agent({ agentClaygentVersionId: "v_2" }), facts(second))).toEqual([]);
+    expect(kinds(agent({ agentVersionNumber: 2 }), facts(second))).toEqual([]);
+    expect(kinds(agent({ agentClaygentVersionId: "v_1" }), facts(second))).toEqual(["unproven"]);
+  });
+
+  test("one Clay doesn't show may be declared", () => {
+    for (const shown of [null, { tools: undefined }, { version: null }]) {
+      expect(kinds(agent(), facts(shown))).toEqual(["unproven"]);
+      expect(kinds(agent(), facts(shown, true))).toEqual([]);
+    }
+    // An answer about another agent is none about this one.
+    expect(whole(agent(), facts({ id: "c_2" }, true))).toMatchObject([{ kind: "unproven", failed: true }]);
+  });
+
+  test("a person's word is about its version, tools and prompt as they were", () => {
+    const second = { version: { id: "v_2", number: 2 }, prompt: "Label it" };
+    const said = facts(second, true).readOnly as DraftFacts["readOnly"];
+    expect(said[0]!.play).toBeUndefined();
+    expect(kinds(agent(), { ...facts(second, said), play: "next" })).toEqual([]);
+    for (const change of [{ version: { id: "v_3", number: 3 } }, { prompt: "Label it, then tell Slack" }, { tools: [{ type: "document_source", key: "notion" }] }]) expect(kinds(agent(), facts({ ...second, ...change }, said))).toEqual(["unproven"]);
+    // Without its prompt a change could go unseen.
+    expect(facts({ version: { id: "v_2", number: 2 } }, true).readOnly[0]!.play).toBe("p");
+  });
+
+  test("its Claygent is read wherever Clay keeps the id, and two ids are no answer", () => {
+    const bare = (nodeConfig: object, over: object = {}) => agent({ agentClaygentId: undefined, nodeConfig, ...over });
+    expect(kinds(bare({ agentClaygentId: "c_1" }), facts({}))).toEqual([]);
+    expect(kinds(bare({ agentClaygentId: "c_1" }), facts({ tools: [{ type: "mcp_server", key: "slack" }] }))).toEqual(["sends"]);
+    expect(kinds(bare({ agentClaygentId: "c_1" }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(bare({ agentClaygentId: "c_1", agentClaygentVersionId: "v_1" }), facts({ version: { id: "v_2", number: 2 } }))).toEqual(["unproven"]);
+    expect(kinds(agent({ nodeConfig: { agentClaygentId: "c_2" } }), facts({}))).toEqual(["unproven"]);
+    expect(kinds(bare({ mcpServers: ["slack-mcp"] }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(bare({ tools: [{ type: "mcp_server", key: "slack" }] }), factsOf())).not.toEqual([]);
+  });
+
+  test("one with no Claygent is judged by what the draft holds", () => {
+    expect(kinds(agent({ agentClaygentId: undefined }), factsOf())).toEqual([]);
+    expect(kinds(agent({ agentClaygentId: undefined, tools: [{ toolType: "document_source" }] }), factsOf())).toEqual([]);
+    expect(kinds(agent({ agentClaygentId: undefined, tools: [{ toolType: "mcp_server" }] }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(agent({ agentClaygentId: undefined, tools: TASK.tools }), factsOf())).toEqual(["sends"]);
+    expect(kinds(agent({ agentClaygentId: undefined, tools: undefined }), factsOf())).toEqual(["unproven"]);
+    expect(kinds(agent({ agentClaygentId: undefined, mcpServers: ["x"] }), factsOf())).toEqual(["unproven"]);
+  });
+});
+
+test("only a write to Audiences is known to stay in Clay; what Greenware can't tell counts as leaving it", () => {
+  const g = draft({ Save: action("upsert-audiences-record"), set: action("update-audiences-record"), task: TASK, odd: { nodeType: "teleport" }, fn: { nodeType: "subworkflow_call", subworkflowId: "wf_x" }, get: action("http-api", { method: ref("{{m}}") }) });
+  expect(whole(g).filter((w) => !leavesClay(w)).map((w) => w.name)).toEqual(["Save", "set"]);
+  expect(whole(g)).toHaveLength(6);
+});

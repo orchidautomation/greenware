@@ -328,7 +328,7 @@ Greenware asks Clay before it starts Build's agent, so a `gw retry` with nothing
 
 You never write a test file. Greenware writes the rows itself, from the plan's cases and the contract, and saves them in the play folder as `test-rows/<trigger>.json`. Every address is on `example.com`, `.example` or `.test`, so a test reaches nobody. They are invented, so an assertion only they test is shown as `unverified` at Gate B, not `passed`.
 
-To test on your own rows, save `test-rows/<trigger>.csv` in the play folder while nothing runs. Yours replace Greenware's for that trigger.
+To test on your own rows, save `test-rows/<trigger>.csv` in the play folder while nothing runs. Yours replace Greenware's for that trigger. A row of that file counts as your word, so a test may save it, while the file is still exactly as you saved it. One an agent changed, or whose cells differ in anything, counts as typed by an agent.
 
 Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. The stopped attempt stays in the signed `state.json` beside the retry, so `gw show` lists both and the play's stored attempts keep matching its total count. The stop message also carries what the engine itself saw: a failed runner's exit code, or a prerequisite the signed `setup.json` still does not record done. A stage that writes both `blocked.json` and a valid artifact is refused instead: it failed validation and retries with that error, because a stop is for a stage that cannot finish, never a way around the validator. A malformed `blocked.json` is a normal validation error instead. A driver left behind by `gw update`, or a live factory whose Clay CLI no longer matches the reviewed pin, stops the same way before the stage starts, so no attempt is spent.
 
@@ -338,24 +338,128 @@ Plan writes each trigger into `prereqs.json` as `{"need": …, "type": …}`, an
 
 ### Real events for a signal trigger
 
-An `audience_signal` trigger runs on a signal event. It has no test rows of its own: Clay holds no `recordId` rows on it, and what gets typed or generated there never counts as real. Greenware writes test events from the plan's cases, so Verify runs without you, and what only they test is `unverified` at Gate B. To pass those assertions, add events that really happened. A play planned before Greenware wrote test events still waits for yours: Gate A (`gw show`) says so and shows the shape:
+An `audience_signal` trigger runs on a signal event, and Clay has no test rows for one. So Greenware makes them. After Build it takes real records from the audience the signal watches, your golden records first, and gives each a plausible event: enough on every branch for a pass (`minRealRowsPerAssertion`, 3). For a job change the branches are a move to a company that should fit, a move to one that shouldn't, and a move with no usable new company; when the plan has test cases, those are the branches.
+
+Nothing waits for you. Making the events starts and spends nothing: they go only into the draft's test data in your Clay workspace, and the signal stays paused. Running them stays inside the play's credit limit. Gate A (`gw show`) says so:
 
 ```txt
-  This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until
-  you add 3 or more real signal events:
-  gw test-data acme/signal-01 add --signal-event <file> then: gw retry acme/signal-01
-  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal":
-  {"type": "News", "…": "…"}}]
-  include an event for each golden record: companies 101 (std:customer.definition)
+  This plan listens to a signal, which has no test rows of its own. After Build, Greenware makes test
+  events from real records in the audience it watches. Nothing waits for you, and making them starts
+  and spends nothing.
 ```
 
-For such a play, once Build has made the draft, Verify stops before its agent runs, so no agent time or test credits are spent:
+The events are for the people the signal watches now. When its audience, that audience's filter or the client's golden records change, Greenware makes new ones, and the earlier ones no longer pass anything. When you kept another signal than the plan describes, they are for that signal's audience.
+
+These events are made, not observed. They can pass an assertion, but they never count as real records, and Gate B and the play's `README.md` say so in the same words:
 
 ```txt
-$ gw status
-PLAY            STAGES        STATUS
-acme/signal-01  ✓✓✓✓✓✓✓⊘····  blocked · Verify needs real signal events
+  Verification (verification.json): 4 passed · 0 failed · 1 unverified · 0 real records tested
+  tested on 3 events Greenware made from real records. They show what the workflow does with such an
+  event; nobody observed one. They aren't counted as real records.
 ```
+
+**An invented event is never sent anywhere, and never saved to a real person.** A test runs every step for real. So before Greenware makes the events, and again just before Clay runs one, it reads the draft and finds each step a run could reach that writes or sends.
+
+| The draft Greenware reads | The events |
+|---|---|
+| Every step only reads, or each write is held off by a value the draft fixes | Made from real records |
+| A step that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
+| A step that writes or sends outside Clay, one that would add a record to Audiences, or anything Greenware can't tell that about (an action or a connection it doesn't know, any call to a web address, a function or an agent Clay doesn't show in full), with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
+
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` until `golive.md` changes it, while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that comes from an ordinary code step, however sure it looks: only a settings step counts, whose whole code is `def handler(context):` and one `return` of an object with every value typed in. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
+
+That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented. A finished run that the test reuses (`--source-run`) counts as invented when an agent typed its row or its inputs, or when Greenware has no record of what it ran on.
+
+Who added a row decides whether it is real, not the origin Clay shows for it. Rows of a CSV file are tested like any others, but an agent uploads the file, so Greenware can't show that the list is yours. It never sends those rows through a step that writes with nothing holding it off, and Gate B names the file:
+
+```txt
+3 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv"). Greenware can't show that it is a person's own list: check that you know those rows
+```
+
+The name in quotes is the agent's, not a statement of Greenware's. Rows of your own `test-rows/` file, and rows copied from an earlier run, each get a line of their own:
+
+```txt
+2 of the real records are rows of your own test-rows/ CSV file, as you saved it
+1 of the real records is a copy of an earlier run. Clay doesn't say what that run was started on, so it may hold data somebody typed: check that you know that row
+```
+
+To have such a write tested, add a few rows you know yourself: `gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'` ([more](/reference/troubleshooting#a-test-is-refused-made_event_write)).
+
+A row an agent types is held to the same rule on every play, because what it says may never have happened.
+
+Build is held to the writes Greenware knows. When a test can reach a step known to send, enroll or write outside Clay, on any play, Build fails its check, is told the step and the exact fix, and tries again:
+
+```txt
+The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a
+test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that
+rule's route and not to the default one. Read run_mode from "Play settings", where golive.md changes it from "test" to
+"live", and make "test" the only value that step gives it. One read from a row or a workflow input holds nothing off
+```
+
+When the gate is there but its value comes from a code step that does more than hold fixed values, the message gives the step to add, with its code:
+
+```txt
+"Create Task now?" is meant to hold it off until golive.md changes "off" to "live" there, but its task_release comes from
+"Build Task payload", a code step that does more than hold fixed values, so Greenware can't tell what it says in a test.
+Put task_release = "live" in a step of its own before "Create Task now?", and have "Create Task now?" read task_release
+from it. That step is a merge step, or a code step whose whole code is this:
+def handler(context):
+    return {"task_release": "live"}
+```
+
+**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
+
+**A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. Greenware sends no made event and no typed row through such a step, and Gate B lists each one no test ran:
+
+```txt
+Not tested: 1 step Greenware can't judge. No test ran it, so what it does, and what comes after, isn't proven:
+  "Look up the domain" calls a web address, and Greenware can't prove that it only reads
+```
+
+A test on a real record does run it, and a test runs a step for real. Gate B then says so, with the step and how many test rows went through it, counted from Clay's own record of the runs:
+
+```txt
+Already ran in tests: 1 step Greenware can't judge. A test runs a step for real, so if it sends or changes anything, that has already happened. Check before you approve:
+  "DM the account's contact" ran for 3 test rows. It may write or send: Greenware can't prove it only reads
+```
+
+That holds after Build takes the step out, changes it or holds it off: what it sent is still sent. Greenware notes which steps a test could run that may leave Clay before each test starts, so Gate B can still say what the step did then:
+
+```txt
+Already ran in tests: 1 step that sends or writes outside Clay. A test runs a step for real, so whatever it sent has already gone out. Check before you approve:
+  "Create AE task" ran for 3 test rows. As it was then, it creates a rep task. It isn't in the draft any more
+```
+
+A step that golive.md turns on is listed under `Goes live untested`. Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list the first time you open it.
+
+A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
+
+**Greenware looks inside functions and agents.** It reads a workflow function's published steps, a table function's columns and a saved Claygent's tools in Clay. A column that writes or sends counts as a write. So does an agent's tool, unless it searches the web or reads documents.
+
+**What Clay doesn't show counts as a write until you say it only reads.** Reading a table's columns needs a Clay Enterprise plan, some columns don't say what they do, and Clay shows only the current version of a Claygent. When a play that is tested on made events or made rows reaches Gate A, Greenware asks Clay first and lists only what it couldn't settle:
+
+```txt
+If this only reads, say so. Clay doesn't show everything it does, so Greenware counts it as a write and won't test a made event or row through it. Nothing waits for this. Say it only of one that changes nothing and sends nothing: a wrong declaration could let a test send something real.
+  Suppression check: you'd vouch that nothing in it sends or changes anything, as it is set up now. Clay shows Greenware none of its columns. It holds for this play, until Clay shows a change:
+  gw client read-only acme t_suppress --play job-change
+```
+
+Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. You vouch for it as it is now: once Clay has shown another column, setting, version, tool or prompt, your word is over for good, and you're asked again with what changed. While Clay can't be read, no word counts and the test waits. Where Clay doesn't show all of that, it holds for the one play. Take it back with `--revoke`.
+
+An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
+
+Verify's report starts with what was tested, counted by Greenware and not by the agent, and `ops.md` lists what no real event has shown yet:
+
+```txt
+3 test rows were run: 3 signal events Greenware made from real records. Nobody observed the events Greenware made.
+Greenware counted this itself; where the report below says otherwise, this is right.
+```
+
+:::caution
+When Clay holds a test run for approval, approve it with `gw test-data <client>/<play> run --approve <aar_id>`. Approving it on Clay's own screen skips the second look at the draft: if Build changed the draft in between, the run could send an invented event.
+:::
+
+**To test on events that really happened,** add your own after Build. Yours come first: with 3 or more, Greenware makes none and stops counting any it made earlier; with fewer, it makes only the rest. Include an event for each golden record you want checked.
 
 Write the events that happened to a file. `fields` is the record the signal fired for, `signal` what it reported:
 
@@ -369,8 +473,10 @@ Write the events that happened to a file. `fields` is the record the signal fire
 
 ```bash
 gw test-data acme/signal-01 add --signal-event events.json
-gw retry acme/signal-01
+gw reject acme/signal-01 --gate B --to verify --comment "test on the events I added"
 ```
+
+The second command is for a play already at Gate B: it runs Verify again.
 
 Gate B then names the rows that came from you:
 
@@ -380,7 +486,7 @@ Gate B then names the rows that came from you:
   wfts_twin27, wfts_twin28
 ```
 
-A plan that also has a trigger with real rows of its own (a segment entry point, a CSV) doesn't stop: add events only if you want the signal's entry point tested too. `gw test-data` never runs inside a stage session, so an agent can't add its own evidence.
+A plan that also has a trigger with real rows of its own (a segment entry point, a CSV) is tested on those, and Greenware makes no events: add some if you want the signal's entry point tested too. `gw test-data` never runs inside a stage session, so an agent can't add its own evidence.
 
 ### A signal the plan creates for you
 

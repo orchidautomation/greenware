@@ -67,6 +67,9 @@ const TWIN_INSIDE: ReadonlySet<string> = new Set(["find-similar-companies", "enr
 const USE_AI_PACKAGES: ReadonlySet<string> = new Set(["67ba01e9-1898-4e7d-afe7-7ebe24819a57", TWIN_PACKAGE]);
 export const isUseAi = (packageId: string, actionKey: string) => actionKey === "use-ai" && USE_AI_PACKAGES.has(packageId);
 
+/** Whether an action writes a record in Clay's own Audiences, by package too: an ad platform's "audience" is another thing. */
+export const writesAudiences = (packageId: string, actionKey: string) => (packageId === AUDIENCES || packageId === TWIN_PACKAGE) && /^(?:upsert|update)-audiences-(?:record|activity)$/.test(actionKey);
+
 const LABELS: ReadonlyMap<string, readonly string[]> = new Map(catalog.actions.map((a) => [`${a.package}/${a.key}`, a.labels as string[]]));
 
 const inside = (why: string): ActionReach => ({ reach: "inside", why });

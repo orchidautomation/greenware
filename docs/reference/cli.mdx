@@ -458,6 +458,43 @@ gw client decisions <id>
 
 The decisions in force.
 
+### gw client read-only
+
+```bash
+gw client read-only <id> [<function-or-agent-id>] [--play <play>] [--note "<text>"] [--not-a-secret] [--revoke] [--json]
+```
+
+Says that a table function (`t_…`) or a saved Claygent (`c_…`) only reads, as it is now. Greenware reads a table function's columns and a Claygent's tools in Clay. Where Clay doesn't show them in full, it counts the function or the agent as a write, and [neither a made signal event nor a row an agent typed is tested through it](/guides/running-plays#real-events-for-a-signal-trigger). Gate A lists the ones a play needs, each with what you'd vouch for and this command.
+
+A declaration is used only where Clay doesn't show the answer. It never overrides a column or a tool that Clay shows to write.
+
+You vouch for the function or the agent as it is that day, so Greenware keeps a fingerprint of what Clay showed: a table's columns with their settings, or a Claygent's version, tools and prompt. Once Clay has shown something else, such as a column's method changed from GET to POST or one more column, your answer is over in every play, even if Clay hides it again or it's changed back. You're asked again, with what changed. When Clay doesn't show all of it, a change could go unseen. The answer then holds only for the play you name with `--play`, and the next play asks again. The command Gate A prints has `--play` when it's needed; without it such an answer is refused.
+
+"Clay doesn't show this", because of the client's Clay plan or the login's rights, is an answer too, and your word goes on fitting it. A read that failed isn't: while Clay times out, limits requests or can't be reached, no declaration counts, and [the test is refused until Clay answers](/reference/troubleshooting#a-test-is-refused-made_event_write). You aren't asked again for that.
+
+:::caution
+A wrong declaration could let a test send something real. Before you declare one, check in Clay that nothing in it writes, sends or calls a web address.
+:::
+
+The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them. One that is over reads `over`, with the reason under the table:
+
+```text
+$ gw client read-only acme
+ID          NAME               HOLDS FOR          BY   ON          NOTE
+t_suppress  Suppression check  over (job-change)  pat  2026-12-20  looks up our partner list
+t_suppress in job-change: A person said on 2026-12-20 that it only reads, when Clay showed none of its columns. Clay has since shown the column "Post to Slack" (slack-send-message), so that answer is over. A play that needs it asks again.
+```
+
+It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent. It also refuses while [Clay gives no answer](/reference/troubleshooting#clay-gave-no-answer-about-t_) about it, because nobody can then say what it is now. `--revoke` works without Clay.
+
+```text
+$ gw client read-only acme t_suppress --play job-change --note "looks up our partner list"
+✓ Suppression check (t_suppress) counts as read-only in acme/job-change, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.
+You vouch that nothing in it sends or changes anything, as it is set up now. Clay shows Greenware none of its columns. A wrong declaration could let a test send something real. Clay doesn't show everything it does, so the next play asks again. To take it back: gw client read-only acme t_suppress --revoke
+```
+
+`--json`: `{command, client, id, readOnly, changed, play, vouched}` (`play` is null when it holds for every play), or `{command, client, functions}` for the list.
+
 ### gw client resolve-call
 
 ```bash
@@ -666,7 +703,7 @@ gw answer <client>/<play> reading "<what it should be>"
 
 Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
-Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value, a client decision or standard, an inbox reason or a `resolve-call` note holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done`, `client decide`, `client standard`, `client standards --accept`, `client resolve-call` and `inbox`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
+Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value, a client decision or standard, the note on a read-only declaration, an inbox reason or a `resolve-call` note holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done`, `client decide`, `client standard`, `client standards --accept`, `client read-only`, `client resolve-call` and `inbox`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
 
 The refusal prints the command again with every word of yours left out: each `<the same …>` is a blank to fill in.
 
@@ -947,9 +984,9 @@ gw test-data acme/lookalikes-01 run --rows wfts_1,wfts_2
 gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
 ```
 
-Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file (Clay takes `recordId` rows only on an `audience_segment` or `audience_scheduled` trigger). For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
+Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file (Clay takes `recordId` rows only on an `audience_segment` or `audience_scheduled` trigger). Rows you add count as your own, so a test may run them through a step that writes; add only people and companies you know. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
 
-`add --signal-event <file>` is how an `audience_signal` draft gets real test rows ([Running plays](/guides/running-plays#real-events-for-a-signal-trigger)): Clay won't take a `recordId` row there, and a signal has no rows of its own to seed. The file (or `-` for stdin) holds one event or an array of 1 to 50, each `{"fields": {…}, "signal": {…}}` with an optional `"label"`, up to 100 KB. Greenware sends each as `{"inputs": {"fields": …, "signal": …}}`, to the draft's `audience_signal` trigger (`--trigger <id>` when it has two), and records the new row ids in the client's ledger under your username. Verify counts exactly those rows as real, although Clay lists them as `manual`, so add only events that happened. Rows added any other way, `--rows` included, don't count. It works after Build, with `add` only, and never from a stage session.
+`add --signal-event <file>` is how an `audience_signal` draft gets real test rows ([Running plays](/guides/running-plays#real-events-for-a-signal-trigger)): Clay won't take a `recordId` row there, and a signal has no rows of its own to seed. You don't have to: Greenware makes test events for the play. Add yours to test on events that really happened; with 3 or more (`minRealRowsPerAssertion`) Greenware makes none. The file (or `-` for stdin) holds one event or an array of 1 to 50, each `{"fields": {…}, "signal": {…}}` with an optional `"label"`, up to 100 KB. Greenware sends each as `{"inputs": {"fields": …, "signal": …}}`, to the draft's `audience_signal` trigger (`--trigger <id>` when it has two), and records the new row ids in the client's ledger under your username. Verify counts exactly those rows as real, although Clay lists them as `manual`, so add only events that happened. Rows added any other way, `--rows` included, don't count. It works after Build, with `add` only, and never from a stage session.
 
 If Clay responds with `approval_required`, inspect the request, then use the same operation with `--approve <aar_id>` instead of `--rows` or `--trigger` (deletion still needs `--confirm`). Greenware checks the pending request's operation and draft before approving it. This is also how a held test run is approved: Verify never approves credit spend, so when it stops on a hold, run `gw test-data <client>/<play> run --approve <aar_id>` and then `gw retry`. Inside Verify, `test-data add --count` is refused: it synthesizes AI rows that can never count as evidence, so Verify must use `--rows` with real record ids. For `run`, the approval accepts a pending `test-data run` or `runs test` request. Calls are logged as `human` with your local username; added row contents aren't logged. Runs count against the play's one credit limit exactly like Verify's: the first run of a draft is one row, later ones are sized from what runs measured, and nothing starts once the limit is spent. `--all`, or a request that doesn't say how many runs it starts, is refused. No test run starts for a play an older Greenware left in its go-live pass.
 

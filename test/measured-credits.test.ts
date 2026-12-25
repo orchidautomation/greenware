@@ -35,7 +35,7 @@ function draft(extra: object[] = []) {
   const wf: string = json(clayx(["workflows", "create", "--name", "Probe"], build)).id;
   let prev: string = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
   const nodes: string[] = [];
-  for (const node of [{ nodeType: "agent", name: "Research", agentPrompt: "Find the domain" }, { nodeType: "code", name: "Clean", code: "def handler(c): return {}" }, ...extra]) {
+  for (const node of [{ nodeType: "agent", name: "Research", agentPrompt: "Find the domain", tools: [] }, { nodeType: "code", name: "Clean", code: "def handler(c): return {}" }, ...extra]) {
     prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...node, incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
     nodes.push(prev);
   }
@@ -52,7 +52,9 @@ function live(cases: string) {
   const client = loadClient(t.f, "acme");
   const play = createPlay(t.f, "acme", "Live probe", { id: "live" });
   addResource(t.f, client, { kind: "workflow", id: "wf_mine", name: "draft", createdAt: "x", stage: "build", play: refString(play), workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, cases);
+  // The draft holds one step that writes nothing, so a typed row may run in it.
+  const graph = `  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;\n`;
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, cases.includes('"workflows graph")') ? cases : graph + cases);
   const o = { factory: t.f, client, play, stage: "verify" as const, mode: "live" as const };
   const calls = () => (existsSync(join(t.f.root, "clay-calls.txt")) ? readFileSync(join(t.f.root, "clay-calls.txt"), "utf8") : "");
   return { o, play, calls, run: (rows = "wfts_a") => clayx(["workflows", "test-data", "run", "wf_mine", "--rows", rows], o) };
@@ -118,7 +120,7 @@ describe("a draft edited between runs", () => {
     expect(errorOf(d.run(2)).details.runsThatFit).toBe(1);
     expect(d.run(1).exitCode).toBe(0);
     expect(d.run(2).exitCode).toBe(0);
-    const node = json(clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "agent", name: "Second", agentPrompt: "x", incomingEdges: [{ sourceNode: d.nodes[1] }] })], d.build)).nodeId;
+    const node = json(clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "agent", name: "Second", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: d.nodes[1] }] })], d.build)).nodeId;
     expect(node).toBeString();
     expect(errorOf(d.run(2))).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1, retryable: true } });
     expect(d.run(1).exitCode).toBe(0);
@@ -298,7 +300,7 @@ describe("concurrent and killed calls", () => {
     if [[ "$3" = list ]]; then
       if [[ -f "$(dirname "$0")/listed" ]]; then echo '{"data":[{"runId":"wfr_k","status":"completed"}]}'; else echo '{"data":[]}'; fi
     else echo '{"runId":"wfr_k","workflow":{"id":"wf_mine"},"status":"completed","dataCreditsUsed":40,"actionCreditsUsed":2}'; fi;;
-  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","edges":[]},"nodes":[{"id":"nd_1","nodeType":"tool"}]}';;`);
+  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;`);
     const sent = join(t.f.root, "sent");
     const p = spawnCall(d, "live", "wf_mine", "wfts_a");
     for (let i = 0; i < 100 && !existsSync(sent); i++) await Bun.sleep(100);

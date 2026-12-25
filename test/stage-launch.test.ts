@@ -63,6 +63,7 @@ const denyFor = (stage: string) => [
   "Edit(//T/factory/plays/acme/p1/search-size.json)",
   "Edit(//T/factory/plays/acme/p1/segment-count.json)",
   "Edit(//T/factory/plays/acme/p1/segment-saved.json)",
+  "Edit(//T/factory/plays/acme/p1/made-events.json)",
   "Edit(//T/factory/plays/acme/p1/.claude/**)",
   "Edit(//T/factory/plays/acme/p1/CLAUDE.md)",
   "Edit(//T/factory/plays/acme/p1/CLAUDE.local.md)",

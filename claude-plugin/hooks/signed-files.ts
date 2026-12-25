@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 /** Files in a play folder (plays/<client>/<play>/) only the engine writes. `dir/**` covers the folder. */
 export const PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json",
+  "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json",
 ];
 
 export interface Hit {
@@ -166,7 +166,7 @@ function segments(command: string): string[] {
   return out.map((s) => s.trim()).filter(Boolean);
 }
 
-const PLAY_NAME = /(?:^|[\s'"=(,/])((?:[\w.~$@{}+-]*\/)*(?:setup|state|snapshot|published|function-contracts|search-size|segment-count|segment-saved)\.json|(?:[\w.~$@{}+-]*\/)*approvals\/[\w.-]+|(?:[\w.~$@{}+-]*\/)*feedback\/[\w./-]+|(?:[\w.~$@{}+-]*\/)*(?:events|ledger)\.jsonl|(?:[\w.~$@{}+-]*\/)*\.clay-recheck\.json|(?:[\w.~$@{}+-]*\/)*\.greenware\/secret)(?=$|[\s'"),;])/g;
+const PLAY_NAME = /(?:^|[\s'"=(,/])((?:[\w.~$@{}+-]*\/)*(?:setup|state|snapshot|published|function-contracts|search-size|segment-count|segment-saved|made-events)\.json|(?:[\w.~$@{}+-]*\/)*approvals\/[\w.-]+|(?:[\w.~$@{}+-]*\/)*feedback\/[\w./-]+|(?:[\w.~$@{}+-]*\/)*(?:events|ledger)\.jsonl|(?:[\w.~$@{}+-]*\/)*\.clay-recheck\.json|(?:[\w.~$@{}+-]*\/)*\.greenware\/secret)(?=$|[\s'"),;])/g;
 const INTERPRETERS = new Set(["python", "python3", "node", "bun", "deno", "ruby", "perl", "php", "osascript"]);
 const WRITES_IN_CODE = /\.write|write_text|writeFile|writeSync|dump\(|open\([^)]*['"][wax+]|File\.write|>\s*\$|unlink|rename|rmSync|os\.remove|Bun\.write/;
 
@@ -219,7 +219,7 @@ export function bashTargets(command: string, cwd: string, env: NodeJS.ProcessEnv
   return { paths, unresolved };
 }
 
-const ENGINE_NAME = /(^|\/)((setup|state|snapshot|published|function-contracts|search-size|segment-count|segment-saved)\.json|approvals\/[^/]+|feedback\/.+|events\.jsonl|ledger\.jsonl|\.clay-recheck\.json|\.greenware\/secret)$/;
+const ENGINE_NAME = /(^|\/)((setup|state|snapshot|published|function-contracts|search-size|segment-count|segment-saved|made-events)\.json|approvals\/[^/]+|feedback\/.+|events\.jsonl|ledger\.jsonl|\.clay-recheck\.json|\.greenware\/secret)$/;
 
 // ---- the hook ----------------------------------------------------------------------------------------------------
 
