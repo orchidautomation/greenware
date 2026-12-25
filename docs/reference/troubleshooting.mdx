@@ -1573,6 +1573,20 @@ That is the expected line for a play that creates a signal, not an error: see [G
 
 `gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
 
+### "The notice about … did not reach Slack" (or the desktop)
+
+`gw inbox --notify` couldn't deliver a [notice](/guides/running-plays#notices-when-a-play-needs-you). The play is as it was, and `gw inbox` lists it. The line says why:
+
+- `GW_SLACK_WEBHOOK_URL isn't an https address`: copy the whole address from Slack again.
+- `Slack answered 403` or `404`: the webhook was revoked or its channel is gone. Make a new one.
+- `Slack could not be reached` or `no answer in 5 seconds`: the network, or Slack itself.
+- `osascript exited 1` or `notify-send exited 1`: the system refused it. On a Mac, allow notifications for Script Editor in System Settings. On Linux, no notification service is running; `notices.desktop: false` in `factory.yaml` turns desktop notices off.
+- `nothing was sent: .greenware/notices could not be written`: that folder of your factory is read-only or full.
+
+The same notice isn't sent again: the next reminder (4 or 24 hours into the wait) tries again. `gw run` says nothing when its notice fails. Every failure is one line in `.greenware/notices/failed.jsonl`.
+
+No notice and no error? The machine has no desktop that `gw` can see (cron on Linux never has one), the factory is `runner: scripted`, or the play already had its notice.
+
 ### `gw brief` says a brief is stale
 
 The published workflow, the plan, or the client's standards or decisions changed after the brief was written; `gw brief` names which. `gw brief <client>/<play> --for <role> --refresh` rewrites it from the current inputs.

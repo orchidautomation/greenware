@@ -92,10 +92,10 @@ Run and watch
       full state; --watch redraws every 2s (terminal only)
   gw inbox [--client <id>] [--all] [--json] [--line]
       everything that needs a person, worst first, oldest first in each kind
-      each item with how long it has waited and its next command: plays waiting on you or stopped, and
-      published workflows the last gw check found failing, off, edited in Clay,
-      overspending or not running. --all also lists hidden items; --line: one
-      summary for Herdr's tab bar
+      each item with its next command: plays waiting on you or stopped (and for
+      how long), and published workflows the last gw check found failing, off,
+      edited in Clay, overspending or not running. --all also lists hidden
+      items; --line: one summary for Herdr's tab bar
   gw inbox --notify [--client <id>] [--json]
       send the notices that are due, for cron
       one on this desktop and in Slack for each play that waits or stopped, then

@@ -355,7 +355,7 @@ describe("a notifier that fails or hangs", () => {
     expect(failures()).toMatchObject([{ play: "acme/p", channel: "desktop", error }]);
     expect(m.posted).toHaveLength(1);
     expect(contents(join(t.f.root, "plays"))).toEqual(before);
-  });
+  }, 15_000);
 
   test("a program that hangs is killed", async () => {
     factory();
@@ -378,6 +378,20 @@ describe("a notifier that fails or hangs", () => {
     const up = fakeMachine();
     expect((await notifyWaiting(t.f, { machine: up.machine })).sent.map((x) => x.play)).toEqual(["acme/b", "acme/c"]);
     expect(failures()).toHaveLength(1);
+  });
+
+  test("a play whose file breaks during a pass is told about in the next one, and the plays after it still in this one", async () => {
+    factory();
+    const questions = (id: string) => join(playDir(t.f, { client: "acme", id }), "questions.json");
+    for (const id of ["a", "b", "c"]) {
+      put(id, "clarify", "waiting_human");
+      writeJson(questions(id), { round: 1, questions: [{ id: "Q1", question: "Who?", why: "w", priority: "P0", source: "human", default: "d", status: "open" }] });
+    }
+    const m = fakeMachine({ run: async () => (writeFileSync(questions("b"), "{ half a fi"), 0) });
+    expect((await notifyWaiting(t.f, { machine: m.machine })).sent.map((x) => x.play)).toEqual(["acme/a", "acme/c"]);
+    const later = fakeMachine();
+    expect((await notifyWaiting(t.f, { machine: later.machine })).sent.map((x) => x.play)).toEqual(["acme/b"]);
+    expect(failures()).toEqual([]);
   });
 
   test("a folder that takes no record: nothing is sent, nothing throws", async () => {

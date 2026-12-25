@@ -9,7 +9,7 @@
  * send it twice. A notice that fails is not sent again: the next reminder is the next try. Nothing here writes to the
  * play, and nothing here throws.
  */
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { appendJsonl, nowIso, sha256 } from "./fsutil.ts";
@@ -159,14 +159,17 @@ async function send(f: Factory, waiting: Waiting[], to: Destination[], opts: Not
         const age = w.since ? now.getTime() - Date.parse(w.since) : 0;
         const level = DUE.find(([, after]) => age >= after)?.[0] ?? "first";
         const { dir, key } = claimsFor(f, w, now);
-        const path = join(dir, `${key}.${level}.${d.channel}`);
-        if (existsSync(path)) continue;
-        const { need, command, stopped } = w.say();
-        if (!claim(path, now.toISOString())) continue;
+        let said: ReturnType<Waiting["say"]>;
+        try {
+          said = w.say();
+        } catch {
+          continue; // a file of this play changed under us: the next pass sees it whole, or as damaged
+        }
+        if (!claim(join(dir, `${key}.${level}.${d.channel}`), now.toISOString())) continue;
         const waited = w.since && age >= HOUR ? ` Waiting for ${waitedFor(w.since, now)}.` : "";
-        error = await deliver(d, { title: `${play} ${stopped ? "stopped" : "needs you"}`, need: `${need}${waited}`, command }, opts.timeoutMs ?? NOTICE_TIMEOUT_MS);
+        error = await deliver(d, { title: `${play} ${said.stopped ? "stopped" : "needs you"}`, need: `${said.need}${waited}`, command: said.command }, opts.timeoutMs ?? NOTICE_TIMEOUT_MS);
       } catch {
-        error = "nothing was sent: .greenware/notices could not be written, or a file of the play could not be read";
+        error = "nothing was sent: .greenware/notices could not be written";
       }
       if (error === null) report.sent.push({ play, channel: d.channel });
       else {

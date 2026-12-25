@@ -1220,6 +1220,69 @@ In Herdr, this is the first tab of every client workspace, named `board`.
 
 `gw watch <client>/<play>` renders one play live; `--drive` also runs its engine. That's what the Herdr viewer pane runs. Its header is the board's progress strip with the current stage in words (`✓✓✓✓✓⛨······ Gate A · 6 of 12`) and the legend under it when the pane is wide enough; questions and activity wrap to the pane, and commands are never cut.
 
+## Notices when a play needs you
+
+When a play starts to wait for you, or stops, Greenware tells you once, also when no window is open. It's on by default. On a Mac, or a Linux desktop with `notify-send`, a notice looks like this:
+
+```txt
+acme/lookalikes-01 needs you
+Gate A: review the plan, then approve or reject. Run: gw show acme/lookalikes-01
+```
+
+It names the play, what it needs and the one command to run:
+
+| The play | The notice |
+|---|---|
+| has questions | `3 questions are waiting for your answers. Run: gw questions acme/lookalikes-01` |
+| is at Gate A | `Gate A: review the plan, then approve or reject. Run: gw show acme/lookalikes-01` |
+| is at Gate B | `Gate B: review what was built and tested, then publish or reject. Run: gw show acme/lookalikes-01` |
+| is at a gate that needs a [replan](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed) | `Gate A: it can't be approved as it is, and needs a replan. Run: gw show acme/lookalikes-01` |
+| is at a gate and the Clay login expired | `Gate A: sign in to Clay again, then review and decide. Run: gw client login acme` |
+| needs a suppression list | `The plan needs a suppression list that only you can save. Run: gw show acme/lookalikes-01` |
+| names another client in its idea | `Its idea may be for another client: say which one it is for. Run: gw show acme/lookalikes-01` |
+| needs a ruling on a finding | `Verify stopped: it needs your ruling. Run: gw show acme/lookalikes-01` |
+| stopped for another reason | `Build stopped and can't go on by itself. Run: gw show acme/lookalikes-01` |
+| lost the process that ran it | `Build stopped partway: the gw process that ran it is gone. Run: gw retry acme/lookalikes-01` |
+| has a file gw can't read | `One of its files can't be read. Run: gw doctor` |
+
+A notice never quotes your idea, a question, an answer or a stage's message, so no contact's details end up on a screen or in Slack. The play's name is in it, and gw makes that name from the idea unless you pass `--id`.
+
+A play that comes back to the same gate with a new plan is a new wait, so you get a new notice. A play you stopped yourself, or one you acknowledged in the inbox, sends none. A machine without a desktop shows none, and that is no error.
+
+### In Slack too
+
+Make an [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks) in Slack and put its address in the environment `gw` runs in:
+
+```bash
+export GW_SLACK_WEBHOOK_URL="https://hooks.slack.com/services/XXX/YYY/ZZZ"
+```
+
+Anyone who has the address can post to that channel, so Greenware reads it from there only: it writes it to no file, log or error, and starts its agents without it. For a play driven in Herdr, set it before you open Herdr. The message names the client's id, so pick a channel only your team sees.
+
+### Reminders
+
+`gw inbox --notify` sends what is due: the first notice for a play nobody was told about (its process was killed, say), and one reminder after 4 and one after 24 hours. Run it from cron, on one machine. For Slack, set the address on [a line of its own](/cookbook/headless-cron-and-ci#the-cron-entries) in the crontab, because cron logs each job's line:
+
+```txt
+*/15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw inbox --notify > /dev/null
+```
+
+```txt
+$ gw inbox --notify
+Sent notices about 2 plays:
+  acme/lookalikes-01 · Slack and the desktop
+  acme/heat-01 · Slack and the desktop
+```
+
+A notice that fails or hangs changes nothing about the play. `gw` gives up on it after 5 seconds, writes one line to `.greenware/notices/failed.jsonl` and tries again at the next reminder.
+
+To turn a channel off for a factory, add this to `factory.yaml` ([all the settings](/reference/configuration#notices)):
+
+```yaml
+notices:
+  desktop: false
+```
+
 ## After publish: the inbox
 
 A published workflow can still go wrong: runs start failing, someone pauses or edits it in Clay, it spends more than Gate A said, or its schedule stops firing. `gw check` looks, and `gw inbox` shows everything that needs a person, worst first:
@@ -1235,7 +1298,7 @@ gw inbox --client acme
 
 broken   acme/lookalikes-01  3 of the last 5 runs failed
   next: gw clay --client acme workflows runs get run_8f2
-waiting  acme/heat-01        Clarify: 2 questions waiting
+waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
   next: gw questions acme/heat-01
 ```
 
@@ -1248,6 +1311,8 @@ waiting  acme/heat-01        Clarify: 2 questions waiting
 | `quiet` | a scheduled trigger has missed 2 of its periods |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |
+
+A play in progress shows how long it has waited, and the oldest comes first within its kind. `gw` also [tells you when a play starts to wait](#notices-when-a-play-needs-you).
 
 `gw check` only reads: every call is checked to be a read before it is sent, spends no credits, and goes in the client's ledger. It caches what it found in `.greenware/check/`, so `gw inbox` is instant and never calls Clay; it says "not checked yet" or how old the check is. A workflow it couldn't read shows as "couldn't check", never as fine. Run `gw check --all` from cron to keep it current (see [Headless, cron and CI](/cookbook/headless-cron-and-ci)).
 
