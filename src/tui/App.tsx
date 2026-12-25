@@ -280,7 +280,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         if (words && "refused" in words) return holdWords(m, words.refused);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
         // Rulings typed in several goes add up. Words before them that aren't rulings stay on record as set aside.
-        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment, refused: held?.words || words.open.length ? { words: held?.words ?? "", canStand: !words.open.length, open: words.open } : undefined });
+        if (words && "comment" in words) {
+          // Typed again once it could stand, a ruling isn't set aside any more.
+          const aside = linesOf(held?.words ?? "").filter((w) => !linesOf(words.comment).includes(w)).join("; ");
+          return void setMode({ ...m, comment: words.comment, refused: aside || words.open.length ? { words: aside, canStand: !words.open.length, open: words.open } : undefined });
+        }
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }

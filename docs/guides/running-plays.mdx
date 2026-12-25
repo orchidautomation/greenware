@@ -533,11 +533,13 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 ```
 
 - To finish quickly, rule on what you want changed and take the rest: `1: no; rest as recommended`. `all as recommended` takes every recommendation.
-- `1: no`, `1. no` and `1) no` are the same. `Q1:` is one of Clarify's questions, not question 1.
+- `1: no`, `01: no`, `1. no`, `1) no` and `(1) no` are the same. `Q1:` is one of Clarify's questions, not question 1.
+- When the file uses a number twice, or gives a question none, `gw` numbers the questions itself. `gw show`, the popup and the board list them with those numbers; use them. Build gets the list too, so it can't mix two questions up.
+- A file numbered in a way `gw` doesn't read, such as `(1)` or `D1.`, counts as one question. Answer all of it: a ruling on a number `gw` doesn't know is refused, and the command it prints sends it to Build as you typed it.
 - A requirement is named by its key (`consent.eu`), an audience cut with no records by its name (`[GREENWARE] Deal cut: run on the empty cut`), and an open question by its number. When a question starts with a blocked requirement's key, answering it answers both.
 - On a function or routine plan, answer the spec's open decisions the same way, by number: `1: return null when nothing matches`.
 - When you rule twice on the same one, the later ruling counts.
-- `as recommended` needs a recommendation to take. Where the planner gave none, or recommends not approving, say what you decide.
+- `as recommended` needs a recommendation to take. Where the planner gave none, or recommends waiting, a condition or not going on ("I don't recommend raising it", "hold off until legal signs"), say what you decide.
 
 If you leave one out, nothing is approved. The message lists what is still open with its recommendation, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
 
@@ -553,6 +555,15 @@ Build follows, on each open decision:
   1. Keep the 25 cap per seed? → no
   2. Mail EU contacts? → as recommended: no
   3. Post to Slack? → as recommended: yes
+```
+
+For a file whose sections each start at 1, `gw show` prints:
+
+```txt
+The file uses a number more than once, so gw numbered its questions. Rule on them by these numbers:
+  1. Targeting: Which countries? (recommended: US)
+  2. Targeting: Keep the cap? (recommended: yes)
+  3. Cost: Which model? (recommended: small)
 ```
 
 In the popup and the board you can type the rulings one at a time. They add up, and what is still open stays on screen until you've answered it.

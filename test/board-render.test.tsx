@@ -338,7 +338,7 @@ test("a plan changed while the board's approve prompt is open is not approved (O
 });
 
 /** The live board at a play's Gate A, with `words` typed after approve and refused. */
-async function refusedOnBoard(words: string, needsRuling?: string) {
+async function refusedOnBoard(words: string, needsRuling?: string, shown = words) {
   t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
@@ -355,7 +355,7 @@ async function refusedOnBoard(words: string, needsRuling?: string) {
   await until("Type approve to confirm");
   await say(`approve, ${words}`);
   const frame = (await until("Nothing was approved")).replace(/\s+/g, " ");
-  expect(frame).toContain(words);
+  expect(frame).toContain(shown);
   expect(frame).toContain(needsRuling ? "reject · cancel" : "as is · approve · reject · cancel");
   expect(frame.includes("as is ·")).toBe(!needsRuling);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
@@ -393,6 +393,17 @@ test("a ruling that decides nothing can't be approved past on the board, with as
   await say("approve");
   await until("Approved");
   expect(loadApproval(t.f, ref, "A")!.comment).toStartWith("1: 25\nTyped at the gate and set aside before approving: 1: ?");
+});
+
+test("a changed answer to a repeated number is the ruling on the board, not set aside (ORCHID-756)", async () => {
+  const { ref, say, until } = await refusedOnBoard("1: yes; 2: no; 1: 25", "## Cap\n1. Keep the 25 cap? Recommended: yes.\n## EU\n1. Mail EU contacts? Recommended: no.\n", 'Your words: "1: 25"');
+  await say("1: 25");
+  await until("your rulings go along");
+  await say("approve");
+  await until("Approved");
+  const comment = loadApproval(t.f, ref, "A")!.comment!;
+  expect(comment).toStartWith("2: no\n1: 25");
+  expect(comment).not.toContain("set aside");
 });
 
 test("two rulings typed one after the other on the board both reach the signed approval and Build (ORCHID-756)", async () => {
