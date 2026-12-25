@@ -406,6 +406,8 @@ export interface GateDecision {
   asIs?: boolean | string[];
   /** Lines the person approving should see as Gate A applies: replaced filters, both counts, a boundary tolerance. */
   report?: (line: string) => void;
+  /** Called once Gate B is approved without a hash: which review that covered, to say after the decision. Without this it goes to `report`. */
+  covered?: (line: string) => void;
   /** Called once an approval with a comment is recorded: what the comment does, for `--json`. The same sentence goes to `report`. */
   commented?: (c: ApprovalComment) => void;
   /** Called once a rejection is recorded: what became of each answer (`Q1: …`) in its comment, for `--json`. The same sentences go to `report`. */
@@ -1542,7 +1544,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // Without a hash nobody said which review they read, so the answer does.
-  if (covers && d.expectedArtifactHash === undefined) d.report?.(coveredLine(covers));
+  if (covers && d.expectedArtifactHash === undefined) (d.covered ?? d.report)?.(coveredLine(covers));
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
