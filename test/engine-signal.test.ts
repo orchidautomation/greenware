@@ -614,7 +614,7 @@ test("a signal deleted in Clay under an unchanged plan is created again on the p
   // Refused with the way on, and that way works.
   const at = loadPlay(t.f, ref);
   expect(at.stage).toBe("verify");
-  expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow('gw stop acme/sig-deleted --comment "the signal signal.news was deleted in Clay", then gw retry acme/sig-deleted --from build.');
+  expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow('gw stop acme/sig-deleted --comment "the signal signal.news was deleted in Clay" && gw retry acme/sig-deleted --from build.');
   savePlay(t.f, { ...at, stage: "audit", status: "manual" });
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("Send it back first: gw retry acme/sig-deleted --from build.");
   drop(ref, claim().triggerId!);
