@@ -8,7 +8,7 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { clayList } from "./fix-list.ts";
-import { revertGoLive } from "./golive-publish.ts";
+import { revertGoLive, untestedValues } from "./golive-publish.ts";
 import { refusedDraft } from "./publish-refusal.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
@@ -1505,7 +1505,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       recordPreview(f, ref, "B", refused.hash, gateFingerprint(f, ref, "B"));
       throw new FactoryError(
         [
-          `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
+          refused.first ? "Gate B: nothing was approved, because you haven't been shown these steps yet." : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
           ...refused.changed.map((x) => `- ${x}`),
           "The review now:",
           ...draftStepLines(refused.list).map((l) => l.text),
@@ -1778,12 +1778,25 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
  * the next plan get the draft that was tested, never one switched to live. The approval it was changed under still stands.
  */
 function restoreTested(f: Factory, state: PlayState): void {
-  const approval = state.stage === "publish" && state.deliverable === "workflow" ? loadApproval(f, state, "B") : null;
+  if (state.stage !== "publish" || state.deliverable !== "workflow") return;
   const snap = snapshotOf(f, state);
+  if (!snap) return;
+  const stays = `${refString(state)} can't be reopened yet: golive.md's go-live values are still in the draft`;
+  const approval = currentApproval(f, state, "B");
   const edits = goLiveEdits(f, state);
-  if (approval?.decision !== "approved" || !snap || typeof edits === "string" || !edits.length) return;
-  const why = revertGoLive(f, state, snap, approval.artifactHash, edits, true);
-  if (why) throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values are still in the draft, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
+  if (approval && typeof edits !== "string" && edits.length) {
+    const why = revertGoLive(f, state, snap, approval.artifactHash, edits, true);
+    if (why) throw new FactoryError(`${stays}, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
+  }
+  // Gate A approved golive.md. When it, or another file a gate covers, was changed or deleted since, it can't say what Publish edited.
+  if (approval && currentApproval(f, state, "A")) return;
+  const left = untestedValues(f, state, snap);
+  if (typeof left === "string") throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values may still be in the draft, and it couldn't be read (${left}). Nothing was changed on the play. Run this again.`);
+  if (left.length) {
+    throw new FactoryError(
+      `${stays}, and golive.md or another file you approved has changed since, so Greenware can't tell which edits were its own. Nothing was changed on the play. Set these back in Clay, then run this again:\n${left.map((x) => `- ${x}`).join("\n")}\nOr put golive.md and the other approved files back as they were and run this again: Greenware then sets the values back itself.`,
+    );
+  }
 }
 
 /** Who a voided approval names when no person took it back. */

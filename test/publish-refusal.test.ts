@@ -631,6 +631,32 @@ describe("never to Build while a version may be live", () => {
     expect(runMode()).toBe("test");
   }, 60_000);
 
+  test("golive.md is deleted or edited while the play is stopped at Publish: it isn't reopened with the draft left live, and says what to set back", async () => {
+    for (const [gate, change] of [["B", (p: string) => rmSync(p)], ["A", (p: string) => writeFileSync(p, readFileSync(p, "utf8").replaceAll('"live"', '"paused"'))]] as const) {
+      await approved();
+      injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 1, code: "quota_exceeded", message: "The plan has no published workflow left" });
+      expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(runMode()).toBe("live");
+      const path = join(playDir(t.f, ref), "golive.md");
+      const text = readFileSync(path, "utf8");
+      change(path);
+      const reopen = () => reopenGate(t.f, ref, { gate, comment: "Lower the limit of Find similar companies to 10" });
+      expect(reopen).toThrow(/can't be reopened yet: golive\.md's go-live values are still in the draft.*\n- "Play settings" \(\w+\): mergeInputMappingConfig\.run_mode\.candidates\.0\.value is "live", set it back to "test"\nOr put golive\.md/);
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(runMode()).toBe("live");
+      if (gate === "B") {
+        // Set back in Clay by hand.
+        const node = (read(["workflows", "graph", "get", wf(), "--mode", "full"]).nodes as Record<string, any>[]).find((n) => n.name === "Play settings")!;
+        const input = JSON.stringify({ mergeInputMappingConfig: JSON.parse(JSON.stringify(node.mergeInputMappingConfig).replaceAll('"live"', '"test"')) });
+        expect(realExec.call(new ClayTwin(t.f.root), ["workflows", "nodes", "update", wf(), node.id, "--input", input], t.f.root, undefined as never)!.exitCode).toBe(0);
+      } else writeFileSync(path, text); // Or the approved file is put back, and Greenware restores the values.
+      reopen();
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: gate === "B" ? "build" : "plan", status: "ready" });
+      expect(runMode()).toBe("test");
+      t.cleanup();
+    }
+  }, 60_000);
+
   test("a version that went live is never reopened over, whatever the last stop said", async () => {
     await approved();
     const requests = holdsPublishes("same");

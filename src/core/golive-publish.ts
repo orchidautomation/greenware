@@ -185,6 +185,37 @@ export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, 
   return wrong.length ? wrong.map((r) => `${editLabel(r.edit)} (${r.id}) reads back ${shown(r.body, r.edit.path)}, not ${show(r.edit.from)}`).join("; ") : null;
 }
 
+/**
+ * Where the draft differs from the tested one in what Publish edited, one line per value to set back, when the approval
+ * those edits ran under no longer covers the play's files: golive.md can't say any more which edits they were. [] when
+ * Publish edited nothing of this tested draft, or everything holds its tested value; a string when Clay couldn't be read.
+ */
+export function untestedValues(f: Factory, play: PlayState, snap: SnapshotRecord): string[] | string {
+  const p = journalPath(f, play);
+  const journal = existsSync(p) ? readJson(p, Journal) : null;
+  if (journal?.testedSnapshotId !== snap.snapshotId) return [];
+  const draft = readDraft(engineCall(f, play).read, snap.workflowId);
+  if (typeof draft === "string") return draft;
+  const said = (name: string, was: unknown, now: unknown) => changedValues(was, now).map((c) => `${name}: ${c.path.join(".")} is ${show(c.now)}, set it back to ${show(c.was)}`);
+  const content = (body: unknown) => Object.fromEntries(Object.entries(nodeContent(body as Record<string, unknown>)).filter(([k]) => k !== "incomingEdges" && k !== "outgoingEdges"));
+  return [
+    ...Object.entries(journal.nodes).flatMap(([id, was]) => {
+      const name = journal.draft?.[id]?.name ?? snap.draftNodes?.[id]?.name;
+      return draft.nodes.filter((n) => n.id === id || n.name === name).flatMap((n) => said(`"${n.name}" (${n.id})`, content(was), content(n.body)));
+    }),
+    ...draft.triggers.flatMap((t) => (snap.triggerSettings?.[t.id] ? said(`trigger ${t.id}`, stable(snap.triggerSettings[t.id]), stable(t.settings)) : [])),
+  ];
+}
+
+/** Each value that differs, by its path. An unset value and null are one, as in golive.md's own comparisons. */
+function changedValues(was: unknown, now: unknown, path: string[] = []): { path: string[]; was: unknown; now: unknown }[] {
+  if (isDeepStrictEqual(was ?? null, now ?? null)) return [];
+  if (!was || !now || typeof was !== "object" || typeof now !== "object" || Array.isArray(was) !== Array.isArray(now)) return [{ path, was, now }];
+  const a = was as Record<string, unknown>;
+  const b = now as Record<string, unknown>;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedValues(a[k], b[k], [...path, k]));
+}
+
 interface Target {
   edit: GoLiveEdit;
   kind: "node" | "trigger";
