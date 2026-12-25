@@ -159,7 +159,7 @@ gw answer acme/rule-01 --defaults                 # stops at Gate A
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"      # Plan runs again, back to Gate A
 gw stop acme/rule-01 --comment "AE team on offsite until Monday"                    # off the board
 gw retry acme/rule-01                             # back at Gate A
-gw approve acme/rule-01 --gate A --comment "looks good" --waive-gold "practice run"
+gw approve acme/rule-01 --gate A --comment "looks good"
 gw reject acme/rule-01 --gate B --comment "Rep task due next business day, not same day"   # Build runs again, back to Gate B
 gw approve acme/rule-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```

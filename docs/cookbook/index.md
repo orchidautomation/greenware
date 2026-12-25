@@ -64,7 +64,7 @@ The practice agents replay one recorded play, closed-won lookalikes, whatever id
 
 Four things a practice run asks of you that a real play may not:
 
-- **Gate A needs a `closed_won` holdout** (past wins, kept aside to test the play against). Import the sample one (`gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv`), or approve with `--waive-gold "practice run"`.
+- **The play wants a `closed_won` holdout** (past wins, kept aside to test the play against). Import the sample one (`gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv`), or approve without it: Gate A only lists it.
 - **Gate B needs `--accept-unverified "practice run"`**, because the recorded test can't score that holdout, sample or not.
 - **Gate B needs `--ack-no-standards` for a client with no standards.** The flag says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any. A recipe that sets standards first doesn't need it.
 - **One factory per recipe.** Each practice play publishes a workflow of the same name, so a second one in the same factory stops at Gate B until you name the first with `--ack-live wf_twin1`. A fresh factory for each recipe avoids that.

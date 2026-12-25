@@ -531,7 +531,7 @@ The plan declares a new `[GREENWARE]` field for a concept the client's [field ma
 
 ### Gate A: `the plan creates fields that duplicate the client's mapped ones`
 
-The plan asks for an exception and says why. If you accept it, run the command the message prints, with `--waive-field-map <token>`. If not, reject. `--waive-field-map: this plan asks for no field-map exception` means the token is from an older plan: approve without it.
+The plan asks for an exception and says why. If you accept it, run the command `gw show` ends with, which has `--waive-field-map <token>`. If not, reject. `--waive-field-map: this plan asks for no field-map exception` means the token is from an older plan: approve without it.
 
 ### Build or Verify fails on the client's field map
 
@@ -779,7 +779,7 @@ The step sits behind the gate that keeps tests from sending, and no `golive.md` 
 
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
-The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), with what Clay showed of each, and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
+The file lists the table functions, Claygents and web addresses a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), with what Clay showed of each, and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
 
 `read-only-functions.json was written by an earlier version of Greenware` is not an edit: that version kept less of what Clay showed, so the file declares nothing now. Declare each one again with `gw client read-only <client> <id>`, which replaces the file.
 
@@ -1523,13 +1523,19 @@ gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed
 
 `gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. Nothing was approved. Run `gw show` again, read the new review, and approve with the new hash. Approving without `--expect` approves whatever is on disk.
 
-### "Gate A: Build needs a to-do only you can do"
+### "Gate A needs your yes to one more thing"
 
 ```txt
-gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
+gw: Gate A needs your yes to 2 more things, so nothing was approved. Approving starts Build right away:
+- crm.hubspot: Build stops until you do this: Connect HubSpot in Clay, so Build can write to it
+- source:t_abc123: the workflow reads this table's rows
+If that is right, this says yes to them: gw approve acme/crm --gate A --ack-todo crm.hubspot --allow-table source:t_abc123
+To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
 ```
 
-The workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). Nothing was approved or created. Do it, then run the command the error prints: it keeps the comment you typed and has `--ack-todo <key>` for each to-do. When your approval also left a decision open, one message names both and its one command settles both, so read each to-do it names before you run it. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
+A yes to the plan isn't a yes to these, so each has a flag of its own: a to-do that stops Build, a table, a new field that duplicates one of the client's, a saved audience the approval would change. Nothing was approved or created. Read each line, then run the command: it keeps the comment you typed. `gw show` ends with the same command before you approve ([one list and one command](/guides/running-plays#one-list-and-one-command)). When a decision is open too, one message names both and its one command settles both.
+
+A to-do stops Build when the workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). `--ack-todo <key>` says you've seen it. If Build runs before it's done, it stops on it, and `gw retry <client>/<play>` runs it again once done. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
 
 ### A play is `blocked` at Build: "Build stopped on your to-do"
 
@@ -1629,10 +1635,10 @@ The `greenware` Claude Code plugin denied a write to an engine file (see [the Cl
 ### "Gate A needs gold data"
 
 ```txt
-gw: Gate A needs gold data: A2: provide gold/closed_won.csv as a readable regular file in this client's gold/ directory (not a link). Supply the data or approve with --waive-gold "<reason>".
+gw: Gate A needs gold data: A2: provide gold/closed_won.csv as a readable regular file in this client's gold/ directory (not a link). Only your own approval of this plan goes ahead without it.
 ```
 
-The contract has a holdout assertion and the client has no holdout to score it. Export one with `gw client gold <client> <name> --audience <id>` (or `--csv`, see [holdouts](/guides/onboarding#holdouts-for-verify)), or approve with `--waive-gold "<reason>"` to leave that assertion unverified. A client that has no holdouts at all records that once, `gw client decide <client> verify.holdouts "none: <reason>"`, and its gates stop asking. The twin walkthrough always waives it, since the twin has no holdout data.
+The contract has a holdout assertion and the client has no holdout to score it. A standing approval (`gw reject --approve`, `gw reopen --approve`) can't go ahead without it; your own approval can, after the gate has listed what is missing. Export one with `gw client gold <client> <name> --audience <id>` (or `--csv`, see [holdouts](/guides/onboarding#holdouts-for-verify)), or approve and leave that assertion unverified: Gate B then asks for your reason. A client that has no holdouts at all records that once, `gw client decide <client> verify.holdouts "none: <reason>"`, and its gates stop asking.
 
 ### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
 

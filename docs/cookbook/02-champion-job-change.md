@@ -149,7 +149,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/champions-01 --gate A --waive-gold "practice run"
+gw approve acme/champions-01 --gate A
 gw approve acme/champions-01 --gate B --accept-unverified "practice run"
 ```
 
