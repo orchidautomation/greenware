@@ -157,7 +157,7 @@ describe("nothing is guessed", () => {
     ] as const) for (const words of ["yes to all", ...(/^(?:Which|To|How|When)/.test(question) ? [] : ["1 yes"])]) expect([question, words, say(words, one(question, what))]).toEqual([question, words, [`as recommended: ${what}`]]);
     for (const [question, what] of [
       // The opposite of the yes, and it does more.
-      ["Should we leave existing customers out?", "Email all 5,000 customers"], ["Exclude existing customers?", "Include them"], ["Keep competitors out?", "Keep them"], ["Hold the sends for review?", "Send them at once"], ["Leave customers out?", "Leave them"], ["Stop when they reply?", "Keep sending"],
+      ["Should we leave existing customers out?", "Email all 5,000 customers"], ["Exclude existing customers?", "Include them"], ["Keep competitors out?", "Keep them"], ["Hold the sends for review?", "Send them at once"], ["Leave customers out?", "Leave them"], ["Keep competitors excluded?", "Keep them"], ["Stop when they reply?", "Keep sending"],
       // The verb repeats, and what limits it doesn't.
       ["Email customers only after they opt in?", "Email them"], ["Email customers without consent?", "Email them"], ["Email customers, or skip them?", "Email them"], ["Exclude nobody?", "Exclude them"], ["Exclude customers or partners?", "Exclude them"], ["Don't email customers?", "Email them"], ["Why not email customers?", "Email them"], ["Skip customers? We email 5,000 today.", "Skip them"],
       // They start like a question no yes answers.
@@ -169,6 +169,7 @@ describe("nothing is guessed", () => {
     // Two options could be the yes, or the plan says another one is.
     expect(say("yes to all", one("Skip personal emails?", "Skip them", "Yes, but keep Gmail"))).toContain("Build would be told exactly this");
     expect(say("yes to all", [decision("the-one", "Skip personal emails?", "other-one", ["first-one", "Skip them"], ["other-one", "Email them"])])).toContain("Build would be told exactly this");
+    expect(say("yes to all", [decision("the-one", "Which list?", "other-one", ["first-one", "The full list"], ["other-one", "The short list"])])).toContain("Build would be told exactly this");
   });
 
   test("a yes with a condition is shown back on a plan read from text too", () => {
