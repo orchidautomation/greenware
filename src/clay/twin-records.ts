@@ -1,12 +1,12 @@
 export type EntityType = "people" | "companies";
 type Value = string | number | boolean | null;
-interface TwinRecord {
+export interface TwinRecord {
   id: number;
   fields: Record<string, Value>;
 }
 
-/** The records of the twin's workspace. Counts and id pages are computed over these, so they follow the filter. */
-export const RECORDS: Record<EntityType, TwinRecord[]> = {
+/** The records of the twin's small workspace. Counts and id pages are computed over these, so they follow the filter. */
+const SMALL_RECORDS: Record<EntityType, TwinRecord[]> = {
   companies: [
     { id: 101, fields: { org_name: "Northwind", domain: "northwind.example", industry: "Financial Services", country: "United States", employees: 180, origin_source_id: "2888755680" } },
     { id: 102, fields: { org_name: "Globex", domain: "globex.example", industry: "Software Development", country: "Canada", employees: 420, origin_source_id: "2888755680" } },
@@ -20,11 +20,12 @@ export const RECORDS: Record<EntityType, TwinRecord[]> = {
 };
 
 export type DealType = "text" | "number" | "boolean" | "date";
+export interface DealField { id: string; name: string; dataType: DealType }
 /**
- * The deal fields of the twin's workspace. `amount` and `is_won` are in Clay's own help (`audiences records search`),
+ * The deal fields of the twin's small workspace. `amount` and `is_won` are in Clay's own help (`audiences records search`),
  * `is_closed` in the mechanics reference (1.3b); the others are what the twin has always listed.
  */
-export const DEAL_FIELDS: { id: string; name: string; dataType: DealType }[] = [
+const SMALL_DEAL_FIELDS: DealField[] = [
   { id: "stage", name: "Stage", dataType: "text" },
   { id: "opportunity_type", name: "Opportunity Type", dataType: "text" },
   { id: "owner_id", name: "Owner ID", dataType: "text" },
@@ -37,8 +38,9 @@ export const DEAL_FIELDS: { id: string; name: string; dataType: DealType }[] = [
 /** The Salesforce User Id of the rep who owns the won deals: twin-crm.ts looks their name, email and status up by it. */
 export const OWNER_ID = "005SIM000000001AAA";
 
-interface Deal extends TwinRecord {
-  companyId: number;
+export interface Deal extends TwinRecord {
+  /** Null for a deal the CRM holds on no account. */
+  companyId: number | null;
 }
 
 const DAY = 24 * 3600_000;
@@ -46,12 +48,12 @@ const DAY = 24 * 3600_000;
 const midnight = (now: number) => Math.floor(now / DAY) * DAY;
 
 /**
- * The CRM deals of the twin's workspace. Close dates count back from today, so a "won in the last 45 days" cut holds
+ * The CRM deals of the twin's small workspace. Close dates count back from today, so a "won in the last 45 days" cut holds
  * the same companies whenever a play runs. Northwind holds a won new-business deal and a rejected expansion one, so
  * conditions met only by two different deals match no company; Initech holds no deal at all. None is open: the stage,
  * type and owner counts the twin reports (and recordings quote) leave no room for a fourth deal.
  */
-export function deals(now = Date.now()): Deal[] {
+function smallDeals(now: number): Deal[] {
   const ago = (days: number) => new Date(midnight(now) - days * DAY).toISOString().slice(0, 10);
   return [
     { id: 301, companyId: 101, fields: { stage: "Closed Won", opportunity_type: "rt_new_business", owner_id: OWNER_ID, close_date: ago(26), amount: 48000, is_closed: true, is_won: true } },
@@ -60,17 +62,53 @@ export function deals(now = Date.now()): Deal[] {
   ];
 }
 
+export interface Call { id: number; companyId: number; activity_type: "call"; activity_timestamp: string; summary: string }
+/** A signal event stored on a company, of a type the DSL is documented with. */
+export interface SignalEvent { companyId: number; type: "news" | "job_post" | "new_hire"; activity_time: string; topics: string }
+
 /**
  * The Gong calls the recorded activities summary counts (audiences_activities_summary.json: 4 calls on 2 companies, on
  * 25 and 26 November 2026). What was said is the twin's own, for `audiences records search-calls`; no other kind of activity
  * and no signal event is stored.
  */
-const CALLS: { id: number; companyId: number; activity_type: "call"; activity_timestamp: string; summary: string }[] = [
+const SMALL_CALLS: Call[] = [
   { id: 401, companyId: 101, activity_type: "call", activity_timestamp: "2026-11-25", summary: "Simulated call: raised pricing objections and asked for a discount on an annual contract" },
   { id: 402, companyId: 101, activity_type: "call", activity_timestamp: "2026-11-26", summary: "Simulated call: asked about SOC 2 and the security review" },
   { id: 403, companyId: 102, activity_type: "call", activity_timestamp: "2026-11-25", summary: "Simulated call: evaluating a competitor and compared pricing" },
   { id: 404, companyId: 102, activity_type: "call", activity_timestamp: "2026-11-26", summary: "Simulated call: agreed an onboarding timeline with the operations team" },
 ];
+
+/** What a workspace holds. The twin answers every read from the one it entered. */
+export interface TwinWorld {
+  records: Record<EntityType, TwinRecord[]>;
+  dealFields: DealField[];
+  deals: (now: number) => Deal[];
+  calls: Call[];
+  signals: SignalEvent[];
+  /** The simulated CRM's tables, where the workspace has its own (twin-crm.ts holds the small one's). */
+  crm?: Record<string, () => Record<string, Value>[]>;
+}
+const SMALL: TwinWorld = { records: SMALL_RECORDS, dealFields: SMALL_DEAL_FIELDS, deals: smallDeals, calls: SMALL_CALLS, signals: [] };
+let world = SMALL;
+
+/** The records and deal fields of the workspace in use: bindings that follow `enterWorld`, the small workspace outside a call. */
+export let RECORDS = SMALL.records;
+export let DEAL_FIELDS = SMALL.dealFields;
+export const deals = (now = Date.now()): Deal[] => world.deals(now);
+export const crmTables = (): TwinWorld["crm"] => world.crm;
+
+/** Answers from another workspace until the function it returns is called. Twin calls are synchronous, so none sees another's. */
+export function enterWorld(next: TwinWorld = SMALL): () => void {
+  const previous = world;
+  const use = (w: TwinWorld) => {
+    world = w;
+    RECORDS = w.records;
+    DEAL_FIELDS = w.dealFields;
+    DEAL_SCOPE = dealScope(w.dealFields);
+  };
+  use(next);
+  return () => use(previous);
+}
 
 const STOP_WORDS = new Set("a about an and any are ask asked asking at by call calls did do for from had has have in is it of on or our said that the their they this to was we were what which who with".split(" "));
 const words = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]+/g) ?? []).filter((w) => !STOP_WORDS.has(w)).map((w) => (w.length > 4 ? w.replace(/(?:ing|ed|es|s)$/, "") : w)));
@@ -79,7 +117,7 @@ const words = (text: string) => new Set((text.toLowerCase().match(/[a-z0-9]+/g) 
 export function searchCalls(query: string): number[] {
   const wanted = words(query);
   const best = new Map<number, number>();
-  for (const call of CALLS) {
+  for (const call of world.calls) {
     const score = [...words(call.summary.replace("Simulated call:", ""))].filter((w) => wanted.has(w)).length;
     if (score) best.set(call.companyId, Math.max(best.get(call.companyId) ?? 0, score));
   }
@@ -109,8 +147,9 @@ export type FieldsOf = (entity: EntityType) => FieldTypes;
 const ACTIVITY_SCOPE: Scope = { label: "activities", types: new Map([["activity_type", "text"], ["activity_timestamp", "date"]]) };
 const SIGNAL_SCOPE: Scope = { label: "signals", types: new Map([["activity_time", "date"], ["topics", "text"]]) };
 /** The signal types the DSL is documented with (mechanics reference, 1.3b). */
-const SIGNAL_EXISTS = /^signals\.(?:news|job_post|new_hire)\.exists$/i;
-const DEAL_SCOPE: Scope = { label: "opportunities", types: new Map(DEAL_FIELDS.map((f) => [f.id, f.dataType])) };
+const SIGNAL_EXISTS = /^signals\.(news|job_post|new_hire)\.exists$/i;
+const dealScope = (fields: DealField[]): Scope => ({ label: "opportunities", types: new Map(fields.map((f) => [f.id, f.dataType])) });
+let DEAL_SCOPE = dealScope(SMALL.dealFields);
 
 /** The fields an entity's search may name: those its records hold, and those the workspace defines; for people, their company's too. */
 function scopeOf(entity: EntityType, fieldsOf: FieldsOf): Scope {
@@ -125,12 +164,14 @@ function scopeOf(entity: EntityType, fieldsOf: FieldsOf): Scope {
  */
 const ACCOUNT_FIELD = /^account\.(\w+)$/;
 
-/** The company a person (by its domain) or a deal (by its id) is linked to. */
+const NO_COMPANY: TwinRecord = { id: 0, fields: {} };
+/**
+ * The company a person (by its domain) or a deal (by its id) is linked to. ASSUMED: one linked to no company reads every
+ * company field as blank, and where two companies share a domain a person belongs to the older record.
+ */
 function companyOf(r: TwinRecord): TwinRecord {
   const { companyId } = r as Partial<Deal>;
-  const company = RECORDS.companies.find((c) => (companyId === undefined ? c.fields.domain === r.fields.company_domain : c.id === companyId));
-  if (!company) throw new UnmodelledScope("a company field of a record linked to no company");
-  return company;
+  return RECORDS.companies.find((c) => (companyId === undefined ? c.fields.domain !== null && c.fields.domain === r.fields.company_domain : c.id === companyId)) ?? NO_COMPANY;
 }
 
 /** Refuses a field the workspace doesn't have, by name: a search on one is an error, never a count of 0 or of everything. */
@@ -141,6 +182,8 @@ function assertField(scope: Scope, id: string): void {
   throw new InvalidScope(`unknown field "${id}" on ${scope.label}. This workspace's ${scope.label} fields: ${[...scope.types.keys()].join(", ")}`);
 }
 
+/** A stored date as epoch ms; null for a blank. */
+const instant = (v: Value): number | null => (blank(v) ? null : Date.parse(String(v)));
 const lower = (v: unknown) => String(v ?? "").toLowerCase();
 const blank = (v: Value) => v === null || v === "";
 
@@ -203,7 +246,7 @@ function companyHasDeal(test: Test): Test {
   return (company) => matching.has(company.id);
 }
 
-const activities = () => CALLS.map((c) => ({ id: c.id, companyId: c.companyId, fields: { activity_type: c.activity_type, activity_timestamp: c.activity_timestamp } as TwinRecord["fields"] }));
+const activities = () => world.calls.map((c) => ({ id: c.id, companyId: c.companyId, fields: { activity_type: c.activity_type, activity_timestamp: c.activity_timestamp } as TwinRecord["fields"] }));
 
 const KEYWORDS = new Set(["and", "or", "not", "in", "is_null", "is_not_null", "contains", "starts_with", "ends_with", "true", "false", "null"]);
 const TOKEN = /\s*(?:("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(-?\d+(?:\.\d+)?)|(<=|>=|<>|!=|=|<|>|\(|\)|,|-|\+)|([A-Za-z_][\w.]*))/y;
@@ -343,7 +386,7 @@ function compileWhere(text: string, root: Scope): Test {
     const read = (o: Operand) => (record: TwinRecord): Value => {
       if (!("field" in o)) return "date" in o ? o.date : o.value;
       const r = o.ofAccount ? companyOf(record) : record;
-      return o.field === "id" ? r.id : (r.fields[o.field] ?? null);
+      return o.field === "id" ? r.id || null : (r.fields[o.field] ?? null);
     };
     const l = operand();
     const left = read(l);
@@ -358,9 +401,13 @@ function compileWhere(text: string, root: Scope): Test {
     if (scope.label === "opportunities" && "field" in rightOperand && !rightOperand.ofAccount) throw new UnmodelledScope("comparing a deal field with another field");
     const right = read(rightOperand);
     if ("date" in l || "date" in rightOperand) {
-      // The twin's company and people records hold no dates, so a date field the workspace defines is blank on all of them.
       if (!("field" in l) || (l.ofAccount ? scope.account! : scope).types.get(l.field) !== "date" || !["<", "<=", ">", ">="].includes(op)) throw new UnmodelledScope(`a ${op} comparison with today() on anything but a date field`);
-      return () => false;
+      const day = (rightOperand as { date: number }).date;
+      if (!("date" in rightOperand)) throw new UnmodelledScope("a date field compared with anything but today() - interval N day");
+      return (r) => {
+        const at = instant(left(r));
+        return at !== null && (op === "<" ? at < day : op === "<=" ? at <= day : op === ">" ? at > day : at >= day);
+      };
     }
     switch (op) {
       case "=": return (r) => left(r) === right(r);
@@ -407,8 +454,8 @@ function compileWhere(text: string, root: Scope): Test {
     if (tokens[at + 1]?.text === "(") {
       if (word("opportunities.exists")) return related(DEAL_SCOPE, companyHasDeal);
       if (word("activities.exists")) return related(ACTIVITY_SCOPE, (test) => (company) => activities().some((a) => a.companyId === company.id && test(a)));
-      // No signal event is stored on any company, so none matches whatever is asked of it.
-      if (peek()?.kind === "word" && SIGNAL_EXISTS.test(peek()!.text)) return related(SIGNAL_SCOPE, () => () => false);
+      const signal = peek()?.kind === "word" ? SIGNAL_EXISTS.exec(peek()!.text)?.[1]?.toLowerCase() : undefined;
+      if (signal) return related(SIGNAL_SCOPE, (test) => (company) => world.signals.some((e) => e.type === signal && e.companyId === company.id && test({ id: 0, fields: { activity_time: e.activity_time, topics: e.topics } })));
     }
     return comparison();
   };
@@ -570,10 +617,12 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
   const target = n.value;
   if (DATE_OPS.test(String(n.operator))) {
     if (scope.types.get(key) !== "date") throw new UnmodelledScope(`the ${n.operator} operator on "${key}", which is not a date field`);
-    if (/^Not/.test(n.operator!)) throw new UnmodelledScope(`the ${n.operator} operator on "${key}", which is blank on every record: whether Clay matches a blank is not recorded`);
-    if (/^Within/.test(n.operator!)) windowOf(n);
-    else instantOf(n);
-    return () => false;
+    if (/^Not/.test(n.operator!) && RECORDS[entity].some((r) => blank(r.fields[key] ?? null))) throw new UnmodelledScope(`the ${n.operator} operator on "${key}", which is blank on some records: whether Clay matches a blank is not recorded`);
+    const [from, to] = /Within/.test(n.operator!) ? windowOf(n) : n.operator === "Before" ? [-Infinity, instantOf(n) - 1] : [instantOf(n) + 1, Infinity];
+    return (r) => {
+      const at = instant(value(r));
+      return at !== null && (at >= from && at <= to) !== /^Not/.test(n.operator!);
+    };
   }
   switch (n.operator) {
     case "Equal": return (r) => value(r) === target;
