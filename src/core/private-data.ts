@@ -328,7 +328,17 @@ export function hideEvent(type: string, data: Record<string, unknown>): Record<s
 // ---------------------------------------------------------------- what Clay answers
 
 /** camelCase, kebab-case and `headers|X-Api-Key`, as words. */
-const wordsOf = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+const splitWords = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+/** The same few field names come back on every record of an answer. */
+const seenWords = new Map<string, string[]>();
+function wordsOf(name: string): string[] {
+  let words = seenWords.get(name);
+  if (words) return words;
+  words = splitWords(name);
+  if (seenWords.size >= 2_000) seenWords.clear();
+  if (name.length <= 100) seenWords.set(name, words);
+  return words;
+}
 
 const SECRET_WORDS = new Set(["password", "passwd", "passphrase", "passcode", "pwd", "secret", "secrets", "token", "apikey", "authorization", "auth", "cookie", "credential", "credentials", "bearer", "jwt", "apitoken", "accesstoken", "authtoken", "clientsecret", "secretkey", "accesskey", "privatekey"]);
 const SECRET_KEYS = new Set(["api", "access", "secret", "private", "auth", "subscription", "signing", "encryption", "license", "shared", "master", "functions", "rapidapi", "security"]);

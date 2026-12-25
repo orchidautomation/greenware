@@ -326,6 +326,9 @@ function* inColumns(text: string): Generator<{ kind: string; start: number; end:
 /** Enough to refuse a text and to blank a command; a paste with more is one big secret. */
 const MOST = 100;
 
+/** Any shape's cue: one look for all of them, since most text has none. */
+const ANY_CUE = new RegExp(SHAPES.flatMap(([cues]) => cues).map((cue) => cue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+
 /** Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. */
 export function findSecrets(pasted: string): Finding[] {
   const text = plain(pasted);
@@ -338,7 +341,7 @@ export function findSecrets(pasted: string): Finding[] {
   /** The place of a match's value, which every rule here ends with. */
   const place = (m: RegExpMatchArray, value: string): [number, number] => [m.index! + m[0].length - value.length, m.index! + m[0].length];
 
-  for (const [cues, shape, kind] of SHAPES) if (has(...cues)) for (const m of text.matchAll(shape)) add(kind, true, m.index, m.index + m[0].length);
+  if (ANY_CUE.test(lower)) for (const [cues, shape, kind] of SHAPES) if (has(...cues)) for (const m of text.matchAll(shape)) add(kind, true, m.index, m.index + m[0].length);
   if (has("://")) for (const m of text.matchAll(URL_LOGIN)) if (!PLACEHOLDER.test(m[1]!) && !STAND_IN.test(m[1]!)) add("a URL with a password in it", true, m.index, m.index + m[0].length);
   if (has("authorization")) {
     for (const m of text.matchAll(AUTH_HEADER)) {
