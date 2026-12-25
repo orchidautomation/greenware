@@ -44,10 +44,20 @@ export interface LedgerCall {
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];
   heldTestId?: string;
+  /** The approval request Clay held this call on. The line's own `args` then say what an approval would run (src/clay/held.ts). */
+  heldRequest?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
   /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
   personRows?: string[];
+  /** Rows an agent typed with `test-data add`, by id, whatever origin Clay shows for them. */
+  agentRows?: string[];
+  /** The rows of this agent's add were read and none said where it comes from. An older gw's receipt has no such mark. */
+  rowsChecked?: true;
+  /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
+  clayRows?: string[];
+  /** Of a call that changes test rows, or creates the workflow: when its started line was written. Read from that line, never written here. */
+  began?: string;
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
   heldSignalInputs?: string[];
@@ -75,6 +85,7 @@ export interface LedgerStart {
   /** After this the call can no longer be running: clayx's own time limit plus a margin. */
   deadline: string;
   starts?: { leaves?: LeavingStep[] };
+  rowsChecked?: true;
 }
 
 export type ResolutionOutcome = "happened" | "did-not-happen";
@@ -153,7 +164,8 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    calls.push(e as LedgerCall);
+    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
+    calls.push((began ? { ...e, began } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
   const inFlight: LedgerStart[] = [];

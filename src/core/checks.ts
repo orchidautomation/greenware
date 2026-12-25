@@ -27,7 +27,8 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
+import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, toldRows, verifyCalls } from "./verify-evidence.ts";
+import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
@@ -142,6 +143,18 @@ export function fieldMapErrors(f: Factory, play: PlayState, stage: "build" | "ve
     ...(stage === "verify" ? [`Build writes the draft: after a fix, gw retry ${refString(play)} --from build.`] : []),
   ];
   return [...errors, ...notes];
+}
+
+/**
+ * What Clay's own validation finds wrong with the draft Verify is about to test, [] when it passes or gives no verdict.
+ * Build passed it once, but an older gw's draft may name inputs Clay no longer takes, and then no test run says anything.
+ */
+export function draftErrorsBeforeVerify(f: Factory, play: PlayState): string[] {
+  const wf = snapshotOf(f, play)?.workflowId;
+  const verdict = wf ? (clay(f, play, "verify", ["workflows", "graph", "validate", wf]).json as { valid?: unknown; errors?: { message?: unknown }[] } | undefined) : undefined;
+  if (verdict?.valid !== false) return [];
+  const found = (Array.isArray(verdict.errors) ? verdict.errors : []).flatMap((e) => (typeof e?.message === "string" && e.message ? [`Clay refuses the draft: ${e.message}`] : []));
+  return found.length ? found : ["Clay refuses the draft and names no reason"];
 }
 
 /**
@@ -392,11 +405,14 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const byNode = new Map<string, Set<string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
+  const sourceOf = rowSources(f, play, wf);
+  /** Of each real row that ran: its trigger, and who supplied it. */
+  const counted = new Map<string, { source: RowSource; trigger: string }>();
   for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
     const rows = checkRead(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
-    const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
+    const dataset = z.object({ data: z.array(z.looseObject({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
-    const sourceRows = new Set(dataset.data.data.filter((row) => isRealOrigin(row.origin)).map((row) => row.id));
+    const sourceRows = new Map(dataset.data.data.flatMap((row) => (isRealOrigin(row.origin) && sourceOf(row) !== "typed" ? [[row.id, sourceOf(row)] as const] : [])));
     for (const { rowId, runId, triggerId } of receipts) {
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
@@ -410,6 +426,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       }
       runIds.add(runId);
       if (real) realRows.add(rowId);
+      if (real) counted.set(rowId, { source: sourceRows.get(rowId)!, trigger });
     }
   }
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
@@ -442,7 +459,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   // Before the evidence is hashed: the count a person sees is the engine's own.
-  recordRealRows(dir, realRows.size);
+  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]));
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));

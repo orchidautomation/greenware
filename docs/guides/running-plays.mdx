@@ -333,7 +333,7 @@ Greenware asks Clay before it starts Build's agent, so a `gw retry` with nothing
 
 You never write a test file. Greenware writes the rows itself, from the plan's cases and the contract, and saves them in the play folder as `test-rows/<trigger>.json`. Every address is on `example.com`, `.example` or `.test`, so a test reaches nobody. They are invented, so an assertion only they test is shown as `unverified` at Gate B, not `passed`.
 
-To test on your own rows, save `test-rows/<trigger>.csv` in the play folder while nothing runs. Yours replace Greenware's for that trigger.
+To test on your own rows, save `test-rows/<trigger>.csv` in the play folder while nothing runs. Yours replace Greenware's for that trigger. A row of that file counts as your word, so a test may save it, while the file is still exactly as you saved it. One an agent changed, or whose cells differ in anything, counts as typed by an agent.
 
 Any stage can stop the same way for something only the environment or a person can fix: it writes `blocked.json` with `kind` `environment` or `permission`, the reason, and the action a person must take. The play stops once as `blocked`, that attempt is not counted as a failed validation, and `gw retry` runs the stage again after the fix. The stopped attempt stays in the signed `state.json` beside the retry, so `gw show` lists both and the play's stored attempts keep matching its total count. The stop message also carries what the engine itself saw: a failed runner's exit code, or a prerequisite the signed `setup.json` still does not record done. A stage that writes both `blocked.json` and a valid artifact is refused instead: it failed validation and retries with that error, because a stop is for a stage that cannot finish, never a way around the validator. A malformed `blocked.json` is a normal validation error instead. A driver left behind by `gw update`, or a live factory whose Clay CLI no longer matches the reviewed pin, stops the same way before the stage starts, so no attempt is spent.
 
@@ -373,7 +373,22 @@ These events are made, not observed. They can pass an assertion, but they never 
 
 A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` until `golive.md` changes it, while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that comes from an ordinary code step, however sure it looks: only a settings step counts, whose whole code is `def handler(context):` and one `return` of an object with every value typed in. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
 
-That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented.
+That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented. A finished run that the test reuses (`--source-run`) counts as invented when an agent typed its row or its inputs, or when Greenware has no record of what it ran on.
+
+Who added a row decides whether it is real, not the origin Clay shows for it. Rows of a CSV file are tested like any others, but an agent uploads the file, so Greenware can't show that the list is yours. It never sends those rows through a step that writes with nothing holding it off, and Gate B names the file:
+
+```txt
+3 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv"). Greenware can't show that it is a person's own list: check that you know those rows
+```
+
+The name in quotes is the agent's, not a statement of Greenware's. Rows of your own `test-rows/` file, and rows copied from an earlier run, each get a line of their own:
+
+```txt
+2 of the real records are rows of your own test-rows/ CSV file, as you saved it
+1 of the real records is a copy of an earlier run. Clay doesn't say what that run was started on, so it may hold data somebody typed: check that you know that row
+```
+
+To have such a write tested, add a few rows you know yourself: `gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'` ([more](/reference/troubleshooting#a-test-is-refused-made_event_write)).
 
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
 

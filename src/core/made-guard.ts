@@ -4,7 +4,6 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { isRealOrigin } from "./coverage.ts";
 import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
@@ -12,6 +11,7 @@ import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type LeavingStep, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
+import { type RowSource, rowSources } from "./row-source.ts";
 import { loadPrereqs } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset } from "./trigger-plan.ts";
@@ -114,7 +114,22 @@ function howToHold(graph: unknown, w: WriteStep, edits: readonly GoLiveEdit[], r
   if (sets) return `Reach it only through a rules conditional: one rule, ${sets.input} Equal ${JSON.stringify(sets.edit.to)}, with ${step} wired to that rule's route and not to the default one. Read ${sets.input} from ${quote(sets.step)}, where golive.md changes it from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}, and make ${JSON.stringify(sets.edit.from)} the only value that step gives it. One read from a row or a workflow input holds nothing off`;
   const [opens] = switches;
   if (opens) return `golive.md turns ${quote(opens.step)} on: reach ${step} only through that rule's route, not through the default one`;
-  return `Build can't settle this one: golive.md changes nothing that would turn ${step} on after Gate B, and only Plan writes golive.md. A person runs: gw reopen ${ref} --gate A --comment "hold ${step.replaceAll('"', "'")} off until go-live, with an edit in golive.md"`;
+  return `golive.md changes nothing that would turn ${step} on after Gate B, and ${ONLY_PLAN}: ${reopenWith(ref, `hold ${step.replaceAll('"', "'")} off until go-live, with an edit in golive.md`)}`;
+}
+
+/** How a check says that no Build can pass it: golive.md would have to change, and only Plan writes that. The person's command follows. */
+const ONLY_PLAN = "only Plan writes golive.md, so Build can't settle this. A person runs";
+
+/** What a person is given to paste: a step's name is the agent's text, so nothing a shell would act on stays in it. */
+const reopenWith = (ref: string, words: string): string => `gw reopen ${ref} --gate A --comment "${words.replace(/["\\`$!\p{C}\s]+/gu, " ").trim()}"`;
+
+/** The command a person runs when only a new plan can settle one of these errors, or null when Build can settle them. Only a whole command of this play's counts, at the end of its error. */
+export function newPlanCommand(ref: string, errors: readonly string[]): string | null {
+  for (const e of errors) {
+    const command = e.slice(e.lastIndexOf(`${ONLY_PLAN}: `) + ONLY_PLAN.length + 2);
+    if (e.includes(`${ONLY_PLAN}: `) && command.startsWith(`gw reopen ${ref} --gate A --comment "`) && /--comment "[^"\\`$!\p{C}]+"$/u.test(command)) return command;
+  }
+  return null;
 }
 
 /**
@@ -163,7 +178,7 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
     const [sets] = switches.filter((s) => s.input);
     const fix = [
       ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : names(x.steps.map((s) => quote(s.name)))} off that route`] : []),
-      ...(writes.length ? [sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : `${names(writes.map((s) => quote(s.name)))}: only Plan writes golive.md, so Build can't settle this. A person runs: gw reopen ${facts.client}/${facts.play} --gate A --comment "add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}"`] : []),
+      ...(writes.length ? [sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : switches[0] ? `${names(writes.map((s) => quote(s.name)))}: golive.md turns ${quote(switches[0].step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s` : `${names(writes.map((s) => quote(s.name)))}: ${ONLY_PLAN}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`] : []),
     ];
     return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: ${heldBy(c)}, and golive.md doesn't change that. ${fix.join(". ")}`;
   });
@@ -265,8 +280,12 @@ export interface TestCall {
   sourceRun?: string;
   /** It carries its own inputs instead of naming rows, or beside the run it reuses. */
   typed?: boolean;
+  /** An approval of a test Greenware has no matching receipt of, so what it carries is unknown. */
+  unrecorded?: boolean;
   /** A person asked for it. Their own typed rows are their call. */
   human: boolean;
+  /** An approval of a test that a person started themselves. */
+  theirs?: boolean;
 }
 export interface TestRefusal { code: string; message: string; hint: string; retryable: boolean }
 
@@ -296,25 +315,29 @@ export function listensToSignal(f: Factory, play: PlayRef): boolean {
  */
 export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read: ReadJson): TestRefusal | null {
   const signalPlay = listensToSignal(f, play);
-  // A person's own typed rows are their call, and a function's draft has no Gate A plan or trigger of its own.
-  if (!signalPlay && (call.human || loadPlay(f, play).deliverable !== "workflow")) return null;
+  // A person's own typed rows are their call, but a test of an agent's that Clay held is judged whoever approves it:
+  // the request needn't tell them what it would run on. A function's draft has no Gate A plan or trigger of its own.
+  const human = call.human && !(call.command === "approvals approve" && !call.theirs);
+  if (!signalPlay && (human || loadPlay(f, play).deliverable !== "workflow")) return null;
   const rec = loadMadeEvents(f, play);
   const made = rec ? [...rec.events, ...rec.earlier] : [];
   const readGraph = () => read(["workflows", "graph", "get", call.workflowId, "--mode", "full"]);
-  if (call.nodeId !== undefined) return call.human && call.command !== "approvals approve" ? null : stepRefusal(f, play, call, readGraph(), made, draftFacts(f, play, read), signalPlay);
+  if (call.nodeId !== undefined) return human ? null : stepRefusal(f, play, call, readGraph(), made, draftFacts(f, play, read), signalPlay);
 
   const first = readGraph();
   // Nothing in it can write, whatever a row says.
   if (!signalPlay && isRecord(first) && !draftWrites(first, null, draftFacts(f, play, read)).length) return null;
   const triggers = draftTriggers(first, read, false);
-  if (!triggers) return made.some((e) => e.recordId !== null) || !call.human ? unreadable("the draft") : null;
+  if (!triggers) return made.some((e) => e.recordId !== null) || !human ? unreadable("the draft") : null;
   const theirs = new Set([...signalEventRowIds(f, play.client, refString(play), f.config.clay), ...personRowIds(f, play.client, refString(play), f.config.clay)]);
   const samples = new Set(made.flatMap((e) => (e.recordId === null && e.rowId ? [e.rowId] : [])));
   const known = new Set(made.flatMap((e) => (e.recordId !== null && e.rowId ? [e.rowId] : [])));
-  const sent: { trigger: DraftTrigger; sample: boolean }[] = [];
+  const sourceOf = rowSources(f, play, call.workflowId);
+  const sent: { trigger: DraftTrigger; sample: boolean; from: RowSource }[] = [];
   for (const t of triggers) {
-    if (call.typed) {
-      sent.push({ trigger: t, sample: false });
+    // A whole run that reuses another one's data names no row to look up.
+    if (call.typed || call.sourceRun !== undefined) {
+      sent.push({ trigger: t, sample: false, from: "typed" });
       continue;
     }
     const data = read(["workflows", "test-data", "list", call.workflowId, "--trigger", t.id]);
@@ -325,9 +348,10 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     }
     for (const r of list(data.data)) {
       const id = str(r.id);
-      if ((call.rows && !call.rows.includes(id)) || theirs.has(id) || (!t.signal && isRealOrigin(str(r.origin)))) continue;
+      const from = sourceOf(r);
+      if ((call.rows && !call.rows.includes(id)) || theirs.has(id) || (!t.signal && (from === "real" || from === "person"))) continue;
       const sample = samples.has(id);
-      if (sample || !call.human || known.has(id) || str(r.label).startsWith(MADE_LABEL)) sent.push({ trigger: t, sample });
+      if (sample || !human || known.has(id) || str(r.label).startsWith(MADE_LABEL)) sent.push({ trigger: t, sample, from });
     }
   }
   if (!sent.length) return null;
@@ -335,7 +359,7 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
   const graph = readGraph();
   if (!isRecord(graph)) return unreadable("the draft");
   const facts = draftFacts(f, play, read);
-  for (const { trigger, sample } of sent) {
+  for (const { trigger, sample, from } of sent) {
     if (trigger.signal) {
       const rule = eventRule(graph, trigger.ids, facts);
       if (rule.use === "records" || (rule.use === "sample" && sample)) continue;
@@ -345,7 +369,7 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     // A typed row may name a real record, so an update counts too.
     const worst = deciding(draftWrites(graph, trigger.ids, facts));
     if (worst?.failed) return noAnswerYet(whyNot(worst));
-    if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row that an agent typed, so what it says may never have happened: the run could save or send it` };
+    if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row ${notReal(from, refString(play))}, so what it says may never have happened: the run could save or send it` };
   }
   return null;
 }
@@ -368,22 +392,87 @@ export function stepsThatLeave(f: Factory, play: PlayRef, call: TestCall, read: 
   return [...new Map([...leaving].reverse().map((w) => [w.id!, { id: w.id!, name: line(w.name, 100), why: line(w.why, 200), ...(w.kind === "sends" ? { sends: true as const } : {}) }])).values()];
 }
 
+const startOf = (args: string[]) => args.slice(0, 3).join(" ");
+const flagIn = (args: string[], name: string) => args.flatMap((a, i) => (a === name ? [args[i + 1] ?? ""] : a.startsWith(`${name}=`) ? [a.slice(name.length + 1)] : [])).at(-1);
+
+/**
+ * The test rows a run was started on, from Greenware's own receipts, or why its data counts as typed. A run that reused
+ * another holds that one's data, so `follow` goes back to the first.
+ */
+function ranOn(f: Factory, play: PlayRef, run: string, follow: boolean): { rows: string[] } | { why: string } {
+  const calls = readLedger(f, play.client).calls.filter((c) => c.play === refString(play) && c.mode === f.config.clay);
+  const seen = new Set<string>();
+  for (let id = run; !seen.has(id); ) {
+    seen.add(id);
+    // Only the call that started it counts: a line that lists a run says nothing about its data. An older gw's line has
+    // no `started`, and only a run of test rows named its rows.
+    const receipt = calls.find((c) => (c.started !== undefined ? c.started?.includes(id) : startOf(c.args) === "workflows test-data run" && c.testRuns?.some((r) => r.runId === id)));
+    if (!receipt) break;
+    const start = startOf(receipt.args);
+    if (start === "workflows runs test" || receipt.args.some((a) => /^--inputs?(?:=|$)/.test(a))) return { why: `The run it reuses (${id}) was started with typed inputs` };
+    const row = receipt.testRuns?.find((r) => r.runId === id)?.rowId;
+    // Without its own row, any of the rows the call named may be the one.
+    const rows = row ? [row] : start === "workflows test-data run" ? flagIn(receipt.args, "--rows")?.split(",").map((r) => r.trim()).filter(Boolean) : undefined;
+    if (rows?.length) return { rows };
+    const source = start === "workflows nodes test" ? flagIn(receipt.args, "--source-run") : undefined;
+    if (!source || !follow) break;
+    id = source;
+  }
+  return { why: `Greenware has no record of what the run it reuses (${run}) ran on` };
+}
+
+/** What is wrong with a row that isn't proven real, after "a row". A person can always vouch for rows of their own. */
+const notReal = (from: RowSource, ref: string): string =>
+  from === "csv" ? `of a CSV file that Greenware can't show to be a person's own list (a person who knows the rows adds them with gw test-data ${ref} add --rows '[{"inputs":{…}}]')`
+  : from === "run" ? "copied from a run, and Clay doesn't say which data that one ran on"
+  : "that an agent typed";
+
+/** Which of these rows are neither a real record nor a person's own, as Clay lists them now, and why. Undefined when a read failed. */
+function typedRows(f: Factory, play: PlayRef, workflowId: string, rows: string[], graph: unknown, read: ReadJson): { id: string; from: RowSource | "gone" }[] | undefined {
+  const theirs = new Set([...signalEventRowIds(f, play.client, refString(play), f.config.clay), ...personRowIds(f, play.client, refString(play), f.config.clay)]);
+  const left = new Map<string, RowSource | "gone">(rows.filter((id) => !theirs.has(id)).map((id) => [id, "gone"]));
+  if (!left.size) return [];
+  const sourceOf = rowSources(f, play, workflowId);
+  const triggers = draftTriggers(graph, read, false);
+  if (!triggers) return undefined;
+  for (const t of triggers) {
+    if (t.signal) continue;
+    const data = read(["workflows", "test-data", "list", workflowId, "--trigger", t.id]);
+    if (isRecord(data) && Array.isArray(data.data)) {
+      for (const r of list(data.data)) if (left.has(str(r.id))) left.set(str(r.id), sourceOf(r));
+    } else if (!lacksTestDataset(str(t.settings.triggerType))) return undefined;
+  }
+  return [...left].flatMap(([id, from]) => (from === "real" || from === "person" ? [] : [{ id, from }]));
+}
+
 /** A step test takes no route and may bring its own inputs, so nothing the draft fixes holds a write off (stepWrites). */
 function stepRefusal(f: Factory, play: PlayRef, call: TestCall, graph: unknown, made: readonly MadeEvent[], facts: DraftFacts, signalPlay: boolean): TestRefusal | null {
-  // On a play without a signal, a step test on a finished run's results holds a real record's facts.
-  if (!signalPlay && !call.typed) return null;
   const writes = stepWrites(graph, call.nodeId!, call.fromHere === true, facts);
+  if (writes && !writes.length) return null;
+  // Typed inputs are invented whichever run the call also names. Otherwise the reused run says whose facts these are.
+  const source = call.unrecorded ? { why: "Greenware has no receipt that shows what this held test runs on, so its inputs count as typed" }
+    : call.typed || !call.sourceRun ? { why: "The inputs were typed for this test" } : ranOn(f, play, call.sourceRun, !signalPlay);
+  let why = "why" in source ? source.why : "This play is tested on events nobody observed";
+  let sample = false;
+  if ("rows" in source && signalPlay) {
+    const theirs = signalEventRowIds(f, play.client, refString(play), f.config.clay);
+    if (source.rows.every((id) => theirs.has(id))) return null;
+    sample = source.rows.every((id) => made.some((e) => e.rowId === id && e.recordId === null));
+  } else if ("rows" in source) {
+    const typed = typedRows(f, play, call.workflowId, source.rows, graph, facts.read);
+    if (!typed) return unreadable("the draft's test rows");
+    if (!typed.length) return null;
+    const { id, from } = typed[0]!;
+    why = from === "gone"
+      ? `The run it reuses (${call.sourceRun}) ran on the test row ${id}, which isn't in the draft's test data any more, so Greenware can't tell whether it was real`
+      : `The run it reuses (${call.sourceRun}) holds a row ${notReal(from, refString(play))}`;
+  }
   if (!writes) return unreadable("the step's place in the draft");
-  // Typed inputs are invented whichever run the call also names. Otherwise the reused run's row says whose facts these
-  // are, and a run Greenware has no receipt for counts as a real record's.
-  const row = !call.typed && call.sourceRun ? readLedger(f, play.client).calls.flatMap((c) => (c.play === refString(play) ? c.testRuns ?? [] : [])).find((r) => r.runId === call.sourceRun)?.rowId : undefined;
-  if (row && signalEventRowIds(f, play.client, refString(play), f.config.clay).has(row)) return null;
-  const sample = !!row && made.some((e) => e.rowId === row && e.recordId === null);
   const worst = deciding(sample ? writes.filter(stopsSample) : writes);
   if (!worst) return null;
   if (worst.failed) return noAnswerYet(whyNot(worst));
   return {
-    code: "made_event_write", retryable: false, hint: HINT,
-    message: `The step ${nameOf(worst)} ${worst.why}, and nothing that holds it off in the draft holds in a test of one step. ${call.typed || !call.sourceRun ? "The inputs were typed for this test" : "This play is tested on events nobody observed"}, so the test could save or send something that never happened`,
+    code: "made_event_write", retryable: false, hint: call.unrecorded ? `start the test again and decide the request that one gets. If it is refused too, ${HINT}` : HINT,
+    message: `The step ${nameOf(worst)} ${worst.why}, and nothing that holds it off in the draft holds in a test of one step. ${why}, so the test could save or send something that never happened`,
   };
 }
