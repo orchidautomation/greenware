@@ -11,6 +11,7 @@ import { advance, interruptCurrentRun, PlayBusyError, type RunStageOptions } fro
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
+import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { engineSkew } from "../core/engine-version.ts";
 import { withPlayLease } from "../core/lease.ts";
@@ -180,11 +181,14 @@ export async function runHere(f: Factory, ref: PlayRef, o: RunHereOptions = {}):
     process.on(sig, h);
     return [sig, h] as const;
   });
+  let play: PlayState;
   try {
-    return await driveOn(f, ref, ac.signal, o);
+    play = await driveOn(f, ref, ac.signal, o);
   } finally {
     for (const [sig, h] of handlers) process.off(sig, h);
   }
+  await tellAboutWait(f, ref);
+  return play;
 }
 
 export function logPath(f: Factory, ref: PlayRef): string {

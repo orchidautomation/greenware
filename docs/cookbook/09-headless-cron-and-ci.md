@@ -65,24 +65,32 @@ The next `advance-plays.sh` takes it through Research, Spec and Plan to Gate A. 
 Run `crontab -e` and add these lines. They're also in `~/.greenware/app/examples/automation/crontab.txt`:
 
 ```txt
+# Your Slack incoming webhook, for Greenware's notices and the digest. Keep it on a line of its own: cron writes a job's
+# whole line to the system log.
+GW_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ
 # Weekdays 06:00: overnight ideas get their questions by morning.
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every 2 hours in working hours: pick up what you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every hour: check published workflows in Clay (read-only, no credits), so gw inbox is current.
 15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --json > /dev/null
+# Every 15 minutes: one Slack notice for each play that starts to wait for you, and reminders after 4 and 24 hours.
+*/15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw inbox --notify > /dev/null
 # Weekdays 09:00: a digest of what's waiting on you.
-0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh
+0 9 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/inbox-digest.sh
 ```
 
 `gw check --all` only reads: it never spends credits and logs each call in the client's ledger. It exits `1` when a workflow couldn't be read, so cron's mail tells you; `gw inbox` shows what it found (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
+
+`gw inbox --notify` sends each notice once, whatever else runs, and exits `1` with the reason when one didn't arrive. `GW_SLACK_WEBHOOK_URL` at the top reaches every job below it, so `advance-plays.sh` sends first notices too, and `inbox-digest.sh` posts there. Don't put it on a job's own line: cron logs that line, and `ps` shows it. Use this name and no other: `gw` keeps this variable from its agents, and only this one. See [Notices](/guides/running-plays#notices-when-a-play-needs-you).
 
 What `advance-plays.sh` takes care of:
 
 - **`GW_HOME` is required.** Cron has no working directory to find the factory from.
 - **`PATH`** (the folders the machine looks for commands in). Cron's is minimal, so a bare `gw` isn't found: the hourly line above gives its full path, and the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
 - **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up. macOS has no `flock` by default (`brew install flock`); without it the script still runs and relies on the lease.
-- **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual` ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
+- **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual`, or a ready one couldn't start because one of its files is damaged ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
+- **A play nobody can read.** When a play's `state.json` can't be read, nothing says whether it was due, so `gw run` still exits `0`. In your own job, also check `damaged` in `gw run --json` (`jq -e '.damaged | not'` fails when there is one), or run `gw status`, which exits `1` for every [damaged play](/reference/troubleshooting#a-play-or-a-client-is-damaged).
 - **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and the next `gw run` goes on with it. If it dies again in the same stage, it lands `blocked` and the digest lists it.
 - **A short outage waits.** When the network drops, Clay or Claude is overloaded, or the Claude usage limit is reached, the play [waits and tries again by itself](/guides/running-plays#when-a-play-waits-by-itself) in a background process, and the other plays go on. After a reboot, the next `gw run` starts it once its wait is over.
 - **Logs** go to `$GW_HOME/.greenware/logs/`, which the factory's `.gitignore` already covers.
@@ -97,10 +105,10 @@ What `advance-plays.sh` takes care of:
 set -uo pipefail
 : "${GW_HOME:?set GW_HOME}"
 # 1. Advance every ready play to its next stop. A run that was killed, or a wait that is over, goes on too.
-gw run --json 2>/dev/null | jq -r '.results[]? | "\(.ref)\t\(.to.stage)\t\(.to.status)"'
+gw run --json 2>/dev/null | jq -r '.results[]? | "\(.ref)\t\(.to.stage // "-")\t\(.to.status // .error.message)"'
 case ${PIPESTATUS[0]} in
   0) ;;                                   # every play healthy: moving, at questions or a gate, done
-  3) echo "a play is blocked or manual" ;;
+  3) echo "a play is blocked, manual or damaged" ;;
   4) echo "another process is running a play; next slot" ;;
   *) echo "gw run failed"; exit 1 ;;
 esac
@@ -119,7 +127,7 @@ acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
 - `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in (`gw status` exits `1` when a play is damaged), so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
-- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual`, and `4` when another process holds it.
+- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged), and `4` when another process holds it.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
 ## The inbox digest
