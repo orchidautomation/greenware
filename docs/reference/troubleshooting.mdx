@@ -744,6 +744,11 @@ A test runs every step for real, and this one held something nobody observed. Ju
 - an event Greenware made, on a play that listens to a signal
 - a row an agent typed, on any trigger of any play. Rows from the trigger's own source, and rows you add with `gw test-data add`, are not an agent's
 - a writing step tested alone with typed inputs, whichever run the call also names
+- a writing step tested alone on a finished run (`--source-run`) that holds typed data: a row an agent typed, typed inputs, or another run that held either. A run Greenware has no record of counts too, such as one started in Clay. This also goes for a test Clay held, whoever approves it
+
+```txt
+The step "Save the new employer" writes to Audiences, and nothing that holds it off in the draft holds in a test of one step. The run it reuses (wfr_12) holds a test row that is neither a real record nor a person's own, so the test could save or send something that never happened
+```
 
 `made_event_unverifiable` is the same check when a read in Clay failed: it timed out, hit a rate limit, or the reads before it used up the test's 30 seconds. Nothing is known against the test, so retry in a moment. It costs the stage no retry, and what stays untested reaches Gate B as unverified:
 
