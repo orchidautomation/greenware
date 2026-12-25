@@ -986,6 +986,8 @@ export const FactoryConfig = configObject({
     maestro: z.boolean().default(true),
   })
     .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
+  /** Notices when a play waits for a person or stops (notice-channels.ts). Unset is on, except in a `scripted` factory. */
+  notices: configObject({ desktop: z.boolean().optional(), slack: z.boolean().optional() }).optional(),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
 
