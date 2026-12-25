@@ -290,6 +290,7 @@ test("numbers that start again are numbered by gw: at Gate A, in the commands an
   expect(approve("1: DACH; 3: yes; rest as recommended")).toBeNull();
   expect(rulingsRead()).toEqual(["1: DACH", "3: yes", "rest as recommended"]);
   for (const q of asked) expect(read()).toContain(`- ${q}`);
+  expect(read()).toContain(`- ${asked[1]} → as recommended: yes\n`);
   expect(isGateApproved(t.f, REF, "A")).toBe(true);
 
   // The popup shows and uses the same numbers.

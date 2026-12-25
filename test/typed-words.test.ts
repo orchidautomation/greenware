@@ -11,7 +11,7 @@ import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
-import { askedIn, openInSpec } from "../src/core/open-decisions.ts";
+import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
 import { changesWho, classifyReply, isBareAcknowledgement, isYes, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
@@ -288,7 +288,7 @@ test("as-is: a short ruling that decides is still a ruling", async () => {
   ask(ASKED);
   decideGate(t.f, REF, { gate: "A", decision: "approved", comment: "1. EMEA only\n10) as recommended\nconsent.eu: no" });
   expect(loadPlay(t.f, REF).stage).toBe("build");
-  expect(feedback()).toEndWith("\n\n1. EMEA only\n10) as recommended\nconsent.eu: no\n");
+  expect(ruledOnly()).toEndWith("\n\n1. EMEA only\n10) as recommended\nconsent.eu: no\n");
 });
 
 // Every open decision is answered, however many there are ------------------------------------------------------------
@@ -324,7 +324,7 @@ test("rulings: an approval that leaves one open is refused, lists it, and prints
   sayA("1: no; rest as recommended", { report: (l) => said.push(l), commented: (c) => (data = c) });
   expect(said).toEqual(expect.arrayContaining(["  1. Cap per seed. Keep 25? → no", "  2. Mail EU contacts? → as recommended: no: consent is missing", "  3. Post to Slack? → as recommended: yes"]));
   expect(data!.rulings).toMatchObject([{ name: "1", ruling: "no" }, { name: "2", ruling: "as recommended: no: consent is missing" }, { name: "3" }]);
-  expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  expect(ruledOnly()).toEndWith("\n\n1: no\nrest as recommended\n");
 });
 
 test("rulings: every short way to finish works, one ruling for each question, and Q1 isn't question 1", async () => {
@@ -349,7 +349,7 @@ test("rulings: every short way to finish works, one ruling for each question, an
     await atGateA();
     ask(THREE);
     sayA(comment);
-    expect([comment, feedback()]).toEqual([comment, expect.stringMatching(new RegExp(`\n\n${written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n$`))]);
+    expect([comment, ruledOnly()]).toEqual([comment, expect.stringMatching(new RegExp(`\n\n${written.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n$`))]);
     t.cleanup();
   }
   await atGateA();
@@ -462,7 +462,7 @@ test("rulings: the popup keeps what is settled and asks only for the rest", asyn
   await atGateA();
   ask(THREE);
   await popup(gatesPopup, ["approve", "1: no", "rest as recommended"]);
-  expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  expect(ruledOnly()).toEndWith("\n\n1: no\nrest as recommended\n");
   t.cleanup();
   // Approving past words that aren't rulings sets only those aside.
   await atGateA();
@@ -710,6 +710,8 @@ function liveCount(records: 0 | 3): void {
   mkdirSync(join(file, ".."), { recursive: true });
   writeFileSync(file, JSON.stringify({ ...state, audiences: records ? others : [...others, { id: SOURCE, name: "Closed-won last 45d", description: null, entityType: "companies", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", filter: none }] }));
 }
+/** The rulings alone, without the list of what each came to that follows them. */
+const ruledOnly = () => personsWords("gate-A-rulings-1.md", feedback());
 const feedback = () => {
   const dir = join(playDir(t.f, REF), "feedback");
   return existsSync(dir) ? readdirSync(dir).map((n) => readFileSync(join(dir, n), "utf8")).join("\n") : "";

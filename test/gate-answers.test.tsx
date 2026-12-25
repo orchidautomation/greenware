@@ -55,6 +55,8 @@ const YES: [answer: string, one: string, two: string, back: string[]][] = [
   ["1: email-too; 2: yes", "email-too (Email them the same sequence)", PAUSE, [YES_PAUSE]],
   ["1 as recommended; 2: as recommended", "as recommended: Keep customers out", "as recommended: Send every touch", []],
   ["all as recommended", "as recommended: Keep customers out", "as recommended: Send every touch", []],
+  ...["yes to all", "yes to both", "ok to all"].map((x): (typeof YES)[number] => [x, "as recommended: Keep customers out", "as recommended: Send every touch", ["too? → as recommended: Keep customers out", "reply? → as recommended: Send every touch"]]),
+  ["1: email-too; yes to the rest", "email-too (Email them the same sequence)", "as recommended: Send every touch", ["reply? → as recommended: Send every touch"]],
 ];
 /** A yes that is the recommendation, in the plan's own word. */
 const YES_PLAIN = [{ ...DECISIONS[0]!, yes: "everyone" }, { ...DECISIONS[1]!, yes: "weekdays" }];
@@ -244,6 +246,7 @@ for (const [surface, run] of Object.entries(SURFACES)) {
       const { said, ruled } = await run("1: yes; 2: yes", "approve");
       expect(ruled).toEqual(["as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"]);
       expect(said).toContain("1. Who is watched? → as recommended: Everyone at customer accounts");
+      expect((await run("yes to all", "approve")).ruled).toEqual(["as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"]);
     } finally {
       plan(DECISIONS);
     }
@@ -314,6 +317,22 @@ test("the popup and the board take the same replies after words are shown back, 
   // The popup asks for the answers itself once approve is typed alone: another answer replaces the one shown back there too.
   expect((await SURFACES.popup("approve", "1: none of it; 2: weekdays", "1: everyone")).comment).toBe(`2: weekdays\n1: everyone\n${setAside("1: none of it")}`);
   expect((await SURFACES.popup("approve", "1: none of it; 2: weekdays", "as is")).comment).toBe("1: none of it\n2: weekdays");
+});
+
+test("a yes to all typed after approve is shown back like any other, in the popup and on the board", async () => {
+  plan(YES_NO);
+  try {
+    for (const surface of ["popup", "board"] as const) for (const replies of [["approve, yes to all"], ["approve yes to both"], ["approve", "yes to all"], ["approve", "approve, yes to all"]]) {
+      const run = SURFACES[surface] as (...replies: string[]) => Promise<End>;
+      // `approve` alone never counts for words that wait to be confirmed.
+      const first = await run(...replies, "approve");
+      expect([surface, replies, first.ruled]).toEqual([surface, replies, null]);
+      expect([surface, replies, first.said]).toEqual([surface, replies, expect.stringContaining("Build would be told exactly this")]);
+      expect([surface, replies, (await run(...replies, "as is")).ruled]).toEqual([surface, replies, ["as recommended: Keep customers out", "as recommended: Send every touch"]]);
+    }
+  } finally {
+    plan(DECISIONS);
+  }
 });
 
 test("the popup and the board say what each yes picks before approve is typed", async () => {

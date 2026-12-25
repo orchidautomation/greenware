@@ -696,7 +696,7 @@ Answer each by its number or its name. An answer is one of four things:
 
 - **An option's name**, and nothing else: `1: named`, `seed-scope: closed-won`. Case doesn't matter, nor do quotes, backticks or brackets around it. What the option does then decides what happens. With several numbers on one line (`1-2: named`), each decision is judged on its own.
 - **`as recommended`**: the recommended option.
-- **A plain yes**: goes through at once when the plan marks the option it recommends with `a plain yes picks it`. In every other case `gw` shows what a yes would pick before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
+- **A plain yes**: goes through at once when Gate A marks the option it recommends with `a plain yes picks it`: the plan says so, or the option is the question's own yes ("Skip personal emails?" with "Skip them"). In every other case `gw` shows what a yes would pick before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
 
   ```text
   gw: Nothing was approved yet: Build would be told exactly this, and would start right away: 1. Email existing customers too? yes → "Keep customers out" (the recommended option, `keep-out`). Approve only if that says what should happen. To approve exactly what the gate shows, …: gw approve acme/lookalikes-01 --gate A --comment "1: yes" --expect 4bdb7d13… --as-is. To send it back with your words: gw reject …
@@ -742,7 +742,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
     2. skip-personal: Skip personal emails? → yes
     3. send-zone: Which time zone? → America/New_York
   ```
-- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" is shown back once, with what each answer comes to, when a question could be answered yes and its recommendation isn't clearly one: "Should we leave customers out?" can recommend including them. Confirm it with the command `gw` prints, or type `as is` in the popup and on the board.
+- "Yes to all", "yes to all three" and "go with your recommendations" take the recommendation of every open decision, and the approval lists each one. Two things stop them. "Yes to all three" while four are open is refused. "Yes to all" is shown back once, with what each answer comes to, unless a yes can only mean the recommendation on every question it covers: "Should we leave customers out?" can recommend including them. A question like "Which time zone?" has no yes to confuse it with. On a plan made by an older Greenware, every recommendation has to start with "yes". Confirm it with the command `gw` prints, or type `as is` in the popup and on the board. Build is given what each answer came to, never just "yes to all".
 - A number that could count something isn't taken for a question's: `2 weeks is too long` is refused, and `2: weeks` is an answer.
 - `Q1:` is one of Clarify's questions, not question 1.
 - A plan made by an older Greenware has its questions only in `needs-ruling.md`, which `gw` still reads. When that file uses a number twice, or gives a question none, `gw` numbers the questions itself. `gw show`, the popup and the board list them with those numbers; use them. Build gets the list too, so it can't mix two questions up.

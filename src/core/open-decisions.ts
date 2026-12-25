@@ -75,17 +75,24 @@ const NOT_TO_APPROVE = /\b(?:do not|don\W?t) approve\b|^reject\b/i;
 /** Says not to go on with the play itself, to wait, or to ask first: "don't approve", "hold off until …", "yes, once legal signs". */
 const PLAY = String.raw`(?:this|it|the (?:whole )?(?:play|plan|version|approval|gate|spec|design|build|workflow|function|routine|draft))\b`;
 const ENDS = String.raw`\s*(?:$|[.,;:!–—-])`;
+const CONDITIONS = [
+  /\b(?:not yet|not until|not before|contingent on|subject to|depends on|provided that|assuming|await(?:s|ing)?|waiting (?:on|for)|pending (?:the |a |your |their |our )?(?:legal|client|customer|approval|review|sign|decision|answer))\b/i,
+  /\b(?:needs?|get|gets|requires?|ask for|with) [^.;]*\b(?:sign[- ]?off|approval|permission|go-ahead)\b|\bonly (?:with|if|once|after|when)\b/i,
+  /^(?:yes|no|ok|okay|keep|go|proceed)\b[^.;]*\b(?:if|unless|once|after|until|when)\b/i,
+  /\b(?:if|unless|once|after|when|until|till|as long as)\b[^.;]*\b(?:agree|confirm|approve|sign|okay|object|decide|clear|accept)(?:s|d|ed)?\b/i,
+];
 const NOT_NOW = [
   /\b(?:do not|don\W?t|never|shouldn\W?t|should not|can\W?t|cannot|against|not to|not) (?:\w+ )?(?:approv(?:e|ing)|proceed(?:ing)?|go(?:ing)? (?:ahead|live)|publish(?:ing)?|ship(?:ping)?|launch(?:ing)?)\b/i,
   new RegExp(String.raw`\b(?:do not|don\W?t|never|shouldn\W?t|should not|can\W?t|cannot|against|not) (?:build|run|start)(?:n?ing)?(?:\s+(?:${PLAY}|yet\b|now\b|anything\b)|${ENDS})`, "i"),
   // "Hold rows with no domain" is an answer; "hold it" and "stop here" are about the play.
   new RegExp(String.raw`^(?:reject|hold|stop|pause|wait|postpone|defer|cancel|drop|scrap)(?:ed|ing)?(?:${ENDS}|\s+(?:${PLAY}|(?:here|now|for|on|until|till|and|everything|at gate)\b))`, "i"),
   new RegExp(String.raw`\b(?:rework|redo|revise|rethink|rewrite|send back) ${PLAY}|^(?:replan|rework)\b|\bno[- ]go\b|\bhold(?:ing)? off\b|\bstop here\b`, "i"),
-  /\b(?:not yet|not until|not before|contingent on|subject to|depends on|provided that|assuming|await(?:s|ing)?|waiting (?:on|for)|pending (?:the |a |your |their |our )?(?:legal|client|customer|approval|review|sign|decision|answer))\b/i,
-  /\b(?:needs?|get|gets|requires?|ask for|with) [^.;]*\b(?:sign[- ]?off|approval|permission|go-ahead)\b|\bonly (?:with|if|once|after|when)\b/i,
-  /^(?:yes|no|ok|okay|keep|go|proceed)\b[^.;]*\b(?:if|unless|once|after|until|when)\b/i,
-  /\b(?:if|unless|once|after|when|until|till|as long as)\b[^.;]*\b(?:agree|confirm|approve|sign|okay|object|decide|clear|accept)(?:s|d|ed)?\b/i,
+  ...CONDITIONS,
 ];
+/** A yes that comes with something first: "yes but legal first", "sure, as long as it stays under 25". */
+const YES_BUT = /^(?:yes|yep|yeah|ok|okay|sure|fine|good|go ahead|approved?|agreed)\b.*\b(?:if|unless|once|after|before|until|when|provided|providing|assuming|as long as|depending|first(?=\s*(?:$|[.,;!)])))\b/i;
+/** Whether an answer to a question sets a condition, which gw can't hold Build to. It leans towards yes: the person is only shown it once. */
+export const setsCondition = (answer: string): boolean => YES_BUT.test(answer) || CONDITIONS.some((r) => r.test(answer));
 
 /** In prose, "send it" could be the plan going back. */
 const SENDS_PLAY = new RegExp(String.raw`\bsend ${PLAY}`, "i");
@@ -107,6 +114,20 @@ const OPENING = /^(?:(?:no|nope|yes|yep|ok|okay|well|sorry|actually|then|so|plea
 const starts = (text: string): string[] => [text, ...text.split(/(?<=[.?!])\s+/).map((s) => s.replace(OPENING, ""))];
 const stops = (text: string, sends: RegExp): boolean => starts(text).some((x) => sends.test(x) || NOT_NOW.some((r) => r.test(x)));
 
+/** The end of an option's sentence, or of its first part. */
+const DONE = String.raw`\s*(?:$|[.,;:!–—-])`;
+const THE_PLAN = String.raw`(?:plan|version|spec|design|play|build|workflow|function|routine|draft|approval)\b`;
+/** An option beside "builds this version" that says nothing is built, or that the plan changes first: "Skip this version", "Needs a new plan". Short ones only, whole: "Skip it when the domain is missing" is what a workflow does. */
+const NOT_BUILT = [
+  new RegExp(String.raw`^(?:skip|abandon|shelve|park|kill|abort|ditch|bin|forget|pass on|delay|leave)(?:ing)?(?:\s+(?:it|this|that|this one|(?:(?:this|the|that) )?(?:whole )?${THE_PLAN}))?(?: (?:for now|for later|alone|here|entirely|altogether))?${DONE}`, "i"),
+  new RegExp(String.raw`\b(?:needs?|requires?|wants?|calls for|make|write|draft|get|wait for) (?:(?:a|an|the|some) )?(?:whole |completely |entirely )?(?:new|different|another|other|second|revised|updated|changed|better|next) ${THE_PLAN}`, "i"),
+  new RegExp(String.raw`^(?:(?:a|an) )?(?:new|different|another|next) ${THE_PLAN}`, "i"),
+  new RegExp(String.raw`^not (?:(?:in|for|with|part of) )?(?:this|the current) ${THE_PLAN}${DONE}`, "i"),
+  new RegExp(String.raw`^(?:(?:do|build|ship|launch|run|make) nothing|nothing (?:is|gets|will be) (?:built|shipped|launched|run|made)|no (?:build|go|launch|${THE_PLAN})|never ?mind)${DONE}`, "i"),
+  new RegExp(String.raw`^(?:(?:start|do it|plan it|plan this|plan|try) (?:over|again)|redesign(?: (?:it|this))?|(?:go )?back to (?:the )?(?:plan|planning|planner|spec|design|drawing board))${DONE}`, "i"),
+  new RegExp(String.raw`\b(?:change|fix|redo|rewrite|update|correct) (?:the|this) ${THE_PLAN}`, "i"),
+];
+
 /** Whether "as recommended" can settle a decision with this recommendation, `all` being the file's text from it on. In doubt it can't, and the person is asked. */
 export function followable(text: string, quoted = false, all = text): boolean {
   if ([text, all, short(all)].some((x) => NOT_TO_APPROVE.test(x))) return false;
@@ -119,7 +140,7 @@ export function followable(text: string, quoted = false, all = text): boolean {
  */
 export function optionWorks(text: string): boolean {
   const refuses = (x: string) => /\b(?:do not|don\W?t) approve\b/i.test(x) || (/^reject/i.test(x) && (!REJECTS_RECORDS.test(x) || ABOUT_PLAY.test(x)));
-  return !starts(text).some(refuses) && works(text, /\brecommend/i.test(text), SENDS_PLAY_BACK);
+  return !starts(text).some((x) => refuses(x) || NOT_BUILT.some((r) => r.test(x))) && works(text, /\brecommend/i.test(text), SENDS_PLAY_BACK);
 }
 
 function works(text: string, quoted: boolean, sends: RegExp): boolean {

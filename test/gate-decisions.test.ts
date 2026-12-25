@@ -170,6 +170,7 @@ const EVERYDAY = [
   "Send only if the account has an owner", "Ask the AE for approval before each send", "Route to the AE once the lead is scored", "Stop when they book a meeting", "Hold new leads until Monday",
   "Skip accounts with an open deal", "Never email a customer", "Alert the owner when a deal goes quiet", "Wait for a reply before the next touch", "Not in EMEA", "Watch every account weekly",
   "Post in #revops with the reason", "Score on fit and intent", "Use the CRM owner", "Cap at 25 per seed", "Enrich with Clay's own data", "Match on domain, then on name", "Send nothing on weekends",
+  "Skip leads with no domain", "Skip it when the domain is missing", "Leave EU contacts out of this version", "Leave it empty when nothing matches", "Start over with a new sequence when they reply", "Delay the second touch by a day", "Make a new list for each territory",
 ];
 /** What says not to go on yet. gw's word check catches these, and it misses others, so it only decides what is shown once more. */
 const DONT_BUILD = [
@@ -178,6 +179,7 @@ const DONT_BUILD = [
   "Send the plan back", "Send it back", "Send it", "Send it back to the AE", "Send this version back", "Send it to legal first", "Send it to the planner", "Send the build to legal",
   "Reject", "Reject it", "Reject the plan", "Reject v1", "Reject the leads plan", "Reject it and load accounts", "Reject until leads are loaded", "Reject to Plan and load the list", "Reject everything",
   "No, stop here", "Stop here", "No. Stop here.", "Email weekly, then stop here", "Everyone. Reject it.", "Yes, reject the plan", "No, cancel this version", "Well, hold it", "Please wait for the list",
+  "Skip this version", "Skip it for now", "Needs a new plan", "This needs a different version", "Not in this version", "Leave it for now", "Shelve it", "Park this version", "Abandon the plan", "Do nothing", "Build nothing", "Nothing gets built", "No build", "Start over", "Go back to the plan", "Change the plan first", "Never mind",
 ];
 
 describe("an option whose text could mean a no (ORCHID-775)", () => {
@@ -187,10 +189,10 @@ describe("an option whose text could mean a no (ORCHID-775)", () => {
   const pickAll = (texts: string[]) => texts.map((_, i) => `${i + 1}: x-one`).join("; ");
 
   test("is never a plan error, recommended or not", () => {
-    expect(EVERYDAY).toHaveLength(40);
+    expect(EVERYDAY).toHaveLength(47);
     const doubted = (texts: string[]) => gateDecisions(folder(each(texts)), "workflow").flatMap((d, i) => (d.options[0]!.doubted ? [texts[i]] : []));
     // Most aren't even asked about again.
-    expect(doubted(EVERYDAY.slice(0, 19))).toEqual([]);
+    expect(doubted([...EVERYDAY.slice(0, 19), ...EVERYDAY.slice(40)])).toEqual([]);
     expect(doubted(DONT_BUILD)).toEqual(DONT_BUILD);
     for (const what of [...EVERYDAY, ...DONT_BUILD]) {
       expect([what, decisionErrors(folder(each([what, what])), "workflow")]).toEqual([what, []]);
@@ -456,7 +458,9 @@ describe("what a new plan is held to", () => {
     for (const own of ["drop them all", "daily, not weekly"]) expect(refusal(() => say(`1: as-is-now; 2: hold-them; 3: ${own}`))).toContain(`3. Who is watched? → "${own}"`);
     for (const asIs of [undefined, true] as const) for (const whole of ["all", "Weekly."]) expect([whole, refusal(() => say(`1: as-is-now; 2: hold-them; 3: ${whole}`, asIs))]).toEqual([whole, expect.stringContaining("which this version can't give")]);
     // In its own decision it is refused wherever it stands.
-    expect(refusal(() => say("1: daily, not weekly; 2: hold-them; 3: everyone", true))).toContain("names `weekly`, which this version can't give");
+    for (const one of ["weekly please", "daily, then weekly", "not only weekly", "why not weekly", "not weekly but Weekly"]) expect([one, refusal(() => say(`1: ${one}; 2: hold-them; 3: everyone`, true))]).toEqual([one, expect.stringContaining("names `weekly`, which this version can't give")]);
+    // Unless the words only say it isn't wanted.
+    for (const one of ["daily, not weekly", "daily instead of weekly", "daily rather than 'Weekly'"]) expect([one, refusal(() => say(`1: ${one}; 2: hold-them; 3: everyone`))]).toEqual([one, expect.stringContaining(`1. Load the list? → "${one}"`)]);
     say("1: as-is-now; 2: hold-them; 3: drop them all", true);
     expect(settled("decision.watch-scope")).toBe("Who is watched?: drop them all");
   });
@@ -623,6 +627,29 @@ test("a standing approval waits for every open decision, and takes the ones answ
   expect(refusal(() => send(`${LIMIT}\n1: everyone; 2: yes`))).toContain('"2: yes" would be shown back to you at the gate');
   send(`${LIMIT}\n1: everyone; 2: as recommended`);
   expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "plan", autoApprove: { comment: LIMIT } });
+});
+
+test("a standing approval takes a yes to all only where it can't mean anything else, as is or not, and keeps what it came to", async () => {
+  const LIMIT = "Plan limit: cap 25 -> 10";
+  const customers = { id: "customers-too", question: "Should we leave existing customers out?", recommended: "include-them", options: [{ id: "include-them", action: "approve", what: "Email all 5,000 customers" }, { id: "leave-out", action: "approve", what: "Leave them out" }] };
+  const skip = { id: "skip-personal", question: "Skip personal emails?", recommended: "skip-them", options: [{ id: "skip-them", action: "approve", what: "Skip them" }, { id: "keep-them", action: "approve", what: "Keep them" }] };
+  const send = (words: string, asIs?: true) => decideGate(t!.f, REF, { gate: "A", decision: "rejected", approveReplan: true, comment: `${LIMIT}\n${words}`, asIs });
+  await atGateA(customers, skip);
+  for (const words of ["yes to all", "Yes to both", "yes to everything", "ok to all", "2: skip-them; yes to the rest"]) for (const asIs of [undefined, true] as const) {
+    const said = refusal(() => send(words, asIs));
+    expect([words, asIs, said]).toEqual([words, asIs, expect.stringContaining(`--approve can't apply: "${words.split("; ").at(-1)}" would be shown back to you at the gate before it counts`)]);
+    expect(said).toContain("Write `all as recommended` if you mean that");
+  }
+  send("all as recommended");
+  t!.cleanup();
+  await atGateA(skip, scope);
+  send("yes to all");
+  const dir = join(playDir(t!.f, REF), "feedback");
+  const file = readdirSync(dir).find((n) => n.startsWith("gate-A-"))!;
+  const kept = readFileSync(join(dir, file), "utf8");
+  expect(kept).toContain("- 1. Skip personal emails? → as recommended: Skip them\n- 2. Who is watched? → as recommended: Everyone at customer accounts\n");
+  // The planner's words, which no check on what the person named reads.
+  expect(personsWords(file, kept)).not.toContain("customer accounts");
 });
 
 describe("no stage after the approval changes what was decided", () => {

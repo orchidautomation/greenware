@@ -1542,7 +1542,7 @@ The command ends in `--expect <hash> --as-is`. If it says `Gate A changed since 
 
 ### "Nothing was approved. … names …, which this version can't give"
 
-You picked an option that doesn't start Build, or used its name in your own words. The message says what the option does and how to get it: `gw reject` for one that sends the plan back, `gw stop` for one that stops here, and nothing at all for one that waits: leave the gate open, and approve once it's done. `--as-is` doesn't get past it. Another decision's option counts only when its name is your whole answer: "drop them all" isn't another question's `all`.
+You picked an option that doesn't start Build, or used its name in your own words. The message says what the option does and how to get it: `gw reject` for one that sends the plan back, `gw stop` for one that stops here, and nothing at all for one that waits: leave the gate open, and approve once it's done. `--as-is` doesn't get past it. Saying you don't want it is fine: `1: daily, not weekly` is shown back like any other words of yours. Another decision's option counts only when its name is your whole answer: "drop them all" isn't another question's `all`.
 
 ### "Nothing was approved: … still needs your decision"
 
@@ -1555,7 +1555,8 @@ A line of your comment starts with the number or key of an open decision and doe
 - `"…" and "…" are different answers to question 1 (give one)`: the comment answers one decision twice. `all as recommended` answers every one; write `rest as recommended` beside an answer of your own. If an older plan's sections each start at 1, use the numbers after `Still open:`.
 - `… runs several numbers together`: in `1: opted in 2: no` or `1. cap at 2. Then weekly`, the `2` could belong to the first answer. Put `;` between them. `1. yes 2. no` is clear, and works.
 - `… could be an answer or an amount`: `2 weeks is too long` may be about question 2 or about two weeks. If it is the answer, put a colon after the number.
-- `Build would be told exactly this … → "as recommended: include them"` after "yes to all": one of the questions could be answered yes, and its recommendation isn't clearly a yes. Check the list, then run the command it prints. "Go with your recommendations" says the same without the second look.
+- `Build would be told exactly this … → "as recommended: include them"` after "yes to all": on one of the questions a yes could mean something else than its recommendation. Check the list, then run the command it prints. "Go with your recommendations" says the same without the second look.
+- `Build would be told exactly this, in your words … → "yes but only after legal signs"`: Build starts as soon as you approve, so `gw` can't hold it to a condition. Leave the gate open until it's met, or run the command it prints if Build itself should follow it.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
