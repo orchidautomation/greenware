@@ -304,12 +304,14 @@ test("numbers that start again are numbered by gw: at Gate A, in the commands an
   expect(rulingsRead()).toEqual(["1: DACH", "2: no", "3: yes", "4: large"]);
 });
 
+/** Runs a pasted command with this checkout's gw. */
+const sh = (command: string) => {
+  const gw = `gw() { bun "${join(import.meta.dir, "..", "src", "cli", "main.ts")}" "$@"; }`;
+  const r = Bun.spawnSync(["bash", "-c", `${gw}; ${command}`], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", NO_COLOR: "1", COLUMNS: "5000" } });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+};
+
 test("through the CLI: gw show numbers the questions, and the printed command run as printed gets to Build", () => {
-  const sh = (command: string) => {
-    const gw = `gw() { bun "${join(import.meta.dir, "..", "src", "cli", "main.ts")}" "$@"; }`;
-    const r = Bun.spawnSync(["bash", "-c", `${gw}; ${command}`], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", NO_COLOR: "1", COLUMNS: "5000" } });
-    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-  };
   ask(SECTIONS.replace(/^(\d)\./gm, "0$1."));
   expect(sh("gw show acme/p-01").out).toContain("3. Cost: Keep the cap? (recommended: no)");
   const refused = sh(`gw approve acme/p-01 --gate A --comment "01: DACH; 03: yes" --no-run`);
@@ -362,9 +364,8 @@ test("a recommendation is printed as the planner meant it, and one that says no 
     ["Cap? Recommended: ask the client.", "ask the client", false],
     ["Go? Recommended: reject.", "reject", false],
     ["Go? Recommended: reject this plan.", "reject this plan", false],
-    // Rows, not the plan.
-    ["Rows without a domain? Recommended: reject them.", "reject them", true],
-    ["Rows without a domain? Recommended: reject rows with no domain.", "reject rows with no domain", true],
+    // Rows, not the plan, but asked as on main.
+    ["Rows without a domain? Recommended: reject them.", "reject them", false],
     // Ordinary answers, as on main.
     ["Mail EU? I recommend no: consent is missing.", "no: consent is missing", true],
     ["Cap? Recommended: once a day.", "once a day", true],
@@ -380,17 +381,76 @@ test("a recommendation is printed as the planner meant it, and one that says no 
   // The play waits, stops or changes, or someone else decides first.
   for (const no of ["get legal's sign-off first", "needs client approval", "no-go", "no go", "stop here", "waiting on finance", "proceed only with consent", "rework the plan", "don't approve this version", "do not build this", "don't build it yet", "do not proceed", "hold off", "hold", "wait for the list", "pause this play", "send the plan back", "yes, unless legal objects", "pending client review", "not yet"]) expect([no, followable(no)]).toEqual([no, false]);
   // What to do with rows, sends and fields.
-  for (const yes of ["hold rows with no domain", "pause sends at 100 a day", "exclude customers unless they churned", "Do not build a new field; reuse Tier", "reject them", "stop sends at 100", "wait 2 days", "drop rows without consent", "don't mail them", "no", "keep 25", "once a week"]) expect([yes, followable(yes)]).toEqual([yes, true]);
+  for (const yes of ["hold rows with no domain", "pause sends at 100 a day", "exclude customers unless they churned", "Do not build a new field; reuse Tier", "stop sends at 100", "wait 2 days", "drop rows without consent", "don't mail them", "no", "keep 25", "once a week"]) expect([yes, followable(yes)]).toEqual([yes, true]);
   expect(followable(`keep 25${" and so on".repeat(300)}`)).toBe(false);
   expect(followable("have the CRM owner fill it in. The alternative is to treat accounts with a won deal as customers")).toBe(true);
 
-  ask("1. Raise the cap? I don't recommend raising it.\n2. Rows without a domain? Recommended: reject them.\n3. Keep 25 (recommended) or 50?\n");
+  ask("1. Raise the cap? I don't recommend raising it.\n2. Rows without a domain? Recommended: drop them.\n3. Keep 25 (recommended) or 50?\n");
   const refused = approve("all as recommended")!;
   expect(refused).toContain(`1. Raise the cap? (the planner wrote: "I don't recommend raising it.")`);
   expect(refused).toContain(`--comment "2 as recommended; 3 as recommended; 1: <your ruling>"`);
   expect(approve("1 as recommended; 2: no; 3: 25")).toContain(`"1 as recommended" takes a recommendation that says no, waits or sets a condition`);
   expect(approve("1: keep it; rest as recommended")).toBeNull();
-  expect(told!.rulings.map((r) => r.ruling)).toEqual(["keep it", "as recommended: reject them", `as recommended: "Keep 25 (recommended) or 50?"`]);
+  expect(told!.rulings.map((r) => r.ruling)).toEqual(["keep it", "as recommended: drop them", `as recommended: "Keep 25 (recommended) or 50?"`]);
+});
+
+/**
+ * The verbs that make #328 (27e29047) refuse `all as recommended`, for each place a recommendation can stand (X) and
+ * each sentence after it. What follows the verb never mattered there.
+ */
+const VERBS = ["approve", "keep", "hold", "reject", "Reject", "rejecting", "do not approve", "don't approve", "don’t approve", "never approve"];
+const OBJECTS = ["", " it", " them", " to Plan and load the list", " because the list is missing", " the current plan", " Gate A", " as written", " v1", "/replan", " rows with no domain"];
+const THEN = [".", ". Keep the rest.", ". Reject it.", ". Do not approve this version: the job-change list is missing.", ". Don't approve yet."];
+const NOT = ["do not approve", "don't approve", "don’t approve"];
+const REJECT = ["reject", "Reject", ...NOT];
+const REFUSED_BY_MAIN: [form: string, verbs: string[][]][] = [
+  ["1. Go? Recommended: X", [REJECT, REJECT, REJECT, VERBS, VERBS]],
+  ["1. Go? I recommend X", [REJECT, REJECT, REJECT, VERBS, VERBS]],
+  ["1. Go?\n   **Recommendation:** X", [REJECT, REJECT, REJECT, VERBS, VERBS]],
+  ["1. Go?\n2. Cap?\n\nRecommended: X", [REJECT, REJECT, REJECT, VERBS, VERBS]],
+  ["| # | Decision | Recommendation |\n|---|---|---|\n| 1 | Go? | X |", [REJECT, REJECT, REJECT, VERBS, VERBS]],
+  ["1. Go? My recommendation is to X", [NOT, NOT, NOT, VERBS, VERBS]],
+  ["1. Go? The recommended cap is 25. X", [NOT, NOT, NOT, VERBS, VERBS]],
+  ["1. Go? I don't recommend 50. Recommended: X", [NOT, NOT, NOT, VERBS, VERBS]],
+  ["| 1 | Go? | I recommend X |", [NOT, NOT, NOT, VERBS, VERBS]],
+  ["There is no\nRecommendation: X", [VERBS, VERBS, VERBS, VERBS, VERBS]],
+];
+
+test("whatever #328 refuses to take as recommended is still refused", () => {
+  const looser: string[] = [];
+  for (const [form, refused] of REFUSED_BY_MAIN) for (const [i, then] of THEN.entries()) for (const verb of refused[i]!) for (const object of OBJECTS) {
+    const text = `${form.replace("X", () => verb + object + then)}\n`;
+    if (askedIn(text).every((d) => d.follow)) looser.push(text);
+  }
+  // The rest of what #328 refused: said later, in bold, past what is shown, or once under numbers that start again.
+  for (const text of [
+    "1. Keep the 25 cap? 25 is the recommended cap. Do not approve this version: the job-change list is missing.\n",
+    "1. Go? Recommended: **reject** it.\n",
+    "1. Go? Recommended: `reject`, then replan.\n",
+    `1. Go? Recommended: ${"keep the cap and ".repeat(12)}do not approve.\n`,
+    "## Cap\n1. Keep 25?\n## EU\n1. Mail EU?\n\nRecommended: yes.\n",
+    "1. Go? Is 25 recommended? Or 50?\n2. Cap?\n\nRecommended: yes.\n",
+    "1. Go?\n2. Cap? 25\n\nrecommended.\n",
+    "1. Go?\n",
+  ]) if (askedIn(text).every((d) => d.follow)) looser.push(text);
+  expect(looser).toEqual([]);
+  // A blocked requirement's recommendation takes the same check.
+  expect(["reject v1", "keep 25. Do not approve this version"].filter((x) => followable(x))).toEqual([]);
+  // In a spec's notes, the second U1 doesn't stand in for the first.
+  expect(openInSpec("## Notes\n1. Rows are deduped.\nU1: which cap? Needs a ruling.\n\nU1: I recommend 25.\n").map((d) => [d.name, d.question, d.follow])).toEqual([["U1", "which cap? Needs a ruling.", false]]);
+});
+
+test("through the CLI: all as recommended starts nothing when the planner says to reject, or not to approve", () => {
+  for (const text of [
+    "1. Keep the 25 cap? Recommended: yes.\n2. Build this version without the job-change list? Recommended: reject to Plan and load the list.\n",
+    "1. Keep the 25 cap? 25 is the recommended cap. Do not approve this version: the job-change list is missing.\n",
+  ]) {
+    ask(text);
+    const r = sh(`gw approve acme/p-01 --gate A --comment "all as recommended" --no-run`);
+    expect([r.code, r.err]).toEqual([1, expect.stringContaining("Nothing was approved")]);
+    expect(r.err).toContain("<your ruling>");
+    expect([loadPlay(t.f, REF).stage, existsSync(join(playDir(t.f, REF), "feedback"))]).toEqual(["gate_a", false]);
+  }
 });
 
 test("a number inside a ruling doesn't cut it off", () => {
