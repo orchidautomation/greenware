@@ -264,7 +264,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   const written = `# Idea\n\n${idea}\n`;
   // Damaged, not free: writing here would replace its idea. The same words, and nothing else yet, are a start cut short.
   if (isLost(f, ref) && !(readText(join(playDir(f, ref), "idea.md")) === written && readdirSync(playDir(f, ref)).length === 1)) {
-    throw new FactoryError(`${playDir(f, ref)} already holds a play, and its state.json is missing, though the rest of the play is there. Nothing was started or changed. Restore that file from git, move the folder aside, or give the new play another --id.\nnext: gw doctor`);
+    throw new FactoryError(`${playDir(f, ref)} already holds a play, and its state.json is missing, though the rest of the play is there. Nothing was started or changed. Restore that file from git, or give the new play another --id.\nnext: gw doctor`);
   }
   const ts = nowIso();
   const others = opts.namesClients ?? [];

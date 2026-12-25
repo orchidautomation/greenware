@@ -310,7 +310,8 @@ test("gw idea --id with a damaged play's name: refused with its folder, and noth
   for (const idea of ["another idea", "the first idea"]) {
     const r = gw("idea", "acme", idea, "--id", "lost", "--no-run");
     expect([r.code, r.err]).toEqual([1, expect.stringContaining(`${dir} already holds a play, and its state.json is missing`)]);
-    expect(r.err).toContain("next: gw doctor");
+    expect(r.err).toContain("Restore that file from git, or give the new play another --id.\nnext: gw doctor");
+    expect(r.err).not.toMatch(/\b(move|delete|remove|rename)\b/i); // an agent may read this, and the play is a client's
     expect(files()).toEqual(before);
   }
   // Only its idea is left: still somebody's words, unless they are the same ones.
