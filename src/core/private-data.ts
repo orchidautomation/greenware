@@ -478,8 +478,10 @@ function hideInString(text: string, place: string, within?: Within): string {
   if (trimmed[0] === "{" || trimmed[0] === "[") {
     const read = readJsonText(text); // null for a formula or a template: the rules below read it as text
     if (read && read.value && typeof read.value === "object") {
+      // Read as JSON it loses a value nobody would see go, and read as text the lost one can't be placed.
+      if (read.twice) return marker("a text that writes a field twice", place);
       const safe = hideIn(read.value, place, undefined, within);
-      return safe === read.value && !read.twice ? text : JSON.stringify(safe);
+      return safe === read.value ? text : JSON.stringify(safe);
     }
   }
   const out = hideInText(within === "headers" ? hideHeaderLines(text, place) : text, place);

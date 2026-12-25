@@ -101,9 +101,12 @@ describe("what is hidden is still compared, on the values Clay has", () => {
   });
 
   test("a snapshot an older gw wrote, raw settings and plain hashes, stands while nothing changed, and drifts when a hidden value does", async () => {
-    const snap = await toGateB((wf) => setTrigger(wf, { inputs: INPUTS }));
+    t = await factoryAtGateA();
+    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    expect((await advance(t.f, ref, { runner: building((wf) => setTrigger(wf, { inputs: INPUTS })), maxSteps: 1 })).stage).toBe("verify");
+    const snap = snapshotOf(t.f, ref)!;
     const wf = snap.workflowId;
-    // As `main` recorded it before ORCHID-765.
+    // As `main` recorded it at Build before ORCHID-765.
     const trigger = clay("human", "workflows", "triggers", "get", Object.keys(snap.triggerSettings!)[0]!);
     const volatile = new Set(["updatedAt", "createdAt", "lastRunAt", "lastTriggeredAt", "webhookUrl", "outputSchema"]);
     const bodies = new Map(graphOf(wf).nodes.map((n) => [n.id, n as unknown as Record<string, unknown>]));
@@ -114,6 +117,7 @@ describe("what is hidden is still compared, on the values Clay has", () => {
       draftNodes: Object.fromEntries(Object.entries(snap.draftNodes!).map(([id, n]) => [id, bodies.has(id) ? { ...n, hash: sha256([canonical(nodeContent(bodies.get(id)!))]) } : n])),
     };
     writeFileSync(join(playDir(t.f, ref), "snapshot.json"), JSON.stringify(signRecord(t.f.root, older)));
+    expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
     expect(draftDrift(t.f, ref, "human")).toEqual([]);
     setTrigger(wf, { inputs: { ...INPUTS, notify: slack("T0OTHER00") } }, "human");
     const drift = draftDrift(t.f, ref, "human");
