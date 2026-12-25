@@ -4,7 +4,7 @@
  */
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { loadClient } from "../src/core/factory.ts";
-import { approvedProfile, ICP_STANDARD, icpDecision, icpPart } from "../src/core/icp.ts";
+import { approvedProfile, ICP_STANDARD, icpDecision, icpPart, previewCorrections } from "../src/core/icp.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { tempFactory, type TempFactory } from "./helpers.ts";
 import { fakeCrm, type Group, type Scenario } from "./icp-clay.ts";
@@ -22,6 +22,7 @@ const CA = "Canada";
 const HC = "Hospital and Health Care";
 const CO = "Construction";
 const SW = "Software";
+const RE = "Retail";
 /** Companies whose deals closed in every quarter, unless it says otherwise. */
 const g = (won: number, lost: number, size: Group["size"], country: string | null, industry: string | null, more: Partial<Group> = {}): Group => ({ won, lost, size, country, industry, days: [30, 120, 210, 300], ...more });
 const BOTH = `${CO} or ${HC}, 51-500 employees`;
@@ -37,8 +38,10 @@ interface Client {
   crm?: Partial<Scenario>;
   /** The question, or null when there is none to ask. */
   asks: string | null;
-  /** What is recommended when something is asked. */
-  recommends?: "focus" | "wider" | "stated";
+  /** What is recommended when something is asked. "none": no play can run what was stated, and the deals settle nothing else. */
+  recommends?: "focus" | "wider" | "stated" | "none";
+  /** Recommended, but only just: "(suggested)". */
+  suggested?: true;
   saves: Saved | string;
   says?: string[];
 }
@@ -63,12 +66,23 @@ const CLIENTS: Client[] = [
   { what: "a market won 6% of the time, with no deal type to tell renewals by", stated: `${CO}, 51-500 employees`, groups: [g(30, 30, 120, US, CO, { type: "Standard" }), g(60, 900, 120, US, HC, { type: "Standard" })], asks: null, saves: ["51-500", null, [CO]], says: ["Hospital and Health Care isn't added: only 60 of 960 won."] },
   { what: "a country that loses only for its industry, which isn't stated", stated: `51-500 employees, ${US} or ${CA}`, groups: [g(60, 40, 120, US, HC), g(1, 20, 120, US, CO), g(2, 60, 120, CA, CO), g(6, 4, 120, CA, HC)], asks: null, saves: ["51-500", [US, CA], null], says: ["Canada stays: 8 of 72 won, but the industries of its companies explain that."] },
   { what: "wins with no deal type that would turn the answer", stated: BOTH, groups: [g(40, 8, 120, US, HC), g(4, 60, 120, US, CO), g(60, 10, 120, US, CO, { type: null })], asks: null, saves: KEEP_BOTH, says: ["Construction stays: 4 of 64 won, but won deals with no known type could change that."] },
-  { what: "most wins with a blank field", stated: `${CO}, 51-500 employees, ${US}`, groups: [g(20, 20, null, US, CO), g(40, 20, null, null, null), g(35, 10, 20, US, HC)], asks: "also target Hospital and Health Care and 11–50 employees", recommends: "stated", saves: "no company in Clay matches it", says: ["60 of 95 won companies have no employee count in Clay", "Holds 35 of 95 past wins (60 more have a blank or unusable field)"] },
+  { what: "most wins with a blank field", stated: `${CO}, 51-500 employees, ${US}`, groups: [g(20, 20, null, US, CO), g(40, 20, null, null, null), g(35, 10, 20, US, HC)], asks: "also target Hospital and Health Care and 11–50 employees", recommends: "none", saves: "no company in Clay matches it", says: ["What was stated can't be kept as it is: no company in Clay matches it.", "60 of 95 won companies have no employee count in Clay", "Holds 35 of 95 past wins (60 more have a blank or unusable field)"] },
   { what: "a loser that one won company in five with no industry could be in", stated: `${BOTH}, ${US}`, groups: [g(30, 11, 120, US, HC), g(4, 40, 120, US, CO), g(10, 60, 120, US, null), g(3, 20, null, US, HC), g(2, 50, 120, CA, HC)], asks: "stop targeting Construction", recommends: "stated", saves: ["51-500", [US], [CO, HC]], says: ["10 of 49 won companies have no industry in Clay"] },
   { what: "a fifth of the companies unread", stated: `${BOTH}, ${US} or ${CA}`, groups: [g(4, 90, 120, US, CO), g(60, 40, 120, US, HC), g(30, 30, 120, CA, CO)], crm: { unreadPast: 160 }, asks: "stop targeting Construction", recommends: "stated", saves: ["51-500", [US, CA], [CO, HC]], says: ["54 of 254 companies couldn't be read from Clay"] },
   // What the profile rules out is never added.
   { what: "most wins in a country it rules out", stated: "51-500 employees in Canada, not in the US", groups: [g(20, 20, 120, CA, HC), g(60, 40, 120, US, HC)], asks: null, saves: ["51-500", [CA], null], says: ["United States isn't added: 60 wins there, but the profile rules it out."] },
-  { what: "an exclusion the CRM spells another way", stated: `${CO}, 51-500 employees; exclude healthcare`, groups: [g(20, 20, 120, US, CO), g(60, 40, 120, US, HC)], asks: null, saves: ["51-500", null, [CO]], says: ['gw can\'t match "exclude healthcare" to a size, country or industry in Clay'] },
+  { what: "an exclusion the CRM spells another way", stated: `${CO}, 51-500 employees; exclude healthcare`, groups: [g(20, 20, 120, US, CO), g(60, 40, 120, US, HC)], asks: null, saves: ["51-500", null, [CO]], says: ['gw couldn\'t tell what "exclude healthcare" rules out, so it suggests no new markets. Check the list above.'] },
+  { what: "everywhere but one country", stated: `${CO}, 51-500 employees, everywhere but Canada`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", null, [CO]] },
+  { what: "nowhere outside the US", stated: `US construction companies, 51-500 employees; no companies outside the US`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ["Canada isn't added: 40 wins there, but the profile rules it out."] },
+  { what: "a list under a bold heading", stated: `- ${CO}, ${US}\n- 51-500 employees\n\n**Not a fit**\n- ${RE}\n- ${CA}`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, US, RE), g(20, 10, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ["Retail isn't added: 40 wins there, but the profile rules it out."] },
+  { what: "an industry whose name in the CRM is longer", stated: `${CO}, 51-500 employees; exclude software`, groups: [g(10, 20, 120, US, CO), g(10, 5, 120, US, SW), g(40, 40, 120, US, "Computer Software")], asks: null, saves: ["51-500", null, [CO]], says: ["Computer Software isn't added: 40 wins there, but the profile rules it out."] },
+  { what: "an excluded size far from the stated one", stated: `${CO}, 51-500 employees; exclude 10,000+ employees`, groups: [g(10, 20, 120, US, CO), g(40, 40, 20_000, US, CO)], asks: null, saves: ["51-500", null, [CO]] },
+  { what: "a word gw doesn't know, beside a market", stated: `${CO}, 51-500 employees, ${US}; Canada is a stretch`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ['gw couldn\'t tell what "Canada is a stretch" rules out'] },
+  { what: "a heading gw doesn't know", stated: `- ${CO}, ${US}\n- 51-500 employees\n\nTier 3\n- ${CA}`, groups: [g(30, 30, 120, US, CO), g(40, 30, 120, CA, CO)], asks: null, saves: ["51-500", [US], [CO]], says: ['gw doesn\'t know what "Tier 3" says about the lines there, so none of them is a target.'] },
+  // Said, or only suggested.
+  { what: "a stated market with only open deals", stated: `${CO} or ${RE}, 51-500 employees`, groups: [g(60, 40, 120, US, CO), g(0, 0, 120, US, RE, { open: 60 })], asks: null, saves: ["51-500", null, [CO, RE]], says: ["Retail has only open deals so far (60 companies), so nothing says yet how often it wins there."] },
+  { what: "a drop that few companies can't prove", stated: `${CO} or ${RE}, 51-500 employees`, groups: [g(16, 14, 120, US, CO), g(3, 32, 120, US, RE)], asks: "stop targeting Retail", recommends: "focus", suggested: true, saves: ["51-500", null, [CO]], says: ["It may win up to 22% of the time. Gives up 3 past wins"] },
+  { what: "a small group that loses nearly always", stated: `${CO} or ${RE}, 51-500 employees`, groups: [g(80, 20, 120, US, CO), g(0, 30, 120, US, RE)], asks: "stop targeting Retail", recommends: "focus", saves: ["51-500", null, [CO]], says: ["It lost all year, not just in one quarter, and is 0% of the value won.", "Your other companies: won 80 of 100 (80%)."] },
   { what: "a condition before the country", stated: `${HC}, 51-500 employees without an in-house marketing team, in the ${US}`, groups: [g(60, 40, 120, US, HC), g(5, 5, 120, CA, HC)], asks: null, saves: ["51-500", [US], [HC]] },
   // Each added market stands on its own record.
   { what: "one new market that wins and one that doesn't", stated: `51-500 employees, ${US}`, groups: [g(40, 60, 120, US, HC), g(30, 200, 120, "France", HC), g(29, 10, 120, "Germany", HC)], asks: "also target Germany", recommends: "wider", saves: ["51-500", [US, "Germany"], null], says: ["France isn't added: only 30 of 230 won."] },
@@ -87,7 +101,11 @@ for (const c of CLIENTS) {
     await icpPart.collect(t.f, loadClient(t.f, "acme"));
     const d = icpDecision(t.f, "acme")!;
     expect(d.title).toBe(c.asks ? `Acme: should plays ${c.asks}?` : "Acme: should every play follow the profile it stated?");
-    expect([d.options.length, d.options[0]?.choice, d.options.map((o) => o.recommended)]).toEqual(c.asks ? [2, c.recommends!, [true, false]] : [0, undefined, []]);
+    if (c.recommends === "none") expect(d.options.map((o) => [o.choice, o.recommended])).toEqual([["wider", false]]);
+    else expect([d.options.length, d.options[0]?.choice, d.options.map((o) => o.recommended)]).toEqual(c.asks ? [2, c.recommends!, [true, false]] : [0, undefined, []]);
+    expect(d.options.map((o) => o.suggested)).toEqual(d.options.map((_, i) => Boolean(c.suggested) && i === 0));
+    // Every option gw prints is one it takes.
+    for (const o of d.options) expect(previewCorrections(t.f, "acme", { rule: o.choice }).sentence).toStartWith("Companies ");
     const all = [...d.checks, ...d.evidence, ...d.options.map((o) => o.cost)].join("\n");
     for (const x of c.says ?? []) expect(all).toContain(x);
     const yes = () => icpPart.accept(t.f, "acme", { expect: d.hash }, "dana");

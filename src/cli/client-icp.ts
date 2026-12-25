@@ -1,7 +1,7 @@
 import type { SheetSection } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
-import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, playsOnOldProfile, readingProblems } from "../core/icp.ts";
+import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
 import { printable, shellArg } from "../core/printable.ts";
 import type { Parsed } from "./args.ts";
 import type { Io } from "./drive.ts";
@@ -27,6 +27,14 @@ const say = (text: string, indent = "", paint = (x: string) => x) => {
   for (const line of wrapHanging(printable(text), termWidth() - indent.length)) console.log(indent + paint(line));
 };
 
+/** The client's own words beside the limits: which of them nothing checks, and how the standard says to apply the rule. */
+function showWords(d: Pick<IcpDecision, "words" | "unchecked" | "how">, indent = ""): void {
+  const quiet = d.words.filter((x) => !d.unchecked.includes(x));
+  if (quiet.length) say(`Kept as stated, and in no filter: ${quiet.join("; ")}.`, indent);
+  if (d.unchecked.length) say(`gw can't check this, so plays may still find such companies: ${d.unchecked.join("; ")}.`, indent);
+  if (d.how) say(`How to apply it, as set before and kept: ${d.how}`, indent);
+}
+
 /** What a person decides on: the question, two lines of evidence, the options, and only the warnings that apply. */
 function showDecision(d: IcpDecision): void {
   const heading = d.state === "proposed" ? yellow : d.state === "confirmed" ? green : bold;
@@ -35,13 +43,13 @@ function showDecision(d: IcpDecision): void {
   for (const x of d.evidence) say(x);
   d.options.forEach((o, i) => {
     console.log("");
-    wrapHanging(printable(`${o.label}${o.recommended ? " (recommended)" : ""}`), termWidth() - 3).forEach((line, k) => console.log(bold(`${k ? "  " : `${i + 1}.`} ${line}`)));
+    wrapHanging(printable(`${o.label}${o.suggested ? " (suggested)" : o.recommended ? " (recommended)" : ""}`), termWidth() - 3).forEach((line, k) => console.log(bold(`${k ? "  " : `${i + 1}.`} ${line}`)));
     say(`Plays target: ${o.targets}.`, "   ");
     say(o.cost, "   ");
   });
-  if (d.words.length) {
+  if (d.words.length || d.how) {
     console.log("");
-    say(`Kept as stated, and in no filter: ${d.words.join("; ")}.`);
+    showWords(d);
   }
   if (d.checks.length) {
     console.log("");
@@ -83,17 +91,33 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   } else if (d.state === "proposed" || d.options.length) d.options.filter((o) => !o.recommended).forEach((o) => console.log(`${o.label}:  ${chooseCommand(cid, d.hash, o)}`));
   // Types can hold commas and spaces, so one is quoted for the shell as it is.
   if (d.nameTypes) console.log(`To name the new-business deal types (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}):  gw client icp ${cid} --accept --expect ${d.hash} --set ${shellArg(`deal_type=${d.nameTypes[0]!}`)}`);
-  if (d.accept) console.log(dim("To correct a part, add for example: --set size=50-1,000"));
-  console.log(nextCommand(d.state === "proposed" && !details ? `gw client icp ${cid} --details` : `gw client icp ${cid} --refresh`, d.state === "proposed" && !details ? "every count behind this" : "read the deals again"));
+  const counts = d.state === "proposed" && !details;
+  if (d.state !== "confirmed" && !d.restated && !d.nameTypes) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
+  console.log(dim(counts ? "Every count behind this:" : "To read the deals again:"));
+  console.log(nextCommand(counts ? `gw client icp ${cid} --details` : `gw client icp ${cid} --refresh`));
+}
+
+/** A correction as it would be saved, and the command that saves exactly it. */
+function showPreview(cid: string, p: Preview, set: Record<string, string>): void {
+  console.log(yellow("Not saved yet. With your corrections, every play would follow:"));
+  console.log("");
+  say(p.sentence, "  ");
+  say(`${p.count.toLocaleString("en-US")} ${p.count === 1 ? "company in Clay matches" : "companies in Clay match"} it. Its share of the past wins is counted at the next reading.`, "  ", dim);
+  if (p.words.length || p.how) showWords(p, "  ");
+  if (p.words.length && set.also === undefined) say(`To change what is kept in words, give all of it again with --set also="…".`, "  ", dim);
+  console.log("");
+  console.log(`To save exactly this:  gw client icp ${cid} --accept --expect ${p.hash} ${Object.entries(set).map(([k, v]) => `--set ${shellArg(`${k}=${v}`)}`).join(" ")}`);
+  console.log(nextCommand(`gw client icp ${cid}`));
 }
 
 /** After a yes: what every play follows now, and which ones were planned for the profile before it. */
-function showSaved(f: Factory, cid: string, typed: boolean): void {
+function showSaved(f: Factory, cid: string): void {
   const s = icpPart.section(f, cid)!;
   const rule = s.facts.find((x) => x.key === "rule")!;
   console.log(`${green("✓")} Approved ${cid}'s customer profile. Every play follows it from now on, as the ${ICP_STANDARD} standard.`);
   say(rule.says, "  ");
-  if (typed && s.facts.some((x) => x.key === "also")) say("What was stated beside the limits is kept. To change it, give all of it again with --set also=\"…\".", "  ", dim);
+  const how = s.facts.find((x) => x.key === "how");
+  if (how) say(how.says, "  ");
   say(rule.evidence, "  ", dim);
   const old = playsOnOldProfile(f, cid);
   if (old.length) {
@@ -107,12 +131,15 @@ function showSaved(f: Factory, cid: string, typed: boolean): void {
   console.log(nextCommand(`gw client icp ${cid}`));
 }
 
-/** `gw client icp <client>`: show the decision and its evidence (reading Clay the first time, with --refresh, or once the stated profile changed), or approve it. */
+/**
+ * `gw client icp <client>`: show the decision and its evidence (reading Clay the first time, with --refresh, or once the
+ * stated profile changed), show what a correction would save, or approve either by the hash printed with it.
+ */
 export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Promise<number> {
   const set = corrections(p.list("set"));
   const accepting = p.bool("accept");
   const expect = p.str("expect");
-  if (Object.keys(set).length && !accepting) throw new UsageError("--set corrects the profile you approve, so it needs --accept");
+  if ("deal_type" in set && !accepting) throw new UsageError("--set deal_type changes every count, so it needs --accept");
   if (expect !== undefined && !accepting) throw new UsageError("--expect names the profile you approve, so it needs --accept");
   if ("expect" in set) throw new UsageError("--expect is a flag of its own: --accept --expect <hash>");
   if (accepting && p.bool("refresh")) throw new UsageError("--refresh reads new counts to look at first: run it alone, then --accept");
@@ -121,13 +148,22 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
     return icpPart.collect(f, loadClient(f, cid));
   };
   let failed: string[] = [];
+  if ((accepting || Object.keys(set).length) && !icpPart.section(f, cid)) throw new UsageError(`Nothing has been read for ${cid} yet, so there is nothing to approve. Run gw client icp ${cid} first.`);
+  // A correction is shown as it would be saved, and only the hash printed with that saves it.
+  if (accepting ? needsPreview(set) && expect !== undefined && !isPreviewed(f, cid, expect) : Object.keys(set).length > 0) {
+    if (p.bool("refresh")) throw new UsageError("--refresh reads new counts to look at first: run it alone, then --set");
+    const preview = previewCorrections(f, cid, { ...set, ...(expect === undefined ? {} : { expect }) });
+    if (io.json) io.emit({ client: cid, saved: false, preview });
+    else showPreview(cid, preview, set);
+    // Asked to save, and nothing was: a script must not read that as a yes.
+    return accepting ? 1 : 0;
+  }
   if (accepting) {
-    if (!icpPart.section(f, cid)) throw new UsageError(`Nothing has been read for ${cid} yet, so there is nothing to approve. Run gw client icp ${cid} first.`);
     icpPart.accept(f, cid, { ...set, ...(expect === undefined ? {} : { expect }) }, process.env.USER ?? "human");
     // New deal types change every count: read again and show them, for a yes that rests on them.
     if (set.deal_type !== undefined) failed = await collect();
     else if (!io.json) {
-      showSaved(f, cid, set.rule !== undefined && !/^(?:focus|wider|stated)$/.test(set.rule));
+      showSaved(f, cid);
       return 0;
     }
   } else {

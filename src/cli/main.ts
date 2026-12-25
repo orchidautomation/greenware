@@ -296,11 +296,12 @@ Clients
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
   gw client icp <id> [--refresh] [--details] [--json]
-        [--accept --expect <hash> [--set <key>=<value>...]]
+        [--set <key>=<value>...] [--accept --expect <hash>]
       the client's ideal customer profile
       beside the companies it won and lost (free Clay reads), as one
-      decision; --details shows every count. --accept approves the
-      profile printed with that hash, --set corrects a part first
+      decision; --details shows every count. --set shows what a
+      correction would save. --accept approves what was printed with
+      that hash
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
         [--not-a-secret]
       record a client decision

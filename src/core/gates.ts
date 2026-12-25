@@ -946,7 +946,7 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
 
 /** A plan no approval can pass is refused as that, whatever was typed: a printed `--as-is` command would only be refused in turn. */
 function refuseUnapprovable(f: Factory, state: PlayState, gate: "A" | "B"): void {
-  const problem = gate === "A" ? gateAArtifactProblem(f, state, state) : null;
+  const problem = gate === "A" ? gateAArtifactProblem(f, state, state) : gateBStandardsProblem(f, state, state);
   if (problem) throw new FactoryError(problem.message);
 }
 
@@ -1190,6 +1190,24 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
 }
 
 /**
+ * Why Publish would refuse this play whatever Gate B says: Gate A's approval ended when the client's standards changed,
+ * as a newly approved customer profile does. Only a replan under the new ones settles it. `command` starts that replan.
+ */
+export function gateBStandardsProblem(f: Factory, ref: PlayRef, state: PlayState): { message: string; check: string; command: string } | null {
+  if ((!buildsFunction(state.deliverable) && state.deliverable !== "workflow") || isGateApproved(f, ref, "A")) return null;
+  const byKey = (all: ReturnType<typeof loadStandards>) => new Map(all.map((s) => [s.key, canonical(s)]));
+  const [now, planned] = [byKey(loadStandards(f, ref.client)), byKey(standardsIn(playDir(f, ref)))];
+  const changed = [...new Set([...now.keys(), ...planned.keys()])].filter((k) => now.get(k) !== planned.get(k)).sort();
+  if (!changed.length) return null;
+  const where = refString(ref);
+  const why = `--comment "plan it again under the changed ${changed.join(", ")}"`;
+  // A function's Gate B only sends it back to Build, which needs the Gate A approval that just ended.
+  const command = state.deliverable === "workflow" ? `gw reject ${where} --gate B --to plan ${why}` : `gw stop ${where} --comment "the client's standards changed" && gw reopen ${where} --gate A ${why}`;
+  const check = `the client's standards changed since Gate A was approved (${changed.join(", ")}), so its approval no longer counts and Publish would stop`;
+  return { message: `Gate B: ${check}. Have it planned again: ${command}`, check, command };
+}
+
+/**
  * A plan's fieldMapRequest (new fields that duplicate mapped client fields) is a person's to allow: the token
  * binds their approval to this play, workspace, reviewed artifacts and the exact requests.
  */
@@ -1394,10 +1412,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let acknowledgedLive: Approval["acknowledgedLive"];
   let standingHoldouts: HoldoutsDecision | null = null;
   let undoAudienceUpdates: (() => string | null) | undefined;
-  if (d.gate === "A" && d.decision === "approved") {
-    const problem = gateAArtifactProblem(f, ref, state);
-    if (problem) throw new FactoryError(problem.message);
-  }
+  if (d.decision === "approved") refuseUnapprovable(f, state, d.gate);
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
   let acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []), refString(ref), (keys) => approveCommand(state, "A", { ...flags, ackTodos: [...(d.ackTodos ?? []), ...keys] }, d.comment, d.asIs === true)) : undefined;
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);

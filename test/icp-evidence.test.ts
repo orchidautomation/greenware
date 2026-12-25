@@ -1,7 +1,8 @@
 /** What the deals can and can't settle about a stated customer profile (ORCHID-745): the judging alone, with no Clay. */
 import { expect, test } from "bun:test";
 import { type Band, clear, type Company, extend, ICP_LIMITS, judge, shareRange, without } from "../src/core/icp-evidence.ts";
-import { type Bars, barsIn, type Rule } from "../src/core/icp-rule.ts";
+import { type Bars, barsIn } from "../src/core/icp-read.ts";
+import type { Rule } from "../src/core/icp-rule.ts";
 
 const BANDS: Band[] = [{ lo: 1, hi: 50 }, { lo: 51, hi: 200 }, { lo: 201, hi: 500 }, { lo: 501, hi: 1000 }, { lo: 1001, hi: 5000 }];
 const group = (industry: string, size: number, won: number, lost: number, more: Partial<Company> = {}): Company[] =>
@@ -162,4 +163,32 @@ test("the range of a share narrows with the sample", () => {
   expect(many.high - many.low).toBeLessThan(0.07);
   expect(shareRange(0, 0)).toEqual({ low: 0, high: 1 });
   expect(ICP_LIMITS.minAdded).toBe(10);
+});
+
+test("a drop is only suggested when its own win rate could still be half the rest's, whatever its size", () => {
+  const may = (companies: Company[]) => judge(companies, AB, BANDS, deals).dropped.map((x) => [x.key, x.may && Math.round(100 * x.may)]);
+  // Up to 22%, where the rest could be as low as 36%: still half as often.
+  expect(may([...group("a", 100, 16, 14), ...group("b", 100, 3, 32)])).toEqual([["b", 22]]);
+  // As few companies, and settled; more of them, and not.
+  expect(may([...group("a", 100, 80, 20), ...group("b", 100, 0, 30)])).toEqual([["b", undefined]]);
+  expect(may([...group("a", 100, 200, 200), ...group("b", 100, 80, 320)])).toEqual([["b", 24]]);
+});
+
+test("an addition is only suggested when it could win under half as often as the profile", () => {
+  const added = (b: Company[]) => extend([...group("a", 100, 18, 18), ...b], rule({ industries: ["a"] }), BANDS, NONE).added.map((x) => [x.key, x.may && Math.round(100 * x.may)]);
+  expect(added(group("b", 100, 26, 70))).toEqual([["b", 19]]);
+  expect(added(group("b", 100, 20, 20))).toEqual([["b", undefined]]);
+});
+
+test("a part the client closes, or nothing it says for sure, is never added to", () => {
+  const companies = [...group("a", 100, 20, 20), ...group("b", 100, 40, 40), ...group("a", 3000, 40, 40), ...group("a", 100, 40, 40, inCanada)];
+  const stated = rule({ industries: ["a"], countries: ["US"], size: { min: 51, max: 200 } });
+  expect(extend(companies, stated, BANDS, NONE).added.map((x) => x.part).sort()).toEqual(["countries", "industries", "size"]);
+  const only = (over: Bars["only"]) => extend(companies, stated, BANDS, { ...NONE, only: over }).added.map((x) => x.part).sort();
+  expect([only({ countries: ["US"] }), only({ industries: ["a"] }), only({ size: true })]).toEqual([["industries", "size"], ["countries", "size"], ["countries", "industries"]]);
+  expect(extend(companies, stated, BANDS, { ...NONE, unsettled: ["b is a stretch"] }).added).toEqual([]);
+  // With nothing stated as a limit, the words still hold.
+  const fresh = (bars: Bars) => extend(companies, rule({}), BANDS, bars, { fresh: true }).rule;
+  expect(fresh({ ...NONE, unsettled: ["b is a stretch"] })).toEqual(rule({}));
+  expect(fresh({ ...NONE, sizes: [{ min: 1, max: null }] }).size).toBeNull();
 });

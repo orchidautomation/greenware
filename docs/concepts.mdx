@@ -178,7 +178,7 @@ Research's structured requirements reach the stages that must honour them: Plan,
 - **Also target** as little as it takes to hold 80% of the wins, when the stated profile misses more than that.
 - **Keep what was stated.** Always there, and recommended whenever the deals can't settle the change.
 
-Three rules decide the rest. What is saved is exactly what you read: `--accept` needs the hash gw printed and refuses if anything behind it changed. An exclusion is never lost or contradicted. And when the deals can't settle something, the client's words stand, with one line that says why: a missed improvement costs less than confident bad advice.
+Three rules decide the rest. What is saved is exactly what you read: `--accept` needs the hash gw printed, which covers every count, warning and filter behind it, and a correction is shown before it can be saved. An exclusion is never lost or contradicted. And when the deals can't settle something, the client's words stand, with one line that says why: a missed improvement costs less than confident bad advice.
 
 **Dropping** is judged more strictly than adding, because a market dropped by mistake disappears from every play and nobody notices. Something stated is dropped only when all of these hold:
 
@@ -189,9 +189,13 @@ Three rules decide the rest. What is saved is exactly what you read: `--accept` 
 - It isn't where the money is: it brings in less than half as much per company as the rest. When most won deals have no amount in Clay, the output says that deal size isn't counted.
 - Won deals with no known type couldn't turn the answer.
 
+**Recommended or suggested.** A drop that passes all of these can still rest on few companies. When the 95% ranges leave room for the market to win at least half as often as the rest, the option says `(suggested)` and "It may win up to 22% of the time". An addition says it when the low end of its range is under half the profile's own win rate.
+
 Sizes are one scale, so neighbouring bands are judged together, and a size is cut only when the rest of the stated range does well.
 
-**Adding.** Each market is judged by itself: at least 10 companies, 5% of the wins, and a win rate at least half as good as the profile's own, also inside the finished profile. Nothing the client rules out is added. gw matches an exclusion to Clay's values only when the whole of it is a country, an industry or a size ("not in the US"); for any other ("exclude healthcare"), it adds nothing and says why.
+**Adding.** Each market is judged by itself: at least 10 companies, 5% of the wins, and a win rate at least half as good as the profile's own, also inside the finished profile. Nothing the client rules out is added, and "US only" closes the countries.
+
+**Reading the client's words.** A clause is a target only when gw knows every word in it: the market itself, and a short list of words that can only mean yes ("we sell to", "companies based in"). Any other word beside a market could turn it round, and a list of the ways to say no is never finished. So "Canada is a stretch", "ex-US" or a market under a heading gw doesn't know is no target, stays in the client's words, and stops every addition; `Check first` quotes it. Under a heading, label or column that says no (`Not a fit`, `Negative ICP`, `Avoid`), every line is an exclusion.
 
 **When nothing is recommended.** The change is still shown, but keeping what was stated is recommended when more than 5% of the companies couldn't be read; renewals can't be told from new business; deals have no close date; fewer than five losses are recorded, or nearly all of them come from the part it would drop, so other teams may not log theirs; more than one won company in five is blank on the part that would change; or too little would be left.
 
@@ -204,7 +208,7 @@ Sizes are one scale, so neighbouring bands are judged together, and a size is cu
 | Profile holds the wins | 80% | Below it, more than one win in five is a company every play would skip. It has to be clearly below: the top of the 95% range of the share is under 80% |
 | Far less often | under half the win rate | A smaller gap is ordinary variation between markets |
 | Adding a country or industry | 5% of the wins | A one-off win never widens the profile |
-| Adding anything | 10 companies | Enough to see that it isn't mostly lost. Under 30, the output says it rests on few |
+| Adding anything | 10 companies | Enough to see that it isn't mostly lost |
 | Wins and losses to compare with | 5 of each | With no losses recorded, every win rate is 100% |
 | Companies unread | 5% | More is a failed read, not chance: whole pages of one market may be missing |
 | Blank fields | 20% of won companies | With more, the blanks could change any answer about that field |
@@ -213,7 +217,7 @@ Sizes are one scale, so neighbouring bands are judged together, and a size is cu
 
 **What the CRM says is data.** A company size counts only when the whole value is a size. An industry or country counts only when it is one short line with no control characters, quotes, backticks, web or email addresses, and the saved rule quotes it. Everything else is left out and counted as blank, because every stage's agent reads the rule.
 
-**What is saved.** The rule in a sentence, and as a filter a play can run, with its count and date. What no filter can check is kept in the client's own words, in full; past 4,000 characters gw refuses rather than shorten it. Clay counts the filter twice, as a filter and as a query, and gw proposes it only when both agree. `clients/<id>/icp.proposed.json` holds the last reading and no stage sees it; `icp.json` holds the approved profile. Both hold counts, never a company or a person. The approval lasts until someone changes the `icp.company.default` standard's rule or its filter by hand, and gw says when that ended it. Adopting research's proposed standards later keeps it.
+**What is saved.** The rule in a sentence, and as a filter a play can run, with its count and date. What no filter can check is kept in the client's own words, in full; past 4,000 characters gw refuses rather than shorten it. An exclusion the filter doesn't keep out is listed as something gw can't check. What the standard already said about applying the rule follows the filter. Clay counts the filter twice, as a filter and as a query, and gw proposes it only when both agree. `clients/<id>/icp.proposed.json` holds the last reading and no stage sees it; `icp.json` holds the approved profile. Both hold counts, never a company or a person. The approval lasts until someone changes the `icp.company.default` standard's rule, its filter or how it is applied by hand, and gw says when that ended it. Adopting research's proposed standards later keeps it.
 
 **What plays do with it.** Every stage reads it with the client's other standards, and every plan already has to map each standard. A play that aims at other sizes or countries, or that marks the profile as not applying, shows one line at Gate A:
 

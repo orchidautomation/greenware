@@ -1,4 +1,5 @@
-import { type Bars, overlaps, type Rule, sizeInside, type SizeRange } from "./icp-rule.ts";
+import type { Bars } from "./icp-read.ts";
+import { overlaps, type Rule, sizeInside, type SizeRange } from "./icp-rule.ts";
 
 /**
  * What won and lost companies say about a stated customer profile (ORCHID-745): pure arithmetic, no Clay and no files.
@@ -155,6 +156,11 @@ export interface Judged extends Tally {
   why?: Why;
   /** The part that explains it, or that the deals can't tell apart from it. */
   by?: Part;
+  /**
+   * The counts still allow the opposite. For something dropped: how often it may win after all, which is at least half as
+   * often as the rest. For something added: how seldom, which is under half as often. Such a change is only suggested.
+   */
+  may?: number;
 }
 
 /** Something that looks poor by itself. */
@@ -287,8 +293,11 @@ export function judge(companies: readonly Company[], stated: Rule, bands: readon
   }
   const dropped = left.flatMap((d) => {
     const open = companies.filter((c) => !left.some((o) => o !== d && o.has(c)));
-    const by = PARTS.find((p) => p !== d.part && mixOf(open.filter(d.has), open.filter((c) => d.knows(c) && !d.has(c)), p, bands) === "inseparable");
-    return show(d, by ? { by } : {});
+    const [group, rest] = [open.filter(d.has), open.filter((c) => d.knows(c) && !d.has(c))];
+    const by = PARTS.find((p) => p !== d.part && mixOf(group, rest, p, bands) === "inseparable");
+    const [a, b] = [tallyOf(group), tallyOf(rest)];
+    const may = shareRange(a.won, sum(a)).high;
+    return show(d, { ...(by ? { by } : {}), ...(may >= ICP_LIMITS.poorRate * shareRange(b.won, sum(b)).low ? { may } : {}) });
   });
   // Said, so nobody reads its silence as a verdict.
   for (const part of ["industries", "countries"] as const) {
@@ -317,7 +326,8 @@ const within = (companies: readonly Company[], rule: Rule, parts: readonly Part[
 /**
  * The rule with as few countries, industries and sizes added as it takes to hold the wins, in the parts that don't. Each
  * is added for its own record, and stays only if it does well inside the finished rule too. `fresh`: nothing is stated,
- * so the parts with no limit get one, if a few values hold the wins. What was `dropped` never comes back this way.
+ * so the parts with no limit get one, if a few values hold the wins. What was `dropped` never comes back this way, and
+ * what the client's own words close, or may close, is never opened.
  */
 export function extend(companies: readonly Company[], rule: Rule, bands: readonly Band[], bars: Bars, { fresh = false, dropped = [] }: { fresh?: boolean; dropped?: readonly Judged[] } = {}): { rule: Rule; added: Judged[]; refused: Judged[] } {
   const out: Rule = { ...rule, also: [...rule.also] };
@@ -336,7 +346,7 @@ export function extend(companies: readonly Company[], rule: Rule, bands: readonl
     for (const g of groups.sort((a, b) => b.won - a.won || a.key.localeCompare(b.key))) {
       if (held >= ICP_LIMITS.holds * all || g.won < ICP_LIMITS.minShare * all) break;
       if (rule[part]?.includes(g.key) || dropped.some((d) => d.key === g.key)) continue;
-      const why: Why | null = bars[part].includes(g.key) ? "barred" : sum(g) < ICP_LIMITS.minAdded ? "few" : rate(g) < bar ? "poor" : bars.unsettled !== null ? "unsettled" : null;
+      const why: Why | null = bars.only[part] || bars[part].includes(g.key) ? "barred" : sum(g) < ICP_LIMITS.minAdded ? "few" : rate(g) < bar ? "poor" : bars.unsettled.length ? "unsettled" : null;
       if (why) {
         refused.push({ ...g, why });
         continue;
@@ -364,12 +374,14 @@ export function extend(companies: readonly Company[], rule: Rule, bands: readonl
         if (!stated && j < i) continue;
         const range = { min: lo !== null && lo <= 1 ? null : lo, max: hi === Infinity ? null : hi };
         const more = known.filter((c) => isNew(c) && inRange(c, range));
+        const ruledOut = (at: SizeRange) => Boolean(bars.only.size) || bars.sizes.some((b) => overlaps(b, at));
+        if (!stated && (ruledOut(range) || bars.unsettled.length)) continue;
         if (stated && (i || j)) {
           const groups = bands.map((b) => tallyOf(more.filter((c) => inBand(c.size!, b)))).filter((t) => sum(t) >= ICP_LIMITS.minAdded);
           const t = tallyOf(more);
           const newRanges = cutRanges(range, stated);
           if (dropped.some((d) => d.part === "size" && newRanges.some((r) => overlaps(r, d.key as SizeRange)))) continue;
-          const why: Why | null = newRanges.some((r) => bars.sizes.some((b) => overlaps(b, r))) ? "barred" : sum(t) < ICP_LIMITS.minAdded ? "few" : rate(t) < bar || groups.some((g) => rate(g) < bar) ? "poor" : bars.unsettled !== null ? "unsettled" : null;
+          const why: Why | null = newRanges.some(ruledOut) ? "barred" : sum(t) < ICP_LIMITS.minAdded ? "few" : rate(t) < bar || groups.some((g) => rate(g) < bar) ? "poor" : bars.unsettled.length ? "unsettled" : null;
           if (why) {
             if (newRanges.length === 1 && t.won >= ICP_LIMITS.minShare * won.length && (!blocked || t.won > blocked.won)) blocked = { part: "size", key: newRanges[0]!, ...t, why };
             continue;
@@ -402,6 +414,10 @@ export function extend(companies: readonly Company[], rule: Rule, bands: readonl
     else out[x.part] = out[x.part]!.filter((k) => k !== x.key);
     if (x.part === "size") for (let k = added.length - 1; k >= 0; k--) if (added[k]!.part === "size") added.splice(k, 1);
     i = 0;
+  }
+  for (const x of fresh ? [] : added) {
+    const may = shareRange(x.won, sum(x)).low;
+    if (may < bar) x.may = may;
   }
   return { rule: out, added, refused };
 }

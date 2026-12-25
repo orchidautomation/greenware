@@ -26,7 +26,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^workspace_check_unavailable\b/, "workspace_check_unavailable-exit-82"],
   [/clay_session_expired|Clay session expired/, "clay-session-expired--clay_session_expired-exit-78"],
   [/workspace\.json can't be used/, "workspacejson-cant-be-used-a-stage-stops-or-gw-doctor-reports-it"],
-  [/^Not saved: (?:this isn't the profile you read|the profile stated for .* changed since you read it|say which profile you read)|^--expect wants the 64-character hash gw client icp/, "gw-client-icp-not-saved-this-isnt-the-profile-you-read"],
+  [/^Not saved: (?:this isn't the profile you read|the profile stated for .* changed since you read it|say which profile you read)|^--expect wants the 12-character hash gw client icp|^Not saved: --expect [0-9a-f]+ says yes to/, "gw-client-icp-not-saved-this-isnt-the-profile-you-read"],
   [/^Not saved: it would target /, "gw-client-icp-not-saved-it-would-target--which-the-profile-rules-out"],
   [/^Not saved: a play couldn't run this profile/, "gw-client-icp-not-saved-a-play-couldnt-run-this-profile"],
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],

@@ -1,14 +1,17 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareStageContext } from "../src/core/context.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
-import { approvalEnded, approvedProfile, evidenceTables, ICP_LIMITS, ICP_STANDARD, icpDecision, icpPart, playsOnOldProfile, profileDeparture } from "../src/core/icp.ts";
+import { approvalEnded, approvedProfile, evidenceTables, ICP_LIMITS, ICP_STANDARD, icpDecision, icpPart, playsOnOldProfile, previewCorrections, profileDeparture } from "../src/core/icp.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
 import { fakeCrm, type Scenario } from "./icp-clay.ts";
+
+// Each reading runs a fake `clay` process per page, which a busy CI machine makes slow.
+setDefaultTimeout(60_000);
 
 const made: TempFactory[] = [];
 const before = process.env.GW_CLAY_BIN;
@@ -57,7 +60,7 @@ test("wins that contradict the stated size are one question, with the evidence a
   expect(asks[0]!.evidence).toBe("Of what was stated, only 46 of its 100 past wins (46%) fit. 51–199 employees: won 44 of 134 (33%). What was stated: 46 of 136 (34%).");
   // Share inside, win rate inside and outside, and the samples behind both.
   expect(fact(f, "size").evidence).toContain("46 of its 100 past wins (46%) fit. Won 46 of 136 (34%) inside and 54 of 164 (33%) outside.");
-  expect(asks[0]!.says).toBe('Companies with 51–2,000 employees; country: United States; industry: "Field Services". Also, as stated and not checked against deals: exclude competitors.');
+  expect(asks[0]!.says).toBe('Companies with 51–2,000 employees, based in the United States, whose industry is "Field Services". Also, as stated and not checked against deals: exclude competitors.');
   expect(evidenceTables(f, "acme")[0]!.rows[0]).toEqual({ label: "51–200", won: 44, lost: 90, rate: "33%" });
   // The filter was counted by Clay before it was proposed, and every call was a read.
   expect(calls().some((c) => c.startsWith("audiences records search-count --entity-type companies --filter"))).toBe(true);
@@ -80,7 +83,9 @@ test("a yes saves the filter, its count and the standard every play follows, and
   yes(f);
   await collect(f);
   expect(loadStandards(f, "acme")[0]!.version).toBe(2);
-  expect(icpPart.section(f, "acme")!.hash).toBe(s.hash);
+  const { hash } = icpPart.section(f, "acme")!;
+  await collect(f);
+  expect(icpPart.section(f, "acme")!.hash).toBe(hash);
   expect(fact(f, "rule")).toMatchObject({ state: "confirmed" });
   expect(fact(f, "rule").evidence).toContain("90 of its 100 past wins (90%) fit");
 });
@@ -150,7 +155,7 @@ test("a small sample is labelled and never drives a proposal", async () => {
 test("with nothing stated, enough wins propose a profile of their own", async () => {
   const { f } = client("smaller");
   await collect(f);
-  expect(fact(f, "rule").says).toBe("Companies with 51–1,000 employees; country: United States; industry: \"Field Services\".");
+  expect(fact(f, "rule").says).toBe("Companies with 51–1,000 employees, based in the United States, whose industry is \"Field Services\".");
   expect(fact(f, "rule").evidence).toStartWith("Nothing is stated.");
   expect(fact(f, "rule").ask).toMatchObject({ question: "Acme: should plays target where it wins?", options: [expect.stringContaining("Target where it wins. Plays target: 51–1,000 employees")] });
 });
@@ -229,7 +234,7 @@ test("a person's corrections are counted by Clay as they are saved, and one that
   yes(f, { size: "200-5,000", countries: "USA", also: "none" });
   expect(approvedProfile(f, "acme")).toMatchObject({ rule: { size: { min: 200, max: 5000 }, countries: ["United States"] }, cut: { count: 166 }, held: null });
   yes(f, { rule: "up to 500 employees in the United States" });
-  expect(loadStandards(f, "acme")[0]!.rule).toBe("Companies with up to 500 employees; country: United States.");
+  expect(loadStandards(f, "acme")[0]!.rule).toBe("Companies with up to 500 employees, based in the United States.");
 });
 
 test("a yes is only to what the person read: later counts, another person's answer and a changed statement are refused, and nothing is saved", async () => {
@@ -238,13 +243,14 @@ test("a yes is only to what the person read: later counts, another person's answ
   const read = icpPart.section(f, "acme")!.hash;
   const accept = (corrections: Record<string, string>) => () => icpPart.accept(f, "acme", corrections, "dana");
   expect(accept({})).toThrow("say which profile you read, with --expect <hash>");
-  expect(accept({ expect: read.slice(0, 12) })).toThrow("--expect wants the 64-character hash");
-  expect(accept({ expect: "0".repeat(64) })).toThrow("this isn't the profile you read.\nNow: recommended: Companies with 51–2,000 employees.");
+  expect(read).toMatch(/^[0-9a-f]{12}$/);
+  expect(accept({ expect: `${read}00` })).toThrow("--expect wants the 12-character hash");
+  expect(accept({ expect: "0".repeat(12) })).toThrow("this isn't the profile you read.\nNow: Recommended: Companies with 51–2,000 employees.");
   // The deals were read again, and now suggest something else.
   crmIsNow(f, { name: "poorOutside" });
   await collect(f);
   for (const more of [{}, { rule: "stated" }, { size: "50-1,000" }] as Record<string, string>[]) expect(accept({ expect: read, ...more })).toThrow("the deals were read again on 20");
-  expect(accept({ expect: read })).toThrow("You read: recommended: Companies with 51–2,000 employees. or: Companies with 200–2,000 employees.\nNow: to approve: Companies with 200–2,000 employees.");
+  expect(accept({ expect: read })).toThrow(/You read: Recommended: Companies with 51–2,000 employees\. Holds 90 of 100 .*\n  Or: Companies with 200–2,000 employees\. .*\n.*\nNow: Companies with 200–2,000 employees\.\n/);
   expect(standard(f)!.version).toBe(1);
   // Somebody else answered first.
   const both = icpPart.section(f, "acme")!.hash;
@@ -480,17 +486,143 @@ Of what was stated, only 46 of its 100 past wins (46%) fit.
 
 Option 1:  gw client icp acme --accept --expect ${hash}
 Option 2:  gw client icp acme --accept --expect ${hash} --set rule=stated
-To correct a part, add for example: --set size=50-1,000
+To correct a part and see what that saves:  gw client icp acme --set size=50-1,000
+Every count behind this:
 next: gw client icp acme --details
 `);
   expect(icp("--details").out).toMatch(/SIZE +WON +LOST +WIN RATE\n51–200 +44 +90 +33%/);
   const json = JSON.parse(icp("--json").out) as { decision: { hash: string }; section: { hash: string }; evidence: unknown[]; problems: unknown[] };
   expect([json.decision.hash, json.section.hash, json.evidence.length, json.problems]).toEqual([hash, hash, 3, []]);
-  expect(icp("--set", "size=50-1,000")).toMatchObject({ code: 2, err: expect.stringContaining("needs --accept") });
+  // A correction is shown first, whether or not a yes came with it, and saved only by the hash printed under it.
+  const first = icp("--set", "size=50-1,000");
+  expect(first.code).toBe(0);
+  expect(first.out).toStartWith(`Not saved yet. With your corrections, every play would follow:
+
+  Companies with 50–1,000 employees.
+  270 companies in Clay match it. Its share of the past wins is counted at the
+  next reading.
+
+To save exactly this:  gw client icp acme --accept --expect `);
+  const asked = icp("--accept", "--expect", hash, "--set", "size=50-1,000");
+  expect([asked.code, asked.out]).toEqual([1, first.out]);
+  expect(icp("--set", "deal_type=New")).toMatchObject({ code: 2, err: expect.stringContaining("needs --accept") });
   expect(icp("--expect", hash)).toMatchObject({ code: 2, err: expect.stringContaining("needs --accept") });
   expect(icp("--accept").err).toContain("say which profile you read, with --expect <hash>");
   expect(existsSync(join(f.root, "clients", "acme", "icp.json"))).toBe(false);
-}, 30_000);
+  // The whole command as printed, given to a shell.
+  const command = /To save exactly this: {2}gw (.*)/.exec(first.out)![1]!;
+  const saved = gw(...command.split(" ").slice(1));
+  expect([saved.code, saved.out.split("\n")[0]]).toEqual([0, "✓ Approved acme's customer profile. Every play follows it from now on, as the icp.company.default standard."]);
+  expect(standard(f)!.rule).toBe("Companies with 50–1,000 employees.");
+}, 60_000);
+
+test("a yes covers every count, warning and filter it was shown with", async () => {
+  // The same rule, the same recommendation and other numbers: 65 wins became 5.
+  const groups = (won: number, more: object = {}) => [{ size: 120, won, lost: 40, ...more }, { size: 120, industry: "Construction", won: 30, lost: 30 }];
+  const { f } = client({ name: "made", groups: groups(65) }, "51-500 employees");
+  await collect(f);
+  const { hash } = icpPart.section(f, "acme")!;
+  const refuses = async (s: Scenario, now: string) => {
+    crmIsNow(f, s);
+    await collect(f);
+    expect(standard(f)!.rule).toBe("51-500 employees");
+    let said = "";
+    try {
+      icpPart.accept(f, "acme", { expect: hash }, "dana");
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said).toContain("Not saved: this isn't the profile you read, because the deals were read again on 20");
+    expect(said).toContain(now);
+  };
+  await refuses({ name: "made", groups: groups(5) }, "Now: Stated in the icp.company.default standard (v1). 35 of its 35 past wins (100%) fit.");
+  // Only a deeper count moved: lost companies in one country.
+  await refuses({ name: "made", groups: [...groups(65).slice(0, 1), { size: 120, industry: "Dental", won: 30, lost: 30 }] }, "The decision reads the same, and the counts or the filter behind it differ (--details).");
+  // Read again with nothing changed, the first yes is good.
+  crmIsNow(f, { name: "made", groups: groups(65) });
+  await collect(f);
+  icpPart.accept(f, "acme", { expect: hash }, "dana");
+  expect(standard(f)!.version).toBe(2);
+});
+
+test("what a standard says about applying the profile is shown, covered by the yes, and kept after the filter", async () => {
+  const HOW = "Audience aud_1 minus the Do Not Target list; never include franchises";
+  const { f } = client("smaller");
+  const how = (implementation: string) => setStandard(f, "acme", { key: ICP_STANDARD, rule: "200-2,000 employees", implementation });
+  how(HOW);
+  await collect(f);
+  const d = icpDecision(f, "acme")!;
+  expect(d.how).toBe(HOW);
+  expect(fact(f, "how").says).toBe(`How to apply it: ${HOW}`);
+  // It may rule out a market, so nothing is added.
+  expect([d.options, d.checks.join()]).toEqual([[], expect.stringContaining('gw couldn\'t tell what "Audience aud_1 minus the Do Not Target list" and "never include franchises" rule out')]);
+  // Changed since: the yes was to the other one.
+  how("Audience aud_2");
+  expect(() => icpPart.accept(f, "acme", { expect: d.hash }, "dana")).toThrow(`You read: "200-2,000 employees ${HOW}"\nNow the icp.company.default standard (v2) says: "200-2,000 employees Audience aud_2"`);
+  how(HOW);
+  await collect(f);
+  yes(f);
+  expect(standard(f)!.implementation).toMatch(new RegExp(`^Filter on companies: \`.*\`; the same as a query: \`.*\`\\. 136 companies on 20..-..-..\\. Also apply, as set before: ${HOW}$`));
+  expect(approvedProfile(f, "acme")!.how).toBe(HOW);
+  // Kept once, however often it is approved, and when the rule is typed by hand.
+  yes(f, { size: "100-900" });
+  expect(standard(f)!.implementation.split(HOW).length).toBe(2);
+  setStandard(f, "acme", { key: ICP_STANDARD, rule: "20-40 employees" });
+  expect(standard(f)!.implementation).toBe(HOW);
+  await collect(f);
+  yes(f, { size: "100-900", how: "none" });
+  expect(standard(f)!.implementation).toMatch(/companies on 20..-..-..\.$/);
+  // Research's own proposal has one too.
+  rmSync(join(f.root, "clients", "acme", "standards.json"));
+  writeFileSync(join(f.root, "clients", "acme", "standards.proposed.json"), JSON.stringify({ standards: [{ key: ICP_STANDARD, rule: "200-2,000 employees", implementation: "never include subsidiaries" }] }));
+  await collect(f);
+  expect(icpDecision(f, "acme")!.how).toBe("never include subsidiaries");
+});
+
+test("a correction is saved only as it was shown", async () => {
+  const { f } = client("smaller", "200-2,000 employees; exclude agencies");
+  await collect(f);
+  const p = previewCorrections(f, "acme", { size: "100-900" });
+  expect(p).toMatchObject({ sentence: "Companies with 100–900 employees. Also, as stated and not checked against deals: exclude agencies.", count: 270, unchecked: ["exclude agencies"] });
+  expect(p.hash).toMatch(/^[0-9a-f]{12}$/);
+  expect(approvedProfile(f, "acme")).toBeNull();
+  const accept = (expect_: string, corrections: Record<string, string>) => () => icpPart.accept(f, "acme", { ...corrections, expect: expect_ }, "dana");
+  expect(accept(p.hash, { size: "100-901" })).toThrow(`--expect ${p.hash} says yes to size=100-900`);
+  expect(accept(p.hash, {})).toThrow("says yes to size=100-900");
+  // What it corrects was read again since, and says something else.
+  crmIsNow(f, { name: "poorOutside" });
+  await collect(f);
+  expect(accept(p.hash, { size: "100-900" })).toThrow("this isn't the profile you read");
+  const again = previewCorrections(f, "acme", { size: "100-900" });
+  accept(again.hash, { size: "100-900" })();
+  expect([standard(f)!.rule, approvedProfile(f, "acme")!.cut.count]).toEqual([again.sentence, again.count]);
+});
+
+test("a profile that contradicts itself is never offered, and one that only leaves out the middle stands", async () => {
+  const { f } = client("countries", "200-2,000 employees in the United States or France; never France");
+  await collect(f);
+  const d = icpDecision(f, "acme")!;
+  expect([d.accept, d.options.filter((o) => o.choice === "stated")]).toEqual([null, []]);
+  expect([...d.evidence, ...d.checks].join(" ")).toContain('it names France and also rules it out ("never France")');
+  expect(() => yes(f)).toThrow("it would target France, which the profile rules out");
+  yes(f, { countries: "United States" });
+  expect(approvedProfile(f, "acme")!.rule.countries).toEqual(["United States"]);
+  setStandard(f, "acme", { key: ICP_STANDARD, rule: "200-2,000 employees, but not 500-600" });
+  await collect(f);
+  expect(icpDecision(f, "acme")!.unchecked).toEqual(["not 500-600"]);
+  yes(f);
+  expect(standard(f)!.rule).toBe("Companies with 200–2,000 employees. Also, as stated and not checked against deals: not 500-600.");
+  // "US only" closes the countries to a correction as well.
+  setStandard(f, "acme", { key: ICP_STANDARD, rule: "200-2,000 employees, US only" });
+  await collect(f);
+  expect(() => yes(f, { countries: "United States, France" })).toThrow('it would target France, which the profile rules out ("US only")');
+});
+
+test("only what a play may still find is said to be unchecked", async () => {
+  const { f } = client("countries", "200-2,000 employees in the United States; never France; no resellers; must run Salesforce");
+  await collect(f);
+  expect(icpDecision(f, "acme")).toMatchObject({ words: ["never France", "no resellers", "must run Salesforce"], unchecked: ["no resellers"] });
+});
 
 test("gw client icp names the plays a yes leaves behind, and a standard changed by hand says the approval ended", async () => {
   const t = await factoryAtGateA();
@@ -504,7 +636,7 @@ test("gw client icp names the plays a yes leaves behind, and a standard changed 
   expect(playsOnOldProfile(f, "acme").map((x) => [x.ref, x.at])).toEqual([["acme/p-01", "Gate A"]]);
   // Waiting at Gate B, it is as much behind; one that finished isn't.
   savePlay(f, { ...play, stage: "gate_b" });
-  expect(playsOnOldProfile(f, "acme")).toEqual([{ ref: "acme/p-01", at: "Gate B", next: 'gw reject acme/p-01 --gate B --to plan --comment "plan it for the approved customer profile"' }]);
+  expect(playsOnOldProfile(f, "acme")).toEqual([{ ref: "acme/p-01", at: "Gate B", next: 'gw reject acme/p-01 --gate B --to plan --comment "plan it again under the changed icp.company.default"' }]);
   savePlay(f, { ...play, stage: "gate_b", status: "done" });
   expect(playsOnOldProfile(f, "acme")).toEqual([]);
   const changed = gw("standard", "acme", ICP_STANDARD, "--rule", "1,000+ employees");
@@ -519,5 +651,5 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
   writeFileSync(join(playDir(t.f, play), ".greenware", "context", "client", "icp.json"), "{ half");
   const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
   expect(lines.length).toBe(before_ + 1);
-  expect(lines.filter((l) => l.includes("damaged"))).toEqual(["gw can't say whether this play departs from acme's approved customer profile: its copy (acme/p-01/.greenware/context/client/icp.json) is damaged. A replan writes it again"]);
+  expect(lines.filter((l) => l.includes("damaged"))).toEqual(["Nobody can say whether this play departs from acme's approved customer profile, because its copy is damaged: acme/p-01/.greenware/context/client/icp.json. A replan writes it again"]);
 });

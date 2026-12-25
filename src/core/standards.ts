@@ -304,6 +304,11 @@ export function parseWriteSwitch(spec: string): WriteSwitch {
 
 /** How the approved customer profile's standard starts its implementation (icp.ts writes it). */
 export const ICP_FILTER = "Filter on companies: `";
+/** What a standard already said about applying its rule, kept after the filter. */
+export const ICP_HOW = "Also apply, as set before: ";
+const GENERATED = new RegExp(`^${ICP_FILTER}[^\`]*\`; the same as a query: \`[^\`]*\`\\. [\\d,]+ compan(?:y|ies) on \\d{4}-\\d\\d-\\d\\d\\.\\s*(?:${ICP_HOW})?`);
+/** How a standard says to apply its rule, without the filter gw wrote there. */
+export const howToApply = (implementation: string): string => implementation.replace(GENERATED, "").trim();
 
 /** Parse `--precedes "t_freecheck before findymail"`. */
 export function parsePrecedes(spec: string): Precedes {
@@ -340,8 +345,8 @@ export function setStandard(
     const requiresInput = keep(s.requiresInput, prev?.requiresInput);
     const precedes = keep(s.precedes, prev?.precedes);
     const writeSwitch = keep(s.writeSwitch, prev?.writeSwitch);
-    // The customer profile's filter was counted for its rule: a rule typed by hand doesn't keep it.
-    const kept = prev?.implementation.startsWith(ICP_FILTER) && rule.trim() !== prev.rule ? "" : prev?.implementation;
+    // The customer profile's filter was counted for its rule: a rule typed by hand doesn't keep it, only what a person said beside it.
+    const kept = prev && rule.trim() !== prev.rule ? howToApply(prev.implementation) : prev?.implementation;
     const next = Standard.parse({
       key: s.key,
       rule: rule.trim(),
