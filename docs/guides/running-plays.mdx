@@ -484,7 +484,7 @@ audience "Closed won" (audseg_123, companies): saved 1,204 → reviewed 4,812 re
 To apply the reviewed filter, approve again with --update-audience audseg_123. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.
 ```
 
-Updating keeps the audience's id, so a signal or workflow already watching it follows the new filter. When another play uses it, the lines say so. To apply it, name it:
+Updating keeps the audience's id, so a signal or workflow already watching it follows the new filter. When another play uses it, the lines say so. To apply it, run the command printed last, after `→`. It is the approval you typed, with the audience named:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --update-audience audseg_123

@@ -57,14 +57,17 @@ Score a play that a real model ran on it, from the play's saved audiences (sourc
 ```bash
 GW_HOME=<factory> bun scripts/twin-world.ts score closed-lost --play acme/<play>
 bun scripts/twin-world.ts score inbound-routing --records reached.json   # [{"record": "<email, domain or id>", "owner": "<Salesforce user id or HubSpot owner id>"}, …]
+bun scripts/twin-world.ts score lookalikes --records found.json          # [{"record": "<domain or id>", "owner": "<rep's id, or null>", "seed": <the won customer it came from>}, …]
 ```
 
 It prints `pass`, `precision`, `recall`, each missed, wrong or misrouted record with the reason, and `notes` on what it could not check. It exits 0 when the play is right, 1 when it isn't, and 2 when it can't be scored. `recordsRight` leaves routing out: `pass: false` with `recordsRight: true` means the right records went to the wrong people, or nobody said who got them.
 
 - **Give every row the play sent, repeats included.** Reaching a person or company twice is wrong, on any of their records. So is an id the workspace doesn't hold. An email or domain it doesn't hold is `unknown` and stops a pass.
 - **A subdomain is the company whose domain it is under:** `app.acme.example` is `acme.example`, and two hosts of one new company are a repeat. Names on a shared site (`a.weebly.com`) or a country ending (`a.co.uk`) stay apart; `src/clay/twin-world/hosts.ts` lists the endings it knows.
-- **`inbound-routing` and `lookalikes` need an `owner` on every row,** and don't pass without. It is a Salesforce user id (18 characters, or the first 15) or a HubSpot owner id; A lead goes to the account's owner; a customer's lead may also go to customer success. A lookalike goes to any active Account Executive.
-- **Where the owner left or is missing, the row goes to the fallback.** Write its owner as `null`, or as the person the play names, and pass their id: `--fallback <id>`. A fallback who left, or whom the CRM doesn't hold, fails. Three of the nine won customers that lookalikes start from belong to someone who left, so some lookalikes may go there too: at most half as many again as that third, so half of the rows, and half of the targets. A row doesn't say which customer it came from, so the scorer can't check them one by one. `notes` gives the counts.
+- **`inbound-routing` and `lookalikes` need an `owner` on every row,** and don't pass without. It is a Salesforce user id (18 characters, or the first 15) or a HubSpot owner id; a lead goes to the account's owner; a customer's lead may also go to customer success. A lookalike goes to any active Account Executive, or, where its row names a `seed`, to that won customer's owner.
+- **Where the owner left or is missing, the row goes to the fallback.** Write its owner as `null`, or as the person the play names, and pass their id: `--fallback <id>`. A fallback who left, or whom the CRM doesn't hold, fails.
+- **Give each lookalike the won customer whose owner it went to:** `"seed": 10470`, or that customer's domain. Three of the nine won customers that lookalikes start from belong to someone who left. With a seed, the row is checked exactly: lookalikes start from that customer, the company is in the same industry, and the row went to its owner, or, where they left, to the fallback (any Account Executive will do when the play names none).
+- **Without seeds the scorer can't always tell.** It accepts up to half of the rows, and half of the targets, with the fallback. A right play can send more, because the match it keeps may be one whose owner left. Over half, it does not pass the play, calls no row a mistake, and asks in `notes` for the seeds.
 - **In the other ideas an `owner` is optional.** In every idea, one who left or whom the CRM doesn't hold is a mistake.
 - **`--play` can't see who got each record,** so it never passes `inbound-routing`. It can't score `lookalikes`, whose saved audience is the won customers it starts from. Companies a lookalike play found that the workspace doesn't hold are listed as `netNew`; only their routing is judged.
 - **`--play` can't see what the workflow drops after its trigger,** and its `notes` say so. A play that removes duplicates in a later step can be right and still fail: score it with `--records`.
@@ -72,7 +75,8 @@ It prints `pass`, `precision`, `recall`, each missed, wrong or misrouted record 
 Known limits:
 
 - Two new companies on a shared site or country ending that `hosts.ts` lacks count as one, so the second is a repeat. It holds the common ones only: add an ending when a play finds companies on it.
-- A lookalike that should go to one Account Executive and goes to another passes. The rows don't say whose won customer each came from.
+- Without a `seed`, a lookalike that should go to one Account Executive and goes to another passes.
+- A `seed` is the play's own word. The scorer checks only that the two share an industry, since a sound play may match on size and country or on neither. So a play that names, for every company, a customer of its industry whose owner left would pass with every row at the fallback. `notes` counts the rows by such customer: look there when one has most of them. For a company the workspace doesn't hold, not even the industry can be checked, and `notes` says how many.
 
 Everything is generated from a fixed seed, so a change to `generate.ts` moves record ids. After one, run `bun scripts/twin-world.ts key` and read the diff; `test/twin-world.test.ts` fails while the key is out of date. The key is for scoring: never put it, or what it says, where a stage agent reads.
 

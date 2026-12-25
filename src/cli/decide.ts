@@ -10,6 +10,7 @@ import { type Next, nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { AudienceConsentError } from "../core/setup.ts";
 import { docsFor } from "./docs-links.ts";
 import type { Io } from "./drive.ts";
 import { forReader } from "./next-words.ts";
@@ -159,7 +160,9 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunI
   // The refusal is the answer; a next step that can't be worked out (the artifact the refusal names is unreadable) points at gw show.
   let next: string;
   try {
-    next = nextFor(play, nextStep(f, play, run));
+    const n = nextStep(f, play, run);
+    // The approval that was refused, with what it needs added, rather than one that would be refused the same way.
+    next = nextFor(play, e instanceof AudienceConsentError && e.command ? { ...n, command: e.command } : n);
   } catch {
     next = nextLine(`gw show ${refString(play)}`);
   }

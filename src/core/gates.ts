@@ -1408,7 +1408,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (gaps.length && !waiveGold && !standingHoldouts) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Supply the data, approve with --waive-gold "<reason>", or record once that ${ref.client} has no holdouts: gw client decide ${ref.client} verify.holdouts "none: <reason>".`);
     // Before setup writes anything: a duplicate of a mapped field is created only on the person's say.
     if (state.deliverable === "workflow") fieldMapWaiver = fieldMapConsent(f, ref, artifactHash, d.waiveFieldMap);
-    if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, { updateAudiences: d.updateAudiences, report: d.report }));
+    if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, {
+      updateAudiences: d.updateAudiences, report: d.report, approveWith: (ids) => approveCommand(state, "A", { ...flags, updateAudiences: ids }, d.comment, d.asIs === true),
+    }));
   }
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
     // A gw accept --fix rules only on what it names: a needs-a-human finding it left is a person's to rule on before anything publishes.

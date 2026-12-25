@@ -13,7 +13,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { collectClayFacts } from "../src/core/onboard.ts";
 import { playDir } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
-import { fallbackPlays, plays } from "./twin-world-plays.ts";
+import { fallbackPlays, matchedPlays, plays, seededPlays } from "./twin-world-plays.ts";
 
 /** The realistic twin workspace (ORCHID-747), read only through the Clay commands a play has. */
 
@@ -324,9 +324,12 @@ test("rows that went to the fallback are counted, and a note says how many may a
   const read = (name: string) => score(all[name]!.idea, all[name]!.rows, { fallback: all[name]!.fallback });
   const some = read("right lookalikes, those sent to the fallback named");
   expect(some.fallback).toBe(24);
-  expect(some.notes).toEqual([expect.stringMatching(/^24 of the 72 rows went to the fallback, Otis Brannigan\. 3 of the 9 won customers .* left or is missing\. .*at most that share and half as much again: 36 of these 72 rows.* can't be told from one whose owner left$/)]);
-  expect(read("lookalikes, one more to the fallback than may").misrouted[0]!.why).toBe("Too many went to the fallback: 37 of the 72 rows, where at most 36 may");
-  expect(read("lookalikes, every target to the fallback among 200 new companies").misrouted[0]!.why).toContain("72 of the 72 targets");
+  expect(some.notes).toEqual([expect.stringMatching(/^24 of the 72 rows that name no seed went to the fallback, Otis Brannigan\. 3 of the 9 won customers .* left or is missing\. .*at most that share and half as much again: 36 of these 72 rows.* can't be told from one whose owner left$/)]);
+  // Over that share it can't tell, and asks: a right play can go over it, so no row is called a mistake.
+  const over = read("lookalikes, one more to the fallback than may");
+  expect([over.pass, over.misrouted]).toEqual([false, []]);
+  expect(over.notes).toEqual([expect.stringMatching(/37 of the rows did, which can be right or wrong: this score can't tell, so it is not a pass\. Give each row the won customer it came from, as "seed"/)]);
+  expect(read("lookalikes, every target to the fallback among 200 new companies").notes[0]).toContain("72 of the targets did");
   expect(read("lookalikes, a fallback who left, and its rows with no owner").misrouted[0]).toEqual({ name: "the fallback", sentTo: "9006", why: "Callum Voskuijlen has left" });
   const { owners } = key.ideas["inbound-routing"];
   const leads = read("right leads, those nobody owns to the fallback named");
@@ -334,6 +337,43 @@ test("rows that went to the fallback are counted, and a note says how many may a
   expect(leads.notes).toEqual([`${leads.fallback} of the ${leads.right} rows went to the fallback, Otis Brannigan. Nobody active owns their accounts`]);
   // The three won customers whose owner left are in what a play can read.
   expect(Object.entries(key.ideas.lookalikes.seedOwners!).filter(([, o]) => o === null).map(([id]) => Number(id))).toEqual(where("companies", `audf_owner = "${key.reps.find((r) => !r.active)!.id}" and ${WON}`));
+});
+
+for (const [name, rows] of Object.entries(matchedPlays(key))) {
+  test(`the scorer passes lookalikes with seeds, and without them passes or can't tell: ${name}`, () => {
+    expect(score("lookalikes", rows)).toMatchObject({ pass: true, misrouted: [], fallback: rows.filter((r) => r.owner === null).length });
+    const bare = score("lookalikes", rows.map(({ record, owner }) => ({ record, owner })));
+    expect([bare.recordsRight, bare.misrouted]).toEqual([true, []]);
+    expect(bare.pass).toBe(rows.filter((r) => r.owner === null).length <= rows.length / 2);
+    expect(bare.notes.some((n) => n.includes("can't tell, so it is not a pass"))).toBe(!bare.pass);
+  });
+}
+
+test("eleven of those forty send more than half to the fallback, so they need their seeds", () => {
+  const all = Object.values(matchedPlays(key));
+  expect([all.length, all.filter((rows) => rows.filter((r) => r.owner === null).length > rows.length / 2).length]).toEqual([40, 11]);
+});
+
+for (const [name, { rows, fallback }] of Object.entries(seededPlays(key))) {
+  test(`the scorer ${name.startsWith("right") ? "passes" : "fails"} lookalikes that name their seeds: ${name}`, () => {
+    const s = score("lookalikes", rows, { fallback });
+    expect([s.pass, s.recordsRight]).toEqual([name.startsWith("right"), true]);
+  });
+}
+
+test("a seed that can't be right is named for what is wrong with it, and what a seed can't show is said", () => {
+  const all = seededPlays(key);
+  const why = (name: string) => score("lookalikes", all[name]!.rows, { fallback: all[name]!.fallback }).misrouted.map((m) => m.why);
+  expect(why("one with an active owner sent to the fallback")).toEqual([expect.stringMatching(/^It came from .+, whose owner is .+$/)]);
+  expect(why("one naming a seed of another industry")).toEqual([expect.stringMatching(/^It names .+ That one is in .+, and this company is in .+$/)]);
+  expect(why("one naming a won customer outside the winning industries")).toEqual([expect.stringMatching(/lookalikes start from no such customer$/)]);
+  expect(why("one sent to an Account Executive in place of the fallback named")).toEqual([expect.stringMatching(/so it goes to the fallback, Otis Brannigan$/)]);
+  const { notes } = score("lookalikes", all["right, new companies among them"]!.rows);
+  expect(notes[0]).toMatch(/^\d+ of the 272 rows went to the fallback\. By the seeds they name, \d+ came from won customers whose owner left or is missing: \d+ from .+ \(10470\)/);
+  expect(notes[1]).toMatch(/^200 of the rows name a seed that could not be compared/);
+  // A records file may hold seeds, and nothing else it doesn't know.
+  expect(parseRecords('[{"record": 1, "owner": null, "seed": 10470}]')).toEqual([{ record: 1, owner: null, seed: 10470 }]);
+  expect(() => parseRecords('[{"record": 1, "from": 10470}]')).toThrow('"seed"');
 });
 
 test("the script takes --fallback in any place, and refuses it without an id", () => {

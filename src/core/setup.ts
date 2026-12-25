@@ -454,11 +454,20 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
   return [...new Set([...(made ? [made] : []), ...using])].filter((p) => p !== refString(ref)).sort();
 }
 
+/** Gate A stops before it changes a saved audience the person didn't name. `command` approves again with every one of them named. */
+export class AudienceConsentError extends FactoryError {
+  constructor(message: string, readonly command: string | undefined) {
+    super(message);
+  }
+}
+
 export interface AudienceConsent {
   /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
   report?: (line: string) => void;
+  /** The approval as it was typed, with these saved audiences named instead. */
+  approveWith?: (updateAudiences: string[]) => string;
 }
 
 export interface Setup {
@@ -650,7 +659,8 @@ export function applySetup(
     return { ...c, savedCount, reviewedCount, lines };
   });
   if (changes.some((c) => !consented.has(c.id))) {
-    throw new FactoryError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`);
+    const ids = [...new Set(changes.map((c) => c.id))];
+    throw new AudienceConsentError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${ids.map((id) => `--update-audience ${id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`, consent.approveWith?.(ids));
   }
 
   // Existing tables.

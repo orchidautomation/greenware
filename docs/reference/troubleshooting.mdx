@@ -1014,7 +1014,7 @@ It refuses a difference of two or more (`DSL count X differs from AST count Y`),
 
 ### "Gate A won't change a saved audience without your consent"
 
-The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. Either approve again with the `--update-audience <id>` it names, which changes that audience's filter as you approve ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)), or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
+The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. To change that audience's filter as you approve, run the command printed after `→`: the approval you typed, with `--update-audience <id>` for each such audience ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)). Or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
 
 ### "--update-audience …: the plan of … names no saved audience with that id"
 
@@ -1064,9 +1064,9 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 ### `audience "…" filters on "…", a boolean field, with "maybe"`
 
-Plan failed on a held, staging or output audience written the short way, `"filter":"field:<field name>=<value>"`: the value can't be one of the field's type, so no saved filter could hold it. The message ends with a value that works. `boolean` takes `true` or `false` (`yes`, `no`, `1` and `0` are read as those), `number` takes digits, and `date` takes a day such as `2026-12-25`, which means that whole day in UTC, or a timestamp with its time zone. A `text`, `email` or `url` field takes anything.
+Plan failed on a held, staging or output audience written the short way, `"filter":"field:<field name>=<value>"`: the value can't be one of the field's type, so no saved filter could hold it. The message ends with a value that works. `boolean` takes `true` or `false` (`yes`, `no`, `1` and `0` are read as those), `number` takes up to 15 digits, with a decimal point or without (a longer one could be saved as another number, so give a long id a `text` field), and `date` takes a day such as `2026-12-25`, which means that whole day in UTC, or a timestamp with its time zone. A `text`, `email` or `url` field takes anything.
 
-Gate A writes the filter in the field's own type. An audience saved by an older Greenware with text for such a value shows as a changed filter (`the same cut, which an older Greenware saved with its value as text`). Approve again with the `--update-audience <id>` it names; the plan stays as it is.
+Gate A writes the filter in the field's own type. An audience saved by an older Greenware with text for such a value shows as a changed filter (`the same cut, which an older Greenware saved with its value as text`). Run the approval printed after `→`, which names the audience with `--update-audience <id>`; the plan stays as it is.
 
 ### `twin_unsupported`
 

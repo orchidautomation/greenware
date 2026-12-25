@@ -5,7 +5,8 @@
  *   bun scripts/twin-world.ts key [--check]                      write the key, or fail when the file is out of date
  *   bun scripts/twin-world.ts score <idea> --play <client>/<play>    score the records a play's plan points it at
  *   bun scripts/twin-world.ts score <idea> --records <file.json>     score these records: ids, domains, emails, or
- *                                                                {"record": …, "owner": "<Salesforce or HubSpot id>" or null}
+ *                                                                {"record": …, "owner": "<Salesforce or HubSpot id>" or null,
+ *                                                                 "seed": <for a lookalike, the won customer it came from>}
  *
  * --fallback <id>, with either: the rep the play sends a row to when its owner left or is missing. Without it, write that
  * row's owner as null.

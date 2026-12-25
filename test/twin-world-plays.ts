@@ -151,3 +151,80 @@ export function fallbackPlays(key: AnswerKey): Record<string, { idea: Idea; rows
     "leads, a fallback who doesn't exist": { idea: i, rows: routed(nobody), fallback: nobody },
   };
 }
+
+type SeededRow = { record: number; owner: string | null; seed: number };
+
+/**
+ * Right lookalike plays that hand each target to the owner of a won customer it matches: four ways to match, with the won
+ * customers in five orders, keeping the first match or the last, as removing duplicates by overwriting does.
+ */
+export function matchedPlays(key: AnswerKey): Record<string, SeededRow[]> {
+  const { target, oneOf, seedOwners } = key.ideas.lookalikes;
+  const { records, ...world } = realisticWorld();
+  const fields = new Map(records.companies.map((c) => [c.id, c.fields]));
+  const of = (id: number) => fields.get(id)!;
+  const size = (id: number) => Number(of(id).employees);
+  const won = (id: number) => world.deals(Date.now()).filter((d) => d.companyId === id && d.fields.is_won).map((d) => d.fields);
+  const text = (read: (id: number) => string) => (a: number, b: number) => read(a).localeCompare(read(b));
+  const orders: Record<string, (a: number, b: number) => number> = {
+    id: (a, b) => a - b, "close date": text((id) => won(id).filter((d) => d.opportunity_type === "New Business").map((d) => String(d.close_date)).sort().at(-1)!), name: text((id) => String(of(id).org_name)),
+    size: (a, b) => size(a) - size(b), amount: (a, b) => Math.max(...won(a).map((d) => Number(d.amount ?? 0))) - Math.max(...won(b).map((d) => Number(d.amount ?? 0))),
+  };
+  const industry = (seed: number, id: number) => of(seed).industry === of(id).industry;
+  const country = (seed: number, id: number) => of(seed).country === of(id).country;
+  const near = (seed: number, id: number) => size(id) >= size(seed) * 0.5 && size(id) <= size(seed) * 1.5;
+  const matches: Record<string, ((seed: number, id: number) => boolean)[]> = { industry: [industry], "industry and country": [industry, country], "industry and size": [industry, near], "industry, country and size": [industry, country, near] };
+  const found = [...target, ...oneOf.map(([one]) => one!)];
+  return Object.fromEntries(Object.entries(matches).flatMap(([by, rules]) => Object.entries(orders).flatMap(([order, compare]) => [0, -1].map((at) => {
+    const seeds = Object.keys(seedOwners!).map(Number).sort(compare);
+    const rows = found.map((record) => {
+      const all = seeds.filter((s) => rules.every((r) => r(s, record)));
+      const seed = (all.length ? all : seeds.filter((s) => industry(s, record))).at(at)!;
+      return { record, owner: seedOwners![seed]!, seed };
+    });
+    return [`by ${by}, won customers by ${order}, the ${at ? "last" : "first"} match kept`, rows] as const;
+  }))));
+}
+
+/** Lookalike plays whose rows name a seed. Named like `plays`: only "right …" may pass. */
+export function seededPlays(key: AnswerKey): Record<string, { rows: Targeted[]; fallback?: string }> {
+  const { seedOwners, seeds } = key.ideas.lookalikes;
+  const own = matchedPlays(key)["by industry, won customers by id, the last match kept"]!;
+  const aes = key.reps.filter((r) => r.active && r.title.includes("Account Executive"));
+  const vp = key.reps.find((r) => r.title === "VP Sales")!.id;
+  const { companies } = realisticWorld().records;
+  const domain = (id: number) => String(companies.find((c) => c.id === id)!.fields.domain);
+  const industry = (id: number) => companies.find((c) => c.id === id)!.fields.industry;
+  const orphans = Object.keys(seedOwners!).map(Number).filter((id) => seedOwners![id] === null);
+  const outside = seeds!.ids.find((id) => !(id in seedOwners!))!;
+  const active = own.find((r) => r.owner)!;
+  const orphan = own.find((r) => r.owner === null)!;
+  const but = (row: SeededRow, change: object) => own.map((r) => (r === row ? { ...r, ...change } : r));
+  const all = (change: (r: SeededRow, i: number) => object) => own.map((r, i) => ({ ...r, ...change(r, i) }));
+  const strangers = Array.from({ length: 200 }, (_, i) => ({ record: `new-${i}.example`, owner: active.owner, seed: active.seed }));
+  return {
+    "right, seeds as domains": { rows: all((r) => ({ seed: domain(r.seed) })) },
+    "right, seeds as text ids": { rows: all((r) => ({ seed: ` ${r.seed} ` })) },
+    "right, seeds as web addresses": { rows: all((r) => ({ seed: `https://www.${domain(r.seed)}/` })) },
+    "right, the fallback named": { rows: all((r) => ({ owner: r.owner ?? vp })), fallback: vp },
+    "right, the fallback an Account Executive with accounts of their own": { rows: all((r) => ({ owner: r.owner ?? aes[0]!.id })), fallback: aes[0]!.id },
+    "right, those of a won customer whose owner left shared among the Account Executives": { rows: all((r, i) => ({ owner: r.owner ?? aes[i % aes.length]!.id })) },
+    "right, new companies among them": { rows: [...own, ...strangers] },
+    "right, seeds only for those that went to the fallback": { rows: all((r) => (r.owner === null ? {} : { seed: undefined })) },
+    "one with an active owner sent to the fallback": { rows: but(active, { owner: null }) },
+    "one with an active owner sent to the fallback named": { rows: all((r) => ({ owner: r === active ? vp : r.owner ?? vp })), fallback: vp },
+    "one sent to another customer's owner": { rows: but(active, { owner: aes.find((r) => r.id !== active.owner)!.id }) },
+    "one sent to the rep who left": { rows: but(orphan, { owner: key.reps.find((r) => !r.active)!.id }) },
+    "one sent to an Account Executive in place of the fallback named": { rows: all((r) => ({ owner: r === orphan ? aes[0]!.id : r.owner ?? vp })), fallback: vp },
+    "every row sent to the fallback, with its own seed": { rows: all(() => ({ owner: null })) },
+    ...Object.fromEntries(orphans.map((seed) => [`every row sent to the fallback, naming ${seed}, whose owner left`, { rows: all(() => ({ owner: null, seed })) }])),
+    "one naming a seed of another industry": { rows: but(active, { owner: null, seed: orphans.find((id) => industry(id) !== industry(active.record))! }) },
+    "one naming a won customer outside the winning industries": { rows: but(orphan, { seed: outside }) },
+    "one naming itself": { rows: but(orphan, { seed: orphan.record }) },
+    "one naming a company the workspace doesn't hold": { rows: but(orphan, { seed: "found.example" }) },
+    "one naming an id the workspace doesn't hold": { rows: but(orphan, { seed: 999_999 }) },
+    "a new company with an active owner sent to the fallback": { rows: [...own, { ...strangers[0]!, owner: null }] },
+    "no seed for those that went to the fallback": { rows: all((r) => (r.owner === null ? { seed: null } : {})) },
+    "every target sent to the fallback with no seed, among 200 new companies with one": { rows: [...own.map(({ record }) => ({ record, owner: null })), ...strangers] },
+  };
+}
