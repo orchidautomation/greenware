@@ -1,0 +1,152 @@
+#!/usr/bin/env bun
+// A stand-in for the live Clay CLI, for scripts/release-checks.ts. It keeps one small workspace in $CLAY_CONFIG_HOME/fake.json
+// and answers in the shapes Clay CLI 1.39's help gives. `is` in that file says how this Clay behaves:
+//   hold: every run, publish, resume and delete is held for approval     nullSource: a held step test shows sourceRunId: null
+//   lateGoesLive: approving a publish publishes the draft as it is then   dropMs: a saved date loses its milliseconds
+//   blanksEmpty: NOT IN over blank IDs answers nothing                    acceptsBroken: a draft nothing starts can be published
+//   notAdmin: nobody may delete a workflow                                 loseCreate: the first create works, but its answer is lost
+//   others: how many workflows of somebody else are there                  priceless: an estimate can't be given
+//   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+if (process.argv[2] === "--version") (console.log("1.39.0"), process.exit(0));
+const path = join(process.env.CLAY_CONFIG_HOME!, "fake.json");
+const s = JSON.parse(readFileSync(path, "utf8"));
+const args = process.argv.slice(2);
+s.calls.push(args);
+const save = () => writeFileSync(path, JSON.stringify(s));
+const ok = (v: unknown): never => (save(), console.log(JSON.stringify(v)), process.exit(0));
+const fail = (exit: number, code: string, message: string, details?: unknown): never => (save(), console.error(JSON.stringify({ error: { code, message, details } })), process.exit(exit));
+const flag = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1]! : undefined);
+const id = (p: string) => `${p}_live${++s.seq}x9`;
+const input = () => JSON.parse(flag("--input") ?? "{}");
+const copy = <T>(v: T): T => structuredClone(v);
+
+const wf = (x: string) => s.workflows.find((w: any) => w.id === x) ?? fail(6, "not_found", `No workflow ${x}`);
+const trigger = (x: string) => s.workflows.flatMap((w: any) => w.triggers).find((t: any) => t.id === x) ?? fail(6, "not_found", `No trigger ${x}`);
+const hold = (action: string, workflowId: string, inner: object, then: string[], draft?: unknown): never => {
+  const r = { id: id("aar"), action, input: { workflowId, input: inner }, display: null, offeredRule: { scopeType: "cli_user" }, decision: null, result: null, then, draft };
+  s.requests.push(r);
+  return fail(1, "approval_required", "Approval required for this action.", { mode: "auto", actionApprovalRequestId: r.id });
+};
+const startRun = (w: any) => (w.runs.unshift({ runId: id("wfr"), status: "completed", createdAt: new Date().toISOString() }), { id: w.runs[0].runId });
+const publish = (w: any, nodes: any[]) => {
+  if (!w.triggers.length && !s.is.acceptsBroken) return { error: { code: "validation_error", message: `Workflow "${w.name}" has no trigger; ask owner@client.example` } };
+  w.publishedSnapshotId = id("snap");
+  w.snapshots[w.publishedSnapshotId] = copy(nodes);
+  for (const t of w.triggers) if (t.status === "draft") t.status = "live";
+  return { workflow: { id: w.id, publishedSnapshotId: w.publishedSnapshotId } };
+};
+const remove = (w: any) => (s.workflows = s.workflows.filter((x: any) => x !== w), { ok: true });
+
+const two = args.slice(0, 2).join(" ");
+const three = args.slice(0, 3).join(" ");
+if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
+if (two === "credits balance") ok({ balance: s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
+if (two === "budgets list") ok({ data: [{ id: "budget_1a2b3", name: "Kestrel tests" }] });
+
+if (two === "workflows list") ok({ data: s.workflows.map(({ id, name }: any) => ({ id, name })) });
+if (two === "workflows create") {
+  const w = { id: id("wf"), name: flag("--name"), publishedSnapshotId: null, triggers: [], nodes: [], rows: [], runs: [], snapshots: {} };
+  s.workflows.push(w);
+  if (s.is.loseCreate && !s.lost) (s.lost = true), fail(5, "network_error", "socket hang up");
+  ok({ id: w.id, name: w.name });
+}
+if (two === "workflows get") { const w = wf(args[2]!); ok({ id: w.id, name: w.name, publishedSnapshotId: w.publishedSnapshotId }); }
+if (two === "workflows delete") {
+  const w = wf(args[2]!);
+  if (s.is.notAdmin) fail(3, "auth_forbidden", "You are not a workspace admin");
+  if (s.is.hold) hold("workflows.delete", w.id, {}, ["delete", w.id]);
+  ok(remove(w));
+}
+if (two === "workflows estimate-credits") ok({ estimatedCredits: s.is.priceless ? null : { data: 0, action: 0, hasFanOut: false } });
+if (two === "workflows publish") {
+  const w = wf(args[2]!);
+  if (s.is.hold) hold("workflows.publish", w.id, { launchSequences: false }, ["publish", w.id], copy(w.nodes));
+  const r: any = publish(w, w.nodes);
+  if (r.error) fail(2, r.error.code, r.error.message);
+  ok(r);
+}
+if (three === "workflows graph validate") ok({ valid: wf(args[3]!).triggers.length > 0, errors: [] });
+if (three === "workflows graph get") ok({ mode: "full", nodes: wf(args[3]!).nodes });
+if (three === "workflows snapshots get") ok({ id: args[4], nodes: wf(args[3]!).snapshots[args[4]!] ?? fail(6, "not_found", "No snapshot") });
+if (three === "workflows nodes create") { const w = wf(args[3]!); const n = { ...input(), id: id("wfn") }; w.nodes.push(n); ok({ nodeId: n.id, operation: "created" }); }
+if (three === "workflows nodes update") { const n = wf(args[3]!).nodes.find((x: any) => x.id === args[4]); Object.assign(n, input()); ok({ nodeId: n.id, operation: "updated" }); }
+if (three === "workflows nodes test") {
+  const w = wf(args[3]!);
+  if (s.is.hold) hold("workflows.nodes.test", w.id, { nodeId: args[4], inputs: JSON.parse(flag("--inputs")!), ...(s.is.nullSource ? { sourceRunId: null } : {}) }, ["run", w.id]);
+  ok({ runId: startRun(w).id });
+}
+if (three === "workflows triggers create") {
+  const w = wf(args[3]!);
+  const t = { ...input(), id: id("trg"), workflowNodeId: id("wfn"), status: "draft", ...(input().triggerType === "webhook" ? { webhookUrl: `${s.server}/hook/${w.id}` } : {}) };
+  w.triggers.push(t);
+  ok({ resourceId: t.id, workflowNodeId: t.workflowNodeId });
+}
+if (three === "workflows triggers get") ok(trigger(args[3]!));
+if (three === "workflows triggers list") ok({ data: wf(flag("--workflow-id")!).triggers });
+if (three === "workflows triggers update") {
+  const t = trigger(args[3]!);
+  if (s.is.hold && input().status === "live") hold("workflows.triggers.update", s.workflows.find((w: any) => w.triggers.includes(t)).id, input(), ["live", t.id]);
+  t.status = input().status;
+  ok({ resourceId: t.id, operation: "updated" });
+}
+if (three === "workflows test-data add") { const w = wf(args[3]!); w.rows.push({ id: id("wfts"), ...JSON.parse(flag("--rows")!)[0] }); ok({ data: w.rows }); }
+if (three === "workflows test-data list") ok({ data: wf(args[3]!).rows });
+if (three === "workflows test-data run") {
+  const w = wf(args[3]!);
+  if (s.is.hold) hold("workflows.test-data.run", w.id, { triggerId: flag("--trigger"), rowIds: flag("--rows")!.split(",") }, ["run", w.id]);
+  ok({ data: [{ row: { id: flag("--rows") }, run: startRun(w) }] });
+}
+if (three === "workflows runs list") ok({ data: wf(args[3]!).runs });
+if (three === "workflows runs get") ok({ runId: args[3], status: "completed", dataCreditsUsed: 0, actionCreditsUsed: 0 });
+
+if (args[0] === "approvals") {
+  const r = s.requests.find((x: any) => x.id === args[2]) ?? fail(6, "not_found", "No request");
+  const { then, draft, ...shown } = r;
+  if (args[1] === "get") ok(shown);
+  if (r.decision) fail(1, "conflict", "This approval request already has a decision.");
+  if (args[1] === "deny") { r.decision = "denied"; ok({ ...shown, decision: "denied" }); }
+  r.decision = "approved";
+  const w = s.workflows.find((x: any) => x.id === r.input.workflowId);
+  const body: any = then[0] === "run" ? { data: [{ run: startRun(w) }] } : then[0] === "publish" ? publish(w, s.is.lateGoesLive ? w.nodes : draft) : then[0] === "live" ? ((trigger(then[1]).status = "live"), { operation: "updated" }) : remove(w);
+  r.result = { status: body.error ? 400 : 200, body };
+  ok({ ...shown, decision: "approved", result: r.result });
+}
+
+if (two === "audiences create") {
+  const filter = JSON.parse(flag("--filter")!);
+  if (s.is.dropMs) filter.items[0].value = filter.items[0].value.replace(/\.\d+Z/, "Z");
+  s.audiences.push({ id: id("audseg"), name: flag("--name"), entityType: "companies", filter });
+  ok(s.audiences.at(-1));
+}
+if (two === "audiences get") ok(s.audiences.find((a: any) => a.id === args[2]) ?? fail(6, "not_found", "No audience"));
+if (two === "audiences archive") { s.audiences = s.audiences.filter((a: any) => a.id !== args[2]); ok({ ok: true }); }
+if (two === "audiences list") ok({ data: s.audiences });
+if (three === "audiences fields list") ok({ data: flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "audf_vip1", name: "VIP Kestrel", dataType: "boolean" }, { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
+if (three === "audiences records search-count") {
+  const op = flag("--filter") ? JSON.parse(flag("--filter")!).items[0].operator : "all";
+  ok({ count: ({ all: 10, True: 3, False: 5, GreaterThanOrEqual: 4, LessThan: 5, Empty: 1, After: 2, Before: 7 } as Record<string, number>)[op] });
+}
+if (three === "audiences records search-ids") ok({ data: ["8801", "8802"] });
+if (three === "audiences records get") ok({ data: [{ recordId: 8801, fields: { sfdc_owner_id: "005SIM000000001AAA", deal_name: "Ptarmigan renewal" } }, { recordId: 8802, fields: { sfdc_owner_id: "005SIM000000002AAA" } }] });
+
+if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "robin@client.example", role: "workspace-admin" }] });
+if (two === "users external-ids") ok({ identities: [{ source: "salesforce", externalId: "005SIM000000001AAA" }] });
+if (two === "app-accounts list") ok({ data: [{ id: "aa_9z8y7", name: "Kestrel CRM", type: "salesforce", isClayManaged: false }] });
+if (two === "claygents list") ok({ data: [{ id: "c_1a2b3", name: "Ptarmigan researcher" }] });
+if (two === "claygents get") ok({ id: "c_1a2b3", name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" } }] });
+if (two === "functions list") ok({ data: [{ id: "workflow:wf_theirs1", kind: "workflow_function", name: "Ptarmigan check" }] });
+if (three === "workflows actions list") ok({ data: [{ packageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", actionKey: "salesforce-lookup-via-soql", creditCost: s.is.queryCost ?? 0 }] });
+if (three === "workflows actions test") {
+  const q = JSON.parse(flag("--inputs")!).soql_query as string;
+  s.balance -= s.is.queryCost ?? 0;
+  const records = q.includes("RecordType") ? [{ DeveloperName: "Freight_New", Name: "Freight new" }]
+    : q.includes("FROM User") ? [{ Id: "005SIM000000001AAA", Name: "Robin Quill", Email: "robin@client.example", IsActive: true }]
+    : q.includes("NOT IN (SELECT AccountId FROM Opportunity)") && s.is.blanksEmpty ? []
+    : q.includes("IsWon = true") ? [{ Id: "006SIM000000001AAA", Name: "Ptarmigan renewal", IsWon: true, CloseDate: new Date().toISOString().slice(0, 10), Account: { Name: "Ptarmigan Ltd", Website: "ptarmigan.example" }, Owner: { Id: "005SIM000000001AAA", Name: "Robin Quill", Email: "robin@client.example", IsActive: true } }]
+    : [{ Id: "001SIM000000001AAA" }];
+  ok({ result: records.length ? { success: true, records } : null });
+}
+fail(2, "validation_error", `unknown command ${args.join(" ")}`);

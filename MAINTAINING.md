@@ -80,6 +80,8 @@ bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict shou
 
 Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the script says. Each entry there names the release, the stop point, the message and the issue. When the check says an entry no longer fails, remove it. An unexpected failure keeps its temp folder and prints the command that removes it.
 
+**What only a person can check.** [RELEASE-CHECKS.md](RELEASE-CHECKS.md) is the one page for the rest: what needs a Mac, a real Herdr or live Clay. `bun scripts/release-checks.ts <a|b|c>` runs it and writes one result file, safe to hand to an agent. Parts B and C use a real Clay login, so only Brandon runs them; an agent rehearses them on a twin factory (`clay: twin`), where they reach no Clay. They call the pinned Clay CLI directly, not through `gw clay`: no play is involved, the calls aren't in the client's ledger, and the script has its own list of allowed commands (`scripts/release-checks/clay.ts`).
+
 ## What a release and a merge publish
 
 **Release files.** A release publishes `greenware.tar.gz` and `install.sh`, the two files the installer and `gw update` download. `greenware.sh` (the `site/` folder, on Vercel) redirects `curl` to the latest release's `install.sh` and browsers to this repo, so it never needs a redeploy for a release.
