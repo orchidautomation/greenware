@@ -290,6 +290,8 @@ export interface TestCall {
 export interface TestRefusal { code: string; message: string; hint: string; retryable: boolean }
 
 const HINT = "don't look for another way to run it. Mark the assertions that need it unverified, with this reason as the evidence, and go on. To make a write testable, Build reaches it only through a rules route on run_mode = live and sets run_mode to a fixed \"test\" in a merge step. A lookup Greenware can't judge needs no gate: it stays untested, and Gate B says so";
+/** Its receipt is missing, which the next one's won't be. */
+const anew = (call: TestCall): string => (call.unrecorded ? `start the test again and decide the request that one gets. If it is refused too, ${HINT}` : HINT);
 const AGAIN = "retry in a moment; if it keeps failing, mark what it would test unverified and go on";
 const unreadable = (what: string): TestRefusal => ({
   code: "made_event_unverifiable", retryable: true, message: `${what} can't be read, so whether this test would save or send something invented is unknown`, hint: AGAIN,
@@ -369,7 +371,7 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
     // A typed row may name a real record, so an update counts too.
     const worst = deciding(draftWrites(graph, trigger.ids, facts));
     if (worst?.failed) return noAnswerYet(whyNot(worst));
-    if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row ${notReal(from, refString(play))}, so what it says may never have happened: the run could save or send it` };
+    if (worst) return { code: "made_event_write", retryable: false, hint: anew(call), message: `${whyNot(worst)}. This test holds a row ${notReal(from, refString(play))}, so what it says may never have happened: the run could save or send it` };
   }
   return null;
 }
@@ -472,7 +474,7 @@ function stepRefusal(f: Factory, play: PlayRef, call: TestCall, graph: unknown, 
   if (!worst) return null;
   if (worst.failed) return noAnswerYet(whyNot(worst));
   return {
-    code: "made_event_write", retryable: false, hint: call.unrecorded ? `start the test again and decide the request that one gets. If it is refused too, ${HINT}` : HINT,
+    code: "made_event_write", retryable: false, hint: anew(call),
     message: `The step ${nameOf(worst)} ${worst.why}, and nothing that holds it off in the draft holds in a test of one step. ${why}, so the test could save or send something that never happened`,
   };
 }

@@ -276,6 +276,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const todoFlags = todos.map((_, i) => ` --ack-todo "<to-do ${i + 1}, once the user has seen it>"`).join("");
         const todoNote = todos.length ? `; Build needs ${todos.map((x) => `${x.key} (${cut(x.what, 120)})`).join(", ")}, which only the user can do: show them, and put each in --ack-todo only once they've seen it (Build stops on it until it's done)` : "";
         const review = gateReviewFiles(f, play, "A");
+        const replanned = play.replanned?.unseen ? `${play.replanned.why} ` : "";
         // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
         // the waivers or rulings: lead with the replan instead of a command that can only be refused.
         const missing = missingAudiences(loadCutCounts(playDir(f, play)));
@@ -325,7 +326,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: "approve_gate",
           command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`,
           needsHuman: true,
-          reason: `${play.replanned?.unseen ? `${play.replanned.why} ` : ""}Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}`,
+          reason: `${replanned}Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}`,
           review,
           alternatives: [reject],
         };

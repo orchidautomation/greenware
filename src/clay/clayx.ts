@@ -1119,7 +1119,7 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
  * Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; heldRows?: string[]; heldTyped?: true; unrecorded?: true; testNode?: string; sourceRun?: string; part?: true; fromSource?: true; byPerson?: true } {
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; heldRows?: string[]; heldTyped?: true; unrecorded?: true; testNode?: string; sourceRun?: string; part?: true; fromSource?: true; byPerson?: true; codeOnly?: true } {
   if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
     return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
@@ -1184,14 +1184,12 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
   const heldRows = mine ? mine.rows : shownRows;
   const sourceRun = mine?.sourceRun ?? (typeof held?.sourceRunId === "string" ? held.sourceRunId : undefined);
   const typed = !mine || mine.typed || held?.inputs !== undefined;
-  if (!mine && !testNode && !heldRows && (req.action === "workflows.run" || PART_ACTIONS.has(req.action))) {
-    return `Clay doesn't say what approval request ${id} would run, and Greenware has no receipt of it; start the test again and approve the request that one gets`;
-  }
   return {
     workflowId: wf, nodeId, ...(testNode ? { testNode } : {}), ...(heldRows ? { heldRows } : {}),
     ...(typed ? { heldTyped: true as const } : {}), ...(mine ? {} : { unrecorded: true as const }), ...(sourceRun ? { sourceRun } : {}),
     heldRuns: human?.operation === "run" ? heldRunCount(held) ?? mine?.rows?.length : undefined,
     ...(part || testNode ? { part: true as const } : {}), ...(!mine || mine.fromHere ? { fromSource: true as const } : {}), ...(mine?.byPerson ? { byPerson: true as const } : {}),
+    ...(req.action === "workflows.code.test" ? { codeOnly: true as const } : {}),
   };
 }
 
@@ -1530,6 +1528,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   let heldPart = false;
   let heldFromSource = false;
   let heldByPerson = false;
+  let heldCodeOnly = false;
   let starts: SpendStart | undefined;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
 
@@ -1630,6 +1629,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     heldPart = resolved.part === true;
     heldFromSource = resolved.fromSource === true;
     heldByPerson = resolved.byPerson === true;
+    heldCodeOnly = resolved.codeOnly === true;
     classified =
       o.stage === "publish"
         ? { cls: "gated", path: classified.path, reason: "approves publishing the Gate B-approved draft" }
@@ -2059,7 +2059,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         const reused = args.filter((a) => a === "--source-run" || a.startsWith("--source-run="));
         if (!approval && reused.length > 1) return deny(EXIT_DENIED, "test_call_unclear", `\`clay ${command}\` has --source-run more than once, so which run it would reuse is unclear; nothing was started`, { retryable: true, hint: "give --source-run once" });
         // A bare `runs test` carries no row and no input of anyone's.
-        const invented = approval || command !== "workflows runs test" || typedInputs !== undefined ? madeEventRefusal(o.factory, o.play, test, read) : null;
+        // A code test runs the code it was given and no step of the draft, so it has nothing to save with.
+        const invented = heldCodeOnly ? null : approval || command !== "workflows runs test" || typedInputs !== undefined ? madeEventRefusal(o.factory, o.play, test, read) : null;
         if (invented) return deny(EXIT_DENIED, invented.code, invented.message, { retryable: invented.retryable, hint: invented.hint });
         // Kept with the run: Build may take the step out again, and Gate B still has to say that it ran.
         leaves = stepsThatLeave(o.factory, o.play, test, (args) => (answers.has(args.join(" ")) ? answers.get(args.join(" ")) : read(args)));
