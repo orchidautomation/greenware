@@ -227,6 +227,19 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /**
+   * Build could only finish on a new plan, so the play went back to Plan by itself (ORCHID-739). That happens once: while
+   * this is on record, the next plan Build can't finish on stops for a person. `kept` is what the person had already
+   * said at Gate A and is not asked for again; `unseen` until they have decided the gate the new plan came back to.
+   */
+  replanned: z.object({
+    at: z.string(),
+    why: z.string(),
+    /** What Build's checks said, for the planner. */
+    errors: z.array(z.string()),
+    unseen: z.boolean(),
+    kept: z.object({ waiveGold: z.string().optional(), gaps: z.array(z.string()), todos: z.array(z.object({ key: z.string(), what: z.string() })), tables: z.array(z.string()) }),
+  }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
@@ -822,6 +835,9 @@ export const Verification = z.object({
   realRecordsTested: z.preprocess(asNumber, z.number().int().nonnegative()).catch(0),
   /** Written by the engine: how many of those rows came from a CSV file, and the files agents linked. Nobody can show that such a file is a person's own. */
   csvRows: z.object({ rows: z.number().int(), files: z.array(z.string()) }).optional().catch(undefined),
+  /** Written by the engine: the ones of a person's own test-rows file, and the ones copied from an earlier run. */
+  ownRows: z.number().int().positive().optional().catch(undefined),
+  runRows: z.number().int().positive().optional().catch(undefined),
 });
 export type Verification = z.infer<typeof Verification>;
 
@@ -998,6 +1014,8 @@ export const FactoryConfig = configObject({
     maestro: z.boolean().default(true),
   })
     .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
+  /** Notices when a play waits for a person or stops (notice-channels.ts). Unset is on, except in a `scripted` factory. */
+  notices: configObject({ desktop: z.boolean().optional(), slack: z.boolean().optional() }).optional(),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
 

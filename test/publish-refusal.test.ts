@@ -799,7 +799,7 @@ test("which publishes may still go live: one with no clear answer, whenever and 
   const now = () => earlierPublishes(t.f, loadPlay(t.f, ref));
   call("refused", {});
   call("quota", { exitCode: 1, unanswered: false });
-  call("held", { exitCode: 1, heldPublish: "aar_1" });
+  call("held", { exitCode: 1, heldRequest: "aar_1" });
   call("else", { exitCode: 5, play: "acme/other" });
   expect(now()).toMatchObject({ open: [], held: [{ id: "aar_1", settled: false }], running: false });
   call("timeout", { exitCode: 81 }); // as an older gw wrote it
@@ -813,7 +813,7 @@ test("which publishes may still go live: one with no clear answer, whenever and 
   expect(now().open).toEqual([]);
   for (const [id, outcome] of [["network", "happened"], ["timeout", "happened"], ["timeout", "did-not-happen"]] as const) expect(() => resolveInterruptedCall(t.f, "acme", id, outcome, { by: "pat" })).toThrow("An answer is final");
   // A second publish Clay holds on the same request is another call: the answer to the first says nothing about it.
-  call("held again", { exitCode: 1, heldPublish: "aar_1", ts: new Date().toISOString() });
+  call("held again", { exitCode: 1, heldRequest: "aar_1", ts: new Date().toISOString() });
   expect(now().held).toMatchObject([{ id: "aar_1", settled: false, ask: [{ callId: "held again" }] }]);
   expect(() => resolveInterruptedCall(t.f, "acme", "refused", "did-not-happen", { by: "pat" })).toThrow("has an answer from Clay");
 }, 60_000);

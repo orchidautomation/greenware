@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, resolveInterruptedCall, unanswered } from "./ledger.ts";
+import { heldPublish, isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, resolveInterruptedCall, unanswered } from "./ledger.ts";
 import { refString } from "./play.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -203,9 +203,10 @@ export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes 
   const open = sent.filter(isOpen);
   const held = new Map<string, PublishCall[]>();
   for (const c of sent) {
-    const id = "phase" in c || !c.heldPublish ? (c.args[0] === "approvals" ? c.args[2] : undefined) : c.heldPublish;
+    const request = "phase" in c ? undefined : heldPublish(c);
+    const id = request ?? (c.args[0] === "approvals" ? c.args[2] : undefined);
     // A call Clay clearly refused runs nothing, so it says nothing about the request either.
-    if (id && (isOpen(c) || c.resolution || ("heldPublish" in c && c.heldPublish) || refusedOnce(c))) held.set(id, [...(held.get(id) ?? []), c]);
+    if (id && (isOpen(c) || c.resolution || request || refusedOnce(c))) held.set(id, [...(held.get(id) ?? []), c]);
   }
   return {
     running: running.length > 0,

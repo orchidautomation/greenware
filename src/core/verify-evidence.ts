@@ -13,7 +13,7 @@ import { Contract, type PlayState, type SnapshotRecord, Verification } from "./s
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
-import { rowSources, uploadedFiles } from "./row-source.ts";
+import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
 
@@ -81,14 +81,14 @@ export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
 
 interface Dataset {
   /** Each test row's origin, and the trigger whose dataset holds it. */
-  rows: Map<string, { origin: string; trigger: string }>;
+  rows: Map<string, { origin: string; trigger: string; source: RowSource }>;
   triggers: Array<{ id: string; nodeId?: string; type: string }>;
 }
 
 function readDataset(f: Factory, play: PlayState): Dataset {
   const snap = snapshotOf(f, play);
   if (!snap) throw new FactoryError("Verify needs an engine-signed snapshot");
-  const sourceOf = rowSources(f, play.client, snap.workflowId);
+  const sourceOf = rowSources(f, play, snap.workflowId);
   const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId]) as { summary?: { triggers?: { id?: string; nodeId?: string; triggerType?: string }[] } } | undefined;
   if (!Array.isArray(graph?.summary?.triggers) || !graph.summary.triggers.length) throw new FactoryError("Cannot enumerate the draft's triggers");
   const rows: Dataset["rows"] = new Map();
@@ -107,7 +107,8 @@ function readDataset(f: Factory, play: PlayState): Dataset {
     for (const r of result.data) {
       if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
       // A row an agent typed counts as typed, whatever it said of itself.
-      rows.set(r.id, { origin: isRealOrigin(r.origin) && sourceOf(r) === "typed" ? "manual" : r.origin, trigger });
+      const source = sourceOf(r);
+      rows.set(r.id, { origin: isRealOrigin(r.origin) && source === "typed" ? "manual" : r.origin, trigger, source });
     }
   }
   return { rows, triggers };
@@ -262,8 +263,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   }
   if (!errors.length) {
     const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
-    const csv = [...real].filter((id) => dataset.get(id) === "csv" && !theirs.has(id));
-    recordRealRows(playDir(f, play), real.size, csvRowsOf(f, play, csv.map((id) => held.rows.get(id)?.trigger)));
+    recordRealRows(playDir(f, play), real.size, toldRows(f, play, [...real].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; })));
   }
   return errors;
 }
@@ -276,10 +276,17 @@ function rowsThroughAll(nodeId: string, path: readonly string[][], byNode: Reado
 
 const REAL_ROWS_HEADING = "## Real records tested";
 
-/** The tested rows that came from a CSV file, for Gate B: how many, and the files agents linked to their triggers. */
-export function csvRowsOf(f: Factory, play: PlayRef, triggers: readonly (string | undefined)[]): Verification["csvRows"] {
-  if (!triggers.length) return undefined;
-  return { rows: triggers.length, files: [...new Set(triggers)].flatMap((t) => (t ? uploadedFiles(f, play.client, t) : [])) };
+type ToldRows = Pick<Verification, "csvRows" | "ownRows" | "runRows">;
+
+/** What Gate B has to say of the counted rows that aren't plainly the client's own records: whose file they came from, or that they were copied from a run. */
+export function toldRows(f: Factory, play: PlayRef, rows: readonly { source: RowSource; trigger: string }[]): ToldRows {
+  const from = (source: RowSource) => rows.filter((r) => r.source === source);
+  const csv = from("csv");
+  return {
+    ...(csv.length ? { csvRows: { rows: csv.length, files: [...new Set(csv.map((r) => r.trigger))].flatMap((t) => uploadedFiles(f, play.client, t)) } } : {}),
+    ...(from("person").length ? { ownRows: from("person").length } : {}),
+    ...(from("run").length ? { runRows: from("run").length } : {}),
+  };
 }
 
 /**
@@ -287,13 +294,14 @@ export function csvRowsOf(f: Factory, play: PlayRef, triggers: readonly (string 
  * missing `realRecordsTested` is never a reason to fail, and Gate B must show the counted number. verification.md
  * gets a line saying so, since its prose may still give the other one.
  */
-export function recordRealRows(dir: string, counted: number, csvRows?: Verification["csvRows"]): void {
+export function recordRealRows(dir: string, counted: number, told: ToldRows = {}): void {
   const file = join(dir, "verification.json");
   const report = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
-  // The CSV rows are the engine's to say too, never Verify's.
-  const { csvRows: before, ...rest } = report;
+  // Where the rows came from is the engine's to say too, never Verify's.
+  const { csvRows, ownRows, runRows, ...rest } = report;
   const right = report.realRecordsTested === counted;
-  if (!right || canonical(before ?? null) !== canonical(csvRows ?? null)) writeJson(file, { ...rest, realRecordsTested: counted, ...(csvRows ? { csvRows } : {}) });
+  const next = { ...rest, realRecordsTested: counted, ...told };
+  if (canonical(report) !== canonical(next)) writeJson(file, next);
   if (right) return;
   const said = typeof report.realRecordsTested === "number" ? `verification.json said ${report.realRecordsTested}` : "verification.json gave no number";
   const prose = join(dir, "verification.md");

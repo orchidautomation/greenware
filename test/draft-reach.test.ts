@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import catalog from "../src/clay/action-catalog.json" with { type: "json" };
-import { type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
+import { type DraftFacts, draftWrites, leavesClay, neverLive, stepWrites } from "../src/core/draft-reach.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
 
@@ -130,6 +130,31 @@ describe("a value the draft seems to fix", () => {
     expect(call({})).toBe(0);
     expect(call({ nodeConfig: { inputMappingConfig: { "Dry Run": lit(false) } } })).toBe(1);
     expect(call({ nodeConfig: { inputs: { dryRun: false } } })).toBe(1);
+  });
+
+  test("what an agent step holds says nothing about the functions it can use: the agent picks their inputs", () => {
+    const inside = draft({
+      gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: pin("run_mode", "tn"), rulesConditionalConfig: when("run_mode", "live") },
+      task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
+    }, "wf_fn");
+    const facts = factsOf({ read: (args) => (args[1] === "snapshots" ? published("wf_fn", "s2", inside) : args[1] === "get" ? { publishedSnapshotId: "s2" } : undefined) });
+    const mode = { inputMappingConfig: { run_mode: lit("test") } };
+    const calls = (nodeType: string, onTool: boolean) => draft({ call: { nodeType, agentPrompt: "Research it", ...(onTool ? {} : mode), tools: [{ toolType: "clay_function", tableId: "wf_fn", ...(onTool ? mode : {}) }] } });
+    for (const onTool of [false, true]) {
+      // A tool step runs its function with these inputs, so there they count.
+      expect([onTool, whole(calls("tool", onTool), facts)]).toEqual([onTool, []]);
+      expect([onTool, whole(calls("agent", onTool), facts)]).toEqual([onTool, [expect.objectContaining({ name: "call", kind: "sends", why: expect.stringContaining('runs "task"') })]]);
+      // Nor is a send that the agent can still set off told as one that stays off after go-live.
+      expect(neverLive(calls("tool", onTool), calls("tool", onTool), facts, () => true)).toHaveLength(1);
+      expect(neverLive(calls("agent", onTool), calls("agent", onTool), facts, () => true)).toEqual([]);
+    }
+  });
+
+  test("nor does a declared write switch that an agent step holds at its dry-run value", () => {
+    const facts = factsOf({ switches: [{ function: "t_crm", writesWhen: { Production: true }, label: "x" }] });
+    const crm = (nodeType: string) => whole(draft({ crm: { nodeType, agentPrompt: "Research it", tools: [{ toolType: "clay_function", tableId: "t_crm", inputMappingConfig: { Production: lit(false) } }] } }), facts);
+    expect(crm("tool")).toEqual([]);
+    expect(crm("agent")).toEqual([expect.objectContaining({ kind: "unproven", declare: "t_crm" })]);
   });
 
   test("a route that only the draft's summary lists counts", () => {

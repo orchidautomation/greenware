@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
-import { appendJsonl, FactoryError } from "./fsutil.ts";
+import { appendJsonl, FactoryError, readFile } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import { parseRef, playDir } from "./play.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only resolveInterruptedCall
@@ -56,14 +57,14 @@ export interface LedgerCall {
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];
   heldTestId?: string;
-  /** The approval request Clay held a `workflows publish` on: nothing ran, and approving it publishes. */
-  heldPublish?: string;
   /** Whether the call may still have gone through, on one that failed without Clay refusing it (exit 1, 5, 81). An older gw's line has none. */
   unanswered?: boolean;
   /** Clay took the approval and refused what was approved, so nothing was published although the call itself went well. */
   refused?: true;
   /** What became of a call without an answer (`unanswered` below). Read from its `resolved` line, never written here. */
   resolution?: LedgerResolution;
+  /** The approval request Clay held this call on. The line's own `args` then say what an approval would run (src/clay/held.ts). */
+  heldRequest?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
   /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
@@ -72,7 +73,9 @@ export interface LedgerCall {
   agentRows?: string[];
   /** The rows of this agent's add were read and none said where it comes from. An older gw's receipt has no such mark. */
   rowsChecked?: true;
-  /** Of a `test-data add`: when its started line was written. Read from that line, never written here. */
+  /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
+  clayRows?: string[];
+  /** Of a call that changes test rows, or creates the workflow: when its started line was written. Read from that line, never written here. */
   began?: string;
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
@@ -127,12 +130,15 @@ export interface ResolvedCall extends LedgerStart {
 /** The two calls that put a play's workflow live: `workflows publish`, and approving the request Clay held it on. */
 export const isPublishCall = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && ["workflows publish", "approvals approve"].includes(c.args.slice(0, 2).join(" "));
 
+/** The approval request Clay held this publish on: nothing ran, and approving it publishes. */
+export const heldPublish = (c: LedgerCall): string | undefined => (isPublishCall(c) && c.args[0] === "workflows" ? c.heldRequest : undefined);
+
 /**
  * Whether Clay left open what became of a call: it timed out, or failed without a clear refusal. A publish Clay accepted
  * is open too, until a read shows it live. Calls from before v0.16.0 have no id to record an answer under.
  */
 export function unanswered(c: LedgerCall): boolean {
-  if (!c.callId || c.denied || c.heldPublish || c.refused) return false;
+  if (!c.callId || c.denied || heldPublish(c) || c.refused) return false;
   if (c.exitCode === 0) return isPublishCall(c);
   return c.unanswered ?? [1, 5, 81].includes(c.exitCode);
 }
@@ -178,7 +184,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
   const corrections = new Map<string, LedgerResolution>();
-  for (const line of existsSync(path) ? readFileSync(path, "utf8").split("\n") : []) {
+  for (const line of existsSync(path) ? readFile(path).split("\n") : []) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {
@@ -202,7 +208,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    const began = Array.isArray(e.args) && e.args[1] === "test-data" && e.args[2] === "add" && e.callId ? started.get(e.callId)?.ts : undefined;
+    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
     calls.push((began ? { ...e, began } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
@@ -229,7 +235,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
 const corrects = (first: LedgerResolution, outcome: ResolutionOutcome): boolean => first.outcome === "happened" && !first.seenLive && outcome === "did-not-happen";
 
 /** A publish Clay held has an answer, but whether the request went through once somebody approved it can be as open. */
-const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && c.heldPublish);
+const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && heldPublish(c));
 
 /**
  * Appends the answer to a call that has none: whether Clay did it. Only a call that was interrupted, or that Clay never
@@ -241,8 +247,10 @@ export function resolveInterruptedCall(
   clientId: string,
   callId: string,
   outcome: ResolutionOutcome,
-  o: { by: string; note?: string; now?: number; seenLive?: true },
+  o: { by: string; note?: string; now?: number; seenLive?: true; vouched?: Vouched },
 ): (LedgerStart | LedgerCall) & { resolution: LedgerResolution } {
+  // Only a person's words are checked: gw's own note names the snapshot it read.
+  if (!o.seenLive) refuseSecrets(o.note, "--note", o.vouched);
   const now = o.now ?? Date.now();
   const ledger = readLedger(f, clientId, now);
   const answered = ledger.calls.find((c) => c.callId === callId);
