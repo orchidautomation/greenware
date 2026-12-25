@@ -52,6 +52,8 @@ test("Gate A shows the holdout it has no data for; a reason given there and one 
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels", "y");
+  expect(loadApproval(t.f, ref, "B")).toBeNull();
+  await popup("approve", "Limited pilot with manual labels", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 

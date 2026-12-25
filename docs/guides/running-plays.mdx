@@ -1000,7 +1000,7 @@ acme/lookalikes-01  Gate B · gate · Gate B: approve publishing wf_twin1 at sna
 next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/lookalikes-01 --gate B --ack-no-standards
 ```
 
-`gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the measured data and action credits per run, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), what runs you started yourself cost, on a line of their own because the limit leaves them out (`not counted: 600 credits in 1 other run of this workflow that no test call of the play started`), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`; one key never approves. Then approve publishing that exact snapshot:
+`gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the measured data and action credits per run, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), what runs you started yourself cost, on a line of their own because the limit leaves them out (`not counted: 600 credits in 1 other run of this workflow that no test call of the play started`), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`, then for [anything the gate still needs](#what-an-approval-can-ask-for); one key never approves. Then approve publishing that exact snapshot:
 
 ```bash
 gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once acme has standards
@@ -1009,6 +1009,38 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
 On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
+
+### What an approval can ask for
+
+Some gates need more than `approve`: a holdout nobody verified, a client with no standards, a to-do still open. On the command line each is a flag, and a refused approval names it. The board and the gates popup ask instead, after you type `approve`: one thing at a time, what it means in plain words, and the word or the reason to type. Nothing is filled in for you. A blank, `yes`, or any other word leaves the gate open and approves nothing.
+
+At Gate A the review lists everything your approval says yes to (to-dos Build needs, tables it uses, fields it duplicates or adds past the limit, checks with no gold data), and `approve` answers all of it at once. Only what the list couldn't show is asked for after that.
+
+| Gate | It asks when | You type | The flag |
+| --- | --- | --- | --- |
+| A | approving changes a saved audience's filter, and the review didn't list it | `update` | `--update-audience` |
+| B | an assertion failed | a reason | `--accept-failed` |
+| B | an assertion or a holdout wasn't verified | a reason | `--accept-unverified` |
+| B | a published workflow has the same name or the same trigger | `keep` | `--ack-live` |
+| B | no client standard applies | `no standards` | `--ack-no-standards` |
+| B | a to-do is still open | `without` | `--ack-todo` |
+
+For example, at Gate B in the popup, stopping at the last step:
+
+```txt
+type approve · [r]eject · [s]kip › approve
+Not verified: A2.
+Reason to publish with A2 unverified (blank = wait) › Twin demo has no holdouts
+acme has no standards (who counts as a customer, who never to contact), so nothing checked the
+  workflow against any. To add one first: gw client standard acme
+Type no standards to publish without them (blank = wait) › no standards
+Still needs you: slack.connect: Connect Slack in Clay. Until then: no step that uses slack works.
+  Once it's done: gw todo done acme/lookalikes-01 slack.connect
+Type without to publish without it (blank = wait) › yes
+You didn't type "without", so nothing was approved. Nothing was decided: acme/lookalikes-01 stays at Gate B.
+```
+
+On the board, `esc` leaves the gate open too, and a reason that reads like "not yet" is asked again: type `as is` to keep it.
 
 ### Gate B records the cuts as recipes
 
@@ -1513,14 +1545,14 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 `gw board` opens a full-screen terminal board (`--plain` prints it once). It keeps your terminal's own background and colors, dark or light. The header counts the plays in each state: `✗ N stopped` counts every play that stopped, whether it failed, is blocked or a person stopped it with `gw stop`. Pick a play on the left and the right shows what it needs now:
 
 - **1 Plays:** what needs you first (stopped on a failure, questions, a gate), then what's running, then plays someone stopped, then finished ones, the same order as `gw status`. The cursor starts on the play that matters now: one with questions or at a gate, else one stopped on a failure, else a running one, else the one active most recently. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why (a play stopped with `gw stop` shows who stopped it and their whole reason, `stopped · Stopped by sam: Client paused the project`, cut only by the pane's width). A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
-- **2 Inbox:** the open questions, grouped under each play. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
-- **3 Gates:** `a` approves, `x` rejects with a comment.
+- **2 Inbox:** the open questions, grouped under each play, then the plays that stopped, each with why and what to run. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
+- **3 Gates:** `a` approves, `x` rejects with a comment. Approving asks for [anything else the gate needs](#what-an-approval-can-ask-for), one step at a time. On a plan that has to be planned again `a` opens no prompt: it names the failed checks and what to do, and `x` sends your words to the right stage.
 - **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph**, **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
   - **Spec, Plan and Cost** read as formatted documents: headings, bold, `code` in the accent color, indented lists, and tables drawn as aligned columns. A table too wide for the pane becomes one block per row, `column: value`.
   - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.
   - **Graph** draws the workflow in box characters when the drawing fits the pane, top to bottom with wrapped labels if left to right is too wide. A graph that doesn't fit either way (or has many branches joining) shows as an outline: each step, then where it goes, with each branch's label. No label is cut off.
 - **The cursor stays on the play or question you chose** when the list changes under it. If that row was decided somewhere else, keys do nothing until you move with `j` or `k`. Approving is bound to the review you opened: if a file changed meanwhile, nothing is approved and the board names the file.
-- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea (one that names another of your clients asks which client it is for first; `esc` starts nothing), `q` quits.
+- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, or one whose run stopped partway, `n` drops in a new idea (one that names another of your clients asks which client it is for first; `esc` starts nothing), `q` quits.
 
 **Now** is the tab the board opens on. It changes with the play's state and ends with the action, as a key and as the command:
 
@@ -1530,6 +1562,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
+| Stopped partway (its tab or terminal was closed mid-stage) | `Research stopped partway: …`, that nothing is running it, `r` runs the stage again (opening its tab again does too). The header counts it as stopped and the inbox lists it | red |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
 | Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, overlap, quiet), an old opt-out list or stale briefs, each with its command | green |

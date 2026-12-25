@@ -9,6 +9,7 @@ import type { Factory } from "../core/factory.ts";
 import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
+import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { gateAList } from "../core/gate-asks.ts";
 import { gateACommand } from "../core/gates.ts";
@@ -283,10 +284,23 @@ export function stoppedBanner(f: Factory, play: PlayState, running: string[] = [
   ];
 }
 
+/** A play that says it runs, with nobody running it: its tab was closed, Herdr was stopped, or gw was killed. */
+function interrupted(f: Factory, play: PlayState, reason: string): DetailLine[] {
+  return [
+    { text: `✗ ${stageDef(play.stage, play.deliverable).title} stopped partway: ${reason}.`, tone: "bad" },
+    { text: "" },
+    { text: "Nothing is running it now. Press r to run this stage again.", tone: "dim" },
+    ...nextLines(f, play),
+  ];
+}
+
 /** The Now panel for one play. */
 export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: NowOptions = {}): DetailLine[] {
   switch (play.status) {
-    case "running":
+    case "running": {
+      const run = inspectRun(f, play);
+      return run.state === "stale" ? interrupted(f, play, run.reason) : working(f, play, now);
+    }
     case "ready":
       return working(f, play, now);
     case "waiting_human":

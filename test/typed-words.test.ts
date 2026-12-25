@@ -653,18 +653,18 @@ test("as-is: the popup asks the same about a reason, and about words given with 
   // Without gold data Gate B needs a reason, so the popup asks for one.
   await atGateB(false);
   const why = "once Sam is back";
-  const cancelled = await popup(gatesPopup, ["approve", why, "y", "approve"]);
+  const cancelled = await popup(gatesPopup, ["approve", why, "no standards", "approve"]);
   expect(cancelled.out).toContain(`--accept-unverified "${why}" could mean a wait`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["approve", why, "y", "as is"]);
+  await popup(gatesPopup, ["approve", why, "no standards", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", acceptUnverified: why });
   t.cleanup();
   await atGateB(false);
   // as is covers the words it was typed for: a doubtful reason typed after it is asked about on its own.
-  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "cancel"]);
+  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "cancel"]);
   expect(later.out).toContain(`--accept-unverified "${why}" could mean a wait`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "as is"]);
+  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", comment: "Bob wants a copy", acceptUnverified: why });
   t.cleanup();
   await atGateA();

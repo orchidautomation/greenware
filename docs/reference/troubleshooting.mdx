@@ -1555,6 +1555,54 @@ Herdr updated itself while its server kept running, so the binary path panes inh
 
 That stage failed, and its Claude Code pane stays open so you can see what the agent did. The viewer and `gw show <client>/<play>` say why it stopped and what to run. `gw retry <client>/<play>` closes the pane and opens the next attempt in the same place; accepting, rejecting or answering past it closes it when the play reaches its next gate or question. Closing it by hand is fine too.
 
+If the pane has already closed, its agent had ended: what it showed last is in the play's folder, in `.greenware/panes/<stage>-<attempt>.txt`.
+
+### "Claude Code needs you to sign in (or finish its setup)"
+
+Claude Code in one of the play's panes shows its theme, sign-in or first-run screens. Greenware types nothing there. Finish them in the pane the message names (the maestro's, on the left, or the stage pane). The stage then starts by itself, and the maestro gets its introduction. Signing in once covers every pane: `claude` in any terminal does it too.
+
+### "The maestro has news waiting"
+
+The play moved on, and the maestro can't be told yet:
+
+- `answer the question in its pane on the left first`: it's asking your permission to run a command. Answer it.
+- `send or clear what you typed in its pane on the left first`: its box holds text you haven't sent.
+- `Greenware can't tell whether its pane on the left takes a message. Look at that pane.`: it shows something Greenware doesn't know, such as a menu. Close it, usually with `esc`.
+
+The message goes out by itself once the prompt is free, with where the play is at that moment. The viewer and `gw show <client>/<play>` are right all along, and you can answer or approve there without waiting.
+
+### "…'s pane was closed before the stage finished, so the stage stopped"
+
+Somebody closed the stage's pane, or Herdr did, while its agent was starting or working. Nothing the stage had written counts. Run it again:
+
+```bash
+gw retry acme/lookalikes-01
+```
+
+### "Claude Code ended in …'s pane before the stage finished"
+
+The Claude Code process in the stage's pane exited: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `plays/acme/lookalikes-01/.greenware/panes/research-1.txt`. Read that, then `gw retry <client>/<play>`.
+
+### "Claude Code took …'s instructions and stopped at once"
+
+Claude got the stage's instructions and gave its prompt straight back. Its pane is still open and shows why: usually no connection, a usage limit, or a sign-in that ran out. Fix that, then `gw retry <client>/<play>`.
+
+### "Claude Code never became ready in …'s pane"
+
+Claude started, but its prompt never came up, so Greenware sent it nothing. The pane is still open: look at what it shows, answer or close it, then `gw retry <client>/<play>`. If it shows an ordinary empty prompt, `gw herdr doctor` and `gw doctor` say whether Herdr or Claude Code needs an update.
+
+### "Left an old maestro pane open", "Left a stage's pane open" or "Left this play's old tab open"
+
+Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. A stage's pane left this way is titled `yours · …`.
+
+### "… can't be approved at Gate A as it is: replan needed"
+
+You pressed `a` on the board, or opened the gates popup, on a play whose plan fails today's checks. The lines under it are those checks. Reject it (`x` on the board, `r` in the popup) and say what to change, or only that it should be planned again: it goes back to the stage that has to run again. More in [replan needed](#a-play-at-a-gate-says-replan-needed).
+
+### "You didn't type …, so nothing was approved"
+
+The gate asked for one more thing and wants exactly the word it named, or a real reason. `yes`, `ok` and `approve` don't count there, so that nobody publishes past a missing standard or an unverified check by habit. The gate is still open. Approve again and type the word, or see [what an approval can ask for](/guides/running-plays#what-an-approval-can-ask-for) for what each one means.
+
 ### A play doesn't open in Herdr
 
 Greenware reopens play tabs at Herdr start-up only in the session you ran `gw herdr setup` in. In another session the startup hook prints "Greenware opens its plays in the Herdr session gw herdr setup set up (…), not this one" and does nothing; run `gw herdr setup` there to move it.

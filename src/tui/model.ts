@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
+import { inspectRun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
 import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
@@ -23,8 +24,12 @@ export interface BoardRow {
   ref: string;
   play: PlayState;
   cells: string[];
-  /** Minutes the play has been waiting on a human (questions, gate, manual, blocked), else null. */
+  /** Its state says running, but the process that ran it is gone (its tab was closed, Herdr was stopped): it stopped. */
+  dead: boolean;
+  /** Minutes the play has been waiting on a human (questions, gate, manual, blocked, a run that died), else null. */
   waitingMin: number | null;
+  /** What the play costs and has spent; null until its files could be read. */
+  credits: { perRun: number; atLeast: boolean; spent: number } | null;
 }
 
 export interface BoardModel {
@@ -41,10 +46,45 @@ export interface BoardModel {
   damaged: PlayDamage[];
 }
 
-function waitingSince(f: Factory, play: PlayState): string | null {
+function waitingSince(f: Factory, play: PlayState, dead: boolean): string | null {
+  if (dead) return play.updatedAt;
   if (!["waiting_human", "gate", "manual", "blocked"].includes(play.status) && !play.attention) return null;
   const ev = [...readEvents(f, play)].reverse().find((e) => e.type === "status.changed" && (e.data.to === play.status || e.data.to === "running"));
   return ev?.ts ?? play.updatedAt;
+}
+
+/** What `gw show` and the inbox call stopped partway: a play that says it runs, with nobody running it (ORCHID-781). */
+export const runDied = (f: Factory, play: PlayState): boolean => play.status === "running" && inspectRun(f, play).state === "stale";
+
+/** One play's row. Throws when one of the files it's made from can't be read. */
+export function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
+  const dead = runDied(f, play);
+  const since = waitingSince(f, play, dead);
+  const estimate = creditEstimate(f, play);
+  return {
+    ref: refString(play),
+    play,
+    dead,
+    cells: stageCells(play, dead),
+    waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null,
+    credits: { perRun: estimate?.total ?? 0, atLeast: Boolean(estimate?.atLeast), spent: spentCredits(f, play).total },
+  };
+}
+
+/** The board's totals over its rows. */
+export function boardModel(rows: BoardRow[], questions: number, damaged: PlayDamage[] = []): BoardModel {
+  const by = (...statuses: string[]) => rows.filter((r) => !r.dead && statuses.includes(r.play.status)).length;
+  const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
+  const sum = (of: (c: NonNullable<BoardRow["credits"]>) => number) => Math.round(rows.reduce((n, r) => n + (r.credits ? of(r.credits) : 0), 0) * 10) / 10;
+  return {
+    rows,
+    damaged,
+    counts: { running: by("running", "ready"), questions, gates: by("gate"), stopped: by("manual", "blocked", "stopped") + rows.filter((r) => r.dead).length, done: by("done") },
+    oldestWaitMin: waits.length ? Math.max(...waits) : null,
+    creditsSpent: sum((c) => c.spent),
+    creditsEstimatedPerRun: sum((c) => c.perRun),
+    creditsAtLeast: rows.some((r) => r.credits?.atLeast),
+  };
 }
 
 /**
@@ -54,47 +94,26 @@ function waitingSince(f: Factory, play: PlayState): string | null {
 export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
   const damaged = damagedPlays(f, client);
   const bad = new Set(damaged.map((d) => d.ref));
-  const read = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p)))).flatMap((play) => {
+  const read = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f).flatMap((play) => {
     try {
-      const since = waitingSince(f, play);
-      const row: BoardRow = { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
-      const questions = play.status === "waiting_human" ? openQuestions(loadQuestions(f, play)).length : 0;
-      return [{ row, questions, estimate: creditEstimate(f, play), spent: spentCredits(f, play).total }];
+      return [{ row: boardRow(f, play, now), questions: play.status === "waiting_human" ? openQuestions(loadQuestions(f, play)).length : 0 }];
     } catch (e) {
       damaged.push(damageFrom(f, play, e)); // a file went bad since damagedPlays looked
       return [];
     }
   });
-  const rows = read.map((r) => r.row);
-  const estimates = read.map((r) => r.estimate);
-  const by = (s: string) => rows.filter((r) => r.play.status === s).length;
-  const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
-  return {
-    rows,
-    damaged,
-    counts: {
-      running: by("running") + by("ready"),
-      questions: read.reduce((n, r) => n + r.questions, 0),
-      gates: by("gate"),
-      stopped: by("manual") + by("blocked") + by("stopped"),
-      done: by("done"),
-    },
-    oldestWaitMin: waits.length ? Math.max(...waits) : null,
-    creditsSpent: Math.round(read.reduce((n, r) => n + r.spent, 0) * 10) / 10,
-    creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
-    creditsAtLeast: estimates.some((e) => e?.atLeast),
-  };
+  return boardModel(read.map((r) => r.row), read.reduce((n, r) => n + r.questions, 0), damaged);
 }
 
 /**
  * The row the board's cursor starts on (ORCHID-303): the first play with questions or at a gate, else one that
- * stopped on a failure (manual, blocked), else a running one, else the most recently active (its last update).
+ * stopped on a failure (manual, blocked, a run that died), else a running one, else the most recently active (its last update).
  * 0 on an empty board.
  */
 export function initialSelection(rows: BoardRow[]): number {
-  const first = (statuses: string[]) => rows.findIndex((r) => statuses.includes(r.play.status));
+  const status = (r: BoardRow) => (r.dead ? "manual" : r.play.status);
   for (const statuses of [["waiting_human", "gate"], ["manual", "blocked"], ["running", "ready"]]) {
-    const i = first(statuses);
+    const i = rows.findIndex((r) => statuses.includes(status(r)));
     if (i >= 0) return i;
   }
   return rows.reduce((best, r, i) => (Date.parse(r.play.updatedAt) > Date.parse(rows[best]!.play.updatedAt) ? i : best), 0);
@@ -102,7 +121,7 @@ export function initialSelection(rows: BoardRow[]): number {
 
 /** The refs of the board's running plays (the header's "running" count: running or about to run its next stage). */
 export function runningRefs(rows: BoardRow[]): string[] {
-  return rows.filter((r) => r.play.status === "running" || r.play.status === "ready").map((r) => r.ref);
+  return rows.filter((r) => !r.dead && (r.play.status === "running" || r.play.status === "ready")).map((r) => r.ref);
 }
 
 export const DETAIL_TABS = ["Now", "Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;

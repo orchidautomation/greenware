@@ -1738,19 +1738,25 @@ export const fieldMapToken = (f: Factory, ref: PlayRef, artifactHash: string, re
  * binds their approval to this play, workspace, reviewed artifacts and the exact requests.
  */
 function fieldMapConsent(f: Factory, ref: PlayRef, artifactHash: string, token: string | undefined): Approval["fieldMapWaiver"] {
-  const requests = loadPrereqs(playDir(f, ref))?.fieldMapRequest ?? [];
-  if (!requests.length) {
+  const ask = fieldMapAsk(f, ref, artifactHash);
+  if (!ask) {
     if (token !== undefined) throw new FactoryError("--waive-field-map: this plan asks for no field-map exception; approve without it.");
     return undefined;
   }
-  const fields = requests.map(({ field, concept, reason }) => ({ field, concept, reason }));
-  const expected = fieldMapToken(f, ref, artifactHash, requests);
-  if (token !== expected) {
+  if (token !== ask.token) {
     throw new FactoryError(
-      `Gate A: the plan creates fields that duplicate the client's mapped ones: ${fields.map((r) => `"${r.field}" (fields.${r.concept}: ${r.reason})`).join("; ")}. To allow exactly these, approve with --waive-field-map ${expected}; or reject so the plan uses the client's fields.`,
+      `Gate A: the plan creates fields that duplicate the client's mapped ones: ${ask.fields.map((r) => `"${r.field}" (fields.${r.concept}: ${r.reason})`).join("; ")}. To allow exactly these, approve with --waive-field-map ${ask.token}; or reject so the plan uses the client's fields.`,
     );
   }
-  return { token: expected, fields };
+  return ask;
+}
+
+/** The exception the plan asks for and the token that allows exactly it, or null when it asks for none. */
+export function fieldMapAsk(f: Factory, ref: PlayRef, artifactHash: string): NonNullable<Approval["fieldMapWaiver"]> | null {
+  const requests = loadPrereqs(playDir(f, ref))?.fieldMapRequest ?? [];
+  if (!requests.length) return null;
+  const fields = requests.map(({ field, concept, reason }) => ({ field, concept, reason }));
+  return { token: fieldMapToken(f, ref, artifactHash, requests), fields };
 }
 
 /** Everything a gate decision keeps in the person's words. They reach approvals/, feedback/, questions.*, plan.md and events.jsonl. */
