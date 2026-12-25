@@ -498,18 +498,27 @@ You vouch that nothing in it sends or changes anything, as it is set up now. Cla
 ### gw client reps
 
 ```bash
-gw client reps <id> [--refresh] [--accept] [--rep "<owner-id> = ..."]... [--json]
+gw client reps <id> [--refresh] [--accept --expect <hash>] [--rep "<owner-id> = ..."]... [--json]
 ```
 
 The client's sales reps: CRM owner ID, name, work email, whether they left and who takes over. Every play that hands work to a rep uses this one list, and [Gate A asks](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks) about an owner who isn't on it.
 
 The first run reads who owns the client's won and open deals, and the names where Clay's users are linked to the CRM's. The reads are free and change nothing. `--refresh` reads them again.
 
-- `--accept` confirms every name and email Clay gave. Someone Clay has no name for stays unconfirmed.
-- `--rep` adds or corrects one, and can be repeated: `005… = Riley Novak, riley@acme.example`, or `005… = left, Riley Novak takes over`, or `005… = left` when nobody does yet. Whoever takes over must be on the list and active. If any entry can't be used, or holds a password, key or login, nothing is saved.
+- `--accept` saves every name and email Clay gave, as active. `--expect` takes the hash printed with the names, so a yes counts only for what you saw: without it, or when Clay has said something else since, nothing is saved and the names are shown. Someone Clay has no name for, or whose name there says they left, stays unconfirmed.
+- `--rep` adds or corrects one, and can be repeated: `005… = Riley Novak, riley@acme.example, active`, or `005… = left, Riley Novak takes over`, or `005… = left, nobody takes over` when nobody does yet. Whoever takes over must be on the list and active. If any entry can't be used, or holds a password, key or login, nothing is saved.
+
+Words that don't say all of it save nothing. The command shows how they read, with the command that saves exactly that:
 
 ```text
-$ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+$ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example'
+Nothing was saved yet. That reads as: 005SIM000000001AAA → Riley Novak, riley@acme.example, active. If that is right: gw client reps acme --rep "005SIM000000001AAA = Riley Novak, riley@acme.example, active"
+```
+
+A name that says someone is gone or in doubt, such as `Sam Idris (left)` or `unsure`, is refused. When it is somebody's real name, put it in quotes, as the message shows: `005… = "Jordan Left", jordan@acme.example, active`.
+
+```text
+$ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000002AAA = left, Riley Novak takes over'
 ✓ Saved 2 reps of acme. Every play that hands work to a rep uses this list.
 
 OWNER ID            NAME         WORK EMAIL          NOW                 DEALS                     CONFIRMED

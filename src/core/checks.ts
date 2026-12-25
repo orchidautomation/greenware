@@ -1,7 +1,7 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
@@ -269,7 +269,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
         if (supErrors.length) return supErrors;
       }
     }
-    const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt);
+    const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt, (args) => answerOf(checkRead(f, play, "build", args)));
     if (reps.errors.length) return reps.errors;
     repsHash = reps.hash;
     repsUnchecked = reps.trustsList;

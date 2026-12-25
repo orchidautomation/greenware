@@ -7,7 +7,7 @@ import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
-import { repsRuling } from "./play-reps.ts";
+import { repsReadBack, repsRuling } from "./play-reps.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -20,7 +20,8 @@ import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
 import { bare, bareId, type DecisionAction, decisionsText, type DecisionOption, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, yesIsPlain } from "./gate-decisions.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+export { setAside } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
@@ -732,7 +733,7 @@ const fresh = (lines: readonly string[], known: string): string[] => lines.filte
 export function holdWords(e: WordsRefused, before?: HeldWords): HeldWords {
   const { settled, means, asked, open } = e.parts;
   // The approval that was refused already had the record of what was set aside. `before` holds those words themselves.
-  const typed = (lines: string[]) => lines.filter((l) => !before || !l.startsWith(SET_ASIDE));
+  const typed = (lines: string[]) => lines.filter((l) => !before || !isSetAside(l));
   const left = typed(e.parts.left);
   const earlier = fresh(before?.aside ?? [], e.words);
   return { answers: joinWords(...settled, ...asked), settled, means, replaced: fresh(before?.replaced ?? [], e.words), aside: [...earlier, ...left.filter((l) => !asked.includes(l))], waiting: [...earlier, ...left], said: joinWords(...earlier, before ? typed(linesOf(e.words)).join("\n") : e.words), canStand: e.canStand, needed: e.isReason, open };
@@ -1395,7 +1396,11 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const toConfirm = sorted.refused.every((x) => sorted.confirm.some((c) => c.line === x));
   const shown = new Set(sorted.confirm.flatMap((c) => c.names));
   const back = ruledOn({ ...withAsIs, open: open.filter((d) => shown.has(d.name)) });
+  // Who a rep is gets saved, so the person sees what gw makes of it, and the command says it in full.
+  const reps = gate === "A" ? repsReadBack(f, state, withAsIs) : null;
+  const inFull = (line: string) => (reps ? line.replaceAll(reps.answer, reps.inFull) : line);
   const told = back.map((x) => {
+    if (reps && x.name === reps.name) return `${x.question} ${reps.reads}`;
     const pick = withAsIs.picked.get(x.name);
     if (!pick) return `${x.question} → "${x.ruling}"`;
     const which = pick.recommended ? "the recommended option" : pick.action === "later" ? "for after go-live" : "not the recommended option";
@@ -1412,7 +1417,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest]))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words)}.`,
+    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest])))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words)}.`,
     words,
     canStand,
     { ...settled, left: sorted.refused },
@@ -1596,9 +1601,6 @@ export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typ
   }
 }
 
-const SET_ASIDE = "Typed at the gate and set aside before approving: ";
-/** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
-export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(" / ")}`;
 
 /** Why approving Gate A would be refused on the play's artifacts alone (see gateAArtifactProblem). */
 export interface GateAArtifactProblem {
@@ -1826,7 +1828,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     throw wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags);
   }
   // Who a client's reps are is saved on the client's own private list. From here on the approval says only that the list is used.
-  const repsSaid = d.gate === "A" && read && state.deliverable === "workflow" ? repsRuling(f, ref, read, d.comment, d.by ?? process.env.USER ?? "human") : null;
+  const repsSaid = d.gate === "A" && read && state.deliverable === "workflow" ? repsRuling(f, state, read, d.comment, d.by ?? process.env.USER ?? "human", Array.isArray(d.asIs) ? d.asIs : [], (text, name) => answersFor(readerOf(state, pending, read!.open)(text), read!.open).includes(name)) : null;
   if (repsSaid && read && repsSaid.comment !== d.comment) {
     d = { ...d, comment: repsSaid.comment };
     read = { ...sortWords(state, repsSaid.comment, pending, read.open, true), open: read.open, live: read.live };

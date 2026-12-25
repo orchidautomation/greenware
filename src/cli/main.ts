@@ -329,15 +329,17 @@ Clients
       you name. It never overrides a column or a tool that writes. A wrong
       declaration could let a test send something real. Without an id, list
       the declared ones; --revoke takes one back
-  gw client reps <id> [--refresh] [--accept] [--rep "<owner-id> = ..."]...
-        [--json]
+  gw client reps <id> [--refresh] [--accept --expect <hash>]
+        [--rep "<owner-id> = ..."]... [--json]
       the client's sales reps: CRM owner ID, name, work email, whether they
       left and who takes over. Every play that hands work to a rep uses
       this list, and Gate A asks about an owner who isn't on it. The first
       run reads who owns the won and open deals, and names where Clay has
-      them (free, read-only); --refresh reads them again. --accept confirms
-      the names shown. --rep adds or corrects one: "005... = Riley Novak,
-      riley@acme.example", or "005... = left, Riley Novak takes over"
+      them (free, read-only); --refresh reads them again. --accept saves the
+      names shown as active, with the --expect printed beside them. --rep
+      adds or corrects one: "005... = Riley Novak, riley@acme.example,
+      active", or "005... = left, Riley Novak takes over". Words that don't
+      say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--not-a-secret] [--json]
       record what a Clay call that never answered did, once you have
@@ -2328,7 +2330,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "reps") {
     const { clientReps, renderReps, repsJson } = await import("./client-reps.ts");
-    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), rep: p.list("rep"), by: process.env.USER ?? "human" });
+    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), rep: p.list("rep"), by: process.env.USER ?? "human" });
     if (io.json) io.emit(repsJson(cid, view));
     else console.log(renderReps(cid, view));
     return 0;

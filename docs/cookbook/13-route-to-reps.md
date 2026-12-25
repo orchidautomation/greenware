@@ -32,16 +32,20 @@ OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
 
 Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
 ! Clay's users couldn't be read, so no name or email is proposed.
-next: gw client reps acme --rep '005SIM000000001AAA = <name>, <work email>'
+
+For someone who left, write "left, " and who takes over.
+next: gw client reps acme --rep '005SIM000000001AAA = <name, work email, active>'
 ```
 
 Say who they are, and who left:
 
 ```bash
-gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000002AAA = left, Riley Novak takes over'
 ```
 
-Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check. `gw client reps acme --accept` confirms them. Nobody receives anything until a person has confirmed them.
+Write it in full like this and it is saved. Anything shorter or less clear is shown back as Greenware reads it (`005SIM000000001AAA → Riley Novak, riley@acme.example, active`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
+
+Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. Nobody receives anything until a person has confirmed them.
 
 | The record's owner | What happens |
 |---|---|
@@ -66,10 +70,12 @@ Without this, nothing will be handed off: no deal owner of acme has a confirmed 
 Answer in the approval. It is saved for this play and the next ones:
 
 ```bash
-gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example"
+gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example, active"
 ```
 
-An answer in your own words is shown back to you first, with the same command and `--as-is` to run if it is right.
+The answer is shown back to you first, as Greenware reads it, with the command to run if it is right. The names and addresses go on the client's list only: the approval records that the list is used.
+
+Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their address was corrected, it has to go back to Build before it can be published.
 
 With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000002AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
 
