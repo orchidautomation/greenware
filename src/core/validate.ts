@@ -9,6 +9,7 @@ import { checkDecisionConstraints } from "./decision-constraints.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, triggerTypesIn } from "../clay/triggers.ts";
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
+import { planQueryErrors } from "./plan-queries.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
@@ -1074,6 +1075,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       // a value outside it must fail here and go back to the planner, not crash Gate A (ORCHID-564).
       if (existsSync(join(dir, "contract.json"))) checkPlannedContract(dir, errors);
       errors.push(...checkContractAgainstPlan(dir));
+      errors.push(...planQueryErrors(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
       checkInPlaceUpdates(dir, errors, prereqs);

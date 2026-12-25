@@ -685,6 +685,18 @@ Verify tests each of those assertions against your answer as you gave it, and Ga
 
 Rule on it in your words, naming the question: `gw approve … --gate A --comment "Q1: keep US + UK"` to build as planned with your ruling, or `gw reject … --gate A --comment "Q1: keep US + UK"` to replan. Once a ruling of yours names the question, a later replan can keep that deviation without asking again. When the plan follows your answer, the line reads `plan.md: <the line that cites it>`.
 
+### What Gate A says about the plan's Salesforce queries
+
+When a query is certain to fail in Salesforce, Plan fails on it and the planner fixes it before you see the plan. What the check can't settle is a line at Gate A:
+
+```txt
+Guess: nothing confirms for this client's Salesforce RecordType.DeveloperName 'New_Business' (Find won deals). If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce
+Not checked in the plan's Salesforce queries: the query of Find accounts, which the plan doesn't write out
+Values put into a Salesforce query: nothing says {{company}} (Find leads) is escaped, so an apostrophe or a backslash in it can break the query or change what it finds
+```
+
+A value Research read from Clay's synced deals, such as `rt_new_business`, doesn't count as confirmed: Salesforce may store the deal type under another name. Neither does a value read on simulated Clay, whose Salesforce is made up. [What each line means and what to do](/reference/troubleshooting#plan-fails-salesforce-would-refuse-or-never-match-the-query-of).
+
 ### After you update Greenware
 
 A play waiting at Gate A was planned under the `gw` that ran its Plan. If you update while it waits and the new release's checks refuse its plan, the board says so instead of asking for a review:

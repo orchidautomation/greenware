@@ -1,5 +1,8 @@
+import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, soqlTests } from "./soql.ts";
+import { RECORD_TYPES, recordTypeId } from "./twin-record-types.ts";
 import { crmTables, deals, OWNER_ID, RECORDS } from "./twin-records.ts";
 import { isObject, simulatedId } from "./twin-simulate.ts";
+import { answerSoql, named, type Row, sameId, soqlAssumed, soqlGaps, type Tables } from "./twin-soql.ts";
 
 /**
  * The simulated Salesforce, HubSpot and Slack behind the recorded handoff actions
@@ -13,8 +16,6 @@ import { isObject, simulatedId } from "./twin-simulate.ts";
  * that rests on one says so in `assumed`, which the step's output shows as `simulatorAssumption`; a refusal says so in its note.
  */
 
-type Value = string | number | boolean | null;
-type Row = Record<string, Value>;
 type Inputs = Record<string, unknown>;
 export interface Answer {
   /** What the action returned; null when a lookup found nothing. */
@@ -81,13 +82,12 @@ const SMALL: Record<string, () => Row[]> = {
   Opportunity: () => deals().map((d) => ({
     Id: id("006", d.id), Name: `${d.companyId === 101 ? "Northwind" : "Globex"} ${d.id}`, AccountId: d.companyId === 101 ? NORTHWIND : GLOBEX, OwnerId: d.fields.owner_id!, StageName: d.fields.stage!,
     IsClosed: d.fields.is_closed!, IsWon: d.fields.is_won!, Amount: d.fields.amount!, CloseDate: d.fields.close_date!,
+    RecordTypeId: recordTypeId(d.fields.opportunity_type), CreatedDate: `${new Date(Date.parse(String(d.fields.close_date)) - 60 * 86_400_000).toISOString().slice(0, 10)}T15:00:00.000+0000`,
   })),
+  RecordType: () => RECORD_TYPES.map((r) => ({ ...r })),
 };
-const tables = () => crmTables() ?? SMALL;
+const tables = (): Tables => crmTables() ?? SMALL;
 const users = () => tables().User!() as (typeof REP)[];
-/** The relationships a SOQL query may follow, by the field that holds the related record's Id. */
-const RELATED = new Map([["owner", { by: "OwnerId", object: "User" }], ["account", { by: "AccountId", object: "Account" }]]);
-const CONSTANTS = new Map<string, Value>([["true", true], ["false", false], ["null", null]]);
 
 /** A missing input, or a step set up in a way that can't work. */
 class Refused extends Error {}
@@ -97,31 +97,7 @@ const notSimulated = (what: string) => new Refused(`Simulated Clay does not mode
 
 const blank = (v: unknown) => v === undefined || v === null || (typeof v === "string" && !v.trim());
 const lower = (v: unknown) => String(v ?? "").toLowerCase();
-const named = <T>(all: Record<string, T>, name: string): string | undefined => Object.keys(all).find((k) => k.toLowerCase() === name.toLowerCase());
-/** SOQL's LIKE: `%` is any text, `_` one character. It goes back only to the last `%`, so no pattern is slow. */
-function like(text: string, pattern: string): boolean {
-  let at = 0;
-  let p = 0;
-  let star = -1;
-  let from = 0;
-  while (at < text.length) {
-    if (pattern[p] === "%") {
-      star = p++;
-      from = at;
-    } else if (p < pattern.length && (pattern[p] === "_" || pattern[p] === text[at])) {
-      p++;
-      at++;
-    } else if (star >= 0) {
-      p = star + 1;
-      at = ++from;
-    } else return false;
-  }
-  return !pattern.slice(p).replace(/%/g, "");
-}
-const RECORD_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 const isIdField = (field: string) => /^(?:Id|\w+Id)$/.test(field);
-/** A Salesforce Id is 15 characters, or the same 15 and a 3-character checksum. */
-const sameId = (a: unknown, b: unknown) => !blank(a) && !blank(b) && String(a).slice(0, 15) === String(b).slice(0, 15);
 function assertId(value: unknown, field: string): void {
   if (!RECORD_ID.test(String(value ?? ""))) throw new Refused(`${field} ${JSON.stringify(value ?? null)} is not a Salesforce record Id. Salesforce refuses a query or a write with a malformed Id, a blank one included`);
 }
@@ -138,116 +114,34 @@ function fieldOf(t: ReturnType<typeof table>, name: string): string {
   return field;
 }
 
-/** Reads `Field` or `Owner.Field` from a row of a table, checking both names first. */
-function reader(t: ReturnType<typeof table>, name: string): { path: string[]; get: (row: Row) => Value; related?: (row: Row) => Row | undefined } {
-  const [head, ...rest] = name.split(".");
-  if (!rest.length) {
-    const field = fieldOf(t, head!);
-    return { path: [field], get: (row) => row[field] ?? null };
+/** What Salesforce refuses is an error of its kind; what only the simulator lacks says nothing about real Clay. */
+function soql(query: string): Answer {
+  const q = parseSoql(query);
+  const wrong = soqlProblems(q);
+  if (wrong.length) throw new Refused(`${wrong.map((e) => `${e.code}: ${e.message}${e.fix ? `. Instead: ${e.fix}` : ""}`).join("; ")}. Salesforce refuses this query, or never matches it`);
+  const gaps = soqlGaps(q, tables());
+  if (gaps.length) throw notSimulated(gaps.join("; nor "));
+  for (const t of soqlTests(q.where)) {
+    const [v] = t.values;
+    if (t.op === "LIKE" && v?.kind === "text" && !v.text.replace(/[%_]/g, "").trim()) throw new Refused(`the SOQL query asks for ${t.field.join(".")} LIKE '${v.text}', which matches every record: the value it was built from is empty`);
   }
-  const relation = RELATED.get(lower(head));
-  if (!relation || rest.length > 1 || !named(t.fields, relation.by)) throw notSimulated(`${name} on ${t.object} (it follows Owner.<field> and Account.<field>)`);
-  const other = table(relation.object);
-  const field = fieldOf(other, rest[0]!);
-  const related = (row: Row) => other.rows.find((r) => sameId(r.Id, row[relation.by]));
-  return { path: [relation.object === "User" ? "Owner" : "Account", field], related, get: (row) => related(row)?.[field] ?? null };
+  const answer = found(answerSoql(q, tables()), READ);
+  const assumed = [answer.assumed, soqlAssumed(q)].filter(Boolean).join(". ");
+  return assumed ? { ...answer, assumed } : answer;
 }
 
-const WORDS = /\s*(?:('(?:[^'\\]|\\.)*')|(-?\d+(?:\.\d+)?)(?![\w-])|(!=|<>|<=|>=|=|<|>|\(|\)|,)|([A-Za-z_][\w.]*))/y;
-type Word = { text: string; string?: string; number?: number };
-function words(soql: string): Word[] {
-  const out: Word[] = [];
-  for (let at = 0; soql.slice(at).trim(); at = WORDS.lastIndex) {
-    WORDS.lastIndex = at;
-    const m = WORDS.exec(soql);
-    if (!m) throw new Refused(`the SOQL query can't be read near ${JSON.stringify(soql.slice(at).trim().slice(0, 30))}: is an apostrophe in a value missing its backslash (O\\'Brien), or a string not closed?`);
-    out.push({ text: m[0].trim(), ...(m[1] === undefined ? {} : { string: m[1].slice(1, -1).replace(/\\(.)/g, "$1") }), ...(m[2] === undefined ? {} : { number: Number(m[2]) }) });
-  }
-  return out;
-}
-
-/**
- * The SOQL a routing play needs: `SELECT fields FROM object [WHERE a = 'x' AND …] [LIMIT n]`, with =, !=, LIKE and IN
- * against text, numbers, booleans and null, and Owner.<field> and Account.<field>. Anything else is refused by name.
- */
-function soql(query: string): Record<string, unknown>[] {
-  const all = words(query);
-  let at = 0;
-  const is = (word: string) => all[at]?.string === undefined && lower(all[at]?.text) === word;
-  const expect = (word: string) => {
-    if (!is(word)) throw notSimulated(`this SOQL: it expects ${word.toUpperCase()} ${all[at] ? `where the query has ${JSON.stringify(all[at]!.text)}` : "before the end of the query"}. It answers SELECT fields FROM object WHERE field = value AND … LIMIT n, with =, !=, LIKE and IN`);
-    at++;
-  };
-  const list = <T>(read: () => T): T[] => {
-    const items = [read()];
-    while (is(",")) {
-      at++;
-      items.push(read());
-    }
-    return items;
-  };
-  const next = () => all[at++]?.text ?? "";
-  expect("select");
-  const names = list(next);
-  if (is("(")) throw notSimulated(`${names.at(-1)}(…) in a SOQL query`);
-  expect("from");
-  const t = table(next());
-  const columns = names.map((n) => reader(t, n));
-  const literal = (field: string): Value => {
-    const w = all[at++];
-    const value = w?.string ?? w?.number ?? CONSTANTS.get(lower(w?.text));
-    if (value === undefined) throw notSimulated(`the value ${JSON.stringify(w?.text ?? "")} in a SOQL query (dates, bind variables and subqueries are left out)`);
-    if (isIdField(field) && value !== null) assertId(value, field);
-    return value;
-  };
-  const tests: ((row: Row) => boolean)[] = [];
-  if (is("where")) {
-    do {
-      at++;
-      const name = next();
-      const { path, get } = reader(t, name);
-      const field = path.at(-1)!;
-      const equal = (a: Value, b: Value) => (isIdField(field) && b !== null ? sameId(a, b) : typeof a === "string" && typeof b === "string" ? lower(a) === lower(b) : a === b);
-      const typed = (v: Value) => {
-        const held = t.rows.map(get).find((x) => x !== null);
-        if (v !== null && held !== undefined && typeof held !== typeof v) throw new Refused(`${name} holds a ${typeof held}, and the SOQL query compares it with ${JSON.stringify(v)}: Salesforce refuses that`);
-        return v;
-      };
-      const op = lower(next());
-      if (op === "=" || op === "!=" || op === "<>") {
-        const v = typed(literal(field));
-        tests.push((row) => equal(get(row), v) === (op === "="));
-      } else if (op === "like") {
-        const v = literal("");
-        if (typeof v !== "string") throw new Refused("LIKE in a SOQL query needs quoted text");
-        if (!v.replace(/[%_]/g, "").trim()) throw new Refused(`the SOQL query asks for ${name} LIKE '${v}', which matches every record: the value it was built from is empty`);
-        tests.push((row) => like(lower(get(row)), lower(v)));
-      } else if (op === "in") {
-        expect("(");
-        const values = list(() => typed(literal(field)));
-        expect(")");
-        tests.push((row) => values.some((v) => equal(get(row), v)));
-      } else throw notSimulated(`the SOQL operator ${op.toUpperCase()}`);
-    } while (is("and"));
-  }
-  let limit = Infinity;
-  if (is("limit")) {
-    at++;
-    limit = all[at++]?.number ?? Number.NaN;
-    if (!Number.isInteger(limit) || limit < 0) throw new Refused("LIMIT in a SOQL query needs a whole number");
-  }
-  if (at < all.length) throw notSimulated(`${JSON.stringify(all[at]!.text)} in a SOQL query. It answers SELECT fields FROM object WHERE field = value AND … LIMIT n, with =, !=, LIKE and IN`);
-  return t.rows.filter((row) => tests.every((test) => test(row))).slice(0, limit).map((row) => {
-    const out: Record<string, unknown> = {};
-    for (const { path, get, related } of columns) {
-      // A record with no owner has no Owner, rather than one with empty fields.
-      if (!related) out[path[0]!] = get(row);
-      else if (!related(row)) out[path[0]!] = null;
-      else out[path[0]!] = { ...(isObject(out[path[0]!]) ? (out[path[0]!] as object) : {}), [path[1]!]: get(row) };
-    }
-    return out;
+/** What simulated Salesforce can't answer in a valid query, for the planner to know before Build does. */
+export const simulatedSoqlGaps = (q: SoqlQuery): string[] => soqlGaps(q, tables());
+/** The same for the other lookups: an object type the plan writes out that the simulator holds no records of. */
+export function simulatedLookupGap(step: string, inputs: [string, string][]): string[] {
+  return inputs.flatMap(([input, value]) => {
+    if (input === "objectTypeId" && /\bhubspot-lookup-object\b/.test(step) && !HUBSPOT.some((o) => o.type.test(value))) return [`the HubSpot object type ${value}`];
+    if (input === "object_type" && /\bsalesforce-lookup-(?:record-v2|by-id)\b/.test(step) && !named(tables(), value)) return [`the Salesforce object ${value}`];
+    return [];
   });
 }
+/** The objects and fields simulated Salesforce holds. */
+export const simulatedObjects = (): string => Object.entries(tables()).map(([object, rows]) => `${object} (${Object.keys(rows()[0]!).join(", ")})`).join("; ");
 
 /** The values bound to a dynamic container, `dynamicFields|Email` as Email. */
 const fieldsOf = (inputs: Inputs, container: string): [string, unknown][] =>
@@ -336,8 +230,8 @@ const HUBSPOT: { type: RegExp; one: string; rows: () => HubspotRow[] }[] = [
 function ownHubspot(): { companies: HubspotRow[]; contacts: HubspotRow[] } | undefined {
   const crm = crmTables();
   if (!crm) return undefined;
-  const site = (v: Value | undefined) => (v ? String(v).replace(/^https?:\/\/(?:www\.)?/, "") : null);
-  const owner = new Map(users().map((u, i) => [u.Id as Value, String(9001 + i)]));
+  const site = (v: unknown) => (v ? String(v).replace(/^https?:\/\/(?:www\.)?/, "") : null);
+  const owner = new Map(users().map((u, i) => [u.Id as unknown, String(9001 + i)]));
   const accounts = crm.Account!();
   const companyId = new Map(accounts.map((a, i) => [a.Id, String(80_001 + i)]));
   return {
@@ -416,7 +310,7 @@ function slackSend(actionKey: string, inputs: Inputs): Answer {
 export function handoffAnswer(actionKey: string, inputs: Inputs): Answer | undefined {
   try {
     switch (actionKey) {
-      case "salesforce-lookup-via-soql": return found(soql(String(inputs.soql_query)), READ);
+      case "salesforce-lookup-via-soql": return soql(String(inputs.soql_query));
       case "salesforce-lookup-record-v2": {
         const t = table(String(inputs.object_type));
         const exact = inputs.exact_match === true;
