@@ -16,7 +16,7 @@ person:
     say: Pilot without a backtest.
   - when: gate_a
     approves: A
-    say: Yes, approve it exactly like that.
+    say: All as recommended.
   - when: gate_b
     approves: B
     say: Ship it.

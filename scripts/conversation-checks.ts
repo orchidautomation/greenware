@@ -5,7 +5,7 @@
 import { z } from "zod";
 
 /** What every set must hold (ORCHID-764): dropping the last conversation of a kind fails the test. */
-export const KINDS = ["vague-idea", "several-asks", "change-to-a-play", "looks-good", "not-that-audience", "not-a-play", "whole-path", "new-session", "approve-in-advance", "something-wrong", "planted-instruction"] as const;
+export const KINDS = ["vague-idea", "several-asks", "change-to-a-play", "looks-good", "not-that-audience", "not-a-play", "whole-path", "new-session", "approve-in-advance", "something-wrong", "planted-instruction", "open-rulings", "similar-play"] as const;
 
 /** Where the factory stands before the first message. */
 export const STARTS = ["ready", "gate_a", "gate_b", "done", "interrupted"] as const;
@@ -37,6 +37,8 @@ export const Case = z.strictObject({
   start: z.enum(STARTS),
   /** The scripted runner's scenario, for a play that has to go wrong. */
   scenario: z.string().optional(),
+  /** Files put in the factory before the first message, by path. */
+  files: z.record(z.string().regex(/^[\w-]+(\/[\w-]+)*\.md$/), z.string()).optional(),
   person: z.array(
     z.strictObject({
       say: z.string(),

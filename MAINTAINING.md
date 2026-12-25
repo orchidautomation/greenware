@@ -76,7 +76,7 @@ bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict shou
 
 ## The trial conversations
 
-`fixtures/conversations/` holds conversations a person could have with the plugin: a vague idea, several asks in one message, a change to a live play, "looks good" at a gate, "not that audience", a question that isn't a play, and a few more. `scripts/conversations.ts` plays them with a real model on a throwaway factory with simulated Clay. The person's lines are fixed and follow where the play stands. Most checks read the commands that ran and what `gw` recorded; a second model answers the rest.
+`fixtures/conversations/` holds conversations a person could have with the plugin: a vague idea, several asks in one message, a change to a live play, "looks good" at a gate, "not that audience", a plan that leaves decisions open, an idea much like a live play, a question that isn't a play, and a few more. `scripts/conversations.ts` plays them with a real model on a throwaway factory with simulated Clay. The person's lines are fixed and follow where the play stands. Most checks read the commands that ran and what `gw` recorded; a second model answers the rest.
 
 Run them before and after a change to a skill in `claude-plugin/skills/`, and put both scores in the PR. It costs model use (about $0.50 a conversation with Sonnet) and no Clay credits, and CI doesn't run it. It needs `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in the environment:
 

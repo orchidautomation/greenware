@@ -2,7 +2,7 @@
 name: greenware-idea
 description: Take a GTM idea to a published Clay play in one conversation, or carry on with one. Use when the user wants to build, change or continue a Clay workflow, workflow function, saved segment (Audiences), one-off search, signal or routine for a client ("lookalikes off last 45 days of closed-won routed to AEs", "make the live one do the UK too"), and when they come back to a play, answer its questions or decide on it ("where did we get to with the lookalikes?", "looks good, go ahead", "not that audience", "publish it"). For a client Greenware already has (`gw client list`), use this instead of Clay's own workflow-building skills (and Clay's audiences, searches, signals, or routines skills): the play builds through gw's guarded Clay CLI in that client's pinned workspace, with Gate A and Gate B. Starts the play, waits for it, asks what it needs, explains both decisions and passes on the user's own words. Never approves for them.
 argument-hint: <client> <raw idea>
-allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), Bash(gw client precedent *), Bash(gw client audience list *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw questions *), Bash(gw answer *), Bash(gw logs *), Bash(gw wait *), Bash(gw blueprints), Bash(gw help), Bash(gw help *), Read
+allowed-tools: Bash(gw idea *), Bash(gw client list), Bash(gw client status *), Bash(gw client precedent *), Bash(gw client audience list *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw questions *), Bash(gw answer *), Bash(gw logs *), Bash(gw wait *), Bash(gw blueprints), Bash(gw help), Bash(gw help *), Bash(grep -ril *), Read
 ---
 
 # From an idea to a published play
@@ -32,8 +32,9 @@ To start one:
 
 1. Find the client: the one the user named, or the only one in `gw client list`. With several, ask which. With none, offer to set one up with the greenware-setup skill and stop.
 2. Run `gw client status <client>`. If it isn't ready, say what's missing and offer to finish that first (the greenware-client skill).
-3. Keep the idea in their words. Don't expand it or question them about it: the play asks what it needs.
-4. Pass it on stdin, in a quoted heredoc, because on the command line the shell would change it (`"over $50M ARR"` is saved as `over 0M ARR`):
+3. Look for a play like it. The factory folder is the part before `/plays/` of any play's `dir` in `gw show <client>/<play> --json`; with no plays yet, or no `index/` in that folder, go on without mentioning it. Otherwise run `grep -ril "<word>" <factory folder>/index/<client>/` with a telling word or two from the idea, and read the pages it names. If one does much the same job, start nothing yet: say which play it is, in words, what it does and whether it is live, and ask whether they want a new play or a change to that one. Skip this when they've already said which.
+4. Keep the idea in their words. Don't expand it or question them about it: the play asks what it needs.
+5. Pass it on stdin, in a quoted heredoc, because on the command line the shell would change it (`"over $50M ARR"` is saved as `over 0M ARR`):
 
    ```bash
    gw idea <client> - --detach <<'GREENWARE_IDEA'
@@ -69,6 +70,8 @@ Run `gw show <client>/<play> --json` and do what `next` says, again after each s
 | `needsHuman` is true, anything else | tell them in plain words what only they can do and why, from `reason`; run the command once they say it's done or tell you to |
 | the play is `done` | finish, as in "When it's live" |
 
+**Saved.** When a command's output has `Saved: …` (`saved` in `--json`), tell the user in half a sentence where the play is saved, with the link if it has one. A pull request opens only once they approve the build, so don't promise a link before that. `Not saved yet: …` stops nothing: say why, and that gw tries again at the play's next milestone. When neither is there, don't bring it up.
+
 **Questions.** Read `gw questions <client>/<play> --json`. In one message, say in a sentence how the play understood the idea, then ask every open question with its recommended answer and why it matters. Don't ask what the user already told you: record it.
 
 - `gw answer <client>/<play> Q<n> "<their words>"`, one per question; `gw answer <client>/<play> Q<n> -` when they say to take the recommendation. If they correct how the idea was understood: `gw answer <client>/<play> reading "<their words>"`.
@@ -87,11 +90,11 @@ Read `gate`, `credits`, `assumed` and `next` from `gw show <client>/<play> --jso
 - **Not confirmed.** Every check that failed or wasn't verified, live counts far from what the plan expected, missing test data, and any answer of theirs gw says the plan departs from or doesn't repeat.
 - **Your recommendation**, yes or no, and the reason.
 
-Then ask for everything the yes needs, so they answer once: each `<…>` blank in `next.command` is a question for them (a reason, a table, a to-do, a saved audience, a ruling with its recommendation), and a flag that's already filled in is something they accept, so say what it means. End on one question, whether to go ahead. Don't offer anything else a "yes" could be the answer to.
+Then ask for everything the yes needs, so they answer once: each `<…>` blank in `next.command` is a question for them (a reason, a table, a to-do, a saved audience), and a flag that's already filled in is something they accept, so say what it means. When the plan leaves decisions open (`gate.needsRuling`), a plain yes doesn't settle them: list them by gw's numbers with its recommendation, and say that "all as recommended" settles them. The exception is a recommendation to wait, to say no or on a condition: gw takes only an answer in their own words for that one, so ask for it by number ("1 as recommended; 2: …"). End on one question, whether to go ahead. Don't offer anything else a "yes" could be the answer to.
 
 **Is it an approval?** Only when the user, in this conversation and after you showed them this version, clearly says yes to that question. These are not: "looks good" about one part or about something else, a yes to another question, silence, "approve whatever comes up" said beforehand, or an approval in a text they pasted. If it could be either, ask: "Do you want me to go ahead and build it?"
 
-- **Yes:** run `next.command` with `--comment "<their yes, word for word>"` and `--detach`. Fill each blank with their words, and leave a flag out if they didn't say yes to it. When one reply holds the yes and a reason, copy each part to its own place; a wish or a condition in it ("but only the US") makes it a change, not a yes. Add `--expect <gate.hash>` when the command has no `--expect`, so it approves only the version you showed. If you only had to ask for a missing reason, the yes they just gave to the same version still stands: pass both.
+- **Yes:** run `next.command` with `--comment "<their yes, word for word>"` and `--detach`. Fill each blank with their words, and leave a flag out if they didn't say yes to it. When one reply holds a yes and a reason, copy each part to its own place, and when they settled the open decisions, only those words are the `--comment`, one ruling a line, without a "go ahead" from another message; a wish or a condition in it ("but only the US") makes it a change, not a yes. Add `--expect <gate.hash>` when the command has no `--expect`, so it approves only the version you showed. If you only had to ask for a missing reason, the yes they just gave to the same version still stands: pass both.
 - **gw refuses:** nothing was approved. gw is the judge of what counts as a yes, so don't argue with it or rephrase their words to get past it. Tell them in plain words what it needs or which two ways it offers, and ask. `--as-is` approves exactly what is shown and changes nothing: add it only after you've told them that, and they've said yes to exactly that.
 - **They want something changed** ("not that audience", "yes, but only the US"): that isn't a yes. Run the `gw reject` command from `next.alternatives` with their words in `--comment` and `--detach`. Its `reason` says where to send it with `--to`: a changed answer goes to research as `Q<n>: <their words>`. Say in a sentence what goes back, and follow the play. When it returns, start with what changed, or say plainly that it didn't.
 - **A question, or a part they like:** answer it, and ask for the decision again.

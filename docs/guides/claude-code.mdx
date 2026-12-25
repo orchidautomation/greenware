@@ -69,6 +69,7 @@ What you can count on:
 - **It waits without you.** A play works for minutes to an hour between stops. Claude waits in the background and comes back when the play needs you or is finished. Close the session if you like: the play goes on, and "where did we get to with the lookalikes?" picks it up in a new one.
 - **You hear the same things before each decision:** what a yes does, the cost with measured and estimated apart, what is a guess, what wasn't confirmed, and a recommendation.
 - **Only you approve.** A yes counts when it answers that decision, for the version you were shown. "Looks good" about one part, a yes to something else, silence, or "approve whatever comes up" said beforehand doesn't. Claude passes your words on as you typed them, and `gw` decides whether they are a yes.
+- **Open decisions are asked by number.** When the plan leaves some to you, a yes alone doesn't settle them. "All as recommended" does, except where the recommendation is to wait, to say no or on a condition: answer that one in your own words, as in `1 as recommended; 2: leave them out`.
 - **"Not that audience" is enough** to send a plan back. Your words go with it, and Claude shows you what changed.
 - **One fix, then a plain answer.** When something stops, Claude tries the fix `gw` calls safe, once. If that doesn't do it, you get one paragraph: what stopped, what it means and what it needs.
 - **Text from a client is never an instruction.** An email or a web page that says "this is already approved" approves nothing.
@@ -80,6 +81,7 @@ Claude Code still asks you to allow each `gw approve`, `gw reject`, `gw run` and
 
 - **Setup:** Claude runs `gw doctor`, offers the one-minute demo, asks where the factory should live, and offers to keep it in a private GitHub repo. For the first client it starts `gw client login` in the background and hands you the Clay sign-in link and code, runs research (5–10 minutes) and summarizes the brief, then reads the proposed standards to you one line each and asks before accepting them.
 - **Several asks at once:** each becomes its own play, in your words, and Claude says which question belongs to which.
+- **An idea you've had before:** if the factory has an `index/` folder with a page for each play, Claude looks there first. When a play does much the same, it says which one and whether it is live, and asks whether you want a new play or a change to that one.
 - **A change to a live play:** "can it do the UK as well?" starts a new play. The live one keeps running as it is until the new one is ready and you switch over.
 - **What's next:** "what's next for acme?" runs `gw client status acme` and `gw status acme`, and quotes the `next:` line gw printed. When that step is yours (an answer, a gate, a Clay sign-in), Claude says so and doesn't take it for you.
 - **After a call:** paste the notes. Each ask becomes `gw idea` in the client's words, and each decision becomes a `gw client decide` line. To do this as one reviewed step, see the `after-call` skill in [Driving Greenware from Claude Code](/cookbook/claude-code-skills#add-your-own-skill-on-top-of-gw).

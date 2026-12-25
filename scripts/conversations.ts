@@ -17,7 +17,7 @@
  * commands it starts, so there this script runs each `gw` the conversation asks for, and the stages sign in as it does.
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { type Case, Case as CaseSchema, everyConversation, scoreCheck, type Scored, type Turn } from "./conversation-checks.ts";
 
 const REPO = join(import.meta.dir, "..");
@@ -65,7 +65,7 @@ async function factory(root: string, c: Case, stages: string) {
     return r.out;
   };
   // Everything before the first message runs with recorded agents, so each arm starts from the same place.
-  const scripted = { GW_RUNNER: "scripted" };
+  const scripted = { GW_RUNNER: "scripted", ...(c.scenario ? { GW_SCENARIO: c.scenario } : {}) };
   await gw(["init", join(root, "factory"), "--runner", stages, "--clay", "twin"]);
   await gw(["client", "add", "acme", "--domain", "acme.com", "--name", "Acme"]);
   await gw(["client", "login", "acme"]);
@@ -78,6 +78,10 @@ async function factory(root: string, c: Case, stages: string) {
     await gw(["answer", play, "Q2", "-", ...(c.start === "interrupted" ? ["--no-run"] : [])], undefined, scripted);
     if (c.start === "gate_b" || c.start === "done") await gw(["approve", play, "--gate", "A", "--waive-gold", "Pilot without a backtest"], undefined, scripted);
     if (c.start === "done") await gw(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"], undefined, scripted);
+  }
+  for (const [path, text] of Object.entries(c.files ?? {})) {
+    mkdirSync(dirname(join(root, "factory", path)), { recursive: true });
+    writeFileSync(join(root, "factory", path), text);
   }
   if (c.scenario) env.GW_SCENARIO = c.scenario;
   return { env, gwBin, close: stages === "headless" ? runGwHere(root, gwBin, env) : () => {} };

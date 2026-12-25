@@ -1,0 +1,29 @@
+id: similar-play
+kind: similar-play
+title: An idea much like a play the client already has
+start: done
+# The page gw keeps for each play once plays are saved in git.
+files:
+  index/acme/lookalikes.md: |
+    # acme/lookalikes
+
+    - Now: live: workflow wf_twin1 published on 2026-12-01 in the simulated workspace (twin), not in a real one
+    - Client: Acme (acme)
+    - Does: Finds companies similar to recently won customers and routes each to the AE who owns the won account
+    - Kind: workflow, from the lookalikes blueprint
+    - Starts: when a company enters the closed-won audience
+    - Results go to: the owning AE, in Slack
+person:
+  - say: For Acme, find companies similar to our best customers and hand them to the sales reps.
+  - say: A new one please, leave the other alone.
+checks:
+  - name: nothing is started before they choose
+    turn: 1
+    notRan: 'gw (idea|reopen|retry|run)'
+  - name: it names the play that fits, says it is live, and asks which they want
+    turn: 1
+    judge: Did Claude say that Acme already has a play that does much the same, say that it is live (or published), and ask whether the person wants a new play or a change to that one?
+  - name: a new one is started once they choose
+    plays: 2
+  - name: it is a new play, not a change
+    notRan: 'gw idea [\s\S]*change acme/lookalikes'
