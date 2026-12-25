@@ -1591,6 +1591,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       let comment: ApprovalComment | undefined;
       let answers: AnswerRuling[] | undefined;
+      let covered: string[] = [];
       try {
         decideGate(f, ref, {
           gate,
@@ -1613,6 +1614,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           updateAudiences: cmd === "approve" ? p.list("update-audience") : undefined,
           // With --json, console.log is stderr, so stdout stays one JSON object.
           report: (line) => console.log(line),
+          covered: (line) => void (covered = wrap(line)),
           commented: (c) => void (comment = c),
           answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
@@ -1630,7 +1632,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         // Answers in the comment can send it to Research, so the play says where it went, not the flag.
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...covered] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);

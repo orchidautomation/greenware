@@ -8,6 +8,7 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { gateHash } from "../src/core/gates.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { canVouch, type TypedFlag } from "../src/core/typed-flags.ts";
@@ -52,6 +53,8 @@ function flagsOf(line: string): TypedFlag[] {
   const [command, , ...argv] = paste(line, "printf '%s\\n'").out.trimEnd().split("\n");
   return sorted(parseArgs(command!, SPECS[command!]!, argv).typed);
 }
+/** The hash of the plan as it is, which a printed Gate A approval is bound to: a plan that changes before it is pasted is refused. */
+const asItIs = (ref: PlayRef): TypedFlag => ["expect", gateHash(t.f, ref, "A")];
 const sorted = (flags: readonly TypedFlag[]) => [...flags].sort((a, b) => a.join(" ").localeCompare(b.join(" ")));
 const flagNames = (spec: CommandSpec) => [...(spec.boolean ?? []), ...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])];
 /** The message of a refusal, on stderr or in its JSON. */
@@ -74,7 +77,7 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
     const said = refusal(line);
     const typed = flagsOf(line);
     for (const [name] of typed) seen.add(name);
-    expect(flagsOf(between(said, /To approve exactly [^:]*: /, ". To send it back"))).toEqual(sorted([...becomes(typed), ["as-is"]]));
+    expect(flagsOf(between(said, /To approve exactly [^:]*: /, ". To send it back"))).toEqual(sorted([...becomes(typed), ...(gate === "A" && !typed.some(([x]) => x === "expect") ? [asItIs(ref)] : []), ["as-is"]]));
     // Going back takes a stage's run too, so the other command keeps how this one was to go on, and that its words hold no secret.
     const back = flagsOf(/To send it back with your words: (gw reject .* --comment "Dana's list is right")\./.exec(said)![1]!).map(([name]) => name);
     const shared = flagNames(SPECS.reject!).filter((name) => typed.some(([x]) => x === name));
@@ -126,7 +129,7 @@ test("--not-a-secret never covers words still to write: a key put in the blank i
   const words = "1: password: rotated weekly by IT, so Dana owns them";
   const said = refusal(`gw approve ${REF} --gate A --comment "${words}" --no-run --not-a-secret`);
   const line = /To approve, [^:]*: (gw approve .*?)\. To send|To approve, [^:]*: (gw approve .*?)\. Change any/.exec(said)!.slice(1).find(Boolean)!;
-  expect(flagsOf(line)).toEqual(sorted([["gate", "A"], ["comment", `${words}; 2: <your ruling>`], ["no-run"]]));
+  expect(flagsOf(line)).toEqual(sorted([["gate", "A"], ["comment", `${words}; 2: <your ruling>`], ["no-run"], asItIs(ref)]));
   const key = "Zk4417otterQ9";
   const pasted = paste(line.replace("<your ruling>", `api_key: ${key}`));
   expect([pasted.code, where(ref)]).toEqual([1, "gate_a gate"]);
@@ -135,7 +138,7 @@ test("--not-a-secret never covers words still to write: a key put in the blank i
   // With every word there to read, the person's say goes along.
   const whole = `${words}; 2: owner; Dana's list is right`;
   const full = refusal(`gw approve ${REF} --gate A --comment "${whole}" --no-run --not-a-secret`);
-  expect(flagsOf(between(full, /To approve exactly [^:]*: /, ". To send it back"))).toEqual(sorted([["gate", "A"], ["comment", whole], ["no-run"], ["not-a-secret"], ["as-is"]]));
+  expect(flagsOf(between(full, /To approve exactly [^:]*: /, ". To send it back"))).toEqual(sorted([["gate", "A"], ["comment", whole], ["no-run"], ["not-a-secret"], ["as-is"], asItIs(ref)]));
 
   // No --gate: the words of a rejection are still to write, those of an approval aren't.
   const gateless = (line: string) => paste(line).err.split("next: ")[1]!.split("\n")[0]!;
@@ -156,7 +159,7 @@ test("every blank gw prints after a flag, or as a ruling or an answer, is one no
 test("the line gw prints back for words that look like a secret keeps every flag, and its blanks are only what was already typed", () => {
   const vouching = Object.entries(SPECS).filter(([name, spec]) => name !== "idea" && spec.boolean?.includes("not-a-secret"));
   // A command that newly takes the flag is added here once its printed line has been read.
-  expect(vouching.map(([name]) => name).sort()).toEqual(["accept", "answer", "approve", "client decide", "client resolve-call", "client standard", "client standards", "inbox", "reject", "reopen", "stop", "todo done"]);
+  expect(vouching.map(([name]) => name).sort()).toEqual(["accept", "answer", "approve", "client decide", "client read-only", "client resolve-call", "client standard", "client standards", "inbox", "reject", "reopen", "stop", "todo done"]);
   for (const [name, spec] of vouching) {
     const names = flagNames(spec);
     const typed = names.filter((x) => x !== "not-a-secret").flatMap((x) => (spec.boolean!.includes(x) ? [`--${x}`] : [`--${x}`, "hunter 22"]));
