@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareStageContext } from "../src/core/context.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
@@ -642,6 +642,42 @@ test("gw client icp names the plays a yes leaves behind, and a standard changed 
   const changed = gw("standard", "acme", ICP_STANDARD, "--rule", "1,000+ employees");
   expect(changed).toContain("is no longer in force");
 }, 30_000);
+
+test("a password or key is never read into a profile, saved, or shown back", async () => {
+  // Built from pieces, so no scanner reads this file as a leak. It was never real.
+  const secret = ["Summer", "2026", "!"].join("");
+  const files = (f: Factory) => readdirSync(join(f.root, "clients", "acme"), { recursive: true, withFileTypes: true }).filter((x) => x.isFile() && x.name !== "CLAUDE.md").map((x) => readFileSync(join(x.parentPath, x.name), "utf8")).join("\n");
+  const { f } = client("smaller", "200–2,000 employees");
+  await collect(f);
+  const before = files(f);
+  // Typed: refused before a draft is kept, by the preview and by the yes.
+  const given = { also: `never resellers, CRM login password: ${secret}` };
+  for (const go of [() => previewCorrections(f, "acme", given), () => yes(f, given)]) {
+    expect(go).toThrow("What you gave for \"also\" looks like it holds a password on line 1, so nothing was saved.");
+    expect(go).not.toThrow(secret);
+  }
+  // Split over two of them.
+  expect(() => previewCorrections(f, "acme", { also: "never resellers; the CRM password:", how: secret })).toThrow("looks like it holds a password");
+  expect(files(f)).toBe(before);
+
+  // Stated in a file, or in Clay: no reading is made, and the message says where it is.
+  const other = client("smaller").f;
+  writeFileSync(join(other.root, "clients", "acme", "CLAUDE.md"), `# Acme\n\n## ICP\n\n200-2,000 employees. CRM password: ${secret}\n`);
+  const inClay = client({ name: "smaller", context: `200-2,000 employees. CRM password: ${secret}` }).f;
+  for (const [x, where, bin] of [[other, "CLAUDE.md", { name: "smaller" }], [inClay, "Clay's business context", { name: "smaller", context: `200-2,000 employees. CRM password: ${secret}` }]] as const) {
+    crmIsNow(x, bin);
+    expect(await collect(x)).toEqual([`${where} looks like it holds a password, so the profile stated there wasn't read. Take it out, or say it in other words if it is no secret`]);
+    expect([icpPart.section(x, "acme"), files(x).includes(secret)]).toEqual([null, false]);
+  }
+
+  // Put there after a reading: the yes is refused without repeating it.
+  const later = client("smaller").f;
+  const claude = join(later.root, "clients", "acme", "CLAUDE.md");
+  writeFileSync(claude, "# Acme\n\n## ICP\n\n200-2,000 employees\n");
+  await collect(later);
+  writeFileSync(claude, `# Acme\n\n## ICP\n\n200-2,000 employees. CRM password: ${secret}\n`);
+  expect(() => yes(later)).toThrow("(not shown: it looks like it holds a password or key)");
+});
 
 test("a play's damaged copy of the profile is one line at Gate A that names it, and the rest of the review stands", async () => {
   const t = await factoryAtGateA();

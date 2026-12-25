@@ -25,7 +25,7 @@ import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
 import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
-import { rejectPlaceholder } from "../core/reasons.ts";
+import { curlyBlank, rejectPlaceholder } from "../core/reasons.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -75,12 +75,12 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
   "client audience list": { boolean: ["json"], positionals: ["<id>"] },
   "client audience forget": { positionals: ["<id>", "<key>"] },
-  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
-  "client standards": { boolean: ["accept", "branch"], positionals: ["<id>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["not-a-secret", "clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
+  "client standards": { boolean: ["not-a-secret", "accept", "branch"], positionals: ["<id>"] },
   "client icp": { value: ["expect"], boolean: ["refresh", "accept", "details", "json"], repeatable: ["set"], positionals: ["<id>"] },
   "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
-  "client resolve-call": { value: ["note"], boolean: ["json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
+  "client resolve-call": { value: ["note"], boolean: ["not-a-secret", "json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
   "client precedent": { repeatable: ["forget"], boolean: ["json", "branch"], positionals: ["<id>"] },
   "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
@@ -112,7 +112,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   models: { boolean: ["json"], positionals: [] },
   "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
   "bench list": { boolean: ["json"], positionals: [] },
-  inbox: { value: ["client", "reason", "for"], boolean: ["json", "line", "all"], positionals: ["<ack|snooze>", "<key>"] },
+  inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
   check: { boolean: ["all", "json"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
@@ -378,14 +378,14 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     refuseBlanks: () => {
       for (const [name, given] of values) {
         const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
-        // Whole, or as one part of it: --comment "Q1: <your answer>".
-        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => part.includes("<"))]) rejectPlaceholder(x, `--${name}`, by);
+        // Whole, or as one part of it: --comment "Q1: <your answer>". In curly quotes a part is a merge tag, unless gw printed it.
+        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => /^\s*</.test(part)), curlyBlank([v])]) rejectPlaceholder(x, `--${name}`, by);
       }
       const free = spec.rest ? spec.positionals.length - 1 : Infinity;
       for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");
       // In free text a blank can be one word of several: `lookalikes "<the same words>"`.
       const text = positional.slice(free);
-      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<"))]) rejectPlaceholder(t, "The text", "your own words");
+      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<")), curlyBlank(text)]) rejectPlaceholder(t, "The text", "your own words");
     },
     bool: (name) => (check(name, ["boolean"]), bools.has(name)),
     str: (name) => (check(name, ["value"]), values.get(name)?.[0]),

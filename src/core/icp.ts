@@ -9,7 +9,7 @@ import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
 import { gateBStandardsProblem } from "./gates.ts";
-import { nowIso, sha256, writeJson } from "./fsutil.ts";
+import { nowIso, readFile, sha256, writeJson } from "./fsutil.ts";
 import { barsIn, covers, exclusionsIn, parseStated, rulesOut, type Stated } from "./icp-read.ts";
 import {
   countryKey, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, valueKey,
@@ -20,7 +20,8 @@ import { changeCommand } from "./questions.ts";
 import { loadRequirements } from "./requirements.ts";
 import type { ClientConfig, PlayState } from "./schemas.ts";
 import { stageDef } from "./pipeline.ts";
-import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, parseClientJson, ProposedStandards, setStandard, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
+import { refuseSecrets, secretKinds } from "./secrets.ts";
+import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
 import { section as markdownSection } from "./validate.ts";
 
 /**
@@ -159,7 +160,7 @@ export type ApprovedProfile = z.infer<typeof Approved>;
 
 function load<S extends z.ZodType>(f: Factory, clientId: string, file: string, schema: S): z.infer<S> | null {
   const p = join(clientDir(f, clientId), file);
-  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), schema, clientId, file) : null;
+  return existsSync(p) ? parseClientJson(readFile(p), schema, clientId, file) : null;
 }
 
 /** How the standard names the filter: what every stage reads beside the rule. */
@@ -356,10 +357,16 @@ function statedHere(f: Factory, clientId: string): StatedText | null {
   const waiting = load(f, clientId, "standards.proposed.json", ProposedStandards)?.standards.find((s) => s.key === ICP_STANDARD);
   if (waiting) return from(`research's proposed ${ICP_STANDARD} standard`, waiting);
   const context = join(clientDir(f, clientId), "CLAUDE.md");
-  const icp = existsSync(context) ? markdownSection(readFileSync(context, "utf8"), "## ICP") : "";
+  const icp = existsSync(context) ? markdownSection(readFile(context), "## ICP") : "";
   // The template's blank labels say nothing; anything written beside them may rule a market out.
   const { rule, headings } = parseStated(icp);
   return hasLimit(rule) || rule.also.length || headings.length ? { source: "CLAUDE.md", text: icp, how: "" } : null;
+}
+
+/** Why a stated profile isn't read: a password or key in it would be copied into the reading, the standard and every play. */
+function secretIn(x: StatedText | null | undefined): string | null {
+  const kinds = x ? secretKinds(`${x.text}\n${x.how}`) : [];
+  return kinds.length ? `${x!.source} looks like it holds ${andList(kinds)}, so the profile stated there wasn't read. Take it out, or say it in other words if it is no secret` : null;
 }
 
 const IN_CLAY = "Clay's business context";
@@ -416,6 +423,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const o = callOptions(f, client);
   const read = reader(o);
   const id = client.id;
+  const leaked = approvedProfile(f, id) ? null : secretIn(statedHere(f, id));
+  if (leaked) return [leaked];
   const problems: string[] = [];
   let [companyList, dealList] = await read([
     ["audiences", "fields", "list", "--entity-type", "companies", "--include-fill-rates"],
@@ -574,6 +583,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const last = approvedProfile(f, id);
   const here = last ? { source: "the profile you approved", text: last.sentence, how: last.how } : statedHere(f, id);
   const inClay = here ? null : statedInClay((await read([CONTEXT_CALL]))[0]!);
+  const inClayToo = secretIn(inClay);
+  if (inClayToo) return [inClayToo];
   const text = here ?? inClay ?? null;
   const known = (fields.industries?.values ?? []).map(valueKey);
   const parsed: Stated | null = !text ? null : last ? { rule: last.rule, unread: {}, headings: [] } : parseStated(text.text, known);
@@ -1163,7 +1174,7 @@ function assertCurrent(f: Factory, client: ClientConfig, v: View): void {
     if (inClay !== undefined && inClay?.text !== r.stated?.text) now = inClay ?? { source: IN_CLAY, text: "", how: "" };
   }
   if (!now) return;
-  const says = (x: { text: string; how: string } | null) => `"${short([x?.text, x?.how].filter(Boolean).join(" ") || "nothing")}"`;
+  const says = (x: { text: string; how: string } | null) => `"${short(shownRule([x?.text, x?.how].filter(Boolean).join(" ") || "nothing"))}"`;
   throw new FactoryError(`Not saved: the profile stated for ${client.id} changed since you read it.\nYou read: ${says(r.stated)}\nNow ${now.source} says: ${says(now)}\nRead it again: gw client icp ${client.id} --refresh`);
 }
 const short = (x: string) => (x.length > 300 ? `${x.slice(0, 300)}…` : x).replace(/\s+/g, " ");
@@ -1260,6 +1271,9 @@ const measured = (r: Reading, rule: Rule): { cut: CheckedCut; held: Measure } | 
 
 function givenOf(corrections: Record<string, string>): { expect: string | undefined; given: Record<string, string> } {
   const { expect, ...given } = corrections;
+  // Before anything is written: a preview keeps what was typed.
+  for (const [k, x] of Object.entries(given)) refuseSecrets(x, `What you gave for ${JSON.stringify(k)}`);
+  refuseSecrets(Object.values(given).join(" "), "This correction");
   const unknown = Object.keys(given).filter((k) => !CORRECTABLE.includes(k));
   if (unknown.length) throw new FactoryError(`Not saved: ${orList(unknown.map((k) => `"${k}"`))} can't be corrected here. You can correct ${orList(CORRECTABLE)}.`);
   return { expect, given };
@@ -1328,6 +1342,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
     const before = v.approved;
     const unchanged = before && before.sentence === sentence && before.how === how && canonical(before.cut.filter) === canonical(cut.filter);
     const saved = unchanged ? before.cut : cut;
+    if (!unchanged) refuseSecrets(`${sentence}\n${how}`, "This profile");
     if (!unchanged) setStandard(f, clientId, { key: ICP_STANDARD, rule: sentence, implementation: filterWords(saved, how), by });
     const approved: ApprovedProfile = {
       rule, sentence, how, labels: Object.fromEntries([...(rule.countries ?? []), ...(rule.industries ?? [])].map((k) => [k, r.labels[k] ?? k])),
