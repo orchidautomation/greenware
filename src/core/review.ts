@@ -10,6 +10,7 @@ import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
+import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
@@ -22,7 +23,7 @@ import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
 import { casesCoverSignal, personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { declaredWriteSwitches } from "./standard-constraints.ts";
+import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
@@ -298,6 +299,16 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
+/** What the plan checks on the client's rules and field meanings leave to a person: a departure, or something gw can't tell (ORCHID-763). */
+function fieldMeaningLines(f: Factory, play: PlayState): ReviewLine[] {
+  try {
+    const dir = playDir(f, play);
+    return [...meaningLines(dir), ...lateUses(dir)].map((text): ReviewLine => ({ text, tone: "warn" }));
+  } catch (e) {
+    return [{ text: `The client's rules and field meanings can't be read for this play: ${(e as Error).message}`, tone: "warn" }];
+  }
+}
+
 /** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
 function questionLines(f: Factory, play: PlayState): ReviewLine[] {
   const own = ownNumbers(openDecisions(f, play));
@@ -310,7 +321,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];

@@ -638,20 +638,10 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     const fns = await shortlistFunctions(f, id, { log: (l) => console.log(l) });
     console.log(`  ${fns.path} (${fns.functions} functions)`);
     const { proposedStandards, recommendedIdeas } = await import("../cli/client-setup.ts");
-    const proposed = proposedStandards(f, id);
-    if (proposed.length) {
-      console.log(bold("\nProposed standards (rules every play for this client follows):"));
-      for (const s of proposed) console.log(`  · ${s}`);
-      const ok = ((await r.question("Accept them? [Y/n] › ")) ?? "n").trim().toLowerCase();
-      if (ok === "" || ok.startsWith("y")) {
-        const { acceptProposedStandards } = await import("../core/standards.ts");
-        try {
-          acceptProposedStandards(f, id);
-          console.log("✓ Standards accepted");
-        } catch (e) {
-          console.log(red(`Not accepted: ${(e as Error).message}`)); // the client is set up all the same
-        }
-      }
+    if (proposedStandards(f, id).length) {
+      const { reviewSheet } = await import("../cli/client-sheet.ts");
+      console.log("");
+      if (!(await reviewSheet(f, id, (q) => r.question(q), console.log))) console.log(dim(`Read it again and approve it later: gw client sheet ${id}`));
     }
     const ideas = recommendedIdeas(f, id);
     if (ideas.length) console.log(`\nRecommended first plays (prefix+i to start one):\n${ideas.map((x, n) => `  ${n + 1}. ${x}`).join("\n")}`);

@@ -521,6 +521,9 @@ const SegmentFilter: z.ZodType<Record<string, unknown>> = z.lazy(() => z.strictO
     }),
   ])),
 }));
+/** Which of the client's approved field meanings this play uses differently, and why. Gate A shows it (ORCHID-763). */
+const DepartsFrom = z.record(z.string().regex(/^fields\.[a-z][a-z0-9_]*$/), z.string().trim().min(1));
+
 export const SegmentContract = z.strictObject({
   name: GreenwareName,
   entityType: SegmentEntity,
@@ -530,6 +533,7 @@ export const SegmentContract = z.strictObject({
   count: z.strictObject({ min: z.number().int().nonnegative(), max: z.number().int().nonnegative() })
     .refine((b) => b.max >= b.min, "max must be at least min (inclusive bounds)"),
   golden: z.array(SegmentGolden).default([]),
+  departsFrom: DepartsFrom.optional(),
 }).refine((s) => AUDIENCE_COUNT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
   message: "query must count the same entity type as the segment",
   path: ["query"],
@@ -549,6 +553,7 @@ export const SearchContract = z.strictObject({
   entityType: SegmentEntity,
   query: z.string().trim().regex(SEARCH_SELECT_QUERY, "use select from people|companies where …"),
   maxResults: z.number().int().positive(),
+  departsFrom: DepartsFrom.optional(),
 }).refine((s) => SEARCH_SELECT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
   message: "query must select the same entity type as the search",
   path: ["query"],

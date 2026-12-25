@@ -358,8 +358,8 @@ test("gw start: proposed standards that hold a password are not accepted, and it
     startPlay: () => {},
   });
   const said = log.join("\n");
-  expect([code, said]).toEqual([0, expect.stringContaining("The proposed customer.definition (clients/acme/standards.proposed.json) looks like it holds")]);
-  expect(said).toContain("next: gw client standards acme --accept");
+  expect([code, said.replace(/\s+/g, " ")]).toEqual([0, expect.stringContaining("Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it")]);
+  expect(said.replace(/\s+/g, " ")).toContain("gw client standards acme --accept --not-a-secret");
   expect(said).not.toContain(secret);
   expect(existsSync(join(home, "factory", "clients", "acme", "standards.json"))).toBe(false);
 });

@@ -146,7 +146,7 @@ describe("words after a lone #", () => {
     }
     // The commands that may drop a comment. None of them writes, decides or starts anything.
     expect(Object.keys(SPECS).filter((x) => onlyShows(x.split(" "))).sort()).toEqual(
-      ["bench list", "blueprint show", "blueprints", "board", "client audience list", "client callers", "client decisions", "client list", "client status", "doctor", "herdr doctor", "inbox", "logs", "models", "questions", "show", "skills status", "status", "version", "wait"],
+      ["bench list", "blueprint show", "blueprints", "board", "client audience list", "client callers", "client decisions", "client list", "client sheet", "client status", "doctor", "herdr doctor", "inbox", "logs", "models", "questions", "show", "skills status", "status", "version", "wait"],
     );
     for (const line of ["doctor --fix", "questions acme/p-01 --asking Q1", "questions acme/p-01 --asking=Q1", "inbox ack x", "inbox snooze x"]) expect([line, onlyShows(line.split(" "))]).toEqual([line, false]);
   });
