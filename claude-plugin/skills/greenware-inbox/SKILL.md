@@ -6,6 +6,8 @@ allowed-tools: Bash(gw inbox), Bash(gw inbox --json), Bash(gw inbox --client *),
 
 # The triage inbox
 
+This skill is for triage across plays. To carry one play on from its questions to a published workflow, follow the greenware-idea skill: it does this, explains the decisions that come next, and the user types no command or skill name.
+
 Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw finds the factory from any folder), so Claude Code's allowed-tools patterns match.
 
 1. Run `gw inbox --json`. It lists everything that needs a person, across every client, worst first, each with `key`, `kind`, `play`, `title` and `next`. It never calls Clay; published workflows come from the last `gw check`.

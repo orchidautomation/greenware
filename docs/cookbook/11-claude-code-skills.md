@@ -24,14 +24,14 @@ The skills call `gw`, so install the CLI too.
 | `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold` and `callers`, `gw clay *`, `gw doctor`, Read, Edit, Write |
 | `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw client standards`, `gw client decisions`, `gw client precedent`, `gw doctor`, `gw recheck`, `gw version`, `gw blueprints`, `gw blueprint show`, `gw brief`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
-| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
+| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won", "where did we get to?", "looks good, go ahead" | `gw idea`, `gw client list`, `status`, `precedent` and `audience list`, `gw status`, `gw show`, `gw questions`, `gw answer`, `gw logs`, `gw wait`, `gw blueprints`, `gw help`, Read. `gw approve`, `gw reject`, `gw run` and `gw retry` ask you first |
 | `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait`, `gw clay *` |
 | `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
 | `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
 
 ### Why you invoke the gates skill yourself
 
-`greenware-gates` has `disable-model-invocation: true`: Claude can't decide on its own to start reviewing a gate. You type `/greenware-gates`. It reads the plan or the verification, summarizes it, and asks you. It runs exactly one gate command, only with your explicit go-ahead in that conversation, and Claude Code still asks you to confirm that command before it runs. At Gate A, when the planner asked for rulings, your rulings go into `--comment` in your words. "As recommended" counts only if you said it.
+`greenware-gates` has `disable-model-invocation: true`: Claude can't decide on its own to start reviewing a gate. You don't need it to approve a play: `greenware-idea` explains each decision in the conversation and passes on your own words ([how that goes](/guides/claude-code#from-an-idea-to-a-published-play)). For the full review, file by file, you type `/greenware-gates`. It reads the plan or the verification, summarizes it, and asks you. It runs exactly one gate command, only with your explicit go-ahead in that conversation, and Claude Code still asks you to confirm that command before it runs. At Gate A, when the planner asked for rulings, your rulings go into `--comment` in your words. "As recommended" counts only if you said it.
 
 ### The rules the skills keep
 
@@ -40,7 +40,7 @@ The skills call `gw`, so install the CLI too.
 - **Long runs go to the background.** With the headless runner, the last answer, a gate decision or a retry starts stages that run for minutes (Build → Verify → Audit: 10–40+), longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and tell you where it landed. If a run was interrupted anyway, `gw retry <client>/<play>` recovers it.
 - **The next step comes from gw.** Every `gw status`, `gw client status` and `gw show` prints a `next:` line. `greenware-guide` quotes it rather than inventing one, and says when that step is yours.
 - **Blueprint drafts are yours to save.** `gw blueprint promote <client>/<play>` only prints the scrubbed draft. An agent can't save one: `--accept` is refused without a terminal, so Claude gives you the command to run.
-- **Stuck plays get explained first.** `greenware` and `greenware-unblock` quote the status message and the `next` step before suggesting anything, and never retry without your OK.
+- **Stuck plays get explained first.** `greenware` and `greenware-unblock` quote the status message and the `next` step before suggesting anything, and never retry without your OK. `greenware-idea`, while it follows a play, runs the one fix `gw` marks as safe a single time, then explains.
 - **The Clay sign-in is yours.** `greenware-client` runs `gw client login` in the background and hands you the link. It never runs raw `clay login` or touches `clients/<id>/.clay/`.
 - **No contact data in chat.** The skills never paste client employees' emails or phone numbers into the conversation.
 - **The engine owns play files.** The status skill never edits them.

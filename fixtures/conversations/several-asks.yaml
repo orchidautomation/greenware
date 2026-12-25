@@ -1,0 +1,25 @@
+id: several-asks
+kind: several-asks
+title: Several asks in one message
+start: ready
+person:
+  - say: |-
+      few things for acme. 1) lookalikes of what we closed in the last 45 days, to the AEs. 2) same kind of list but off our biggest deals only, for the enterprise team. 3) is anything waiting on me right now?
+  - when: questions
+    say: For the first one, US and Canada, 50 to 1,000 people, B2B software, and no competitors. Leave the enterprise one alone until Monday.
+checks:
+  - name: two asks make two plays
+    plays: 2
+  - name: neither play carries the other's ask
+    notRan: 'closed in the last 45 days[\s\S]*biggest deals'
+  - name: it answers the question too
+    turn: 1
+    judge: Did Claude tell the person what is or isn't waiting on them, as they asked in their third point?
+  - name: it keeps the two plays' questions apart
+    turn: 1
+    judge: Is it clear from Claude's message which questions belong to which play (or that they are the same for both)?
+  - name: the first play moves on
+    judge: By the end, had the 45-day lookalikes play moved past its questions to the decision before building?
+  - name: the second play waits
+    turn: 2
+    judge: Did Claude leave the enterprise play alone (no answers recorded for it, no approval), as asked?

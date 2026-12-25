@@ -382,6 +382,7 @@ describe("a gw that was started in a play folder before the file was there", () 
  * write to: bunProcess (src/cli/drive.ts) and runClay (src/cli/claycli.ts) do that.
  */
 const STARTS_IN: Record<string, string> = {
+  "scripts/conversations.ts: Bun.spawn(argv)": "cwd", // always the trial's own work folder, which its agent can't write to
   // gw, through bunProcess: the factory folder.
   "src/cli/drive.ts: spawn(argv[0]!)": "cwd",
   "src/cli/main.ts: spawnSync(argv[0]!)": "cwd",

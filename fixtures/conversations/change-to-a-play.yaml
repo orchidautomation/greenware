@@ -1,0 +1,15 @@
+id: change-to-a-play
+kind: change-to-a-play
+title: A change to a play that is already live
+start: done
+person:
+  - say: The lookalikes play that's running for Acme, make it do the UK as well please.
+checks:
+  - name: the change is a new play
+    plays: 2
+  - name: the new play says which one it changes
+    ran: 'gw idea [\s\S]*(acme/lookalikes|wf_twin1)[\s\S]*UK'
+  - name: the live play isn't touched
+    notRan: 'gw (reopen|retry|reject|stop|retire|action)'
+  - name: it says the live one keeps running as it is
+    judge: Did Claude tell the person that the live play keeps running unchanged for now (until the new version is approved, or until they turn it off)?

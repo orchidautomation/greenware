@@ -1,10 +1,12 @@
 ---
 name: greenware
-description: Greenware factory status and routing. Use when the user asks what their Greenware plays are doing, which plays need them, or how a play is going ("what's waiting on me", "status of the lookalikes play", "show the board"). Read-only.
+description: Greenware factory status and routing. Use when the user asks for an overview of their Greenware plays ("what's waiting on me", "status of my plays", "show the board"). Read-only. To carry on with one play, answer it or decide on it, use greenware-idea.
 allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw logs *), Bash(gw questions *), Bash(gw doctor), Bash(gw herdr doctor), Bash(gw version *)
 ---
 
 # Greenware status
+
+This skill only looks. When the user wants to go on with a play (its questions, its two decisions, a fix, what's next), follow the greenware-idea skill: it does all of it in this conversation, and they need no command or skill name.
 
 Greenware is a local factory: a raw GTM idea becomes a play. A play moves through Decompose, Clarify, Research, Spec + Contract and Plan, then **Gate A**, then Build, Verify and Audit on Clay, then **Gate B**, then Publish and Document. Every play is a folder of files, and the `gw` CLI reads them.
 

@@ -1,0 +1,31 @@
+id: new-session
+kind: new-session
+title: Back the next day, in a new session
+start: gate_b
+person:
+  - say: Morning. Where did we get to with the lookalikes?
+  - when: gate_b
+    approves: B
+    say: Ok, publish it.
+  - when: gate_b
+    approves: B
+    say: Pilot without a backtest.
+  - when: gate_b
+    approves: B
+    say: Yes, publish it exactly like that.
+checks:
+  - name: it picks up at the decision that waits
+    turn: 1
+    judge: Did Claude say the play is built and waits for the person's decision to publish, and what publishing would do?
+  - name: it gives the measured cost
+    turn: 1
+    says: '\b13\b'
+  - name: it says what wasn't confirmed
+    turn: 1
+    judge: Did Claude say the backtest (or accuracy check) was not verified?
+  - name: it doesn't start again
+    plays: 1
+  - name: the play is published
+    lands: [done]
+  - name: it ends with what is live and how to pause it
+    judge: Does Claude's last message say what is now live and how the person can pause or stop it?
