@@ -1791,18 +1791,20 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
  * client set up before the sheet existed is told about it once.
  */
 async function sheetSince(f: Factory, cid: string): Promise<void> {
-  const { buildSheet, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
+  const { offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
-  if (!buildSheet(f, cid).approved) {
+  const { sheet, changes } = await refreshSheet(f, cid);
+  const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
+  if (!sheet.approved) {
+    for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}.`, termWidth()).join("\n")));
     if (offerSheetOnce(f, cid)) {
       console.log(wrapHanging(`${cid} has a new page: everything Greenware knows about the client, to read and approve once. Its plays keep working without it.`, termWidth()).join("\n"));
       console.log(nextCommand(`gw client sheet ${cid}`));
     }
     return;
   }
-  const { sheet, changes } = await refreshSheet(f, cid);
   const { approveCommand, changeLines } = await import("./client-sheet.ts");
-  for (const g of [...sheet.gaps, ...sheet.unread]) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
+  for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}. What was approved stands.`, termWidth()).join("\n")));
   if (!changes?.length) {
     console.log(wrapHanging(`Nothing changed on the client's sheet since ${sheet.approved!.by} approved it on ${sheet.approved!.at.slice(0, 10)}.`, termWidth()).join("\n"));
     return;
@@ -1947,7 +1949,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
     const { sheetLines, showSheet } = await import("./client-sheet.ts");
     console.log("");
-    for (const line of sheetLines(await showSheet(f, cid))) console.log(line);
+    for (const line of sheetLines(await showSheet(f, cid, { again: true }))) console.log(line);
     return 0;
   }
   if (sub === "login") {
@@ -2056,7 +2058,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "sheet") {
     const { approveCommand, sheetLines, showSheet } = await import("./client-sheet.ts");
     const sheet = await showSheet(f, cid);
-    if (io.json) io.emit({ ...sheet, next: sheet.approved?.current ? null : approveCommand(cid, sheet.hash) });
+    // `approve` is always there: correcting an approved page takes its code as well.
+    if (io.json) io.emit({ ...sheet, approve: approveCommand(cid, sheet.hash), next: sheet.approved?.current ? null : approveCommand(cid, sheet.hash) });
     else for (const line of sheetLines(sheet, termWidth(), p.bool("all"))) console.log(line);
     return 0;
   }
@@ -2067,10 +2070,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const expect = p.str("expect");
     if (!expect) {
       for (const c of corrections) refuseSecrets(c, "This correction", vouched);
-      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", corrections)}\n` : ""}next: gw client sheet ${cid}`);
+      throw new UsageError(`Approving takes the code of the sheet you read, so nobody approves a line they didn't see. gw client sheet ${cid} prints it.\n${corrections.length ? `Then send your words again: ${approveCommand(cid, "<code>", corrections, vouched?.notASecret, onBranch)}\n` : ""}next: gw client sheet ${cid}`);
     }
-    const done = await approve(f, cid, { expect, corrections, vouched });
+    const done = await approve(f, cid, { expect, corrections, vouched, branch: onBranch });
     const ok = done.outcome.kind === "approved";
+    // The saved correction is committed on its own branch, so the page read with it can only be approved from there.
+    if (onBranch && done.outcome.kind === "reread") done.next = `git switch ${(await import("../core/git-branch.ts")).branchNow(f.root)} && ${done.next}`;
     if (io.json) io.emit({ ...done.outcome, next: done.next });
     else {
       for (const line of done.lines) console.log(line);

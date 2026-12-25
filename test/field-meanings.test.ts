@@ -57,7 +57,7 @@ function liveClay(stages: Array<{ value: string; count: number; won: boolean }>,
   *"--entity-type deals"*) echo '{"data":[{"id":"deal_stage","name":"Deal Stage","dataType":"text"},{"id":"is_won","name":"Is Won","dataType":"boolean"}]}';;
   *) echo '{"data":[]}';; esac;;
 "audiences records") case "$*" in
-  ${stages.map((s) => `*'"${s.value}"'*"= ${!s.won}"*) echo '{"count":0}';;`).join("\n  ")}
+  ${stages.flatMap((s) => [true, false].map((on) => `*'"${s.value}"'*"= ${on}"*) echo '{"count":${s.won === on ? s.count : 0}}';;`)).join("\n  ")}
   *) echo '{"count":3}';; esac;;
 ${extra}`;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, cases);
@@ -124,7 +124,7 @@ test("a correction reaches the next play's plan, and a play already running keep
   const narrow = 'opportunities.exists(deal_stage = "Closed Won")';
   const wide = 'opportunities.exists(deal_stage in ("Closed Won", "Signed"))';
   expect(plan(next.dir, narrow)).toEqual([
-    'prereqs.json "[GREENWARE] won" leaves out "Signed", but the client\'s closed-won is "Deal Stage" = "Closed Won", "Signed" (`deal_stage`). Use it whole (`fields.closed_won` in client-facts.md), or say on its own line under "## Risks", naming `fields.closed_won`, why this play means something else',
+    'prereqs.json "[GREENWARE] won" leaves out "Signed", but the client\'s closed-won is "Deal Stage" = "Closed Won", "Signed" (`deal_stage`). Use it whole (`fields.closed_won` in client-facts.md), or write this line under "## Risks", which the person approving is shown: - Departs from `fields.closed_won`: <why this play means something else>',
   ]);
   expect(plan(next.dir, wide)).toEqual([]);
   // After the correction the CRM's flag no longer picks the same deals.
@@ -135,7 +135,7 @@ test("a correction reaches the next play's plan, and a play already running keep
   expect(plan(running.dir, narrow)).toEqual([]);
   expect(plan(running.dir, wide)[0]).toContain('counts "Signed" as closed-won too');
   // A play may still mean something else, where the person at Gate A reads why.
-  expect(plan(next.dir, narrow, "- `fields.closed_won`: this play leaves signed but unpaid deals out on purpose.\n")).toEqual([]);
+  expect(plan(next.dir, narrow, "- Departs from `fields.closed_won`: this play leaves signed but unpaid deals out on purpose.\n")).toEqual([]);
 });
 
 test("a client nobody approved a sheet for is held to nothing new", async () => {
@@ -223,7 +223,10 @@ test("a corrected concept goes to fields.yaml, its one home", async () => {
   writeFileSync(join(clientDir(t.f, "acme"), "fields.proposed.yaml"), "fields:\n  customer:\n    entityType: companies\n    id: audf_customer\n    name: Active Customer\n    dataType: boolean\n");
   await collectSheet(t.f, "acme");
   expect(fact("customer")).toMatchObject({ says: 'The customer field is the company field "Active Customer".', evidence: expect.stringMatching(/on for 0 of 3 companies; off for 2 with a closed-won deal/) });
-  approve("customer=Old Customer");
+  // Another field is saved alone and the client read again: its counts, and what its values mean, are the new field's.
+  expect(approveSheet(t.f, "acme", { expect: buildSheet(t.f, "acme").hash, corrections: ["customer=Old Customer"] })).toMatchObject({ kind: "reread", saved: ["customer=Old Customer"] });
+  await collectSheet(t.f, "acme");
+  approve();
   expect(readFileSync(join(clientDir(t.f, "acme"), "fields.yaml"), "utf8")).toContain("audf_old");
   expect(existsSync(join(clientDir(t.f, "acme"), "fields.proposed.yaml"))).toBe(false);
 });

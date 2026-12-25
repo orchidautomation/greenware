@@ -4,7 +4,7 @@ import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, sto
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
-import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, loadApproval, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
@@ -238,6 +238,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           replan: true,
           reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
           review: gateReviewFiles(f, play, replan.gate),
+        };
+      }
+      // Publish goes by Gate A too: once a rule or a mapped field changed, approving Gate B would only stop the play there.
+      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && loadApproval(f, play, "A") && !isGateApproved(f, play, "A")) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate A --comment "<what changed>"`,
+          needsHuman: true,
+          reason: `what Gate A approved no longer holds, so nothing publishes on it (${cut(gateAArtifactProblem(f, play, play)?.checks.join("; ") ?? gateApprovalProblem(f, play, "A"), 300)}). The user reopens Gate A, and the play is planned, built and checked again under what is true now`,
+          review: gateReviewFiles(f, play, "B"),
         };
       }
       if (play.deliverable !== "workflow") {

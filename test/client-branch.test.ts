@@ -204,3 +204,21 @@ test("client subcommands without --branch don't read it (status, decisions, list
   }
   expect(gw("client", "decisions", "acme", "--branch").code).toBe(2); // an unknown flag there, as before
 });
+
+test("a client sheet correction that reads the client again, made with --branch, ends with a command that works", () => {
+  factoryInGit();
+  expect(gw("client", "refresh", "acme").code).toBe(0);
+  expect(gw("client", "decide", "acme", "fields.customer", "none").code).toBe(0);
+  git("add", "-A");
+  git("commit", "-q", "-m", "client facts");
+  const code = JSON.parse(gw("client", "sheet", "acme", "--json").out).hash as string;
+  const r = JSON.parse(gw("client", "approve", "acme", "--expect", code, "--correct", "fields.customer=Active Customer", "--branch", "--json").out.split("\n")[0]!) as { kind: string; next: string };
+  expect(r.kind).toBe("reread");
+  expect(git("symbolic-ref", "--short", "HEAD")).toBe("main");
+  const [move, approve] = r.next.split(" && ") as [string, string];
+  expect(move).toBe("git switch client/acme/approve-sheet");
+  git(...move.split(" ").slice(1));
+  const done = gw(...approve.split(" ").slice(1));
+  expect([done.code, done.out]).toEqual([0, expect.stringContaining("Approved acme's sheet")]);
+  expect(git("show", "client/acme/approve-sheet-2:clients/acme/fields.yaml")).toContain("audf_customer");
+});

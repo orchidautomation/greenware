@@ -2,11 +2,10 @@ import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { type ClientPart, factsHash, type SheetFact, type SheetSection } from "./client-facts.ts";
-import { clayText, namesSomebody, ruleText } from "./client-text.ts";
-import { withoutContactDetails } from "./contact-details.ts";
+import { clayText, namesSomebody, ruleShown } from "./client-text.ts";
 import { currentDecisions, decide, isConstraintKey, parseConstraintValue } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { oneLine } from "./reasons.ts";
+import { sha256, writeJson } from "./fsutil.ts";
 import { approvedFacts } from "./sheet-approvals.ts";
 import { impliedUses, loadStandards, parseClientJson, ProposedStandards, setStandard, type Standard, switchLine, withClientLock } from "./standards.ts";
 
@@ -29,30 +28,25 @@ const CORE_RULES: Record<string, string> = {
   "icp.company.default": "which companies are a fit",
 };
 
-/** `leftOut`: the proposal named somebody by address or number, which the rule no longer does. */
-type Proposed = z.infer<typeof ProposedStandards>["standards"][number] & { leftOut: boolean };
+type Proposed = z.infer<typeof ProposedStandards>["standards"][number];
 
 const GUESS = /\s*[*_]{0,2}\(confirm\)[*_]{0,2}/gi;
 const withoutGuessMark = (s: string) => s.replace(GUESS, "").trim();
 const isGuess = (s: string) => new RegExp(GUESS.source, "i").test(s);
-const plain = (s: string) => withoutGuessMark(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** Whether two rules are the same: the exact text, but for spaces around it and "(confirm)". A symbol can turn a rule around. */
+const same = (a: string, b: string) => withoutGuessMark(a) === withoutGuessMark(b);
 /** A rule no check runs is marked, so nobody takes it for one the engine holds a plan to. */
 const PROSE = "prose: a person checks it at Gate A";
 const ended = (s: string) => (/[.!?:]$/.test(s) ? s : `${s}.`);
 
-/** What research proposed, in the words the sheet shows and a yes saves: one reading for both. */
+/** What research proposed, word for word: what the sheet shows is made from it, and a yes saves it. */
 function loadProposed(f: Factory, clientId: string): Proposed[] {
   const p = join(clientDir(f, clientId), PROPOSED_FILE);
-  if (!existsSync(p)) return [];
-  const { domain } = loadClient(f, clientId);
-  const own = domain ? [domain] : [];
-  return parseClientJson(readFileSync(p, "utf8"), ProposedStandards, clientId, PROPOSED_FILE).standards.map((s) => ({
-    key: s.key,
-    rule: ruleText(s.rule, own),
-    implementation: ruleText(s.implementation, own),
-    leftOut: namesSomebody(s.rule, own),
-  }));
+  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), ProposedStandards, clientId, PROPOSED_FILE).standards : [];
 }
+
+/** What a page shows for a text that holds somebody's address, and what a person must not send back as a rule. */
+const STAND_IN = /\((?:email|phone number) left out\)/;
 
 function functionNames(f: Factory, clientId: string): Map<string, string> {
   try {
@@ -81,91 +75,140 @@ export function checksInWords(s: Checks, names: Map<string, string> = new Map())
     ...(s.precedes ?? []).map((c) => `runs ${fn(c.first)} before ${fn(c.then)}`),
     ...(s.writeSwitch ?? []).map((w) => `starts ${fn(w.function)} in dry run (${switchLine(w, false).replaceAll("`", "")})`),
   ];
-  return parts.length ? `Checked: a plan ${parts.join(", and ")}.` : null;
+  return parts.length ? `a plan ${parts.join(", and ")}` : null;
 }
 
-function ruleFact(key: string, rule: string, checks: Checks, from: string, names: Map<string, string>): Pick<SheetFact, "key" | "says" | "evidence"> {
-  const checked = checksInWords(checks, names);
-  return { key, says: [ended(withoutGuessMark(rule)), checked].filter(Boolean).join(" "), evidence: checked ? from : `${from}; ${PROSE}` };
+/** A rule whose own words talk about checks, which a person could take for the engine's line after it. */
+const TALKS_OF_CHECKS = /\bcheck(?:ed|s)?\b|\bplan (?:calls|passes|runs|starts)\b/i;
+
+/** The engine's own line after a rule: what Plan is held to. Always there when the rule's words could pass for it. */
+function status(rule: string, checks: string | null): string {
+  if (!TALKS_OF_CHECKS.test(rule)) return checks ? `Checked: ${checks}.` : "";
+  return checks ? `Checked by Plan, and only this: ${checks}.` : "No plan check holds a play to this.";
 }
 
-function rulesSection(f: Factory, clientId: string): SheetSection | null {
+type Words = { rule: string; implementation: string };
+
+function rulesSection(f: Factory, clientId: string): SheetSection {
   const inForce = loadStandards(f, clientId);
   const proposed = loadProposed(f, clientId);
   const decisions = currentDecisions(f, clientId);
-  if (!inForce.length && !proposed.length && !decisions.length) return null;
   const names = functionNames(f, clientId);
-  const read = proposed.length ? statSync(join(clientDir(f, clientId), PROPOSED_FILE)).mtime.toISOString() : (inForce[0]?.at ?? decisions[0]!.at);
+  const read = proposed.length ? statSync(join(clientDir(f, clientId), PROPOSED_FILE)).mtime.toISOString() : (inForce[0]?.at ?? decisions[0]?.at ?? "");
   const said = approvedFacts(f, clientId, "rules");
   const { domain } = loadClient(f, clientId);
-  const clean = (s: string) => withoutContactDetails(s, domain ? [domain] : []);
+  const own = domain ? [domain] : [];
+  const shown = (s: string) => ruleShown(withoutGuessMark(s), own);
+  const lossy = (s: string) => shown(s) !== withoutGuessMark(s);
+  /** The page's code covers the exact words of a rule it can't show word for word. */
+  const covered = (...all: Array<string | undefined>) => {
+    const texts = all.filter((x) => x !== undefined);
+    return texts.some(lossy) ? { words: sha256(texts.map(withoutGuessMark)).slice(0, 12) } : {};
+  };
+  const kept = (s: string, where: string) => (namesSomebody(s, own) ? `; it names somebody by address or number, which isn't shown here and ${where} (git keeps it): a list is a better place, gw client suppression ${clientId}` : "");
+
+  const ruleFact = (key: string, w: Words, checks: Checks, from: string, where: string): Pick<SheetFact, "key" | "says" | "evidence" | "words"> => {
+    const checked = checksInWords(checks, names);
+    const evidence = ruleShown(`${from}${appliedBy(w.implementation)}${kept(w.rule, where)}`, own);
+    return { key, says: [ended(shown(w.rule)), status(w.rule, checked && shown(checked))].filter(Boolean).join(" "), evidence: checked ? evidence : `${evidence}; ${PROSE}`, ...covered(w.rule, w.implementation) };
+  };
 
   const keys = [...new Set([...Object.keys(CORE_RULES), ...inForce.map((s) => s.key).sort(), ...proposed.map((s) => s.key).sort()])];
   const rules = keys.map((key): SheetFact => {
     const now = inForce.find((s) => s.key === key);
     const next = proposed.find((s) => s.key === key);
-    if (!now && !next) return { key, says: `Not set: ${CORE_RULES[key]}.`, evidence: "research found nothing to propose", state: "gap", asOf: read };
-    if (!now) {
-      const uses = impliedUses(f, clientId, next!.implementation);
-      return { ...ruleFact(key, next!.rule, { uses }, `from research${appliedBy(next!.implementation)}${next!.leftOut ? `; it named somebody by address or number, which is left out here: put them on a list with gw client suppression ${clientId}` : ""}`, names), state: "proposed", asOf: read };
-    }
+    if (!now && !next) return { key, says: `Not set: ${CORE_RULES[key]}.`, evidence: "nobody has said, and research proposed nothing", state: "gap", asOf: read };
+    if (!now) return { ...ruleFact(key, next!, { uses: impliedUses(f, clientId, next!.implementation) }, "from research", "standards.json keeps"), state: "proposed", asOf: read };
     const golden = now.golden.length ? `; ${now.golden.length} golden ${now.golden.length === 1 ? "record" : "records"}` : "";
-    const fact = { ...ruleFact(key, now.rule, now, `set by ${now.by}, v${now.version}${golden}${appliedBy(now.implementation)}`, names), asOf: now.at };
-    if (next && plain(next.rule) !== plain(now.rule)) {
-      const [keep, take] = [withoutGuessMark(now.rule), withoutGuessMark(next.rule)];
-      return { ...fact, evidence: `${fact.evidence}; research now reads it differently`, state: "proposed", ask: { question: `The rule in force and the latest research differ. Research says: ${take}`, options: [keep, take], recommended: keep } };
+    const fact = { ...ruleFact(key, now, now, `set by ${now.by}, v${now.version}${golden}`, "standards.json keeps"), asOf: now.at };
+    if (next && !same(next.rule, now.rule)) {
+      const [keep, take] = [`Keep: ${shown(now.rule)}`, `Research: ${shown(next.rule)}`];
+      const alike = shown(now.rule) === shown(next.rule) ? ` in words this page doesn't show (an address, or a line break): compare clients/${clientId}/standards.json with ${PROPOSED_FILE}` : "";
+      const checked = checksInWords(now, names);
+      return {
+        ...fact,
+        evidence: `${fact.evidence}; research now reads it differently`,
+        state: "proposed",
+        ...covered(now.rule, now.implementation, next.rule),
+        ask: { question: `The rule in force and the latest research differ${alike}.${checked ? ` Either way, ${shown(checked)}.` : ""}`, options: [keep, take], recommended: keep },
+      };
     }
     // A rule accepted before the sheet existed may still say "(confirm)": a guess, until a sheet showing it is approved.
-    return { ...fact, state: isGuess(now.rule) && said.get(key) !== clean(fact.says) ? "proposed" : "confirmed" };
+    return { ...fact, state: isGuess(now.rule) && said.get(key) !== fact.says ? "proposed" : "confirmed" };
   });
 
   const decided = decisions.map((d): SheetFact => {
     const parsed = isConstraintKey(d.key) ? parseConstraintValue(d.key, d.value) : null;
-    const checks = parsed?.ok ? parsed.constraint : null;
-    const says = checks ? (checksInWords(checks, names) ?? d.value) : ended(`${d.key}: ${d.value}`);
+    const checks = parsed?.ok ? checksInWords(parsed.constraint, names) : null;
     return {
       key: `${DECISION}${d.key}`,
-      says,
-      evidence: [`decided by ${d.by}`, d.note ?? "", checks ? "" : PROSE].filter(Boolean).join("; "),
+      says: checks ? `Checked: ${shown(checks)}.` : [ended(`${d.key}: ${shown(d.value)}`), status(d.value, null)].filter(Boolean).join(" "),
+      evidence: ruleShown([`decided by ${d.by}`, d.note ?? "", checks ? "" : PROSE].filter(Boolean).join("; "), own),
       state: "confirmed",
       asOf: d.at,
+      ...covered(d.value),
     };
   });
 
-  const facts = [...rules, ...decided].map((x) => ({
-    ...x,
-    says: clean(x.says),
-    evidence: clean(x.evidence),
-    ...(x.ask ? { ask: { question: clean(x.ask.question), options: x.ask.options.map(clean), recommended: clean(x.ask.recommended) } } : {}),
-  }));
+  const facts = [...rules, ...decided];
   return { id: "rules", title: "The rules every play follows", facts, hash: factsHash(facts) };
 }
 
-function acceptRules(f: Factory, clientId: string, corrections: Record<string, string>, by: string): void {
-  const section = rulesSection(f, clientId);
-  for (const key of Object.keys(corrections)) if (!section?.facts.some((x) => x.key === key)) throw new FactoryError(`the sheet has no fact rules.${key}`);
+/** Research's proposals, without the ones settled now. Another part's standard stays until that part writes it. */
+export function dropProposed(f: Factory, clientId: string, keys: readonly string[]): void {
+  const p = join(clientDir(f, clientId), PROPOSED_FILE);
+  if (!keys.length || !existsSync(p)) return;
+  const left = loadProposed(f, clientId).filter((s) => !keys.includes(s.key));
+  if (left.length) writeJson(p, { standards: left });
+  else rmSync(p);
+}
+
+function refuseStandIn(key: string, text: string): void {
+  const found = STAND_IN.exec(text)?.[0];
+  if (found) throw new FactoryError(`rules.${key}: "${found}" stands for an address this page doesn't show, so it can't be part of a rule. Leave the line as it is, or write the rule without it`);
+}
+
+/** The rule a person's words stand for: null when they keep the one in force. */
+function taken(key: string, typed: string, now: Standard | undefined, next: Proposed | undefined, fact: SheetFact, shown: (s: string) => string): string | null {
+  const text = typed.trim();
+  if (fact.ask && text === fact.ask.options[0]) return null;
+  if (fact.ask && next && text === fact.ask.options[1]) return withoutGuessMark(next.rule);
+  if (now && (same(text, now.rule) || text === shown(now.rule))) return null;
+  if (next && text === shown(next.rule)) return withoutGuessMark(next.rule);
+  refuseStandIn(key, text);
+  return text;
+}
+
+function acceptRules(f: Factory, clientId: string, corrections: Record<string, string>, by: string, page?: SheetSection): void {
+  const section = page ?? rulesSection(f, clientId);
+  for (const key of Object.keys(corrections)) if (!section.facts.some((x) => x.key === key)) throw new FactoryError(`the sheet has no fact rules.${key}`);
+  const { domain } = loadClient(f, clientId);
+  const shown = (s: string) => ruleShown(withoutGuessMark(s), domain ? [domain] : []);
   withClientLock(f, clientId, () => {
     const proposed = loadProposed(f, clientId);
     const inForce = loadStandards(f, clientId);
-    for (const [key, typed] of Object.entries(corrections)) {
-      if (!key.startsWith(DECISION)) continue;
-      const was = currentDecisions(f, clientId).find((d) => `${DECISION}${d.key}` === key)!;
-      if (typed.trim() !== was.value) decide(f, clientId, { key: was.key, value: typed, by, vouched: { notASecret: true } });
-    }
-    const keys = new Set([...proposed.map((s) => s.key), ...Object.keys(corrections).filter((k) => !k.startsWith(DECISION))]);
-    for (const key of keys) {
+    const settled: string[] = [];
+    // Only what the person saw: a proposal the page left out stays where it is, whoever left it out.
+    for (const fact of section.facts) {
+      const { key } = fact;
+      const typed = corrections[key];
+      if (key.startsWith(DECISION)) {
+        const was = currentDecisions(f, clientId).find((d) => `${DECISION}${d.key}` === key);
+        if (typed === undefined || !was || typed.trim() === was.value || typed.trim() === shown(was.value)) continue;
+        refuseStandIn(key, typed);
+        decide(f, clientId, { key: was.key, value: typed, by, vouched: { notASecret: true } });
+        continue;
+      }
       const now = inForce.find((s) => s.key === key);
       const next = proposed.find((s) => s.key === key);
-      const typed = corrections[key]?.trim();
+      if (next && (!now || fact.ask || same(next.rule, now.rule))) settled.push(key);
       // Research never replaces a rule in force on its own: a person takes its wording by saying so.
-      if (typed === undefined && now) continue;
-      const taken = next && (typed === undefined || plain(typed) === plain(next.rule)) ? next : null;
-      const rule = withoutGuessMark(taken ? taken.rule : oneLine(typed!));
-      if (now && rule === now.rule) continue;
+      const rule = typed !== undefined ? taken(key, typed, now, next, fact, shown) : now || !next ? null : withoutGuessMark(next.rule);
+      if (rule === null) continue;
       const implementation = now ? undefined : withoutGuessMark(next?.implementation ?? "");
       setStandard(f, clientId, { key, rule, implementation, ...(now ? {} : { uses: impliedUses(f, clientId, implementation!) }), by });
     }
-    rmSync(join(clientDir(f, clientId), PROPOSED_FILE), { force: true });
+    dropProposed(f, clientId, settled);
   });
 }
 

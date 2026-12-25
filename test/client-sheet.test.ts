@@ -116,10 +116,10 @@ describe("approving", () => {
     expect(loadStandards(t.f, "acme")).toEqual([]);
   });
 
-  test("a line that says who is left out is never cut, hidden as a detail or dropped from a long section", () => {
+  test("a rule is on the page whole, even if its part calls it a detail, and so is an approved line of any part", () => {
     const never = "Never contact Globex, Initech, Umbrella or Hooli, their subsidiaries, their resellers, or anyone who has worked there this year";
     const rest = Array.from({ length: 12 }, (_, i) => fact(`r${i}`, `Rule ${i}`));
-    const parts = [part("icp", "Who the client sells to", [...rest, fact("also", never, { detail: true })]), part("rules", "The rules", [...rest, fact("reach.company.exclude", never, { state: "confirmed" })])];
+    const parts = [part("icp", "Who the client sells to", [...rest, fact("also", never, { state: "confirmed" })]), part("rules", "The rules", [...rest, fact("reach.company.exclude", never, { state: "confirmed", detail: true })])];
     const text = sheetLines(buildSheet(t.f, "acme", parts), 80).join(" ").replace(/\s+/g, " ");
     expect(text.split(never).length - 1).toBe(2);
     approveSheet(t.f, "acme", { parts, expect: buildSheet(t.f, "acme", parts).hash });
@@ -175,14 +175,15 @@ describe("approving", () => {
     expect(buildSheet(t.f, "acme", parts).approved!.current).toBe(true);
   });
 
-  test("a guess keeps its evidence, plain evidence is left out, an approved line is cut to one, and --all shows everything", () => {
+  test("a guess keeps its evidence, plain evidence is left out, every line is whole, and --all shows everything", () => {
     const long = "Companies in the United States and Canada with 50 to 1,000 employees that run their own field service team";
     const parts = [part("icp", "Who the client sells to", [fact("rule", long, { settled: true }), fact("size", "50 to 1,000 employees"), fact("country", long, { state: "confirmed" })])];
     const sheet = buildSheet(t.f, "acme", parts);
     const page = sheetLines(sheet, 80);
     expect(page[0]).toContain("2 known, 1 guess, 0 gaps");
     const at = page.indexOf("Who the client sells to");
-    expect(page.slice(at + 1, at + 6)).toEqual(["  guess  50 to 1,000 employees", "         icp.size; 12 of 40", expect.stringMatching(/^ {2}known {2}Companies in /), expect.stringMatching(/^ {9}.*field service team$/), expect.stringMatching(/^ {2}known {2}Companies in .*…$/)]);
+    const whole = [expect.stringMatching(/^ {2}known {2}Companies in /), expect.stringMatching(/^ {9}.*field service team$/)];
+    expect(page.slice(at + 1, at + 7)).toEqual(["  guess  50 to 1,000 employees", "         icp.size; 12 of 40", ...whole, ...whole]);
     expect(page.filter((l) => l.length > 80)).toEqual([]);
     expect(page.join("\n")).toContain("gw client sheet acme --all");
     expect(sheetLines(sheet, 80, true).join(" ").replace(/\s+/g, " ")).toContain(`${long} icp.rule; 12 of 40`);
@@ -198,11 +199,12 @@ describe("approving", () => {
     for (const behind of ["Size: 50", "Country: US", "91 won"]) expect(page).not.toContain(behind);
     const all = sheetLines(sheet, 80, true).join("\n");
     for (const shown of ["Size: 50", "Country: US", "91 won"]) expect(all).toContain(shown);
-    // Nor does a long section push a gap off the page.
+    // Nothing but a part's own details is ever left out, however long the section.
     const long = part("reps", "Its reps", [...Array.from({ length: 12 }, (_, i) => fact(`r${i}`, `Rep ${i}`)), fact("left", "Nobody knows who left", { state: "gap" })]);
     const cut = sheetLines(buildSheet(t.f, "acme", [long]), 80).join("\n");
     expect(cut).toContain("Nobody knows who left");
-    expect(cut).toContain("and 2 more lines");
+    for (let i = 0; i < 12; i++) expect(cut).toContain(`Rep ${i}`);
+    expect(cut).not.toContain("more lines");
     // What is behind the line is still part of what a yes covers.
     parts[0]!.facts![1]!.says = "Size: 50 to 5,000";
     expect(buildSheet(t.f, "acme", parts).hash).not.toBe(sheet.hash);
@@ -235,7 +237,7 @@ test("a correction that names no line, an unclear one, two for one line or none 
 });
 
 describe("the page", () => {
-  const audiences = () => part("audiences", "What its audiences mean", Array.from({ length: 69 }, (_, i) => fact(`a${i}`, `Audience ${i} holds what its name says`, i === 60 ? { ask: { question: '"All customers" leaves out 25 customers. Use it?', options: ["No, build the cut from won deals", "Yes, as it is"], recommended: "No, build the cut from won deals" } } : i === 66 ? { says: "Audience 66 is a guess" } : { state: "confirmed" })));
+  const audiences = () => part("audiences", "What its audiences mean", Array.from({ length: 69 }, (_, i) => fact(`a${i}`, `Audience ${i} holds what its name says`, i === 60 ? { ask: { question: '"All customers" leaves out 25 customers. Use it?', options: ["No, build the cut from won deals", "Yes, as it is"], recommended: "No, build the cut from won deals" } } : i === 66 ? { says: "Audience 66 is a guess" } : { state: "confirmed", detail: true })));
 
   test("questions come first, guesses are marked, and a client with 69 audiences still fits a page", () => {
     const parts = [icp(), audiences(), reps()];
@@ -247,7 +249,7 @@ describe("the page", () => {
     expect(at("1. No, build the cut from won deals (recommended)")).toBeGreaterThan(0);
     // The guess in the long section is shown; what was left out is counted, with how to see it.
     expect(at("  guess  Audience 66 is a guess")).toBeGreaterThan(0);
-    expect(at("and 58 more lines")).toBeGreaterThan(0);
+    expect(at("and 67 more lines")).toBeGreaterThan(0);
     expect(lines.length).toBeLessThan(60);
     expect(lines.filter((l) => l.length > 80)).toEqual([]);
     expect(lines.at(-1)).toBe(`next: gw client approve acme --expect ${buildSheet(t.f, "acme", parts).hash}`);
@@ -346,7 +348,7 @@ describe("gw client sheet, approve and refresh", () => {
     expect(again.out).not.toContain("next:");
 
     const json = JSON.parse(gw("client", "sheet", "acme", "--json").out);
-    expect(json).toMatchObject({ client: "acme", approved: { by: "dana", current: true }, next: null });
+    expect(json).toMatchObject({ client: "acme", approved: { by: "dana", current: true }, next: null, approve: `gw client approve acme --expect ${json.hash}` });
   });
 
   test("a client whose files gw can't read still gets its page", () => {

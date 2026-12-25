@@ -22,16 +22,10 @@ export const showable = (raw: string, own: readonly string[] = []): boolean => r
 export const plainId = (id: string): boolean => /^[^\s`"'<>\\]{1,120}$/.test(id);
 
 /**
- * A rule an agent proposed, as it is shown, approved and saved: the same words on one line. Nothing is shortened, because
- * it may say who must never be contacted; a link keeps its domain, which may be the company to leave out.
+ * A rule as a page shows it: its own words on one line, whole, with an email address or phone number replaced by a note.
+ * For showing only. What is saved, and what decides whether a rule changed, is the text itself.
  */
-export function ruleText(raw: string, own: readonly string[] = []): string {
-  return oneLine(withoutContactDetails(oneLine(raw).replaceAll("`", ""), own).replace(/\bhttps?:\/\/(?:www\.)?([^\s/?#]+)[^\s,;)]*/gi, "$1"));
-}
+export const ruleShown = (raw: string, own: readonly string[] = []): string => oneLine(withoutContactDetails(raw, own));
 
-/** Whether `ruleText` leaves a person out of a rule: somebody has to put them on a list instead. */
+/** Whether a page shows this rule without somebody's address or number that the rule itself keeps. */
 export const namesSomebody = (raw: string, own: readonly string[] = []): boolean => contactDetails(raw, own).length > 0;
-
-const EXCLUDES = /\b(?:never|exclud\w*|except|do(?:es)? not|don['’]t|not (?:to )?contact\w*|leave out|left out|off[- ]limits|suppress\w*|blocklist\w*|opt(?:ed|s)?[ -]?out|competitors?|do[- ]not[- ]contact)\b/i;
-/** Whether a line says who or what a client leaves out. Such a line is never shortened or left off the page. */
-export const saysExclusion = (key: string, says: string): boolean => key.startsWith("reach.") || EXCLUDES.test(says);

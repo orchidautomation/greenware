@@ -121,6 +121,8 @@ export interface FieldDecision {
   writable?: boolean;
   note?: string;
   by?: string;
+  /** What to say when several entities have the field: how this caller's words name one. Unset: the `--entity` flag. */
+  ambiguous?: (entities: FieldEntity[]) => string;
 }
 
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -163,6 +165,7 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
   }
   if (found.length > 1) {
     const entities = [...new Set(found.map((x) => x.entityType))];
+    if (entities.length > 1 && d.ambiguous) throw new FactoryError(d.ambiguous(entities));
     throw new FactoryError(
       entities.length > 1
         ? `"${value}" is a field of ${entities.join(" and ")}; add --entity ${entities.join("|")}`
@@ -272,12 +275,12 @@ export function proposeFieldMap(f: Factory, clientId: string, agentFile: string,
   return mappedFields(map).map(([concept, m]) => describeProposed(concept, m));
 }
 
-/** Adopt or discard fields.proposed.yaml. What a person already decided stands. */
-export function resolveFieldProposal(f: Factory, clientId: string, action: "accept" | "discard"): string {
-  return withClientLock(f, clientId, () => resolveFieldProposalLocked(f, clientId, action));
+/** Adopt or discard fields.proposed.yaml. What a person already decided stands. `only`: the concepts the person was shown. */
+export function resolveFieldProposal(f: Factory, clientId: string, action: "accept" | "discard", only: (concept: string) => boolean = () => true): string {
+  return withClientLock(f, clientId, () => resolveFieldProposalLocked(f, clientId, action, only));
 }
 
-function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accept" | "discard"): string {
+function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accept" | "discard", only: (concept: string) => boolean): string {
   const path = proposalPath(f, clientId);
   if (!existsSync(path)) throw new FactoryError(`No fields.proposed.yaml to ${action}: run \`gw client research ${clientId}\` first.`);
   if (action === "discard") {
@@ -291,7 +294,7 @@ function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accep
   const taken = new Set(mappedFields(map).map(([, m]) => `${m.entityType}:${m.id}`));
   const adopted: string[] = [];
   for (const [concept, e] of Object.entries(proposed)) {
-    if (map[concept] || (isMapped(e) && taken.has(`${e.entityType}:${e.id}`))) continue;
+    if (!only(concept) || map[concept] || (isMapped(e) && taken.has(`${e.entityType}:${e.id}`))) continue;
     map[concept] = { ...e, by: process.env.USER ?? "human", at: nowIso() };
     adopted.push(isMapped(e) ? describeProposed(concept, e) : `${concept} → no field`);
   }

@@ -1,7 +1,6 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
-import { ruleText } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
 import { oneLine } from "./reasons.ts";
@@ -73,7 +72,7 @@ export const Standard = z.object({
   requiresInput: z.array(RequiresInput).min(1).optional(),
   precedes: z.array(Precedes).min(1).optional(),
   writeSwitch: z.array(WriteSwitch).min(1).optional(),
-  /** Functions a plan that applies this standard must call: a node under `## Primitives` names each one (ORCHID-763). */
+  /** Functions a plan that applies this standard must call: a node under `## Primitives` calls each one (ORCHID-763). */
   uses: z.array(FunctionId).min(1).optional(),
   /** A plan that keeps the checked constraints and one that breaks them, in words. Absent on a prose-only standard. */
   examples: z.object({ passes: z.string(), fails: z.string() }).optional(),
@@ -248,9 +247,7 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
     const proposed = parseClientJson(readFileSync(p, "utf8"), ProposedStandards, clientId, "standards.proposed.json");
-    const { domain } = loadClient(f, clientId);
-    const own = domain ? [domain] : [];
-    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: ruleText(s.rule, own), implementation: ruleText(s.implementation, own), uses: impliedUses(f, clientId, s.implementation), by }));
+    const out = proposed.standards.map((s) => setStandard(f, clientId, { ...s, uses: impliedUses(f, clientId, s.implementation), by }));
     rmSync(p);
     return out;
   });
@@ -397,7 +394,7 @@ export function constraintLines(s: Standard): string {
   );
   const order = (s.precedes ?? []).map((c) => `- Order: \`${c.first}\` runs before \`${c.then}\` on every path of workflow.mmd (quote the \`${c.first}\` node in this standard's ## Standards row)\n`);
   const switches = (s.writeSwitch ?? []).map((w) => `- Write switch: \`${w.function}\` writes only when ${switchLine(w, true)}. Plans start in dry run: every node that calls it passes ${switchLine(w, false)} (real booleans, never "true" in quotes), the ## Standards row quotes those values, and contract.json has a deterministic \`switch:${w.function}\` assertion that Verify proves in dry run. Writes go on only as a golive.md edit\n`);
-  const uses = (s.uses ?? []).map((id) => `- Uses: a node under ## Primitives names \`${id}\`, or this standard's ## Standards row says "n/a" and why\n`);
+  const uses = (s.uses ?? []).map((id) => `- Uses: a node under ## Primitives calls \`${id}\`, before anything is sent, or this standard's ## Standards row says "n/a" and why\n`);
   return [...uses, ...req, ...order, ...switches, ...(s.examples ? [`- Passes: ${s.examples.passes}\n- Fails: ${s.examples.fails}\n`] : [])].join("");
 }
 

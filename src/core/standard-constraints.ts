@@ -140,11 +140,48 @@ export function checkRequiresInput(s: ConstraintOwner, c: RequiresInput, planTex
   return true;
 }
 
+/** Whether a step names the function only to say it isn't called: "doesn't call t_x", "t_x is not used", "skip t_x". */
+function saysNotCalled(text: string, id: string, names: Map<string, string>): boolean {
+  const name = names.get(id);
+  const fn = `\\W*(?:(?:the|function:|workflow:)\\W*)*(?:${[id, ...(name ? [name] : [])].map(escapeRe).join("|")})(?![A-Za-z0-9_])`;
+  const not = "(?:do(?:es)?\\s+not|don['’]t|doesn['’]t|never|not|without|no longer)";
+  return [
+    `\\b${not}\\s+(?:\\w+\\s+)?(?:call|use|run|need|invoke|apply)(?:s|ing|ling|ning)?\\b${fn}`,
+    `\\b(?:skip(?:s|ped|ping)?|instead of|drops?|leaves? out)\\b${fn}`,
+    `${fn}\\W*\\s*(?:is|are|isn['’]t|was)?\\s*(?:not|never|no longer)?\\s*(?:not\\s+)?(?:called|used|needed|run|applied|skipped|left out)\\b`,
+  ].some((re, i) => {
+    const m = new RegExp(re, "i").exec(text);
+    // "t_x is called" says the opposite: the last pattern needs its "not", or a word that means it.
+    return !!m && (i < 2 || /\b(?:not|never|no longer|isn['’]t|skipped|left out)\b/i.test(m[0]));
+  });
+}
+
+/** The steps that call the function. */
+const usersOf = (id: string, nodes: PlanNode[], names: Map<string, string>) => nodes.filter((x) => namesFunction(x.text, id, names) && !saysNotCalled(x.text, id, names));
+
 /** A standard that names the function applying it: some node of the plan calls it. */
 function checkUses(s: ConstraintOwner, id: string, nodes: PlanNode[], names: Map<string, string>, errors: string[]): void {
-  if (nodes.some((x) => namesFunction(x.text, id, names))) return;
+  if (usersOf(id, nodes, names).length) return;
   const name = names.get(id);
-  errors.push(`plan.md: ${label(s)} is applied by ${id}${name ? ` (${name})` : ""}, but no node under "## Primitives" calls it. Add the step that calls it, or write "n/a" and why in this standard's ## Standards row`);
+  const denied = nodes.find((x) => namesFunction(x.text, id, names));
+  errors.push(`plan.md: ${label(s)} is applied by ${id}${name ? ` (${name})` : ""}, but ${denied ? `node ${denied.n} under "## Primitives" names it without calling it, and no other node does` : 'no node under "## Primitives" calls it'}. Add the step that calls it, or write "n/a" and why in this standard's ## Standards row`);
+}
+
+/** A step that reaches people or writes where they are reached from. By its words, so what it finds is only ever a line to read. */
+const SENDS = /\b(?:sends?|sending|enrol(?:l|ls|led|ling)?|outreach|sequencer?|sequences?|campaigns?|launch(?:es)?)\b/i;
+
+/** For the person at Gate A: a rule's function that the plan calls only after a step that seems to send (ORCHID-763). */
+export function lateUses(dir: string): string[] {
+  const planFile = join(dir, "plan.md");
+  if (!existsSync(planFile)) return [];
+  const planText = readFileSync(planFile, "utf8");
+  const nodes = primitiveNodes(planText);
+  const names = catalogNames(dir);
+  return standardsIn(dir).flatMap((s) => (standardMapping(planText, s.key)?.notApplicable ? [] : (s.uses ?? []).flatMap((id) => {
+    const at = nodes.indexOf(usersOf(id, nodes, names)[0]!);
+    const sends = nodes.findIndex((x) => SENDS.test(x.text) && !namesFunction(x.text, id, names));
+    return at > 0 && sends >= 0 && sends < at ? [`${label(s)} is applied by ${names.get(id) ?? id} in step ${nodes[at]!.n}, after step ${nodes[sends]!.n} already seems to send: check that nobody is reached before the rule is applied.`] : [];
+  })));
 }
 
 interface Graph {

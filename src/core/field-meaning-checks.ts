@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { flagAgrees, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot } from "./field-meanings.ts";
+import { isField, outcome, readCut, scopes, tests } from "./cut-query.ts";
+import { flagAgrees, flagDiffers, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot } from "./field-meanings.ts";
 import type { QuestionsFile } from "./schemas.ts";
 import { clientOfPlay, parseClientJson } from "./standards.ts";
 
@@ -8,6 +9,9 @@ import { clientOfPlay, parseClientJson } from "./standards.ts";
  * Holding a play to the client's approved field meanings (ORCHID-763), from the files in its folder only. A plan or a
  * saved cut that means closed-won uses the approved values, all of them and no others, so two plays for one client never
  * disagree; and Clarify doesn't ask what a person already settled. A client without approved meanings is unaffected.
+ *
+ * Only what is certain is refused. A cut this can't read to the end, and a play that means something else on purpose, are
+ * lines at Gate A: a plan stuck on a valid cut costs as much as one waved through.
  */
 
 /** The meanings in a play's context snapshot, or null when the client had none approved when the play started. */
@@ -16,46 +20,14 @@ export function meaningsIn(dir: string): Meanings | null {
   return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), MeaningsSnapshot, clientOfPlay(dir), MEANINGS_FILE).meanings : null;
 }
 
-const escapeRe = (x: string) => x.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
 const quoted = (values: readonly string[]) => values.map((v) => `"${v}"`).join(", ");
 
-/** The bodies of every `opportunities.exists(…)` in a text, and the text without them. */
-function dealTests(text: string): { deals: string[]; rest: string } {
-  const deals: string[] = [];
-  let rest = "";
-  let at = 0;
-  for (const m of text.matchAll(/\bopportunities\.exists\s*\(/gi)) {
-    if (m.index < at) continue;
-    let i = m.index + m[0].length;
-    const from = i;
-    let quote = "";
-    for (let depth = 1; i < text.length && depth > 0; i++) {
-      const c = text[i]!;
-      if (quote) quote = c === quote ? "" : quote;
-      else if (c === '"' || c === "'") quote = c;
-      else if (c === "(") depth++;
-      else if (c === ")") depth--;
-    }
-    deals.push(text.slice(from, i - 1));
-    rest += text.slice(at, m.index);
-    at = i;
-  }
-  return { deals, rest: rest + text.slice(at) };
-}
-
-/** The values one group of conditions accepts for a field: `f = "a"` and `f in ("a", "b")`. A `!=` accepts nothing. */
-function accepted(group: string, field: string): string[] {
-  const id = `(?<![\\w.])(?:account\\.)?${escapeRe(field)}`;
-  const out: string[] = [];
-  for (const m of group.matchAll(new RegExp(`${id}\\s*=\\s*(["'])((?:(?!\\1).)*)\\1`, "gi"))) out.push(m[2]!);
-  for (const m of group.matchAll(new RegExp(`(?<!\\bnot\\s)${id}\\s+in\\s*\\(([^)]*)\\)`, "gi"))) for (const v of m[1]!.matchAll(/(["'])((?:(?!\1).)*)\1/g)) out.push(v[2]!);
-  return [...new Set(out)];
-}
-
-interface Cut {
+interface Written {
   /** Where it is, for the message: `prereqs.json "[GREENWARE] won"`. */
   where: string;
   text: string;
+  /** The play runs it. False where plan.md only talks about it: then nothing is refused, and Gate A shows it. */
+  runs: boolean;
 }
 
 function readJson(path: string): Record<string, unknown> | null {
@@ -66,81 +38,191 @@ function readJson(path: string): Record<string, unknown> | null {
   }
 }
 
-/** Every cut the play's artifacts write as a query, and the ones plan.md quotes. */
-function cutsOf(dir: string): Cut[] {
-  const cuts: Cut[] = [];
+const QUERY_START = /\b(?:count|select)\b[^\n"'`;()]*?\bfrom\s+(?:people|companies|opportunities|deals)\b/gi;
+const LOOKS_LIKE_A_CUT = /\bexists\s*\(|\bfrom\s+(?:people|companies|opportunities|deals)\b/i;
+
+/** The queries in a code span or block: on their own, in JSON, or quoted in a command. */
+function queriesIn(code: string): string[] {
+  try {
+    const strings = (x: unknown): string[] => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(strings) : []);
+    return strings(JSON.parse(code)).filter((x) => LOOKS_LIKE_A_CUT.test(x));
+  } catch {}
+  const starts = [...code.matchAll(QUERY_START)].map((m) => m.index);
+  if (!starts.length) return LOOKS_LIKE_A_CUT.test(code) ? [code] : [];
+  return starts.map((at, i) => {
+    const quote = code[at - 1];
+    const rest = code.slice(at);
+    if (quote === '"' || quote === "'") {
+      const end = new RegExp(`(?<!\\\\)${quote}`).exec(rest);
+      return (end ? rest.slice(0, end.index) : rest).replace(/\\(["'])/g, "$1");
+    }
+    return rest.slice(0, (starts[i + 1] ?? code.length) - at).split(/;|\n\s*\n/)[0]!;
+  });
+}
+
+const FENCED = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
+const withoutFences = (text: string) => text.replace(FENCED, "");
+/** The sections of plan.md that say what Build makes. */
+const RUNS = /^## (?:Audiences|Primitives|Build steps)\b/;
+
+function planSections(dir: string): string[] {
+  const plan = join(dir, "plan.md");
+  return existsSync(plan) ? readFileSync(plan, "utf8").split(/^(?=## )/m) : [];
+}
+
+/** Every cut the play's artifacts write as a query, and the ones plan.md quotes, in a line or a block. */
+function cutsOf(dir: string): Written[] {
+  const cuts: Written[] = [];
   const audiences = readJson(join(dir, "prereqs.json"))?.audiences;
   if (Array.isArray(audiences)) {
-    for (const a of audiences as Array<{ name?: unknown; query?: unknown } | null>) if (typeof a?.query === "string") cuts.push({ where: `prereqs.json "${String(a.name ?? "an audience")}"`, text: a.query });
+    for (const a of audiences as Array<{ name?: unknown; query?: unknown } | null>) if (typeof a?.query === "string") cuts.push({ where: `prereqs.json "${String(a.name ?? "an audience")}"`, text: a.query, runs: true });
   }
   for (const file of ["segment.json", "search.json"]) {
     const query = readJson(join(dir, file))?.query;
-    if (typeof query === "string") cuts.push({ where: file, text: query });
+    if (typeof query === "string") cuts.push({ where: file, text: query, runs: true });
   }
-  const plan = join(dir, "plan.md");
-  if (existsSync(plan)) for (const line of readFileSync(plan, "utf8").split("\n")) for (const m of line.matchAll(/`([^`]+)`/g)) if (/\bexists\s*\(|\bfrom\s+(?:people|companies)\b/i.test(m[1]!)) cuts.push({ where: "plan.md", text: m[1]! });
+  for (const section of planSections(dir)) {
+    const code = [...[...section.matchAll(FENCED)].map((m) => m[2]!), ...[...withoutFences(section).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)];
+    for (const text of code.flatMap(queriesIn)) cuts.push({ where: "plan.md", text, runs: RUNS.test(section) });
+  }
   return cuts;
 }
 
-/** A person at Gate A reads why this play means it differently: its own line, naming the key. */
-function departs(dir: string, key: string): boolean {
-  const said = (file: string, heading?: RegExp) => {
-    const p = join(dir, file);
-    if (!existsSync(p)) return false;
-    const text = readFileSync(p, "utf8");
-    const body = heading ? (text.split(/^(?=## )/m).find((s) => heading.test(s)) ?? "") : text;
-    return body.split("\n").some((l) => l.includes(`\`fields.${key}\``) && l.replace(/`[^`]*`/g, "").split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w)).length >= 3);
-  };
-  return said("plan.md", /^## Risks/) || said("spec.md");
-}
+const reasoned = (s: unknown): s is string => typeof s === "string" && s.split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w)).length >= 3;
 
-function breaks(m: Meaning, key: string, cut: Cut, meanings: Meanings): string | null {
-  const { deals, rest } = dealTests(cut.text);
-  const groups = m.entityType === "deals" ? deals : [rest];
-  const label = MEANING_KINDS.find((k) => k.key === key)!.label.toLowerCase();
-  const settled = `the client's ${label} is "${m.field.name}" = ${quoted(m.values)} (\`${m.field.id}\`)`;
-  const all = groups.flatMap((g) => accepted(g, m.field.id));
-  if (all.some((v) => m.values.includes(v))) {
-    const missing = m.values.filter((v) => !all.includes(v));
-    if (missing.length) return `${cut.where} leaves out ${quoted(missing)}, but ${settled}`;
-    // "Won or lost" is two meanings, each whole: a value counts as added only when it isn't part of another whole one.
-    const others = Object.values(meanings).filter((o) => o.entityType === m.entityType && o.field.id === m.field.id && o.values.length);
-    const added = groups.map((g) => accepted(g, m.field.id)).filter((vs) => vs.some((v) => m.values.includes(v)))
-      .flatMap((vs) => vs.filter((v) => !m.values.includes(v) && !others.some((o) => o.values.includes(v) && o.values.every((x) => vs.includes(x)))));
-    if (added.length) return `${cut.where} counts ${quoted([...new Set(added)])} as ${label} too, but ${settled}`;
+/**
+ * Why this play means it differently, where the person at Gate A is shown it: a line of its own under `## Risks`, or
+ * `departsFrom` in the segment.json or search.json of a play that has no plan. Naming the meaning anywhere else is no departure.
+ */
+function departure(dir: string, key: string): string | null {
+  const risks = withoutFences(planSections(dir).find((s) => /^## Risks\b/.test(s)) ?? "");
+  const line = new RegExp(`^\\s*(?:[-*]\\s+)?\\**Departs from\\**\\s+\\**\`fields\\.${key}\`\\**\\s*:\\**\\s*(.+)$`, "im").exec(risks)?.[1]?.trim();
+  if (reasoned(line)) return line;
+  for (const file of ["segment.json", "search.json"]) {
+    const said = (readJson(join(dir, file))?.departsFrom as Record<string, unknown> | undefined)?.[`fields.${key}`];
+    if (reasoned(said)) return said.trim();
   }
-  // The CRM's own flag stands in for the values only where it was counted to pick the same deals.
-  if (m.flag && flagAgrees(m) !== true && groups.some((g) => new RegExp(`(?<![\\w.])${escapeRe(m.flag!.id)}\\s*=\\s*true\\b`, "i").test(g))) return `${cut.where} cuts by "${m.flag.name}", which doesn't pick the same deals: ${settled}`;
   return null;
 }
 
-/** Check every cut of a plan, saved segment or search against the client's approved field meanings. */
-export function checkFieldMeanings(dir: string): string[] {
+interface Finding {
+  /** Certain: the plan is refused. Otherwise it is a line at Gate A. */
+  certain: boolean;
+  text: string;
+}
+
+const alike = (a: string, b: string) => a !== b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** What one cut makes of one meaning. Certain only when the query was read whole and the values leave no other reading. */
+function findings(m: Meaning, key: string, cut: Written, meanings: Meanings): Finding[] {
+  const label = MEANING_KINDS.find((k) => k.key === key)!.label.toLowerCase();
+  const settled = `the client's ${label} is "${m.field.name}" = ${quoted(m.values)} (\`${m.field.id}\`)`;
+  const field = { entityType: m.entityType, id: m.field.id };
+  const sure = (text: string): Finding => ({ certain: cut.runs, text: `${cut.where} ${text}` });
+  const open = (text: string): Finding => ({ certain: false, text: `${cut.where} ${text}` });
+  const unread = (how: string) => open(`${how}, so gw can't tell whether it uses the values a person approved: compare it with "${m.field.name}" in client-facts.md`);
+
+  const query = readCut(cut.text);
+  if (!query) return new RegExp(`(?<![\\w.])(?:\\w+\\.)*${m.field.id.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&")}(?![\\w.])`, "i").test(cut.text) ? [unread(`has a query that isn't complete (\`${cut.text}\`)`)] : [];
+  const all = scopes(query);
+  const out: Finding[] = [];
+
+  // The CRM's own flag stands in for the values only where it was counted to pick the same deals.
+  if (m.flag) {
+    const flag = { entityType: m.entityType, id: m.flag.id };
+    const uses = all.flatMap((s) => tests(s.of).flatMap(({ test, negated }) => (test.kind === "flag" && isField(test.path, s.entity, flag) ? [test.on !== negated] : [])));
+    const differs = flagDiffers(m);
+    if (uses.length && differs.length) out.push(uses.includes(true) ? sure(`cuts by "${m.flag.name}", which doesn't pick the same deals: ${settled}, and ${differs.join("; ")}`) : open(`cuts by "${m.flag.name}", which doesn't agree with it for every deal: ${settled}, and ${differs.join("; ")}`));
+    else if (uses.includes(true) && flagAgrees(m) !== true) out.push(open(`cuts by "${m.flag.name}", which agrees with ${settled} wherever it was counted, but not every deal could be compared`));
+  }
+
+  const on = all.map((s) => ({ ...s, tests: tests(s.of).map((x) => x.test).filter((x) => (x.kind === "unsure" ? x.paths : [x.path]).some((p) => isField(p, s.entity, field) !== false)) })).filter((s) => s.tests.length);
+  if (!on.length) return out;
+  const odd = on.flatMap((s) => s.tests.filter((x) => x.kind === "unsure" || x.kind === "flag" || isField(x.path, s.entity, field) === null));
+  if (odd.length) return [...out, unread(`compares "${m.field.name}" in a way gw doesn't read${odd[0]!.kind === "unsure" ? ` (\`${odd[0]!.text}\`)` : ""}`)];
+
+  const said = [...new Set(on.flatMap((s) => s.tests.flatMap((x) => (x.kind === "in" ? x.values : []))))];
+  const stored = new Set([...m.values, ...m.seen.map((v) => v.value)]);
+  const strange = said.filter((v) => !stored.has(v));
+  const miswritten = strange.flatMap((v) => m.values.filter((x) => alike(x, v)).map((x) => `writes "${v}", but the stored value is "${x}"`));
+  if (miswritten.length) return [...out, ...miswritten.map((x) => (m.truncated ? open(x) : sure(`${x}, and ${settled}`)))];
+  const unseen = strange.filter((v) => ![...stored].some((x) => alike(x, v)));
+  if (unseen.length && !m.truncated) out.push(open(`cuts by ${quoted(unseen)}: ${unseen.length === 1 ? `"${unseen[0]}" is not a value` : "those are not values"} "${m.field.name}" held when it was read`));
+
+  const known = [...new Set([...stored, ...said])];
+  const mark = (x: { t: boolean; f: boolean }) => `${x.t}${x.f}`;
+  // Over several `exists`, joined with or: together they may hold the whole meaning that each has a part of.
+  const overall = (v: string | null) => mark(outcome(query.where!, query.entity, field, v, true));
+  const together = new Set(m.values.map(overall)).size === 1 && overall(m.values[0]!) !== overall(null);
+  const others = Object.values(meanings).filter((o) => o.entityType === m.entityType && o.field.id === m.field.id && o.values.length);
+  for (const s of on) {
+    const can = (v: string | null) => outcome(s.of, s.entity, field, v);
+    const named = s.tests.flatMap((x) => (x.kind === "in" ? x.values : [])).filter((v) => m.values.includes(v));
+    if (named.length && !can(null).t && known.every((v) => !can(v).t)) {
+      out.push(sure(`matches nothing: it asks one ${m.entityType === "deals" ? "deal" : "record"} for several values of "${m.field.name}" at once, and ${settled}`));
+      continue;
+    }
+    if (new Set(m.values.map((v) => mark(can(v)))).size > 1) {
+      if (together) continue;
+      const rest = m.values.filter((v) => mark(can(v)) === mark(can(null)));
+      const missing = rest.length && rest.length < m.values.length ? rest : m.values.filter((v) => !named.includes(v));
+      out.push(sure(`leaves out ${quoted(missing.length ? missing : m.values.filter((v) => mark(can(v)) !== mark(can(m.values[0]!))))}, but ${settled}`));
+      continue;
+    }
+    // "Won or lost" is two meanings, each whole: a value counts as added only when it isn't part of another whole one.
+    if (!can(m.values[0]!).t || can(null).t) continue;
+    const added = known.filter((v) => !m.values.includes(v) && can(v).t && !unseen.includes(v) && !others.some((o) => o.values.includes(v) && o.values.every((x) => can(x).t)));
+    if (added.length) out.push(s.negated ? open(`leaves out records with ${quoted(added)} along with ${label}: ${settled}`) : sure(`counts ${quoted(added)} as ${label} too, but ${settled}`));
+  }
+  return out;
+}
+
+/** Every held meaning with what the play's cuts make of it, each said once. */
+function read(dir: string): Array<{ key: string; label: string; why: string | null; found: Finding[] }> {
   const meanings = meaningsIn(dir);
   if (!meanings) return [];
   const cuts = cutsOf(dir);
-  const errors: string[] = [];
-  for (const { key, held } of MEANING_KINDS) {
+  return MEANING_KINDS.flatMap(({ key, label, held }) => {
     const m = meanings[key];
-    if (!held || !m?.values.length || departs(dir, key)) continue;
-    const seen = new Set<string>();
-    for (const cut of cuts) {
-      const wrong = breaks(m, key, cut, meanings);
-      if (wrong && !seen.has(wrong)) errors.push(`${wrong}. Use it whole (\`fields.${key}\` in client-facts.md), or say on its own line under "## Risks", naming \`fields.${key}\`, why this play means something else`);
-      if (wrong) seen.add(wrong);
-    }
-  }
-  return errors;
+    if (!held || !m?.values.length) return [];
+    const found = cuts.flatMap((cut) => findings(m, key, cut, meanings));
+    return [{ key, label: label.toLowerCase(), why: departure(dir, key), found: found.filter((x, i) => found.findIndex((y) => y.text === x.text) === i) }];
+  });
 }
 
-const ASKS_MEANING = /\b(?:what|which|how)\b[^.?!]{0,80}\b(?:counts?|means?|mean|qualif\w+|defin\w+|stages?|values?|identif\w+|represents?|marks?)\b/i;
+/** Check every cut of a plan, saved segment or search against the client's approved field meanings. Only what is certain is an error. */
+export function checkFieldMeanings(dir: string): string[] {
+  const planned = existsSync(join(dir, "plan.md"));
+  const how = (key: string) => (planned || !existsSync(join(dir, "segment.json")) && !existsSync(join(dir, "search.json"))
+    ? `write this line under "## Risks", which the person approving is shown: - Departs from \`fields.${key}\`: <why this play means something else>`
+    : `add "departsFrom": {"fields.${key}": "<why this play means something else>"} to ${existsSync(join(dir, "segment.json")) ? "segment.json" : "search.json"}, which the person approving is shown`);
+  return read(dir).flatMap(({ key, why, found }) => (why ? [] : found.filter((x) => x.certain).map((x) => `${x.text}. Use it whole (\`fields.${key}\` in client-facts.md), or ${how(key)}`)));
+}
+
+/** What the person at Gate A reads: where the play means something else on purpose, and what the check can't be sure of. */
+export function meaningLines(dir: string): string[] {
+  return [...new Set(read(dir).flatMap(({ label, why, found }) => [
+    ...(why ? [`This play means ${label} differently from the client's sheet: ${why}`] : []),
+    // An uncertain one is always shown; a certain one passed only because the play says why.
+    ...found.filter((x) => why || !x.certain).map((x) => `${x.text}.`),
+  ]))];
+}
+
+/** Asks what something is: which stage counts as it, what it means, how it is told apart. */
+const ASKS_MEANING = [
+  /\b(?:what|which)\s+(?:[\w-]+\s+){0,3}(?:stages?|values?|status(?:es)?|types?|fields?)\b[^.?!]{0,60}\b(?:counts?|means?|marks?|represents?|indicates?|qualif\w+|is|are|says?|tells?)\b/i,
+  /\bwhat\b[^.?!]{0,60}\b(?:means?|counts? as|qualif\w+ as|is considered)\b/i,
+  /\bhow\b[^.?!]{0,60}\b(?:defin\w+|identif\w+|recogni[sz]\w*|represent\w*|mark(?:ed|s)?|tell)\b/i,
+];
+/** How far back, how many or how big: this play's own choice, which no meaning settles. */
+const ASKS_HOW_MUCH = /\b(?:days?|weeks?|months?|quarters?|years?|all[- ]time|windows?|since|recent\w*|last|older|newer|how (?:far|long|old|many|much|big))\b/i;
 
 /** Open questions for the person that ask what an approved meaning already says. */
 export function checkSettledQuestions(dir: string, q: QuestionsFile): string[] {
   const meanings = meaningsIn(dir);
   if (!meanings) return [];
   return q.questions.flatMap((x) => {
-    if (x.source !== "human" || x.status !== "open" || !ASKS_MEANING.test(x.question)) return [];
+    if (x.source !== "human" || x.status !== "open" || ASKS_HOW_MUCH.test(x.question) || !ASKS_MEANING.some((re) => re.test(x.question))) return [];
     const kind = MEANING_KINDS.find((k) => meanings[k.key]?.values.length && k.asked.test(x.question));
     if (!kind) return [];
     const m = meanings[kind.key]!;

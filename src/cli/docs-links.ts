@@ -27,7 +27,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/clay_session_expired|Clay session expired/, "clay-session-expired--clay_session_expired-exit-78"],
   [/workspace\.json can't be used/, "workspacejson-cant-be-used-a-stage-stops-or-gw-doctor-reports-it"],
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
-  [/^Nothing was saved: (?:the sheet has no line|a correction names|fields\.\S+: |.*(?:has no correction after|is corrected twice|is on the sheet twice|is somebody's contact detail))/, "nothing-was-saved-the-sheet-has-no-line--or--holds-no-value-"],
+  [/^Nothing was saved: (?:the sheet has no line|a correction names|(?:fields|rules)\.\S+: |.*(?:is a field of .*; say which|has no correction after|is corrected twice|is on the sheet twice|is somebody's contact detail))/, "nothing-was-saved-the-sheet-has-no-line--or--holds-no-value-"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "--from--would-undo-an-approved-gate"],
   [/^--from takes a play that waits for you/, "--from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],
