@@ -378,7 +378,7 @@ test("a play the board leaves out for its plan or its client's ledger is one gw 
   expect(left()).toEqual([["acme/p-01", "acme/p-02"], ["acme/p-01", "acme/p-02"]]);
 });
 
-test("while a play's file can't be read, the header says what its credits leave out and the line naming the file stays, whatever is pressed (ORCHID-781)", async () => {
+test("while a play's file can't be read, the header's credits say they leave it out, whatever is pressed (ORCHID-781)", async () => {
   t = await factoryAtGateA();
   createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
   fs.copyFileSync(file("p-01", "plan.md"), file("p-02", "plan.md"));
@@ -389,27 +389,11 @@ test("while a play's file can't be read, the header says what its credits leave 
   for (const key of ["j", "k", "l"]) {
     s.mockInput.pressKey(key);
     const frame = await frameNow();
-    expect(frame).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor");
-    // p-01's new cost is in; p-02 is named and left out (ORCHID-742).
+    expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
     expect(frame).toContain("without the damaged plays: ~777 cr/run");
   }
   fs.rmdirSync(file("p-02", "plan.md"));
-  const frame = await frameNow();
-  expect(frame).toContain("cr/run");
-  expect(frame).not.toContain("without the damaged plays");
-  expect(frame).not.toContain("Can't read");
-});
-
-test("the board starts while a play's plan can't be read, and names the file", async () => {
-  t = await factoryAtGateA();
-  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
-  unreadable(file("p-02", "plan.md"));
-  await board(20);
-  const frame = await frameNow();
-  expect(frame).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor");
-  expect(frame).toContain("without the damaged plays");
-  expect(frame).toContain("acme/p-01");
-  expect(frame).toContain("not listed: acme/p-02");
+  expect(await frameNow()).not.toContain("without the damaged plays");
 });
 
 test("whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen", async () => {

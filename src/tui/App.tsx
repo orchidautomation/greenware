@@ -23,7 +23,7 @@ import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines, damagedFiles, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
+import { clientLines, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
 import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
@@ -640,7 +640,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <text fg={C.dim} wrapMode="none">{header().credits}</text>
       </box>
       <Show when={model().damaged.length}>
-        <text fg={C.bad} wrapMode="word" flexShrink={0}>{` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. ${damagedFiles(f, model().damaged)}next: gw doctor`}</text>
+        <text fg={C.bad} wrapMode="word" flexShrink={0}>{` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. next: gw doctor`}</text>
       </Show>
       <box flexDirection="row" height={1}>
         <For each={tabBar(view())}>{(t) => <text fg={t.on ? C.fg : C.dim} attributes={t.on ? BADGE : 0}>{t.label}</text>}</For>

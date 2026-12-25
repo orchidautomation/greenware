@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import type { Factory } from "../core/factory.ts";
-import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom } from "../core/gate-replan.ts";
 import { gateHash } from "../core/gates.ts";
 import { type InboxItem as StoppedItem, playItems } from "../core/inbox.ts";
 import { activeAck, loadAcks } from "../core/inbox-acks.ts";
@@ -47,12 +47,6 @@ function cantRead(f: Factory, ref: PlayRef, e: unknown): string {
   return `Can't read ${file ?? unreadableFile(f, ref) ?? `a file of ${refString(ref)} (${problem})`}. next: gw doctor`;
 }
 
-/** "Can't read plays/acme/p-02/plan.md. ", for the damaged plays (no row on the board) whose file can be named, or "". */
-export function damagedFiles(f: Factory, damaged: PlayDamage[]): string {
-  const files = damaged.slice(0, 3).flatMap((d) => d.file ?? unreadableFile(f, d) ?? []);
-  return files.length ? `Can't read ${files.join(", ")}. ` : "";
-}
-
 /** Which version of a play's review is on disk (its gate's hash), or why it can't be shown. One of the two is "". */
 export function reviewOnDisk(f: Factory, ref: PlayRef): { version: string; problem: string } {
   try {
@@ -74,7 +68,7 @@ export function readStopped(f: Factory, rows: BoardRow[]): StoppedItem[] {
       try {
         return playItems(f, r.play).filter((x) => !activeAck(loadAcks(f, x.client), x));
       } catch {
-        return []; // the next look finds the play damaged and names the file
+        return []; // a file went bad just now: the next look finds the play damaged
       }
     });
 }

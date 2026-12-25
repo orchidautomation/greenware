@@ -467,6 +467,14 @@ describe("a stage's pane", () => {
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
   });
 
+  test("a Claude that never shows its prompt is sent nothing, and the stage says so once its time is up", async () => {
+    t.f.config.herdr.stageTimeoutMs = 300;
+    script({ screens: { "*": "other" } });
+    expect(await run()).toEqual({ ok: false, error: "Claude Code never became ready in Research's pane, so nothing was sent to it. Look at the pane first. To run the stage again: gw retry acme/p-01" });
+    expect(told()).toEqual([]);
+    expect(closed(loadPlay(t.f, ref).herdr.stagePaneId!)).toBe(false);
+  });
+
   test("a Claude that isn't signed in gets nothing typed; the play asks for the sign-in, then the stage starts by itself", async () => {
     script({ screens: { "*": "setup" } });
     const r = run();
