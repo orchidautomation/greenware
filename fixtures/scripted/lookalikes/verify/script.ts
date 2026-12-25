@@ -40,6 +40,9 @@ for (const r of runs) {
   const run = gw("workflows", "runs", "get", r.runId);
   credits += run.dataCreditsUsed + run.actionCreditsUsed;
 }
+// Signal events Greenware made (made-events.json) can support a pass, but they aren't real records.
+const made = new Set<string>(existsSync("made-events.json") ? JSON.parse(readFileSync("made-events.json", "utf8")).events.map((e: { rowId: string }) => e.rowId) : []);
+const real = runs.filter((r) => !made.has(r.rowId)).length;
 const goldFile = ".greenware/context/client/gold/closed_won.csv";
 const domains = new Set(existsSync(goldFile) ? parseCsv(readFileSync(goldFile, "utf8")).slice(1).map(([domain]) => domain) : []);
 const goldRows = dataset.filter((r) => rowIds.includes(r.id) && domains.has(r.inputs.domain)).map((r) => r.id);
@@ -54,14 +57,14 @@ writeFileSync(
     {
       snapshotId: snap.snapshotId,
       runs,
-      realRecordsTested: runs.length,
+      realRecordsTested: real,
       creditsUsed: credits,
       verdicts: [
         { id: "A1", status: "passed", nodeId: path("A1"), rowIds, evidence: `graph get: suppression precedes the paid nodes on every path (${edges.length} edges)` },
         hasGold
           ? { id: "A2", status: "passed", nodeId: path("A2"), rowIds: goldRows, evidence: "scripted backtest over matching gold/closed_won.csv rows" }
           : { id: "A2", status: "unverified", evidence: "insufficient matching gold/closed_won.csv rows for the temporal backtest" },
-        { id: "A3", status: "passed", nodeId: path("A3"), rowIds, evidence: `${runs.length} real-origin rows ran; no customer or open-opp domains surfaced` },
+        { id: "A3", status: "passed", nodeId: path("A3"), rowIds, evidence: `${real} real-origin rows${real < runs.length ? ` and ${runs.length - real} events Greenware made` : ""} ran; no customer or open-opp domains surfaced` },
         { id: "A4", status: "passed", nodeId: path("A4"), rowIds, evidence: "graph get: no CRM write, enrollment or send node in the draft" },
         // Golden-record assertions the `signal` scenario adds: passed only when a tested row carries each record.
         ...contract.assertions.filter((a) => a.statement.startsWith("std:")).map((a) => {
@@ -79,5 +82,5 @@ writeFileSync(
 );
 writeFileSync(
   "verification.md",
-  `# Verification\n\n## Summary\nSnapshot ${snap.snapshotId} verified on ${runs.length} real-origin rows.\n\n## Assertions\n| id | verdict |\n|---|---|\n| A1 | passed |\n| A2 | ${hasGold ? "passed" : "unverified"} |\n| A3 | passed |\n| A4 | passed |\n\n## Real records tested\n${runs.length} seeded source rows.\n\n## Cost observed\n${credits} combined data and action credits.\n\n## Fix list\nNone.\n`,
+  `# Verification\n\n## Summary\nSnapshot ${snap.snapshotId} verified on ${real} real-origin rows${real < runs.length ? ` and ${runs.length - real} events Greenware made` : ""}.\n\n## Assertions\n| id | verdict |\n|---|---|\n| A1 | passed |\n| A2 | ${hasGold ? "passed" : "unverified"} |\n| A3 | passed |\n| A4 | passed |\n\n## Real records tested\n${real} source rows.\n\n## Cost observed\n${credits} combined data and action credits.\n\n## Fix list\nNone.\n`,
 );

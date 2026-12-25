@@ -2,21 +2,27 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision } from "./gates.ts";
+import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { type PlayRef, playDir, readEvents } from "./play.ts";
+import { oneLine, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
+import { owedLines } from "./owed.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings } from "./rulings.ts";
+import { underRuling } from "./blocked-build.ts";
+import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
+import { loadMadeEvents } from "./made-guard.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { readOnlyCommand, undeclaredFunctions } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { neverRunForReal } from "./first-live-check.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
@@ -36,6 +42,25 @@ export interface ReviewLine {
 }
 
 const MAX_EVIDENCE = 160;
+
+/**
+ * A line of the review as the person may see it. Agents, Clay and client files name the steps, tables, fields and
+ * findings in it: a line break in one would forge a line of its own ("Audit (audit.json): pass"), an escape code
+ * would repaint the terminal, and a bidi control would reorder the words. Applied to whole lines, where they are put together.
+ */
+function plainLine(text: string): string {
+  const flat = visible(text);
+  // Long padding would push the words after it onto a screen line of their own. The review indents by 6 at most.
+  const indent = /^ {0,6}/.exec(flat)![0];
+  return indent + flat.slice(indent.length).trimStart().replace(/ {4,}/g, " ");
+}
+
+/** An agent's file or message printed whole, such as spec.md in the gates popup: its own lines and spacing stay, escape codes and controls go. */
+export function plainText(text: string): string {
+  return text.split(/\r\n|\n/).map((l) => visible(l.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))).join("\n");
+}
+
+const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
 
 function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -98,20 +123,22 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     lines.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
     lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
   }
-  const soon = todos.filter((x) => (x.neededBy === "gate_a" || x.neededBy === "build") && !x.done && !x.engine);
+  const soon = todos.filter((x) => x.neededBy === "build" && !x.done && !x.engine);
   if (soon.length) {
     lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
-    for (const x of soon) lines.push({ text: `  ${x.key} (${x.neededBy === "gate_a" ? "approving confirms it" : `Build needs it: approve with --ack-todo ${x.key}`}): ${cut(x.what)}`, tone: "warn" });
+    for (const x of soon) lines.push({ text: `  ${x.key} (Build needs it: approve with --ack-todo ${x.key}): ${cut(x.what)}`, tone: "warn" });
   }
-  for (const x of todos.filter((x) => x.done && (x.neededBy === "gate_a" || x.neededBy === "build") && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
-  const later = todos.filter((x) => x.neededBy !== "gate_a" && x.neededBy !== "build" && !x.engine);
-  for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}`, tone: "dim" });
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
+  const moved = todos.filter((x) => x.readAsLaunch && !x.done);
+  if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
+  const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
+  for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
   return lines;
 }
 
 /**
- * Gate A: a signal trigger's test dataset has no source of its own (GitHub #196), so say who adds its rows, what a row
- * looks like and the command, before the person approves a plan whose Verify may stop for them.
+ * Gate A: a signal trigger's test dataset has no source of its own (GitHub #196), so say where its rows come from and
+ * how a person adds their own.
  */
 function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
@@ -127,21 +154,29 @@ function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
   }
   const ref = `${play.client}/${play.id}`;
   const type = prereqs.signals[0]?.type ?? "News";
+  // A play whose only rows are signal events gets them from the engine (made-events.ts), golden records included.
+  const golden = required ? standardsIn(dir).flatMap((s) => (standardApplies(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "", s.key) ? s.golden.map((g) => `${g.entityType} ${g.recordId}`) : [])) : [];
   const lines: ReviewLine[] = [
     {
       text: required
-        ? `This plan listens to a signal, which has no test rows of its own: after Build, Verify stops until you add ${f.config.minRealRowsPerAssertion} or more real signal events:`
+        ? `This plan listens to a signal, which has no test rows of its own. After Build, Greenware makes test events from real records in the audience it watches${golden.length ? `, your golden records included (${golden.join(", ")})` : ""}. Nothing waits for you, and making them starts and spends nothing.`
         : "This plan listens to a signal, which has no test rows of its own. After Build you can add real signal events to test that entry point:",
-      tone: required ? "warn" : undefined,
     },
-    { text: `  ${signalEventCommand(ref)}${required ? `   then: gw retry ${ref}` : ""}` },
+    { text: `  ${required ? `To test on ${f.config.minRealRowsPerAssertion} or more events that really happened instead, add them after Build: ` : ""}${signalEventCommand(ref)}`, tone: required ? "dim" : undefined },
     { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
   ];
-  const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
-  const golden = standardsIn(dir).filter((s) => s.golden.length && standardApplies(planText, s.key))
-    .map((s) => `${s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ")} (std:${s.key})`);
-  if (required && golden.length) lines.push({ text: `  include an event for each golden record: ${golden.join("; ")}`, tone: "warn" });
   return lines;
+}
+
+/** Gate A: the table functions this plan reuses that nobody has declared. A suggestion, never a stop: until Clay or a person shows what one does, no test runs through it (ORCHID-752). */
+function readOnlyLines(f: Factory, play: PlayState): ReviewLine[] {
+  const open = undeclaredFunctions(f, play);
+  if (!open.length) return [];
+  const [one, it, does] = open.length === 1 ? ["this table function", "it", "does"] : ["these table functions", "them", "do"];
+  return [
+    { text: `When Clay doesn't show all that ${one} ${does}, Greenware counts ${it} as a write and won't run a test through ${it}. If one only reads, say so once, for every play of ${play.client}:` },
+    ...open.flatMap((x): ReviewLine[] => [...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "dim" }]),
+  ];
 }
 
 /** Where approving lands: the Clay mode and workspace this play runs against, which an approval is bound to. */
@@ -244,10 +279,10 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...readOnlyLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [target, ...cost, ...gateBLines(report)];
+  return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -262,7 +297,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     } catch {
       parts.push("prereqs.json is unreadable");
     }
-    return parts.join(" · ");
+    return plainLine(parts.join(" · "));
   }
   const r = gateBReport(f, play);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
@@ -273,7 +308,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
   if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
   if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
-  return parts.join(" · ");
+  return plainLine(parts.join(" · "));
 }
 
 export interface GateBAssertion {
@@ -289,6 +324,34 @@ export interface GateBAssertion {
   needsHuman: boolean;
 }
 
+export interface GateAComment {
+  decision: "approved" | "rejected" | "reopened";
+  at: string;
+  text: string;
+  /** Assertions that test an answer (`Q1: …`) the comment gives. */
+  testedBy: string[];
+}
+
+/**
+ * Every comment a person made at Gate A, whole: approving, rejecting or reopening. The event log holds them all; the
+ * signed approval is read too, so the comment Gate A was approved with is shown whatever happened to the log.
+ */
+function gateAComments(f: Factory, ref: PlayRef, contract: Contract | null): GateAComment[] {
+  const said: Omit<GateAComment, "testedBy">[] = [];
+  for (const e of readEvents(f, ref)) {
+    const d = e.data as { gate?: unknown; decision?: unknown; comment?: unknown };
+    if (d.gate !== "A" || typeof d.comment !== "string" || !d.comment.trim()) continue;
+    if (e.type === "gate.reopened") said.push({ decision: "reopened", at: e.ts, text: oneLine(d.comment) });
+    else if (e.type === "gate.decided") said.push({ decision: d.decision === "rejected" ? "rejected" : "approved", at: e.ts, text: oneLine(d.comment) });
+  }
+  const signed = loadApproval(f, ref, "A");
+  if (signed?.decision === "approved" && signed.comment?.trim() && !said.some((x) => x.text === oneLine(signed.comment!))) said.push({ decision: "approved", at: signed.at, text: oneLine(signed.comment) });
+  return said.map((x) => {
+    const ids = rulingAnswers(x.text).answers.map((a) => a.id);
+    return { ...x, testedBy: (contract?.assertions ?? []).filter((a) => a.answers?.some((id) => ids.includes(id))).map((a) => a.id) };
+  });
+}
+
 export interface GateBReport {
   /** The snapshot verification.json says it tested, and the one snapshot.json says Gate B publishes. */
   verifiedSnapshotId: string | null;
@@ -298,12 +361,22 @@ export interface GateBReport {
   realRecordsTested: number | null;
   /** Tested rows that are a person's signal events (`gw test-data add --signal-event`): Clay lists them as manual, and Verify counts them as real. */
   signalEventRows?: string[];
+  /** Tested rows that are events Greenware made (made-events.ts), in the engine's words: they never count as real records. */
+  madeEvents?: { text: string; rowIds: string[] };
+  /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
+  madeEventsNote?: { text: string; fix?: string };
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
   /** A person's rulings about this snapshot (see currentRulings): accepted, sent to Build and not yet confirmed, and confirmed fixed by a later passing run. */
   accepted: { finding: string | null; text: string }[];
+  /** Findings Verify or Audit raised again that a person's earlier ruling covers, so the play didn't stop on them. */
+  underRuling: { finding: string; text: string; ruling: string }[];
   sentToBuild: { finding: string | null; text: string }[];
   fixed: { finding: string | null; text: string }[];
+  /** Everything the person typed at Gate A, oldest first, with the assertions that test the answers in it. No assertion tests the rest of a comment. */
+  gateAComments: GateAComment[];
+  /** What was built, to read those comments against: the draft's steps by name, from the signed snapshot. Empty when it doesn't record them. */
+  builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
   coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
@@ -388,6 +461,11 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   }
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
+  const tested = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))];
+  const made = play?.deliverable === "workflow" ? madeEventRows(f, play) : new Map<string, unknown>();
+  const madeRows = tested.filter((id) => made.has(id));
+  const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
+  const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
   const auditValue = audit.value;
   const neverRun = play ? neverRunForReal(f, play).map(({ name, why }) => ({ name, why })) : [];
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
@@ -398,10 +476,15 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
     ...(signalEventRows.length ? { signalEventRows } : {}),
+    ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
+    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
+    underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what}` })) : [],
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
+    gateAComments: gateAComments(f, ref, contract.value),
+    builtSteps: Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.name).map(([, n]) => n.name),
     otherRulings: rulings.other,
     coverage,
     mismatches: [
@@ -440,6 +523,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.counts.passed} passed · ${r.counts.failed} failed · ${r.counts.unverified} unverified${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
     if (r.signalEventRows) lines.push({ text: `  ${r.signalEventRows.length} tested row${r.signalEventRows.length === 1 ? " is a signal event" : "s are signal events"} a person added (Clay lists them as manual): ${r.signalEventRows.join(", ")}`, tone: "warn" });
+    if (r.madeEvents) lines.push({ text: `  ${r.madeEvents.text}. They show what the workflow does with such an event; nobody observed one. They aren't counted as real records.` });
+    if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });
+    if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
     if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED and were accepted (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
@@ -454,16 +540,26 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       const ruled = [...r.accepted, ...r.sentToBuild, ...r.fixed].some((x) => x.finding === a.id);
       const disposition = ruled ? " (ruled on by a person)" : "";
       const yours = a.answers.length ? ` (tests your answer${a.answers.length === 1 ? "" : "s"} ${a.answers.join(", ")})` : "";
-      lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${yours}${disposition}`, tone: TONE[a.status] });
+      const onMade = a.status === "passed" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (on events Greenware made)" : "";
+      lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${onMade}${yours}${disposition}`, tone: TONE[a.status] });
       lines.push({ text: `      ${cut(a.evidence)}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, tone: "dim" });
       if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
     }
+  }
+  if (r.gateAComments.length) {
+    lines.push({ text: "What you said at Gate A, word for word (check the draft does it):", tone: "heading" });
+    for (const c of r.gateAComments) {
+      lines.push({ text: `  ${c.decision} ${c.at.slice(0, 10)}: "${c.text}"` });
+      lines.push(c.testedBy.length ? { text: `     ${c.testedBy.join(", ")} test${c.testedBy.length === 1 ? "s" : ""} your answers in it; no assertion tests anything else in it`, tone: "dim" } : { text: "     no assertion tests it", tone: "warn" });
+    }
+    if (r.builtSteps.length) lines.push({ text: `  What was built, to compare: ${r.builtSteps.join(" · ")}` });
   }
   if (r.audit) {
     lines.push({ text: `Audit (audit.json): ${r.audit.verdict === "pass" ? "pass" : "changes requested"}${r.audit.findings.length ? `, ${r.audit.findings.length} finding${r.audit.findings.length === 1 ? "" : "s"}` : ""}`, tone: "heading" });
     for (const x of r.audit.findings) lines.push({ text: `  ${x.severity === "blocker" ? "✗" : x.severity === "needs_human" ? "?" : "·"} ${x.id} ${x.severity} [${x.area}] ${cut(x.finding)}${x.fix ? ` → ${cut(x.fix, 100)}` : ""}`, tone: x.severity === "blocker" ? "bad" : x.severity === "needs_human" ? "warn" : "dim" });
   }
   for (const x of r.accepted) lines.push({ text: `accepted by a person: ${x.text}`, tone: "warn" });
+  for (const x of r.underRuling) lines.push({ text: `${x.finding} didn't stop the play, under your ruling ${cut(x.ruling, 160)}: ${cut(x.text)}`, tone: "warn" });
   for (const x of r.sentToBuild) lines.push({ text: `sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${x.text}`, tone: "warn" });
   for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
   if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });
@@ -476,5 +572,5 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
     if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
   }
-  return lines;
+  return plainLines(lines);
 }

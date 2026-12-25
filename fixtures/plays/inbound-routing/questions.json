@@ -1,0 +1,175 @@
+{
+  "round": 1,
+  "questions": [
+    {
+      "id": "Q1",
+      "question": "Which companies count as existing customers, and is the Active Customer field in Clay Audiences the one to trust? Please cover churned, paused, trial and subsidiary companies.",
+      "why": "This decides who goes to a CSM instead of a rep. The field exists, but Audiences holds only 3 companies, so it may miss customers.",
+      "default": "Active Customer = true means customer, and I'll make sure all customers are in Audiences before Build. Paused customers count; churned companies, trials and subsidiaries without their own Active Customer flag go to sales.",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U3"
+      ],
+      "answer": "Active Customer = true means customer, and I'll make sure all customers are in Audiences before Build. Paused customers count; churned companies, trials and subsidiaries without their own Active Customer flag go to sales.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q2",
+      "question": "Where is each customer's CSM recorded, and who gets the request when a customer has no CSM?",
+      "why": "The CSM route needs a person to assign. Audiences has no CSM field, and I found no Salesforce lookup action in the Clay catalog.",
+      "default": "The CSM is a user field on the Salesforce Account; I'll sync it into Audiences as a company field before Build. If it's empty, the request goes to the fallback owner.",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U4"
+      ],
+      "answer": "The CSM is a user field on the Salesforce Account; I'll sync it into Audiences as a company field before Build. If it's empty, the request goes to the fallback owner.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q3",
+      "question": "For companies that aren't customers, how is the right rep chosen, and in what order? If you use territories, segments or round-robin, please include the rules and the rep list.",
+      "why": "Each rule adds its own step and test, and territories or round-robin can't be built without the rep list.",
+      "default": "Open-opportunity owner first, then the account owner, then the fallback owner. No territories or round-robin.",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U5",
+        "U6"
+      ],
+      "answer": "Open-opportunity owner first, then the account owner, then the fallback owner. No territories or round-robin.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q4",
+      "question": "How should the rep or CSM be told about a request, and may the workflow create or change anything else in Salesforce?",
+      "why": "This sets the destination. Salesforce is connected and Clay can create Tasks in it; my catalog searches found no Slack, email, or Salesforce lead or contact action.",
+      "default": "Create one Salesforce Task assigned to the rep or CSM, with the request details and the routing reason. Don't create or update leads, contacts, accounts or owners.",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U2",
+        "U7"
+      ],
+      "answer": "Create one Salesforce Task assigned to the rep or CSM, with the request details and the routing reason. Don't create or update leads, contacts, accounts or owners.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q5",
+      "question": "Which form tool collects demo requests, can it post each submission to a webhook, and which fields does it send? A sample submission is ideal.",
+      "why": "The webhook starts the workflow, and its fields decide how well we can identify people who use a personal email.",
+      "default": "It can post one submission at a time to a webhook, with email, first name, last name and company name. I'll provide a sample before Build.",
+      "source": "human",
+      "priority": "P1",
+      "status": "assumed",
+      "unknowns": [
+        "U1"
+      ],
+      "answer": "It can post one submission at a time to a webhook, with email, first name, last name and company name. I'll provide a sample before Build.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q6",
+      "question": "Who is the fallback owner for requests we can't match to a company, or that have no owner?",
+      "why": "Without a named person, unmatched requests, including many from personal emails, would sit unanswered.",
+      "default": "One sales manager gets the Task, marked \"needs routing\" with the reason. I'll provide their name and Salesforce User ID before Build.",
+      "source": "human",
+      "priority": "P1",
+      "status": "assumed",
+      "unknowns": [
+        "U11"
+      ],
+      "answer": "One sales manager gets the Task, marked \"needs routing\" with the reason. I'll provide their name and Salesforce User ID before Build.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q7",
+      "question": "Which CRM is used, and is it connected to Clay?",
+      "why": "It decides which actions can hand the request over.",
+      "default": "Salesforce",
+      "source": "auto",
+      "priority": "P0",
+      "status": "answered",
+      "unknowns": [
+        "U2"
+      ],
+      "answer": "Salesforce. Verified: `gw clay app-accounts list` shows one connected account, aa_salesforce_demo, with access; the action search returned \"Salesforce: create Task\" (create-task). Inferred: this is the client's CRM, because it is the only connected one and the client CLAUDE.md leaves CRM blank. What the workflow may write is asked in Q4.",
+      "answeredBy": "agent"
+    },
+    {
+      "id": "Q8",
+      "question": "Does every request go to a rep, or only those that fit the ideal customer profile?",
+      "why": "Filtering by fit would add a scoring step and a route for rejected requests.",
+      "default": "Every request that isn't off-limits goes to a person. The Task notes whether the company fits the profile in Clay's Knowledge Hub (field service, 200–2,000 employees, North America), but fit never blocks a request.",
+      "source": "auto",
+      "priority": "P1",
+      "status": "assumed",
+      "unknowns": [
+        "U9"
+      ],
+      "answer": "Every request that isn't off-limits goes to a person. The Task notes whether the company fits the profile in Clay's Knowledge Hub (field service, 200–2,000 employees, North America), but fit never blocks a request.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q9",
+      "question": "Who is off-limits, and what happens to their requests?",
+      "why": "Off-limits requests stop before paid enrichment and never reach a rep.",
+      "default": "Use the existing suppression_check function. Partners and competitors get no Task, and the run output records the reason. Its customer and open-opportunity results are routed, not dropped. If the check fails, the request goes to the fallback owner. There is no separate student or do-not-contact filter, because no such list was found.",
+      "source": "auto",
+      "priority": "P1",
+      "status": "assumed",
+      "unknowns": [
+        "U10"
+      ],
+      "answer": "Use the existing suppression_check function. Partners and competitors get no Task, and the run output records the reason. Its customer and open-opportunity results are routed, not dropped. If the check fails, the request goes to the fallback owner. There is no separate student or do-not-contact filter, because no such list was found.",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q10",
+      "question": "How quickly must the rep or CSM be notified after a submission?",
+      "why": "It sets the speed check in the contract.",
+      "default": "Within 5 minutes for 95% of submissions (blueprint default)",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U8"
+      ],
+      "answer": "Within 5 minutes for 95% of submissions (blueprint default)",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q11",
+      "question": "How many demo requests arrive per week?",
+      "why": "Each submission is its own run, so ordinary form volume doesn't change the design.",
+      "default": "Fewer than 100 per week",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U12"
+      ],
+      "answer": "Fewer than 100 per week",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q12",
+      "question": "Are there past submissions with their correct owner to test routing against?",
+      "why": "With them, Verify can compare routing with real past decisions instead of only with the rules.",
+      "default": "None for now: the client has no labeled test sets. Verify tests each route with sample submissions and checks them against the agreed rules.",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U13"
+      ],
+      "answer": "None for now: the client has no labeled test sets. Verify tests each route with sample submissions and checks them against the agreed rules.",
+      "answeredBy": "default"
+    }
+  ]
+}

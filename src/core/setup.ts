@@ -13,6 +13,8 @@ import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
+import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
+import { type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -31,8 +33,13 @@ export function loadPrereqs(dir: string): Prereqs | null {
 /**
  * A person-owned to-do from prereqs.json `external`, with whether the engine's signed record says it's done.
  * `engine`: a signal in prereqs.json `signals` satisfies it, which the engine creates paused before Build.
+ * `neededBy` is when it is really due (dueBy); `readAsLaunch` says the plan put it before Build or Gate A with no
+ * reason the engine takes, so it is due before go-live and stops nothing until Publish.
  */
-export type PersonTodo = Prereqs["external"][number] & { done: boolean; engine?: Prereqs["signals"][number]; savedLists?: string[] };
+export type PersonTodo = Prereqs["external"][number] & {
+  done: boolean; engine?: Prereqs["signals"][number]; savedLists?: string[]; readAsLaunch?: true;
+  required: boolean; reason?: string; connection?: string; setting?: OpenTodo["setting"];
+};
 
 /**
  * To-do keys a planner uses for "save the suppression lists": the engine already waits for each list before Gate A.
@@ -54,28 +61,67 @@ function listsSavedFor(key: string, lists: { needed: string[]; missing: string[]
 
 /**
  * Every person-owned to-do the plan lists. One counts as done only when the signed setup.json records it done
- * for the same key and wording (an earlier Gate A approval confirmed a gate_a one; `gw todo done` records the
- * rest); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine. The one other
+ * for the same key and wording (`gw todo done`; before ORCHID-739, approving Gate A confirmed a gate_a one); an edited or unsigned setup.json is ignored, so nothing marks a to-do done but the engine. The one other
  * way: a to-do about saving the plan's suppression lists is done once the engine finds them saved (`savedLists`).
  */
 export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const prereqs = loadPrereqs(playDir(f, ref));
   if (!prereqs) return [];
   const setup = loadSetup(f, ref);
+  const raw = rawPrereqs(playDir(f, ref));
+  const open = openTodos(raw);
   const lists = prereqs.external.some((x) => x.key.startsWith("suppression")) ? planListsMissing(f, ref) : { needed: [], missing: [] };
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
     const savedLists = listsSavedFor(x.key, lists);
-    return { ...x, done: !!savedLists || !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
+    const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
+    const due = dueBy(todo, raw);
+    const { reason, connection, setting, required } = todo;
+    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || !!setup?.external.some((s) => s.key === x.key && s.what === x.what && s.status === "done"), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
   });
 }
 
 /**
- * The to-dos Build needs that aren't done: approving Gate A is refused until the person names each in --ack-todo.
- * A signal the engine creates is not among them: approving Gate A is what authorizes it.
+ * The to-dos Build can't start without that aren't done: only those with a reason the engine takes (dueBy).
+ * Approving Gate A is refused until the person names each in --ack-todo. A signal the engine creates is not among
+ * them: approving Gate A is what authorizes it.
  */
 export function pendingBuildTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   return personTodos(f, ref).filter((x) => x.neededBy === "build" && !x.done && !x.engine);
+}
+
+/** Every value the play's plan leaves to a person, with what the signed setup.json records as supplied. */
+export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
+  return owedSettings(rawPrereqs(playDir(f, ref)), loadSetup(f, ref)?.external ?? []);
+}
+
+/**
+ * What keeps a play from going live complete: a required value nobody supplied, one supplied after Build took its
+ * snapshot, which the draft doesn't hold, or a connection, a list or an account the live workflow can't work without
+ * (owed.ts). Gate B and Publish both refuse on it, naming all of it at once. The person may publish without the last
+ * kind: `acked` holds the keys they named in --ack-todo. `after` is the way on when the draft must be built again,
+ * `again` when it needn't be.
+ */
+export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string } = {}): string | null {
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
+  const open = owedTodos(f, ref).filter((x) => x.holds && (x.needsValue || !opts.acked?.includes(x.key)));
+  const late = [...todos.values()].filter((x) => {
+    const r = recorded.find((s) => s.key === x.key);
+    return !x.engine && (x.setting || x.readAsLaunch) && x.done && !!r?.value && !!r.doneAt && Date.parse(r.doneAt) >= Date.parse(snapshotAt);
+  });
+  if (!open.length && !late.length) return null;
+  const line = (x: OwedTodo) => {
+    const s = todos.get(x.key)?.setting;
+    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}): ${x.command}${x.needsValue ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
+  };
+  const rebuild = late.length > 0 || open.some((x) => x.needsValue);
+  const way = rebuild ? after : opts.again ?? "approve again";
+  const parts = [
+    open.length && `${open.length === 1 ? "one thing only you can supply is" : `${open.length} things only you can supply are`} still missing: ${open.map(line).join("; ")}`,
+    late.length && `${late.map((x) => x.setting?.name ?? x.key).join(", ")} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the draft doesn't hold ${late.length === 1 ? "it" : "them"}`,
+  ].filter(Boolean);
+  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}`;
 }
 
 /** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
@@ -134,7 +180,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     const listed = loadPrereqs(playDir(f, ref))?.external ?? [];
     const todo = listed.find((x) => x.key === key);
     if (!todo) throw new FactoryError(`${where} has no to-do ${key}. ${listed.length ? `Its to-dos: ${listed.map((x) => x.key).join(", ")}.` : "Its plan lists none."}`);
-    const ack = todo.neededBy === "build" ? ` with --ack-todo ${key}` : "";
+    const ack = pendingBuildTodos(f, ref).some((x) => x.key === key) ? ` with --ack-todo ${key}` : "";
     throw new FactoryError(`${where} has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve ${where} --gate A${ack}), then record the to-do.`);
   }
   const text = readFileSync(p, "utf8");
@@ -154,6 +200,12 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value)) throw new FactoryError("--value must be one line of plain text (an id, a name or a URL).");
     if (value.length > TODO_VALUE_MAX) throw new FactoryError(`--value is ${value.length} characters; it takes at most ${TODO_VALUE_MAX} (an id, a name or a URL).`);
   }
+  const setting = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key)?.setting;
+  if (setting) {
+    if (value === null) throw new FactoryError(`${key} is a value the workflow needs (${setting.name}), so it needs --value: ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
+    const bad = settingValueProblem(setting.kind, value);
+    if (bad) throw new FactoryError(`${key}: ${bad}. ${setting.name} is ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
+  }
   const by = opts.by.trim() || "human";
   const at = nowIso();
   const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}) };
@@ -165,6 +217,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     const external = raw.external.map((x) => (x.key === key ? { ...x, status: "done", value, doneBy: by, doneAt: at } : x));
     writeSignedRecord(f, p, "setup.json", { ...raw, external });
     appendEvent(f, ref, "note", { todoDone: done });
+    refreshOwedDocs(f, ref);
   });
   return done;
 }
@@ -594,6 +647,11 @@ export function applySetup(
       audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
     }
 
+    const raw = rawPrereqs(dir);
+    const open = openTodos(raw);
+    const due = (x: Prereqs["external"][number]) => dueBy(open.find((o) => o.key === x.key) ?? { ...x, required: true }, raw).neededBy;
+    // What a person recorded for the same to-do before a replan stays recorded: they supply a value once.
+    const before = loadSetup(f, ref)?.external ?? [];
     const setup = SetupRecord.parse({
       appliedAt: nowIso(),
       mode: f.config.clay,
@@ -604,8 +662,10 @@ export function applySetup(
       existingAudiences: planExistingAudienceIds(existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : ""),
       audienceCounts,
       records,
-      // A gate_a to-do is something the person does before approving, so approving Gate A confirms it.
-      external: prereqs.external.map((x) => (x.neededBy === "gate_a" ? { ...x, status: "done" as const, value: "confirmed at Gate A" } : { ...x, status: "pending" as const, value: null })),
+      external: prereqs.external.map((x) => {
+        const kept = before.find((b) => b.key === x.key && b.what === x.what && b.status === "done" && b.doneBy);
+        return kept ? { ...kept, neededBy: due(x) } : { key: x.key, what: x.what, neededBy: due(x), status: "pending" as const, value: null };
+      }),
     });
     writeSignedRecord(f, join(dir, "setup.json"), "setup.json", setup as unknown as Record<string, unknown>);
     appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");

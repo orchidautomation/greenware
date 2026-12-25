@@ -6,7 +6,8 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { type LedgerCall, readLedger, signalEventRowIds } from "./ledger.ts";
 import { playDir, refString, type PlayRef } from "./play.ts";
-import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
+import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
+import { madeEventRows } from "./made-events.ts";
 import { Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
@@ -109,7 +110,7 @@ function readDataset(f: Factory, play: PlayState): Dataset {
 }
 
 /**
- * Whether only a person's signal events can give this play real rows: the plan listens to a signal, no other declared
+ * Whether only signal events can give this play rows a pass can rest on, so the engine makes them (made-events.ts): the plan listens to a signal, no other declared
  * trigger has real rows of its own, and some assertion isn't a node or code test.
  */
 export function needsSignalEvents(f: Factory, play: PlayState): boolean {
@@ -118,23 +119,6 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
   if (!triggers.some((t) => t.type === SIGNAL_EVENT_TRIGGER)) return false;
   if (countableTriggers(triggers.filter((t) => t.type !== SIGNAL_EVENT_TRIGGER)).length) return false;
   return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool));
-}
-
-/** How the engine's Verify stop for missing signal events starts; `next.ts` reads it. */
-export const SIGNAL_EVENTS_STOP = "Verify needs real signal events: ";
-
-/**
- * Why Verify can't start yet (GitHub #196): the dataset holds fewer of a person's signal events than a pass needs.
- * Stopping here spends no agent run and no test credits on verdicts that could only be unverified.
- */
-export function missingSignalEvents(f: Factory, play: PlayState, datasetRowIds: readonly string[]): string | null {
-  if (!needsSignalEvents(f, play)) return null;
-  const supplied = signalEventRowIds(f, play.client, refString(play), f.config.clay);
-  const have = datasetRowIds.filter((id) => supplied.has(id)).length;
-  const need = f.config.minRealRowsPerAssertion;
-  if (have >= need) return null;
-  const ref = refString(play);
-  return `${SIGNAL_EVENTS_STOP}the draft listens to a signal, which has no test rows of its own, and its dataset holds ${have} of the ${need} a pass needs. A person adds them with ${signalEventCommand(ref)}, then gw retry ${ref}`;
 }
 
 /** Every run of the workflow on one snapshot, from `runs list --snapshot-id`: live `runs get` names no snapshot, so this is the only proof a cited run tested that draft. */
@@ -168,13 +152,14 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const covered = new Set<string>();
   const real = new Set<string>();
   const byNode = new Map<string, Set<string>>();
-  /** Real rows by the trigger they entered through: a finished run on a trigger's row started at that trigger. */
+  /** Rows by the trigger they entered through, the events Greenware made included: a finished run on a trigger's row started at that trigger. */
   const byTrigger = new Map<string, Set<string>>();
   const nodeNames = new Map(Object.entries(snap.draftNodes ?? {}).filter(([id]) => !id.startsWith("(")).map(([id, n]) => [id, n.name]));
   const dataset = new Map(play.attempts.at(-1)?.testDataRows?.map(({ id, origin }) => [id, origin]));
   const held = readDataset(f, play);
   for (const [id, { origin }] of held.rows) dataset.set(id, origin);
   const signalRows = signalEventRowIds(f, play.client, refString(play), f.config.clay);
+  const made = madeEventRows(f, play);
   const draft = readClay(f, play, ["workflows", "snapshots", "list", snap.workflowId]) as { data?: { id?: string }[] } | undefined;
   if (draft?.data?.[0]?.id !== snap.snapshotId) return [`The draft changed during Verify (snapshot.json records ${snap.snapshotId}, latest is ${draft?.data?.[0]?.id ?? "unknown"}). Verify never edits the draft: send the change back to Build in your fix list, or retry Verify on the recorded snapshot`];
   const onTested = runsOnSnapshot(f, play, tested.workflowId, tested.snapshotId);
@@ -209,8 +194,10 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     covered.add(rowId);
-    if (!isRealOrigin(dataset.get(rowId)!) && !signalRows.has(rowId)) continue;
-    real.add(rowId);
+    const isReal = isRealOrigin(dataset.get(rowId)!) || signalRows.has(rowId);
+    // An event Greenware made can support a verdict, but it is never one of the real records tested.
+    if (!isReal && !made.has(rowId)) continue;
+    if (isReal) real.add(rowId);
     const entered = held.rows.get(rowId)?.trigger;
     if (entered) byTrigger.set(entered, (byTrigger.get(entered) ?? new Set<string>()).add(rowId));
     for (const n of result.nodes ?? []) {

@@ -1,0 +1,28 @@
+flowchart LR
+  WH(["Webhook: demo form"]) --> N["Normalize submission + Routing settings"]
+  CSV(["CSV: past submissions"]) --> N
+  N --> WE{"Work email?"}
+  WE -- "ok" --> LU("Look up company + Read company record")
+  WE -- "default: missing, malformed, personal" --> FB["Assign fallback owner"]
+  LU --> CC{"Customer check"}
+  CC -- "lookup error" --> FB
+  CC -- "Active Customer = true" --> CSM["Assign CSM"]
+  CC -- "default" --> SUP("Check suppression + Read suppression result")
+  SUP --> SO{"Suppression outcome"}
+  SO -- "partner or competitor" --> STOP["Stop off-limits request"]
+  SO -- "default: check failed or customer conflict" --> FB
+  SO -- "clear" --> FD{"Fit data missing?"}
+  FD -- "yes" --> EN("Enrich company (paid)")
+  FD -- "default" --> CM{"Company matched?"}
+  EN --> CM
+  CM -- "matched" --> SALES["Assign sales owner"]
+  CM -- "default: not found" --> FB
+  CSM --> PAY["Build Task payload"]
+  SALES --> PAY
+  FB --> PAY
+  PAY --> LIVE{"Create Task now?"}
+  LIVE -- "live and from webhook" --> TASK("Create Salesforce Task")
+  LIVE -- "default: draft or CSV" --> HOLD["Hold Task"]
+  TASK --> RES[("[GREENWARE] result: run export")]
+  HOLD --> RES
+  STOP --> RES

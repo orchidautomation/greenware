@@ -1,0 +1,170 @@
+{
+  "round": 1,
+  "questions": [
+    {
+      "id": "Q1",
+      "question": "What makes someone a champion, and where is that recorded? For example: a contact role on the won deal, a champion checkbox on the contact, product usage, or a list you keep by hand (give the field name or the list).",
+      "why": "This decides who is watched. Clay has 3 people records with no visible fields and no saved people audience, so I can't infer it.",
+      "default": "Any contact with a role on a won Salesforce opportunity at the customer (Opportunity Contact Roles)",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U1"
+      ],
+      "answer": "Any contact with a role on a won Salesforce opportunity at the customer (Opportunity Contact Roles)",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q2",
+      "question": "What should \"line them up\" do for the old AE: create a Salesforce task, enroll the champion in a sequence (which tool?), or just add them to a list to review? Should it also draft a message?",
+      "why": "This sets the final step and what it may write. Salesforce is the only connected app I found; no sequencer turned up.",
+      "default": "Create a Salesforce task assigned to the old AE with the champion, their old and new roles, and why the new company fits. No sequence enrollment and no drafted message",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U6"
+      ],
+      "answer": "Create a Salesforce task assigned to the old AE with the champion, their old and new roles, and why the new company fits. No sequence enrollment and no drafted message",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q3",
+      "question": "Where should \"tell me\" reach you, and for every champion move or only those where the new company fits? If Slack, name the channel; if a Salesforce task, name the user it goes to.",
+      "why": "This sets the alert step and where it sits relative to the fit check. No Slack or email connection or action was found in Clay, so either needs connecting first. The default is a file you open, not a notification.",
+      "default": "Every confirmed move, listed in the run export (deliverables/results.csv) with the fit result or skip reason; no push notification",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U7"
+      ],
+      "answer": "Every confirmed move, listed in the run export (deliverables/results.csv) with the fit result or skip reason; no push notification",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q4",
+      "question": "Who is the \"old AE\": the owner of the won deal or the current owner of the old account? And who gets the champion if that person has left, or if the new company already has an owner?",
+      "why": "This sets the routing rule; the wrong one sends champions to the wrong rep.",
+      "default": "The owner of the old account's most recent won deal. If they have left or can't be found, hold the champion for manual assignment. If the new company already has an owner, still send it to the old AE and name that owner in the handoff",
+      "source": "human",
+      "priority": "P0",
+      "status": "assumed",
+      "unknowns": [
+        "U5"
+      ],
+      "answer": "The owner of the old account's most recent won deal. If they have left or can't be found, hold the champion for manual assignment. If the new company already has an owner, still send it to the old AE and name that owner in the handoff",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q5",
+      "question": "Which accounts count as \"our customers\": only those flagged Active Customer, or also churned, paused or trial accounts?",
+      "why": "This sets which accounts' champions are watched. The flag exists in Clay, but nothing on file says what it covers.",
+      "default": "Only accounts where Active Customer is true",
+      "source": "human",
+      "priority": "P1",
+      "status": "assumed",
+      "unknowns": [
+        "U2"
+      ],
+      "answer": "Only accounts where Active Customer is true",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q6",
+      "question": "What makes a new company a fit?",
+      "why": "This is the gate between an alert and an AE handoff.",
+      "default": "Field service companies with 200–2,000 employees in North America",
+      "source": "auto",
+      "priority": "P0",
+      "status": "answered",
+      "unknowns": [
+        "U3"
+      ],
+      "answer": "Field service companies with 200–2,000 employees in North America (Clay Knowledge Hub, Ideal Customer Profile). The client CLAUDE.md ICP is blank, and neither source lists disqualifiers beyond these bounds.",
+      "answeredBy": "agent"
+    },
+    {
+      "id": "Q7",
+      "question": "Which new companies are off-limits for the handoff, and where is that recorded?",
+      "why": "Excluded companies must be stopped before any paid enrichment.",
+      "default": "Customers, open opportunities, partners and competitors, checked with the existing suppression_check function",
+      "source": "auto",
+      "priority": "P0",
+      "status": "answered",
+      "unknowns": [
+        "U4"
+      ],
+      "answer": "Customers, open opportunities, partners and competitors. The workspace's suppression_check function (function:t_suppress) takes a root domain and returns one of those reasons or none; its description says it fails closed. Read from its schema, not run. It checks by domain only, so Plan must cover other accounts sharing the company's LinkedIn page (05-field-lessons.md, lesson 11). An excluded move gets no handoff.",
+      "answeredBy": "agent"
+    },
+    {
+      "id": "Q8",
+      "question": "Which new roles are still worth handing to an AE?",
+      "why": "Filters out moves where the champion no longer has influence. No buyer personas are on file.",
+      "default": "Manager level or above, in any function; exclude board, advisor, investor and intern roles; hold unclear titles for review",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U8"
+      ],
+      "answer": "Manager level or above, in any function; exclude board, advisor, investor and intern roles; hold unclear titles for review",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q9",
+      "question": "What happens to champions with a missing or invalid LinkedIn URL?",
+      "why": "Clay can't monitor them. Coverage is unmeasured because Clay lists no people fields.",
+      "default": "Leave them out of monitoring and report the count; require at least 90% LinkedIn URL coverage before go-live",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U9"
+      ],
+      "answer": "Leave them out of monitoring and report the count; require at least 90% LinkedIn URL coverage before go-live",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q10",
+      "question": "How long should a person or new account be left alone after this play hands it off?",
+      "why": "Prevents repeat handoffs for the same person or company.",
+      "default": "30 days per account, and never the same person and new company twice",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U10"
+      ],
+      "answer": "30 days per account, and never the same person and new company twice",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q11",
+      "question": "May the workflow create or update Salesforce contacts or accounts for the new company?",
+      "why": "Creating records risks duplicates; the blueprint notes that Clay's own version of this play never creates contacts.",
+      "default": "No. It never creates or edits contacts or accounts; the only Salesforce write is whatever handoff or alert is chosen in Q2 and Q3",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "unknowns": [
+        "U11"
+      ],
+      "answer": "No. It never creates or edits contacts or accounts; the only Salesforce write is whatever handoff or alert is chosen in Q2 and Q3",
+      "answeredBy": "default"
+    },
+    {
+      "id": "Q12",
+      "question": "Should the play reuse the active \"Role changes\" job-change signal already in the workspace?",
+      "why": "The existing signal shows no source audience or table, so it isn't clear whom it watches or who relies on it.",
+      "default": "No. Leave it untouched and use a new job-change signal that watches only this play's champion segment",
+      "source": "auto",
+      "priority": "P2",
+      "status": "assumed",
+      "answer": "No. Leave it untouched and use a new job-change signal that watches only this play's champion segment",
+      "answeredBy": "default"
+    }
+  ]
+}

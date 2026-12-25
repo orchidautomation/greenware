@@ -13,7 +13,8 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** What no test ran for real, at Gate B and in ops.md (ORCHID-752), on the sample play from idea to Document. */
-setDefaultTimeout(60_000);
+// A whole play, from idea to Document: about 40 seconds on a free machine.
+setDefaultTimeout(180_000);
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

@@ -1,0 +1,26 @@
+{
+  "requestType": "workflow",
+  "blueprint": "inbound-routing",
+  "blueprintConfidence": "high",
+  "job": "Each person who fills in the demo form is identified and handed to the right sales rep within minutes, or to their CSM if their company is already a customer.",
+  "trigger": "One demo form submission starts one run, through a webhook posted by the form tool (webhook assumed; form tool unknown). Event-driven; volume unknown.",
+  "destinations": [
+    "CRM: the lead or contact with its assigned owner (which CRM is unknown)",
+    "Rep or CSM notification: Slack message, CRM task or email (channel unknown)"
+  ],
+  "unknowns": [
+    "Which form tool captures demo requests, whether it can post to a webhook, and which fields it sends",
+    "Which CRM is used, whether it is connected to Clay, and whether the workflow may create records or only update existing ones",
+    "What counts as an existing customer (including churned, paused, trial and subsidiaries), and whether the Active Customer field is the source of truth",
+    "Where each customer's CSM is recorded, and who gets the lead when no CSM is assigned",
+    "How the right rep is chosen (existing owner, territory, segment, round-robin), in what order, and the rep roster",
+    "Whether leads at companies with an open opportunity go to that opportunity's owner",
+    "How reps and CSMs are notified (Slack, CRM task or email), and in which channel",
+    "How fast is fast: the target time from submission to rep notification",
+    "Whether every lead goes to a rep or only those that fit, what a good fit is, and what happens to the rest",
+    "Who is off-limits or junk (competitors, partners, students, do-not-contact), and where those lists live",
+    "What happens when the person or company can't be identified, including personal email addresses, and who the fallback owner is",
+    "Expected number of submissions per week",
+    "Whether past submissions with their correct owner are available to test routing against"
+  ]
+}

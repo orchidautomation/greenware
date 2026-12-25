@@ -2,7 +2,8 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir } from "../src/core/factory.ts";
-import { outsideSteps } from "../src/core/golive.ts";
+import { draftWrites } from "../src/core/draft-reach.ts";
+import type { DoorSwitch } from "../src/core/golive.ts";
 import { declaredWriteSwitches, shortlistWriteSwitches } from "../src/core/standard-constraints.ts";
 import { parseWriteSwitch, setStandard, type Standard } from "../src/core/standards.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -182,14 +183,15 @@ test("the switches a play declares decide whether a test run of the draft would 
   t = tempFactory();
   play({ standards: [CRM()] });
   const switches = declaredWriteSwitches(join(t.f.root, "play"));
+  const outside = (nodes: unknown, declared: DoorSwitch[]) => draftWrites({ nodes, summary: { edges: [] } }, null, { switches: declared, readOnly: new Set(), client: "acme", read: () => undefined }).map((s) => s.name);
   const graph = (production: unknown, dryRun: unknown) => [{
     id: "n12", name: "save to CRM", nodeType: "subworkflow_call", subworkflowId: "wf_crmsave01",
     inputMappingConfig: { Production: { type: "static", value: production }, "Dry Run": { type: "static", value: dryRun } },
   }];
-  expect(outsideSteps(graph(false, true), [], switches)).toEqual([]);
+  expect(outside(graph(false, true), switches)).toEqual([]);
   // One input at its write value, or text Clay won't read as a boolean, is not a dry run.
   for (const [production, dryRun] of [[true, true], [false, false], ["false", true]]) {
-    expect(outsideSteps(graph(production, dryRun), [], switches).map((s) => s.name)).toEqual(["save to CRM"]);
+    expect(outside(graph(production, dryRun), switches)).toEqual(["save to CRM"]);
   }
-  expect(outsideSteps(graph(false, true), [], []).map((s) => s.name)).toEqual(["save to CRM"]);
+  expect(outside(graph(false, true), [])).toEqual(["save to CRM"]);
 });

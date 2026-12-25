@@ -1,19 +1,27 @@
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { aiSettled, reachesOutside, type ReadJson, type RunScope, snapshotGraph, stepsLeadingTo } from "./test-reach.ts";
+import { isUseAi } from "../clay/action-reach.ts";
+import { type DraftFacts, draftWrites, type ReadJson, snapshotGraph, STAYS_IN_CLAY, stepWrites, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
-import type { DoorSwitch, OutsideStep } from "./golive.ts";
+import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import type { PlayRef } from "./play.ts";
 
 /**
  * The test guard (ORCHID-752): no test Greenware starts can send a message, enroll a contact or write to a system
- * outside Clay, whatever the agent was told. clayx asks it last, right before a command that runs something is sent. It
- * reads the draft as it is now, judges every step the command would run (test-reach.ts), and reads the draft again: a
- * draft that changed in between was not the one judged.
+ * outside Clay, for any row and any person, whatever the agent was told. clayx asks it last, right before a command that
+ * runs something is sent. It reads the draft as it is now, judges every step the command would run, and reads the draft
+ * again: a draft that changed in between was not the one judged.
+ *
+ * What a step does and which steps a run reaches is read by draft-reach.ts. The policy is here: every finding refuses
+ * the test, except a write that stays in Clay's own Audiences. Build's check of its draft uses it too (made-guard.ts
+ * `ungatedWrites`).
  */
+
+/** Whether what a step may do could leave Clay. What Greenware can't tell counts. */
+export const leavesClay = (w: WriteStep): boolean => !STAYS_IN_CLAY.has(w.kind);
 
 /** What a command runs. */
 export type Runs =
@@ -76,8 +84,8 @@ export interface TestCall {
 }
 
 export interface TestGuard {
-  /** The play's declared write switches (standard-constraints.ts `declaredWriteSwitches`). */
-  switches: readonly DoorSwitch[];
+  /** What one judgment reads a draft with (draft-reach.ts `draftFacts`). */
+  facts: (read: ReadJson) => DraftFacts;
   /** Reads Clay: null when Clay says there is no such thing, undefined when it couldn't be read. */
   read: ReadJson;
   /** Whether a run was started by a test of this same play. */
@@ -86,10 +94,13 @@ export interface TestGuard {
   inputs: (value: string) => unknown;
   /** Told each step proven to stay inside Clay, by its fingerprint. */
   proven?: (fingerprints: string[]) => void;
+  /** Another rule on the same draft, asked once nothing in it can leave Clay. `read` answers with the draft judged here. */
+  also?: (read: ReadJson) => TestRefusal | null;
 }
 
 export interface TestRefusal {
-  code: "test_writes_outside" | "test_unverifiable" | "test_call_unclear";
+  /** `test_writes_outside`, `test_unverifiable` or `test_call_unclear` when this guard refuses. */
+  code: string;
   message: string;
   retryable: boolean;
   hint: string;
@@ -129,19 +140,22 @@ export function testRefusal(call: TestCall, guard: TestGuard): TestRefusal | nul
   if ("refused" in scope) return unclear(scope.refused, scope.hint);
 
   let missed = false;
-  const read: ReadJson = (args) => {
+  const facts = guard.facts((args) => {
     const answer = guard.read(args);
     missed ||= answer === undefined;
     return answer;
-  };
+  });
   const before = draftOf(guard.read, wf);
   if (!before) return unverifiable("the draft's graph could not be read from Clay, so which steps this test would run is unknown");
-  const proven: string[] = [];
-  const outside = reachesOutside(before, scope, { switches: guard.switches, read, proven: (body) => proven.push(nodeFingerprint(body)) });
-  guard.proven?.(proven);
-  const unread = outside.find((s) => !s.id);
-  if (unread) return unverifiable(`the draft's graph was read, but ${unread.why}`);
-  if (outside.length) return writesOutside(before, wf, scope, outside, call, missed);
+  const found = findings(before, scope, facts);
+  if (!found || found.some((w) => !w.id)) return unverifiable("the draft's graph was read, but not all of its steps and connections could be, so which steps this test would run is unknown");
+  const outside = perStep(before, found);
+  const retry = missed;
+  // Gate B lists what no test ran for real. A step whose own test could leave Clay stays on that list, whatever holds it off here.
+  guard.proven?.(before.nodes.filter((n) => n.nodeType !== "trigger" && stepWrites(before, idOf(n), false, facts)?.some(leavesClay) === false).map(nodeFingerprint));
+  if (outside.length) return writesOutside(before, wf, scope, outside, call, retry);
+  const other = guard.also?.((args) => (args.join(" ") === graphOf(wf).join(" ") ? before : guard.read(args)));
+  if (other) return other;
   const after = draftOf(guard.read, wf);
   if (!after) return unverifiable("the draft's graph could not be read a second time, so it may have changed since it was checked");
   if (fingerprint(after) !== fingerprint(before)) return unverifiable("the draft changed while this test was being checked");
@@ -153,10 +167,54 @@ const unverifiable = (message: string): TestRefusal => ({
   hint: "retry the same call in a moment, once nothing else is editing the draft. If it keeps failing, record what is untested in your artifact and go on",
 });
 
-type Graph = { nodes: Record<string, unknown>[]; summary: Record<string, unknown> };
+type Raw = Record<string, unknown>;
+type Graph = { nodes: Raw[]; summary: Raw };
+const idOf = (n: Raw): string => [n.id, n.nodeId].find((v): v is string => typeof v === "string" && v !== "") ?? "";
+const graphOf = (wf: string) => ["workflows", "graph", "get", wf, "--mode", "full"];
+
+/** What a call runs of a draft: all of it, or one step and with `fromHere` everything after it. */
+type RunScope = { kind: "whole" } | { kind: "step"; nodeId: string; fromHere: boolean; aiSettled: boolean };
+
+/** Every step the call would run that may leave Clay; null when that can't be read. */
+function findings(graph: Graph, scope: RunScope, facts: DraftFacts): WriteStep[] | null {
+  if (scope.kind === "whole") return draftWrites(graph, null, facts).filter(leavesClay);
+  const writes = stepWrites(graph, scope.nodeId, scope.fromHere, facts)?.filter(leavesClay);
+  const node = graph.nodes.find((n) => idOf(n) === scope.nodeId);
+  if (!writes || !node) return null;
+  const ai = (nodeFacts(node).tools ?? []).some((tool) => {
+    const action = /^clay_action:([^/]*)\/([^?]*)/.exec(tool);
+    return !!action && isUseAi(action[1]!, action[2]!);
+  });
+  if (!ai || scope.aiSettled || writes.some((w) => w.id === scope.nodeId)) return writes;
+  return [...writes, { id: scope.nodeId, name: String(node.name || scope.nodeId), why: "is an AI step, and the inputs this test gives it could change what it does", kind: "unsure" }];
+}
+
+/** One entry for each step, in the order they run, with all it may do. */
+function perStep(graph: Graph, found: readonly WriteStep[]): OutsideStep[] {
+  const steps = new Map<string, OutsideStep>();
+  for (const { id, name, why } of found) {
+    const had = steps.get(id);
+    if (!had) steps.set(id, { id, name, why });
+    else if (!had.why.includes(why)) had.why += `, and ${why}`;
+  }
+  return inRunOrder([...steps.values()], wiresOf(graph));
+}
+
+/** Each step with every step before it. */
+const wiresOf = (graph: Graph) => [...(stepsBefore(graph.nodes, graph.summary.edges) ?? [])].flatMap(([id, before]) => before.map((from) => [from, id] as const));
+
+/** The steps before any of these, in the order they run, without these themselves. */
+function stepsLeadingTo(graph: Graph, ids: readonly string[]): string[] {
+  const wires = wiresOf(graph);
+  const before = new Set(wires.flatMap(([from, to]) => (ids.includes(to) ? [from] : [])));
+  return inRunOrder(graph.nodes.filter((n) => n.nodeType !== "trigger" && before.has(idOf(n)) && !ids.includes(idOf(n))).map((n) => ({ id: idOf(n) })), wires).map((x) => x.id);
+}
+
+/** Whether these `--inputs` can't change what a Use AI step does. */
+const aiSettled = (inputs: unknown): boolean => isRecord(inputs) && !Object.keys(inputs).some((k) => /usecase|tool|mcp|claygent|browser|model/.test(inputKey(k)));
 
 function draftOf(read: ReadJson, wf: string): Graph | null {
-  const graph = read(["workflows", "graph", "get", wf, "--mode", "full"]);
+  const graph = read(graphOf(wf));
   if (!isRecord(graph) || !isRecord(graph.summary) || graph.summary.workflowId !== wf) return null;
   return Array.isArray(graph.nodes) && graph.nodes.every(isRecord) && Array.isArray(graph.summary.edges) ? (graph as unknown as Graph) : null;
 }
@@ -172,11 +230,10 @@ function scopeOf(call: TestCall, wf: string, guard: TestGuard): RunScope | null 
   if (call.positionals.length !== 2 || call.positionals[0] !== wf || !nodeId) {
     return { refused: `\`clay ${call.command}\` must name one workflow and one step, and nothing else`, hint: `write it as gw clay workflows nodes test ${wf} <nodeId> --inputs '<json>'` };
   }
-  if (call.args.some((a) => a === "--from-here" || a.startsWith("--from-here="))) return { kind: "from", nodeId };
   const flags = new Map(call.given);
   const source = flags.get("--source-run");
   const settled = (!flags.has("--inputs") || aiSettled(guard.inputs(flags.get("--inputs")!))) && (source === undefined || guard.ownRun(source));
-  return { kind: "node", nodeId, aiSettled: settled };
+  return { kind: "step", nodeId, fromHere: call.args.some((a) => a === "--from-here" || a.startsWith("--from-here=")), aiSettled: settled };
 }
 
 /** What a held request runs once approved. ASSUMED: Clay runs it on the draft as it is then, unless the request names a version. */
@@ -196,8 +253,8 @@ function heldScope(held: HeldTest | undefined, wf: string, guard: TestGuard): Re
   const [nodeId] = nodes;
   if (typeof nodeId !== "string" || nodes.some((n) => n !== nodeId)) return { refused: "the held request doesn't name one step to start from", hint: again };
   // A held test that reuses a run may be a --from-here one, and Clay's record of one isn't known to say so.
-  if (held.input.sourceRunId || held.input.seedSourceContext) return { kind: "from", nodeId, replaced: true };
-  return { kind: "node", nodeId, aiSettled: aiSettled(held.input.inputs ?? {}) };
+  const reused = !!(held.input.sourceRunId || held.input.seedSourceContext);
+  return { kind: "step", nodeId, fromHere: reused, aiSettled: !reused && aiSettled(held.input.inputs ?? {}) };
 }
 
 /** A run that goes on uses the version of the draft it started with, so that one is judged. */
@@ -206,8 +263,9 @@ function resumeRefusal(call: TestCall, wf: string, guard: TestGuard): TestRefusa
   const snapshot = isRecord(run) && isRecord(run.workflowSnapshot) && typeof run.workflowSnapshot.id === "string" ? run.workflowSnapshot.id : null;
   const graph = snapshot && snapshotGraph(guard.read(["workflows", "snapshots", "get", wf, snapshot]), wf, snapshot);
   if (!graph || !graph.nodes.length) return { ...unverifiable("the version of the draft this run uses could not be read, so which steps are left to run is unknown"), hint: "leave the run paused and start a new test of the draft instead" };
-  const outside = reachesOutside(graph, { kind: "whole" }, { switches: guard.switches, read: guard.read });
-  if (!outside.length) return null;
+  const found = findings(graph, { kind: "whole" }, guard.facts(guard.read)) ?? [];
+  if (!found.length) return null;
+  const outside = perStep(graph, found);
   return {
     code: "test_writes_outside", retryable: false, outsideSteps: outside,
     message: `resuming this run could reach ${named(outside)}`,
@@ -216,7 +274,7 @@ function resumeRefusal(call: TestCall, wf: string, guard: TestGuard): TestRefusa
 }
 
 const named = (steps: readonly OutsideStep[]) =>
-  `${steps.slice(0, 5).map((s) => `"${s.name}"${s.id && s.id !== s.name ? ` (${s.id})` : ""}: ${s.why}`).join("; ")}${steps.length > 5 ? `; and ${steps.length - 5} more` : ""}`;
+  `${steps.slice(0, 5).map((s) => `the step "${s.name}"${s.id && s.id !== s.name ? ` (${s.id})` : ""}, which ${s.why}`).join("; ")}${steps.length > 5 ? `; and ${steps.length - 5} more` : ""}`;
 
 /** The most commands a refusal lists: a long draft's would bury the message. */
 const MAX_COMMANDS = 25;
@@ -227,9 +285,9 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
     ...before.map((id) => `gw clay workflows nodes test ${wf} ${id} --inputs '<json>'`),
     ...outside.map((s) => `gw clay workflows nodes get ${wf} ${s.id}`),
   ].slice(0, MAX_COMMANDS);
-  const what = call.held ? "approving this held test" : scope.kind === "node" ? "this one-step test" : "this test";
+  const what = call.held ? "approving this held test" : scope.kind === "step" && !scope.fromHere ? "this one-step test" : "this test";
   const how = `${before.length ? "test each step before it on its own, using the step before's output as its --inputs, then read" : "read"} the refused step with nodes get to see the message or record it would receive (testInstead lists the commands)`;
-  const route = scope.kind === "node" ? "" : ". To run the whole draft in one test, Build puts a rules step before the refused one that goes on only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step";
+  const route = scope.kind === "step" && !scope.fromHere ? "" : ". To run the whole draft in one test, Build puts a rules step before the refused one that goes on only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step";
   return {
     code: "test_writes_outside",
     message: `${what} would run ${named(outside)}. Greenware never runs a step from a test unless it is proven to stay inside Clay`,

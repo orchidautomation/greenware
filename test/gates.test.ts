@@ -54,7 +54,7 @@ test("reopening Gate A from a stopped play voids the approval and replans with t
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   // Not stopped yet: refuse.
-  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked or manual/);
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked, manual or stopped plays\. To change it, stop it first: gw stop .*gw reopen acme\/lookalikes-01 --gate A/);
   setStatus(t.f, loadPlay(t.f, ref), "manual", "Needs a human: A2");
   expect(() => reopenGate(t.f, ref, { gate: "A", comment: " " })).toThrow(/needs a comment/);
   reopenGate(t.f, ref, { gate: "A", comment: "Batch 25. No read-back nodes." });
@@ -106,8 +106,8 @@ test("approving Gate A creates the play's prerequisites through clayx and record
   expect(setup.audiences).toEqual({ "[GREENWARE] HELD LIST": "audseg_twin1" });
   expect(setup.records).toEqual({ "cap.control": 101 });
   expect(setup.external[0]).toMatchObject({ key: "instantly.campaign", status: "pending" });
-  // A gate_a to-do is done by the time the person approves: approving confirms it.
-  expect(setup.external[1]).toMatchObject({ key: "table.accounts", status: "done", value: "confirmed at Gate A" });
+  // An older plan's gate_a to-do is due before go-live (ORCHID-739): approving isn't proof that it was done.
+  expect(setup.external[1]).toMatchObject({ key: "table.accounts", neededBy: "launch", status: "pending", value: null });
   const kinds = loadResources(t.f, loadClient(t.f, "acme")).map((r) => `${r.kind}:${r.stage}`);
   expect(kinds).toEqual(["field:gate_a", "audience:gate_a"]);
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
@@ -234,7 +234,7 @@ test("reopen --approve still stops at Gate A when the planner needs a ruling", a
   const { ref } = await toGateA();
   reopenGate(t.f, ref, { gate: "A", comment: "Plan limit: cap 25 -> 10", approve: true });
   // A planner that applies the limit and also raises a new decision.
-  const raising = limitPlanner(new ScriptedRunner("lookalikes"), (dir) => writeFileSync(join(dir, "needs-ruling.md"), "- Cap 10 can't hold the monthly cap with daily runs. Recommend weekly.\n"));
+  const raising = limitPlanner(new ScriptedRunner("lookalikes"), (dir) => askDecision(dir, "Cap 10 can't hold the monthly cap with daily runs: how often does it run?", "Weekly"));
   await advance(t.f, ref, { runner: raising, maxSteps: 1 });
   const p = loadPlay(t.f, ref);
   expect(p.stage).toBe("gate_a");
@@ -248,6 +248,13 @@ test("--approve never applies to Gate B", async () => {
   expect(() => reopenGate(t.f, ref, { gate: "B", comment: "x", approve: true })).toThrow(/always needs your explicit approval/);
 });
 
+/** What a planner writes to ask for a ruling: a prereqs.json decision, which the engine renders as needs-ruling.md. */
+function askDecision(dir: string, question: string, what: string): void {
+  const file = join(dir, "prereqs.json");
+  const decision = { id: "ruling", question, recommended: "yes", options: [{ id: "yes", action: "approve", what }] };
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions: [decision] }));
+}
+
 /** A play waiting at Gate A whose planner asked for a ruling (the live hr-cs-cross-sell shape). */
 async function atGateAWithRuling() {
   t = tempFactory({ gold: true });
@@ -257,7 +264,7 @@ async function atGateAWithRuling() {
   acceptAllDefaults(t.f, ref);
   const asking = { name: "asking", runStage: async (ctx: { dir: string; stage: string }) => {
     const r = await runner.runStage(ctx as never);
-    if (ctx.stage === "plan") writeFileSync(join(ctx.dir, "needs-ruling.md"), "1. Waive never-contact-customers for this play? Recommend: ratify.\n");
+    if (ctx.stage === "plan") askDecision(ctx.dir, "Waive never-contact-customers for this play?", "Waive it");
     return r;
   } };
   const p = await advance(t.f, ref, { runner: asking as never });

@@ -6,9 +6,11 @@ import { clayx } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
-import { editDoor, nodeFacts, outsideSteps, parseGoLive, stepsBefore } from "../src/core/golive.ts";
+import { editDoor, nodeFacts, parseGoLive, stepsBefore } from "../src/core/golive.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, refString } from "../src/core/play.ts";
+import { draftWrites } from "../src/core/draft-reach.ts";
+import { ungatedWrites } from "../src/core/made-guard.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Handing work to a rep on simulated Clay, with the actions Clay really has (ORCHID-773). */
@@ -313,10 +315,7 @@ test("continue_empty goes past only a record the other tool turns down, and says
   }
 });
 
-test("a test run is told which of these steps reach outside Clay: every write, no lookup", () => {
-  const d = routing();
-  const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
-  expect(outsideSteps(graph.nodes, graph.edges ?? []).map((s) => s.name).sort()).toEqual(["Create account task", "Create lead", "Create lead task", "Create task for the new lead", "Tell the team"]);
+test("every write of the recording reaches outside Clay, and no lookup does", () => {
   const WRITES = ["add-lead-to-campaign", "create-object", "google-sheets-add-row-v2", "hubspot-create-association", "hubspot-create-object", "outreach-create-task", "send-message-to-channel-botname", "slack-send-message-to-dm", "update-object", "upsert-object"];
   expect(recording.actions.filter((a) => actionReach(a.packageId, a.actionKey).reach === "outside").map((a) => a.actionKey).sort()).toEqual(WRITES);
 });
@@ -377,6 +376,48 @@ test("the edit that opens the graph's live-run checks is one-way: everything it 
   // Every other edit that feeds a write is too, such as the pin of the domain it searches for.
   const [query] = parseGoLive('- node "Find accounts" tools.0.inputMappingConfig.soql_query.expression: "a" → "b"').edits;
   expect(editDoor(query!, nodes).door).toBe("one-way");
+});
+
+/** The five steps the page says a plan keeps behind its live-run check. */
+const OUTSIDE = ["Create account task", "Create lead task", "Create lead", "Create task for the new lead", "Tell the team"];
+/** The draft Build would leave: each step outside Clay behind a rules route on `run_mode` = live, which a merge fixes at `mode`. */
+function behindLiveCheck(graph: Json, start: string, mode: string): Json {
+  const nodes = (graph.nodes as Json[]).flatMap((n) => {
+    if (!OUTSIDE.includes(n.name)) return [n];
+    const gate = `gate-${n.id}`;
+    return [
+      { id: gate, name: `Live run? ${n.name}`, nodeType: "conditional", conditionalMode: "rules", incomingEdges: n.incomingEdges, inputSchema: inputs({ run_mode: pin("mode", "$.run_mode") }), rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", ...is("run_mode", "live") } }] } },
+      { ...n, incomingEdges: [{ sourceNodeId: gate, ruleId: "live" }] },
+    ];
+  });
+  nodes.push({ id: "mode", name: "Set run mode", nodeType: "merge", incomingEdges: [{ sourceNodeId: start }], mergeInputMappingConfig: { run_mode: lit(mode) } });
+  // Only the connections each step lists itself: the graph's other lists still hold the ones from before.
+  return { ...graph, edges: [], nodes: nodes.map(({ outgoingEdges, ...n }) => n), summary: { ...graph.summary, edges: [] } };
+}
+
+test("a test of the graph may not run its five writes unless a live-run check holds them; its lookups never count as writes (ORCHID-739)", () => {
+  const d = routing();
+  const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
+  const facts = { switches: [], readOnly: new Set<string>(), client: "acme", read: () => undefined };
+  const names = (g: Json) => draftWrites(g, null, facts).map((w) => [w.name, w.kind]).sort();
+  const outside = OUTSIDE.map((n) => [n, "sends"]);
+  expect(names(graph)).toEqual([...outside, ["Mark as told", "saves"]].sort());
+  const refused = ungatedWrites(graph, facts, false);
+  expect(refused).toHaveLength(5);
+  for (const n of OUTSIDE) expect(refused.filter((x) => x.startsWith(`The draft's step "${n}" writes or sends outside Clay (`))).toHaveLength(1);
+  // On a signal the events are invented, so the Audiences mark counts too.
+  expect(ungatedWrites(graph, facts, true)).toHaveLength(6);
+
+  const held = behindLiveCheck(graph, d.start, "test");
+  expect(names(held)).toEqual([]);
+  expect([ungatedWrites(held, facts, false), ungatedWrites(held, facts, true)]).toEqual([[], []]);
+  // Every real action of the recording, alone in a draft: one that writes is known to, and a lookup never counts.
+  for (const a of recording.actions) {
+    const alone = { summary: { workflowId: "wf_1", triggers: [{ id: "tr" }], edges: [] }, nodes: [{ id: "n", name: "Step", nodeType: "tool", tools: tool(a.actionKey, {}), incomingEdges: [{ sourceNodeId: "tr" }] }] };
+    expect([a.actionKey, names(alone)]).toEqual([a.actionKey, actionReach(a.packageId, a.actionKey).reach === "outside" ? [["Step", "sends"]] : []]);
+  }
+  // The same draft with the check fixed at live is what golive.md leaves behind: a test of it would write.
+  expect(ungatedWrites(behindLiveCheck(graph, d.start, "live"), facts, false)).toHaveLength(5);
 });
 
 test("each lookup answers from the simulated records, and null when nothing matches", () => {

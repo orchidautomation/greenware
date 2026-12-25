@@ -191,6 +191,7 @@ test("a Build node test whose run pauses settles for Build, so later node tests 
   "workflows get") echo '{"id":"wf_mine","publishedSnapshotId":null}';;
   "workflows graph") echo '{"summary":{"workflowId":"wf_mine","edges":[]},"nodes":[{"id":"nd_1","nodeType":"tool","tools":[{"toolType":"clay_action","actionPackageId":"pkg_clay","actionKey":"enrich-company"}]}]}';;
   "workflows nodes") echo '{"runId":"wfr_p1"}';;
+  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_p1","status":"paused"}]}';
     else echo '{"runId":"wfr_p1","workflow":{"id":"wf_mine"},"status":"paused","dataCreditsUsed":0,"actionCreditsUsed":0}'; fi;;

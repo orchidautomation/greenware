@@ -1,0 +1,6 @@
+{
+  "blocked": true,
+  "prereq": "audiences.owner_fields",
+  "blockedReason": "All six Build to-dos are still pending. Checked again in this attempt: Audiences has no CSM User ID, account owner User ID, open-opportunity owner User ID or Account ID field, Active Customer is true on 0 of 3 companies, no fallback owner ID or unmatched Account ID is recorded, and test-submissions.csv is not in the play folder. The approved plan says to stop, so no workflow was created. Retrying without doing the to-dos will stop here again.",
+  "personAction": "Do all six Build to-dos, then record each with gw todo done acme/inbound <key> --value \"<value>\" BEFORE running gw retry acme/inbound. Keys: audiences.owner_fields (sync the four fields; value = their names or ids); audiences.customer_sync (sync all customers and owned accounts, with Active Customer filled); routing.fallback_owner (value = Salesforce User ID); salesforce.unmatched_account (value = Account ID); form.sample (value = one real submission as posted); test.submissions (save test-submissions.csv in the play folder). If the simulated workspace can't be given these fields and records, the plan has to change before Build can proceed."
+}

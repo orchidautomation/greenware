@@ -45,12 +45,16 @@ const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger"
   domain: { type: "string" }, run_mode: { type: "string" }, run_id: { type: "string" }, processed_at: { type: "string" },
 } } }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
-const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
-const sup = node("suppress", { nodeType: "tool", name: "Suppression check", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: sim }] });
+// The draft holds the run mode at a fixed "test", because a value a row brings holds nothing off (draft-reach.ts). A
+// signal play is tested on events nobody observed, so it also checks suppression with a step that is known to only read.
+const signal = planned.type === "audience_signal";
+const settings = node("settings", { nodeType: "merge", name: "Play settings", mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit("test")] } }, incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
+const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: settings }] });
+const sup = signal ? node("suppress", { nodeType: "tool", name: "Suppression check", tools: tool("lookup-audiences-record", { entity_type: lit("companies"), domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: sim }] }) : node("suppress", { nodeType: "tool", name: "Suppression check", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: sim }] });
 const fit = node("fit", { nodeType: "conditional", name: "Hard ICP filters + fit >= 70", conditionalMode: "rules", incomingEdges: [{ sourceNode: sup }] });
 const ppl = node("people", { nodeType: "tool", name: "Find people by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "fit" }] });
 const inputs = { type: "object", properties: Object.fromEntries(["domain", "run_mode", "run_id", "processed_at"].map((name) =>
-  [name, { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: `$.${name}` }])) };
+  [name, { type: "string", sourceNodeId: name === "run_mode" ? settings : trig.workflowNodeId, sourcePath: `$.${name}` }])) };
 const terminals: Array<{ id: string; name: string; nodeType: string }> = [];
 for (const [key, outcome, edge] of [
   ["reject", "skipped:below_fit", { sourceNode: fit, isDefaultRoute: true }],
@@ -108,6 +112,7 @@ writeFileSync(
       ],
       claims: ["A1", "A3", "A4"],
       planDeltas: [
+        { kind: "node-added", node: "Play settings", reason: "holds the run mode at a fixed test value, so a test run writes nothing" },
         { kind: "node-dropped", node: "Hard ICP filters", reason: "merged with the fit threshold into one rules conditional, so the firmographic test runs once" },
         { kind: "node-dropped", node: "Code: fit score", reason: "the rules conditional computes the fit score directly; a separate code node reimplemented the same formula" },
         { kind: "node-dropped", node: "Fit >= 70", reason: "merged into `Hard ICP filters + fit >= 70` so one conditional routes both rejections" },

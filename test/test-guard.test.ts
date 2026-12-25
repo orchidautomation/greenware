@@ -6,6 +6,7 @@ import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { cachedSnapshots, provenSteps, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
 import { outsideCallsPath } from "../src/clay/twin.ts";
+import type { DraftFacts, ReadJson } from "../src/core/draft-reach.ts";
 import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { DoorSwitch } from "../src/core/golive.ts";
@@ -99,8 +100,8 @@ test("a draft with a CRM write and a Slack step: every command that would run th
   const r = clayx(["workflows", "test-data", "run", d.wf, "--rows", row], d.verify);
   const e = errorOf(r);
   expect(r.exitCode).toBe(EXIT_DENIED);
-  expect(e.message).toContain(`"Create task" (${crm}): calls create-object`);
-  expect(e.message).toContain(`"Tell the AE" (${slack}): calls ${SLACK}`);
+  expect(e.message).toContain(`the step "Create task" (${crm}), which writes or sends outside Clay (create-object)`);
+  expect(e.message).toContain(`the step "Tell the AE" (${slack}), which writes or sends outside Clay (${SLACK})`);
   expect(e.details.outsideSteps.map((s: Json) => s.id)).toEqual([crm, slack]);
   expect(e.details.testInstead).toEqual([`gw clay workflows nodes test ${d.wf} ${enrich} --inputs '<json>'`, `gw clay workflows nodes get ${d.wf} ${crm}`, `gw clay workflows nodes get ${d.wf} ${slack}`]);
   expect(e.details.hint).toContain("not run for real");
@@ -123,12 +124,12 @@ test("a plain enrichment draft tests as before, whole, from the middle and one s
   const d = draft();
   const company = d.tool("Company", "enrich-company");
   const score = d.node("Score", { nodeType: "code", code: "def handler(context):\n    return {'ok': True}\n" }, company);
-  const save = d.tool("Save", "upsert-audiences-record", score);
+  const email = d.tool("People", "enrich-company", score);
   const whole = clayx(["workflows", "test-data", "run", d.wf, "--rows", d.row()], d.verify);
   expect([whole.exitCode, whole.stderr]).toEqual([0, ""]);
   const run = (whole.json as Json).data[0].run.id as string;
   d.settle(run);
-  for (const args of [[score, "--source-run", run, "--from-here"], [save, "--source-run", run], [company, "--inputs", '{"domain":"b.example"}']]) {
+  for (const args of [[score, "--source-run", run, "--from-here"], [email, "--source-run", run], [company, "--inputs", '{"domain":"b.example"}']]) {
     const r = clayx(["workflows", "nodes", "test", d.wf, ...args], d.verify);
     expect([r.exitCode, r.stderr]).toEqual([0, ""]);
     d.settle((r.json as Json).runId);
@@ -136,11 +137,17 @@ test("a plain enrichment draft tests as before, whole, from the middle and one s
   // The twin has no `runs test`, so it answers that itself: the guard let the call through.
   expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--inputs", '{"domain":"a.example"}'], d.verify)).code).toBe("twin_unsupported");
   // What a test proved is kept for Gate B, and only the engine can have written it.
-  const graph = d.must("workflows", "graph", "get", d.wf, "--mode", "full");
-  expect([...provenSteps(d.f, d.play, "twin")].sort()).toEqual((graph.nodes as Json[]).filter((n) => n.nodeType !== "trigger").map(nodeFingerprint).sort());
+  const now = d.must("workflows", "graph", "get", d.wf, "--mode", "full");
+  expect([...provenSteps(d.f, d.play, "twin")].sort()).toEqual((now.nodes as Json[]).filter((n) => n.nodeType !== "trigger").map(nodeFingerprint).sort());
   const path = join(d.f.root, ".greenware", "test-guard", "twin", "acme", `${d.play.id}.json`);
   writeFileSync(path, readFileSync(path, "utf8").replace('"steps": [', '"steps": ["made-up",'));
   expect(provenSteps(d.f, d.play, "twin").size).toBe(0);
+
+  // Saving to Audiences stays inside Clay. Only the other rule speaks up, and only because this row was typed (ORCHID-739).
+  const save = d.tool("Save", "upsert-audiences-record", email);
+  expect(testRefusal(WHOLE, on(graph(step("save", { tools: [action("upsert-audiences-record")] }, ["start"]))))).toBeNull();
+  expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, save, "--inputs", '{"domain":"b.example"}'], d.verify)).code).toBe("made_event_write");
+  expect(clayx(["workflows", "nodes", "test", d.wf, save, "--source-run", run], d.verify).stderr).toBe("");
 });
 
 /** The draft a play with writes should have: a merge step fixes run_mode, and a rules step before the write needs "live". */
@@ -165,10 +172,9 @@ test("a write behind a live-run check that the draft holds shut tests end to end
   expect(steps.find((n) => n.nodeName === "Would tell")!.status).toBe("completed");
   expect(steps.find((n) => n.nodeName === "Tell the AE")?.status).not.toBe("completed");
   expect(outsideCalls()).toEqual([]);
-  // Starting past the merge step takes its value from an earlier run, so the draft proves nothing there.
-  const past = clayx(["workflows", "nodes", "test", d.wf, d.check, "--source-run", run, "--from-here"], d.verify);
-  expect(errorOf(past).code).toBe("test_writes_outside");
-  expect(clayx(["workflows", "nodes", "test", d.wf, d.settings, "--source-run", run, "--from-here"], d.verify).exitCode).toBe(0);
+  // Starting from a step brings another run's values, so there the draft proves nothing. One step on its own still tests.
+  for (const from of [d.check, d.settings]) expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, from, "--source-run", run, "--from-here"], d.verify)).code).toBe("test_writes_outside");
+  expect(clayx(["workflows", "nodes", "test", d.wf, d.check, "--source-run", run], d.verify).stderr).toBe("");
   expect(outsideCalls()).toEqual([]);
 });
 
@@ -227,11 +233,11 @@ const call = (command: string, ...args: string[]): TestCall => {
 const WHOLE = call("workflows test-data run", WF, "--rows", "wfts_1");
 const nodeTest = (id: string, ...rest: string[]) => call("workflows nodes test", WF, id, ...rest);
 /** `answers`: what each read returns, by its words after `clay`. A list is used up one read at a time. */
-function guard(answers: Record<string, unknown>, over: Partial<TestGuard> = {}): TestGuard & { reads: string[] } {
+function guard(answers: Record<string, unknown>, { switches = [], readOnly = [], ...over }: Partial<TestGuard> & { switches?: DoorSwitch[]; readOnly?: string[] } = {}): TestGuard & { reads: string[] } {
   const reads: string[] = [];
   const left = new Map(Object.entries(answers).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
   return {
-    reads, switches: [], ownRun: (id) => id === "wfr_own", inputs: (v) => { try { return JSON.parse(v); } catch { return undefined; } }, ...over,
+    reads, facts: (read: ReadJson): DraftFacts => ({ switches, readOnly: new Set(readOnly), client: "acme", read }), ownRun: (id) => id === "wfr_own", inputs: (v) => { try { return JSON.parse(v); } catch { return undefined; } }, ...over,
     read: (args) => {
       const key = args.join(" ");
       reads.push(key);
@@ -241,7 +247,7 @@ function guard(answers: Record<string, unknown>, over: Partial<TestGuard> = {}):
   };
 }
 const GRAPH = `workflows graph get ${WF} --mode full`;
-const on = (g: Json, more: Record<string, unknown> = {}, over: Partial<TestGuard> = {}) => guard({ [GRAPH]: g, ...more }, over);
+const on = (g: Json, more: Record<string, unknown> = {}, over: Parameters<typeof guard>[1] = {}) => guard({ [GRAPH]: g, ...more }, over);
 const steps = (r: ReturnType<typeof testRefusal>) => (r?.outsideSteps ?? []).map((s) => s.name);
 
 describe("the draft is read again right before the run", () => {
@@ -280,9 +286,13 @@ describe("attacks on the draft", () => {
   });
   test("a write behind a condition that a row decides is outside", () => {
     const on_ = (id: string) => ({ rules: [{ id, name: id, condition: { type: "BinOp", dataPath: ["tier"], operator: "Equal", value: "A" } }] });
-    const cond = step("c", { nodeType: "conditional", tools: undefined, conditionalMode: "rules", inputMappingConfig: { tier: lit("B") }, rulesConditionalConfig: on_("r") }, ["start"]);
+    const cond = (tier: object) => step("c", { nodeType: "conditional", tools: undefined, conditionalMode: "rules", inputMappingConfig: { tier }, rulesConditionalConfig: on_("r") }, ["start"]);
     const write = { ...step("w", { tools: [action("send-slack-message")] }), incomingEdges: [{ sourceNodeId: "c", ruleId: "r" }] };
-    expect(steps(testRefusal(WHOLE, on(graph(cond, write))))).toEqual(["w"]);
+    expect(steps(testRefusal(WHOLE, on(graph(cond(ref("{{tier}}")), write))))).toEqual(["w"]);
+    expect(steps(testRefusal(WHOLE, on(graph(cond(lit("A")), write))))).toEqual(["w"]);
+    // Any value the draft itself fixes closes the route, whatever it is called; a test from the condition on has other inputs.
+    expect(testRefusal(WHOLE, on(graph(cond(lit("B")), write)))).toBeNull();
+    expect(steps(testRefusal(nodeTest("c", "--source-run", "wfr_own", "--from-here"), on(graph(cond(lit("B")), write))))).toEqual(["w"]);
   });
   test("a live-run check is only shut when every way in is", () => {
     const check = step("c", { nodeType: "conditional", tools: undefined, conditionalMode: "rules", inputMappingConfig: { run_mode: lit("test") }, rulesConditionalConfig: LIVE }, ["start"]);
@@ -394,8 +404,22 @@ describe("what is inside a function or Claygent", () => {
   const agent = (over: Json = {}) => step("g", { nodeType: "agent", tools: [], agentClaygentId: "cg_1", ...over }, ["start"]);
   const claygent = (...tools: object[]) => ({ "claygents get cg_1": { id: "cg_1", version: { id: "v2", number: 2 }, tools } });
   test("a Claygent that only reads may run", () => {
-    expect(testRefusal(WHOLE, on(graph(agent()), claygent()))).toBeNull();
-    expect(testRefusal(WHOLE, on(graph(agent()), claygent({ type: "document_source", key: "docs" })))).toBeNull();
+    const pinned = agent({ agentClaygentVersionId: "v2" });
+    expect(testRefusal(WHOLE, on(graph(pinned), claygent()))).toBeNull();
+    expect(testRefusal(WHOLE, on(graph(pinned), claygent({ type: "document_source", key: "docs" })))).toBeNull();
+  });
+  test("what Clay doesn't show, a person may declare once; what it does show wins", () => {
+    for (const [node, id] of [[table(), "t_1"], [agent(), "cg_1"]] as const) {
+      const r = testRefusal(WHOLE, on(graph(node)))!;
+      expect([r.code, r.message.includes(`gw client read-only acme ${id}`)]).toEqual(["test_writes_outside", true]);
+      expect(testRefusal(WHOLE, on(graph(node), {}, { readOnly: [id] }))).toBeNull();
+    }
+    expect(steps(testRefusal(WHOLE, on(graph(table()), columns(column("send-slack-message")), { readOnly: ["t_1"] })))).toEqual(["f"]);
+    expect(steps(testRefusal(WHOLE, on(graph(agent()), claygent({ type: "mcp_server", key: "slack" }), { readOnly: ["cg_1"] })))).toEqual(["g"]);
+  });
+  test("the published version decides, not a draft that was edited back to an older one", () => {
+    const answers = { ...version("wf_a", START, step("Send it", { tools: [action("send-slack-message")] }, ["start"])), "workflows snapshots list wf_a": { data: [{ id: "snap_wf_a" }] }, "workflows graph get wf_a --mode full": { summary: { workflowId: "wf_a", edges: [], triggers: [] }, nodes: [step("Look", {}, ["start"])] } };
+    expect(steps(testRefusal(WHOLE, on(graph(sub("wf_a")), answers)))).toEqual(["s"]);
   });
   test("one with an MCP server, an integration, another version, account context or no answer may not", () => {
     const cases: [Json, Record<string, unknown>][] = [

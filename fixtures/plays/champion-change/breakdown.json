@@ -1,0 +1,26 @@
+{
+  "requestType": "workflow",
+  "blueprint": "champion-tracking",
+  "blueprintConfidence": "high",
+  "job": "When a champion at a customer moves to a new company, tell the requester; if the new company fits the ICP, put the champion in the queue of the AE who worked with them at the old account.",
+  "trigger": "Clay JobChange signal on people, watching a Champions segment of contacts at active customers; one run per detected move. Fallback: a scheduled run over the segment that checks each person's current employer.",
+  "destinations": [
+    "Audiences: play status and the held handoff list, in [GREENWARE] fields",
+    "Run export: deliverables/results.csv",
+    "Alert to the requester (channel to confirm, U7)",
+    "Rep task for the old AE (system to confirm, U6)"
+  ],
+  "unknowns": [
+    "What makes someone a champion (contact role, title, product usage, NPS, hand-picked list), and where is that recorded?",
+    "Which accounts count as \"our customers\": only those flagged `Active Customer`, or also churned, paused or trial accounts?",
+    "What makes a new company fit (industry, headcount, geography, disqualifiers)? The client's ICP is blank.",
+    "Which new companies are off-limits for the handoff (existing customers, open opportunities, competitors, partners), and where is each recorded?",
+    "Who is the \"old AE\": the owner of the won deal or the current account owner? Who gets the lead if that person has left, or the new company already has an owner?",
+    "What does \"line them up\" mean: a CRM task, a sequence enrollment, or a list to review? In which system, and should outreach be drafted?",
+    "Where should \"tell me\" arrive (Slack, email or other), who receives it, and should it cover every move or only those that fit?",
+    "Which new titles or seniority levels are still worth pursuing?",
+    "How complete and valid are the LinkedIn URLs on champion records?",
+    "How long should a person or account be left alone after recent contact?",
+    "May the workflow create or update CRM records for the new contact or account?"
+  ]
+}

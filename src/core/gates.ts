@@ -1,6 +1,7 @@
 import { writeSignedRecord } from "./artifacts.ts";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { z } from "zod";
 import { withoutCostCaps } from "./credits.ts";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -15,12 +16,14 @@ import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
-import { addReadingQuestion, applyRulingAnswers, clearRounds } from "./questions.ts";
-import { requireSubstance } from "./reasons.ts";
+import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
+import { addsCondition, asksToWait, changesWho, classifyReply, isAgreement, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, saysToHold, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
-import { ClayUnavailableError } from "../clay/clayx.ts";
+import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
+import { readLedger } from "./ledger.ts";
 import { withPlayLease } from "./lease.ts";
-import { applySetup, FieldBudgetError, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, SETUP_REPAIR, setupProblem } from "./setup.ts";
+import { checkOwedTodos, owedTodos } from "./owed.ts";
+import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
@@ -30,7 +33,7 @@ import { checkSearchSize } from "./searches.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
-import { type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
+import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -221,9 +224,22 @@ export function approvalPath(f: Factory, ref: PlayRef, gate: "A" | "B"): string 
 export function loadApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Approval | null {
   const p = approvalPath(f, ref, gate);
   if (!existsSync(p)) return null;
-  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
+  // A file cut short, emptied or of another shape is no approval; gateApprovalProblem says so for this play.
+  const raw = readRecord(p);
   // Approvals sit in the agent's working folder: only engine-signed ones count.
-  return verifyRecord(f.root, raw) ? Approval.parse(raw) : null;
+  if (!raw || !verifyRecord(f.root, raw)) return null;
+  const a = Approval.safeParse(raw);
+  return a.success ? a.data : null;
+}
+
+/** A JSON object from disk, or null when the file can't be read as one. */
+function readRecord(path: string): Record<string, unknown> | null {
+  try {
+    const raw: unknown = JSON.parse(readFileSync(path, "utf8"));
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Approval | null {
@@ -253,13 +269,11 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const file = `approvals/${gate}.json`;
   const p = approvalPath(f, ref, gate);
   if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it`;
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(p, "utf8"));
-  } catch {
-    raw = null;
+  const raw = readRecord(p);
+  if (!raw) {
+    return `${where}: ${file} is empty, cut short or not JSON, so Gate ${gate} counts as not approved. Restore the file from git, then gw retry ${where}; or review and approve again: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} was damaged"`;
   }
-  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !verifyRecord(f.root, raw as Record<string, unknown>)) {
+  if (!verifyRecord(f.root, raw)) {
     return `${unverifiedRecordProblem(f.root, file)}, so the engine ignores it and Gate ${gate} no longer counts. ${
       hasFactorySecret(f.root) ? `Undo the edit (restore what was changed), then gw retry ${where}; or review and approve Gate ${gate} again` : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
     }`;
@@ -351,12 +365,16 @@ export interface GateDecision {
   byRuling?: boolean;
   /** What `--max-fanout` was given. Accepted so old commands still work, and ignored: runs are sized from measured cost (ORCHID-740). */
   maxFanout?: number;
-  /** Gate A workflow approval only: the person-owned to-dos Build needs that the person has seen (done, or Build stops on them). */
+  /** Workflow approvals. Gate A: the person-owned to-dos Build needs that the person has seen (done, or Build stops on them). Gate B: the ones they publish without. */
   ackTodos?: string[];
   /** Gate A workflow approval only: saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
   /** Lines the person approving should see as Gate A applies: replaced filters, both counts, a boundary tolerance. */
   report?: (line: string) => void;
+  /** Called once an approval with a comment is recorded: what the comment does, for `--json`. The same sentence goes to `report`. */
+  commented?: (c: ApprovalComment) => void;
+  /** Called once a rejection is recorded: what became of each answer (`Q1: …`) in its comment, for `--json`. The same sentences go to `report`. */
+  answered?: (a: AnswerRuling[]) => void;
   /** The gate hash the reviewer was shown (`gw show`, the Herdr popup): refuse if the artifacts moved since. */
   expectedArtifactHash?: string;
 }
@@ -494,6 +512,21 @@ function feedbackCheckpoint(state: PlayState, approval: Approval, rows: string[]
   return { at: approval.at, rowIds: [...new Set([...outstanding, ...rows])], buildPending: true, gate: approval.gate };
 }
 
+/** The stages that read questions.json again when a play goes back to them. */
+const ANSWER_STAGES: StageId[] = ["decompose", "research", "spec"];
+
+const namesQuestion = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
+
+/**
+ * Where a Gate A rejection with `Qn: …` answers goes when the person names no stage: Research, the stage that reads
+ * them. A comment that only rules on questions needs-ruling.md asks about is the planner's to read, so it stays there.
+ */
+function answersStage(state: PlayState, gate: "A" | "B", comment: string, needsRuling: string | null): StageId | undefined {
+  const { answers } = rulingAnswers(comment);
+  if (gate !== "A" || state.deliverable !== "workflow" || !answers.length) return undefined;
+  return needsRuling && answers.every((a) => namesQuestion(needsRuling, a.id)) ? undefined : "research";
+}
+
 /** Agent stages before Gate A that a rejection there may go back to (Clarify is reached through Decompose). */
 function gateAStages(kind: Deliverable): StageId[] {
   const order = pipelineFor(kind).map((s) => s.id);
@@ -515,10 +548,205 @@ function whereNow(state: PlayState): string {
   return `${state.status} at ${title}`;
 }
 
-function rejectPlaceholderComment(comment: string | undefined, option: string): void {
-  if (comment && /^\s*<[^<>]+>\s*$/.test(comment)) {
-    throw new FactoryError(`${option} must be real text, not the placeholder ${comment.trim()}.`);
+/** The flags an approval was given, which the command a refusal prints must keep. */
+type ApprovalFlags = Partial<Omit<GateDecision, "gate" | "decision" | "comment">>;
+
+/** `gw approve` with the flags already typed and no comment: the exact command that approves the gate as it stands. */
+function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags): string {
+  const text = (flag: string, value: string | undefined) => (value?.trim() ? [`${flag} ${quoteArg(oneLine(value))}`] : []);
+  const each = (flag: string, values: string[] | undefined) => (values ?? []).map((v) => `${flag} ${/^[\w.:/-]+$/.test(v) ? v : quoteArg(v)}`);
+  return [
+    `gw approve ${refString(state)} --gate ${gate}`,
+    ...text("--waive-gold", d.waiveGold), ...text("--accept-unverified", d.acceptUnverified), ...text("--accept-failed", d.acceptFailed),
+    ...(d.ackNoStandards ? ["--ack-no-standards"] : []), ...each("--ack-live", d.ackLive), ...each("--ack-todo", d.ackTodos), ...each("--allow-table", d.allowTables), ...each("--update-audience", d.updateAudiences),
+    ...each("--waive-field-budget", d.waiveFieldBudget ? [d.waiveFieldBudget] : []), ...each("--waive-field-map", d.waiveFieldMap ? [d.waiveFieldMap] : []), ...each("--expect", d.expectedArtifactHash ? [d.expectedArtifactHash] : []),
+  ].join(" ");
+}
+
+/** `gw reject` with the person's words, or a placeholder when they don't say what to change. */
+function rejectCommand(state: PlayState, gate: "A" | "B", comment: string): string {
+  const who = changesWho(comment);
+  // Gate B can go back as far as Plan; before Gate A, who the play targets is settled by Research.
+  const to = state.deliverable !== "workflow" || saysToHold(comment) ? "" : gate === "A" ? ` --to ${who ? "research" : "plan"}` : who ? " --to plan" : "";
+  return `gw reject ${refString(state)} --gate ${gate}${to} --comment ${classifyReply(comment) === "vague" ? `"<what is wrong>"` : quoteArg(comment.trim())}`;
+}
+
+/**
+ * Whether approving this gate acts on the outside world at once, with no later gate: Publish, a saved segment, a search
+ * that spends quota. There only a plain yes may travel with the approval.
+ */
+function approvingIsFinal(state: PlayState, gate: "A" | "B"): boolean {
+  return gate === "B" || !(state.deliverable === "workflow" || buildsFunction(state.deliverable));
+}
+
+/** What approving the gate does at once, for "and approving <does>". */
+function approvingDoes(state: PlayState, gate: "A" | "B"): string {
+  if (gate === "B") return "publishes the draft right away";
+  if (state.deliverable === "segment") return "saves the segment in Clay right away";
+  return state.deliverable === "one_off_search" ? "runs the search right away" : "starts Build right away";
+}
+
+/** What an approval's comment means: the refusal it earns, if any, and whether it is a ruling Build must follow. */
+interface CommentReading {
+  refusal: string | null;
+  ruling: boolean;
+}
+
+/**
+ * The one reading of an approval's comment, for the CLI, the popup and the board (ORCHID-756). `pending` is what Gate A
+ * waits on, from counts read just before: a stale count would turn a ruling into a remark, or a change into a ruling.
+ *
+ * - Words that say to wait never approve: the next stage starts at once, so gw can't keep the wait.
+ * - Where approving is final (approvingIsFinal), only a plain yes or a `note:` that doesn't say to wait goes along.
+ * - Words that decide something left open are the person's ruling, whatever they are.
+ * - Any other comment that asks for a change, or ties the approval to a time or an "if", is refused.
+ */
+function readComment(f: Factory, state: PlayState, gate: "A" | "B", comment: string, pending: PendingRulings, flags: ApprovalFlags): CommentReading {
+  const said = comment.trim();
+  const note = classifyReply(said) === "note";
+  const builds = gate === "A" && buildsFunction(state.deliverable);
+  const open = gate === "A" && (hasPendingRulings(pending) || keysLeftBlockedWithoutRuling(f, state).length > 0);
+  // A function's or routine's spec states its open decisions in prose, so gw can't tell whether one is pending; the
+  // comment is where the person answers them, and Build follows it where it differs from the spec.
+  const ruling = open || (builds && !note);
+  const refuse = (refusal: string): CommentReading => ({ refusal, ruling: false });
+  const quoted = `"${oneLine(said)}"`;
+  const approve = approveCommand(state, gate, flags);
+  const reject = rejectCommand(state, gate, said);
+  const vague = classifyReply(said) === "vague" ? `${WHAT_IS_WRONG} ` : "";
+  const waits = `To wait, do nothing: the play stays at Gate ${gate} until you decide.`;
+  if (approvingIsFinal(state, gate) && !open) {
+    const words = said.replace(/^note\s*:/i, "");
+    const waitsFor = asksToWait(words);
+    if (isAgreement(said) || (note && !waitsFor)) return { refusal: null, ruling: false };
+    const asNote = waitsFor ? "" : ` If it is only a note, approve with note: in front: --comment ${quoteArg(`note: ${vague ? "…" : said}`)}.`;
+    const reads = waitsFor ? "a reason to wait" : addsCondition(words) ? "a change" : "more than a plain yes";
+    return refuse(`Nothing was approved or published: ${quoted} reads as ${reads}, and approving ${approvingDoes(state, gate)} without acting on it. ${vague}To approve it exactly as it is: ${approve}. To send it back with the change instead: ${reject}. ${waits}${asNote}`);
   }
+  if (note) return { refusal: null, ruling };
+  if (saysToHold(said) || (!ruling && asksToWait(said))) {
+    const answers = ruling ? ` If it answers an open question, put the question's number or key in front: --comment ${quoteArg(`1: ${said}`)}.` : ` If it is only a note, approve again with note: in front: --comment ${quoteArg(`note: ${said}`)}.`;
+    return refuse(`Nothing was approved: ${quoted} reads as a reason to wait, and approving ${approvingDoes(state, gate)}. ${waits} To approve now: ${approve}. To change the plan: ${reject}.${answers}`);
+  }
+  if (ruling || !addsCondition(said)) return { refusal: null, ruling };
+  return refuse(`Nothing was approved: ${quoted} reads as a change, and approving would build the plan without it. ${vague}To make the change: ${reject}. If it is only a note, approve again with note: in front: --comment ${quoteArg(`note: ${vague ? "…" : said}`)}`);
+}
+
+/**
+ * The live counts Gate A's rulings depend on, read before anything decides what the person's words mean. `justEmptied`
+ * are the cuts that were not empty in the counts the person was shown. `forget` puts those counts back, so a refusal
+ * leaves the play as it was.
+ */
+function liveCuts(f: Factory, state: PlayState, gate: "A" | "B"): { cuts: CutCount[]; justEmptied: CutCount[]; pending: PendingRulings; forget: () => void } {
+  if (gate !== "A") return { cuts: [], justEmptied: [], pending: { needsRuling: null, blocked: [] }, forget: () => {} };
+  const shown = new Set(emptyCuts(loadCutCounts(playDir(f, state))).map((c) => c.name));
+  const path = join(playDir(f, state), CUT_COUNTS);
+  const before = existsSync(path) ? readFileSync(path, "utf8") : null;
+  const forget = () => (before === null ? rmSync(path, { force: true }) : writeAtomic(path, before));
+  try {
+    const cuts = state.deliverable === "workflow" ? previewCuts(f, state) : [];
+    return { cuts, justEmptied: emptyCuts(cuts).filter((c) => !shown.has(c.name)), pending: pendingRulings(f, state), forget };
+  } catch (e) {
+    forget();
+    throw e;
+  }
+}
+
+/**
+ * What an approval's comment means against live counts. A cut that became empty after the person was shown the counts is
+ * shown to them first: otherwise a comment about something else would stand as their ruling on it. That refusal keeps the
+ * new counts, so the next approval is one that has seen them; any other leaves the recorded ones as they were.
+ */
+function readAgainstLive(f: Factory, state: PlayState, gate: "A" | "B", comment: string, live: ReturnType<typeof liveCuts>, flags: ApprovalFlags): CommentReading {
+  if (live.justEmptied.length) {
+    const one = live.justEmptied.length === 1;
+    return {
+      refusal: `Nothing was approved: ${one ? "an audience cut has" : "audience cuts have"} become empty since you were shown the counts: ${live.justEmptied.map(cutLine).join("; ")}. Your comment can't count as a ruling on what you hadn't seen. If it already says what to do about ${one ? "it" : "them"}, run the same command again; else approve with --comment "<your ruling>", or reject to replan.`,
+      ruling: false,
+    };
+  }
+  const read = readComment(f, state, gate, comment, live.pending, flags);
+  if (read.refusal) live.forget();
+  return read;
+}
+
+/** A reason a person gives to approve past a gap must not itself say to wait, as "wait" typed at "Reason to publish with A9 unverified" does. */
+function refuseHoldingReason(state: PlayState, d: GateDecision, flag: string, reason: string | undefined): void {
+  if (!reason?.trim() || !(saysToHold(reason) || ["open", "vague"].includes(classifyReply(reason)))) return;
+  throw new FactoryError(
+    `Nothing was approved: ${flag} says "${oneLine(reason)}", which reads as a reason to wait, and approving ${approvingDoes(state, d.gate)}. To wait, do nothing: the play stays at Gate ${d.gate} until you decide. To approve anyway, run the same command and say why that's fine: ${flag} "<your reason>"`,
+  );
+}
+
+/** What a Gate A approval's comment does once it is recorded, in the words every surface shows. Gate B records none: only a plain yes passes there. */
+export interface ApprovalComment {
+  gate: "A";
+  text: string;
+  /** `ruling`: Build follows it where it differs from the plan or spec. `remark`: it changes nothing that was approved. */
+  standing: "ruling" | "remark";
+  message: string;
+  /** The commands that would make the comment a change, in order. */
+  change: string[];
+}
+
+/**
+ * gw's word lists always miss some way of asking for a change, so an accepted comment that says anything is answered:
+ * what it does, and the commands that would make it a change. Null for an acknowledgement or a `note:`.
+ */
+function approvalComment(state: PlayState, gate: "A" | "B", comment: string | undefined, ruling: boolean): ApprovalComment | null {
+  const text = oneLine(comment ?? "");
+  const kind = classifyReply(text);
+  if (!text || approvingIsFinal(state, gate) || kind === "confirm" || (kind === "note" && !ruling)) return null;
+  const ref = refString(state);
+  const change = [`gw stop ${ref} --force --comment "changing the plan"`, `gw reopen ${ref} --gate A --comment ${quoteArg(text)}`];
+  const does = ruling
+    ? `Your comment goes to Build as your ruling, which it follows where the ${buildsFunction(state.deliverable) ? "spec" : "plan"} differs: "${text}".`
+    : `Approved as planned. Your comment doesn't change the plan: "${text}". Build sees it as a remark, and Gate B shows it again.`;
+  return { gate: "A", text, standing: ruling ? "ruling" : "remark", message: `${does} If ${ruling ? "the plan itself should change" : "it should"}: ${change[0]}, then: ${change[1]}`, change };
+}
+
+/**
+ * The board and the gates popup approve only on the word approve. When a person types more ("approve, watch the
+ * credits"), this is what to say before they type it alone: a refusal when the words ask for a change or a wait, else
+ * that they go along as a comment. Null when there are no words to keep.
+ */
+export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typed: string): { refusal: string } | { comment: string; say: string } | null {
+  const approves = /^\s*approved?\b[\s:,;.–—-]*/i.exec(typed);
+  const words = typed.slice(approves?.[0].length ?? 0).trim();
+  if (!words) return null;
+  let read: CommentReading;
+  try {
+    const live = liveCuts(f, state, gate);
+    read = readAgainstLive(f, state, gate, words, live, {});
+    // Only a preview: the approval reads the counts again.
+    if (!live.justEmptied.length) live.forget();
+  } catch (e) {
+    if (!(e instanceof FactoryError)) throw e;
+    return { refusal: e.message };
+  }
+  if (read.refusal) return { refusal: read.refusal };
+  const kind = classifyReply(words);
+  if (!approves || kind === "confirm" || (approvingIsFinal(state, gate) && !read.ruling && kind !== "note")) return null;
+  const as = kind === "note" && !read.ruling ? "as a note" : read.ruling ? "as your ruling" : "as a remark, and doesn't change the plan";
+  return { comment: words, say: `Nothing is approved yet. Type approve on its own to approve; your comment goes along ${as}: "${oneLine(words)}"` };
+}
+
+/** Whether a Gate A comment was written to feedback/ as the person's ruling, by an approval or by the rejection a standing `--approve` came from. */
+function ruledInFeedback(f: Factory, ref: PlayRef, comment: string): boolean {
+  const dir = join(playDir(f, ref), "feedback");
+  const words = comment.trim().replace(/^Approved by ruling \(--approve, [^)]*\): /, "");
+  return existsSync(dir) && readdirSync(dir).some((name) => /^gate-A-.*\.md$/.test(name) && readFileSync(join(dir, name), "utf8").endsWith(`\n\n${words}\n`));
+}
+
+/**
+ * What the person said when approving Gate A that is only a remark, read from the signed approval so an agent can't
+ * change it. Null when Gate A isn't approved, or the comment is an acknowledgement, a `note:` or a ruling.
+ */
+export function approvalRemark(f: Factory, ref: PlayRef): string | null {
+  const signed = loadApproval(f, ref, "A");
+  const comment = signed?.decision === "approved" ? signed.comment?.trim() : undefined;
+  if (!comment || ["confirm", "note"].includes(classifyReply(comment)) || ruledInFeedback(f, ref, comment)) return null;
+  return comment;
 }
 
 /** Why approving Gate A would be refused on the play's artifacts alone (see gateAArtifactProblem). */
@@ -594,12 +822,23 @@ function fieldMapConsent(f: Factory, ref: PlayRef, artifactHash: string, token: 
 }
 
 export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval {
-  return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
+  // A standing --approve is the person's own earlier decision, applied by the engine.
+  if (!d.byRuling) refuseInStage(d.decision === "approved" ? "Approving a gate" : "Rejecting a gate");
+  if (d.decision === "approved") return withPlayLease(f, ref, () => decideGateLocked(f, ref, d));
+  return withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment ?? "").answers.length > 0 }, () => decideGateLocked(f, ref, d));
 }
+
+const reportRulings = (rulings: AnswerRuling[], say: ((line: string) => void) | undefined) => rulings.forEach((r) => r.message.split("\n").forEach((line) => say?.(line)));
 
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
-  rejectPlaceholderComment(d.comment, "--comment");
+  rejectPlaceholder(d.comment, "--comment");
+  rejectPlaceholder(d.waiveGold, "--waive-gold");
+  rejectPlaceholder(d.acceptUnverified, "--accept-unverified");
+  rejectPlaceholder(d.acceptFailed, "--accept-failed");
+  rejectPlaceholder(d.waiveFieldBudget, "--waive-field-budget");
+  rejectPlaceholder(d.waiveFieldMap, "--waive-field-map");
+  if (d.comment) rejectPlaceholderAnswers(d.comment);
   const skew = engineSkew();
   // A gate decision is the recovery, not `gw retry`: retry refuses a play waiting at a gate.
   if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
@@ -609,7 +848,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   assertNotRetired(state, "take a gate decision");
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
-    throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.`);
+    // An approval has nothing to redirect; a rejection carries words the person wants acted on.
+    const instead = d.decision === "rejected" || state.status === "done" ? ` ${changeCommand(state, d.comment?.trim() || undefined, { answers: rulingAnswers(d.comment ?? "").answers.length > 0 })}` : "";
+    throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.${instead}`);
   }
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
@@ -673,13 +914,30 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
   }
   if (d.ackTodos?.length) {
-    if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--ack-todo applies only to approving a workflow at Gate A.");
+    if (d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--ack-todo applies only to approving a workflow, at Gate A or Gate B.");
     if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("--ack-todo is the person's word that they've seen their to-do: it requires a person at the terminal, outside a play stage.");
   }
   if (d.updateAudiences?.length) {
     if (d.gate !== "A" || d.decision !== "approved" || state.deliverable !== "workflow") throw new FactoryError("--update-audience applies only to approving a workflow at Gate A.");
     if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) throw new FactoryError("--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage.");
   }
+  // What the person typed is read before anything below reads Clay, which records counts: a refusal writes nothing.
+  if (d.decision === "rejected") {
+    requireSubstance(d.comment!, "A rejection comment");
+    requireSpecific(d.comment!, `gw reject ${refString(ref)} --gate ${d.gate} --comment "<what is wrong>"`);
+  }
+  if (d.decision === "approved") {
+    refuseHoldingReason(state, d, "--waive-gold", waiveGold);
+    refuseHoldingReason(state, d, "--accept-unverified", d.acceptUnverified);
+    refuseHoldingReason(state, d, "--accept-failed", d.acceptFailed);
+  }
+  // The live counts come first, then the words, then everything below, all from this one read.
+  const live = d.decision === "approved" ? liveCuts(f, state, d.gate) : null;
+  const pending = live?.pending ?? (d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] });
+  // A standing --approve was given before these counts too, so a cut that just became empty declines it.
+  const read: CommentReading = live && d.comment?.trim() && (!d.byRuling || live.justEmptied.length) ? readAgainstLive(f, state, d.gate, d.comment, live, { ...d, waiveGold }) : { refusal: null, ruling: false };
+  if (read.refusal) throw new FactoryError(read.refusal);
+  const ruled = read.ruling;
   let rows: string[] = [];
   if (d.rows) {
     // A row the draft's test dataset doesn't hold (a typo, a deleted row) would fail Verify for good: refuse it now, before anything is written.
@@ -692,18 +950,16 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const expected = d.approveReplan ? expectedReplan(playDir(f, ref), GATE_ARTIFACTS.A, d.comment!) : undefined;
   // Approving past open rulings would drop them: the person's rulings must be on record (and reach Build via feedback/).
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow") {
-    // Live counts, read before anything is written: an audience that isn't in the workspace stops the approval, and an empty cut needs a ruling.
-    const missing = missingAudiences(previewCuts(f, ref));
+    // An audience that isn't in the workspace stops the approval; an empty cut needs a ruling.
+    const missing = missingAudiences(live?.cuts ?? []);
     if (missing.length) throw new FactoryError(`Gate A: plan.md reuses ${missing.map((c) => c.name).join(", ")}, which Clay doesn't have in this workspace. Reject and replan with a saved audience that exists.`);
   }
-  const pending = d.gate === "A" ? pendingRulings(f, ref) : { needsRuling: null, blocked: [] };
   if (d.decision === "approved" && hasPendingRulings(pending) && !d.comment?.trim()) {
     throw new FactoryError(
       `Gate A has decisions only you can make: ${describePending(pending)}. Approve with --comment "<your rulings>" (for example "1-4 as recommended"), or reject with --comment to replan.`,
     );
   }
   if (d.decision === "approved" && hasPendingRulings(pending) && !d.byRuling) requireSubstance(d.comment!, "A ruling");
-  if (d.decision === "rejected") requireSubstance(d.comment!, "A rejection comment");
   if (waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
   if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
   if (d.acceptFailed !== undefined) requireSubstance(d.acceptFailed, "--accept-failed");
@@ -742,7 +998,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (problem) throw new FactoryError(problem.message);
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
-  const acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), d.ackTodos ?? [], refString(ref)) : undefined;
+  let acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []), refString(ref)) : undefined;
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
@@ -770,6 +1026,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     // Publish applies golive.md after this approval; a file it can't read as edits would go live as nobody approved.
     const edits = goLiveEdits(f, ref);
+    // Read again: something they connected since the play got here needs no word from them.
+    checkOwedTodos(f, state);
+    acknowledgedTodos = publishWithout(f, ref, d.ackTodos ?? []);
+    const owed = goLiveProblem(f, ref, snapshotOf(f, ref)?.takenAt ?? nowIso(), `run gw reject ${refString(ref)} --gate B --to build --comment "use the values I supplied": Build puts them in, and Verify tests that draft`, { acked: acknowledgedTodos });
+    if (owed) throw new FactoryError(`Gate B: ${owed}.`);
     if (typeof edits === "string") throw new FactoryError(`Gate B: ${edits}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"`);
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
@@ -858,11 +1119,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
   }
   if (state.deliverable === "segment" && d.gate === "A" && d.decision === "approved") writeNativeOps(f, state);
-  if (d.gate === "A" && d.decision === "approved" && d.comment?.trim() && !d.byRuling) {
+  if (ruled) {
+    // Only a ruling is written here. A remark or a `note:` changes nothing, so it stays on the signed approval: Build
+    // reads a remark from there (approvalRemark), and Gate B quotes both.
     // feedback/ is human authority that later stages obey, so it holds only the person's words; the planner's
-    // own text stays in needs-ruling.md and requirements.json, named here for context. Every Gate A comment is
-    // written, not only a ruling on a pending item: a function or routine plan has no pending list, and its
-    // open decisions are answered in the comment.
+    // own text stays in needs-ruling.md and requirements.json, named here for context. A function or routine plan has
+    // no pending list, and its open decisions are answered in the comment, so every comment there is a ruling.
     const answers = [
       pending.needsRuling ? "the planner's questions in needs-ruling.md" : "",
       pending.blocked.length ? `the blocked requirements in requirements.json (${pending.blocked.map((r) => `\`${r.key}\``).join(", ")})` : "",
@@ -879,14 +1141,29 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.decision === "rejected") {
     const feedback = join(playDir(f, ref), "feedback", `gate-${d.gate}-${Date.now()}.md`);
     writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${d.comment!.trim()}\n`);
-    const back = (d.to as StageId | undefined) ?? (state.deliverable !== "workflow" ? revisionStage(state.deliverable, d.gate) : d.gate === "A" ? "plan" : "build");
+    const back = (d.to as StageId | undefined) ?? (d.approveReplan ? undefined : answersStage(state, d.gate, d.comment!, pending.needsRuling)) ?? revisionStage(state.deliverable, d.gate);
     // The planner's old questions are answered by this feedback; a replan that still needs one writes it again.
     if (d.gate === "A" || back === "plan") {
       rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
       if (d.gate === "B") rmSync(approvalPath(f, ref, "A"), { force: true });
     }
     // Back at Research or earlier, an answer the person gives as "Qn: ..." replaces the assumed one it changes.
-    if (d.gate === "A" && ["decompose", "research", "spec"].includes(back)) applyRulingAnswers(f, ref, d.comment!, approval.by);
+    let rulings: AnswerRuling[] = [];
+    if (d.gate === "A" && ANSWER_STAGES.includes(back)) {
+      rulings = applyRulingAnswers(f, ref, d.comment!, approval.by);
+      reportRulings(rulings, d.report);
+    } else {
+      const answers = rulingAnswers(d.comment!).answers;
+      const ids = answers.map((a) => a.id).join(", ");
+      if (answers.length && loadQuestions(f, ref)) {
+        const message = pending.needsRuling && answers.every((a) => namesQuestion(pending.needsRuling!, a.id))
+          ? `${ids}: sent to ${stageDef(back, state.deliverable).title} as your ruling on the planner's question`
+          : `${ids} not applied to your answers: ${stageDef(back, state.deliverable).title} doesn't read them again, so ${answers.length === 1 ? "it stays" : "they stay"} feedback. To change ${answers.length === 1 ? "it" : "them"}: gw stop ${refString(ref)} --comment "changing an answer", then: gw reopen ${refString(ref)} --gate A --comment ${quoteArg(oneLine(answers.map((a) => `${a.id}: ${a.text}`).join("; ")))}`;
+        rulings = answers.map((a) => ({ id: a.id, applied: false, message }));
+        d.report?.(message);
+      }
+    }
+    if (rulings.length) d.answered?.(rulings);
     // Back at Decompose, Clarify starts over with a fresh round budget, as `gw retry --from decompose` does.
     if (back === "decompose") clearRounds(playDir(f, ref));
     const autoApprove = expected ? { gate: d.gate, by: approval.by, at: approval.at, comment: d.comment!.trim(), expected } : undefined;
@@ -909,10 +1186,19 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return approval;
   }
 
+  // Said once the approval is recorded, never before: a failure above leaves nothing approved.
+  const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, ruled);
+  const answered = (): Approval => {
+    if (said) {
+      d.commented?.(said);
+      d.report?.(said.message);
+    }
+    return approval;
+  };
   const next = nextStage(gateStage, state.deliverable);
   if (!next) {
     setStatus(f, state, "done");
-    return approval;
+    return answered();
   }
   const moved = savePlay(f, { ...state, stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback });
   if (!stageDef(next, state.deliverable).implemented) {
@@ -920,25 +1206,64 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   } else {
     setStatus(f, moved, "ready", `Gate ${d.gate} approved${precedentNote}`);
   }
-  return approval;
+  return answered();
 }
 
 /**
- * Reopen a gate that was already approved, from a play that stopped later (blocked or manual), e.g. when
- * Verify finds the approved contract needs a human ruling. Voids the approval (a signed `rejected` record
- * with the reason), writes the feedback the planner must obey, and sends the play back to Plan (A) or
- * Build (B). Rulings never edit the frozen contract directly: the planner revises it and the human
+ * Reopen a gate that was already approved, from a play that stopped later (blocked, manual, or stopped by a person who
+ * changed their mind), e.g. when Verify finds the approved contract needs a human ruling. Voids the approval (a signed `rejected` record
+ * with the reason), writes the feedback the planner must obey, and sends the play back to Plan (A; Research when the
+ * comment changes an answer, `Q1: …`) or Build (B). Rulings never edit the frozen contract directly: the planner revises it and the human
  * approves the gate again.
  */
 /** Written by the planner when a replan needs a decision the person's ruling didn't cover. */
 export const NEEDS_RULING = "needs-ruling.md";
 
-export function reopenGate(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comment: string; by?: string; approve?: boolean }): void {
-  withPlayLease(f, ref, () => reopenGateLocked(f, ref, d));
+export interface ReopenDecision {
+  gate: "A" | "B";
+  comment: string;
+  by?: string;
+  approve?: boolean;
+  /** Lines the person should see: which of their answers changed and which didn't. */
+  report?: (line: string) => void;
+  /** The same, one entry per answer, for `--json`. */
+  answered?: (a: AnswerRuling[]) => void;
 }
 
-function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; comment: string; by?: string; approve?: boolean }): void {
-  rejectPlaceholderComment(d.comment, "--comment");
+export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
+  refuseInStage("Reopening a gate");
+  withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0 }, () => reopenGateLocked(f, ref, d));
+}
+
+const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional() });
+
+/**
+ * Whether Publish put this play's workflow live, or may have. `published`: it left a record, or the play got past it.
+ * `maybe`: Clay was sent the publish and didn't clearly refuse it. `unconfirmed`: a function conversion with no answer,
+ * whose way on is the person looking in Clay and reopening Gate B with what it shows.
+ */
+function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
+  if (state.stage === "document" || existsSync(join(playDir(f, state), "published.json"))) return "published";
+  if (state.stage !== "publish") return null;
+  const journal = join(f.root, ".greenware", "function-publish", state.client, `${state.id}.json`);
+  if (buildsFunction(state.deliverable)) {
+    if (!existsSync(journal)) return null;
+    const sent = readJson(journal, FunctionJournal);
+    return sent.receipt || sent.requestId ? "maybe" : "unconfirmed";
+  }
+  if (state.deliverable !== "workflow") return null;
+  const approvedAt = loadApproval(f, state, "B")?.at ?? "";
+  const ledger = readLedger(f, state.client);
+  const mine = (c: { ts: string; play?: string | null; stage: string; mode?: string; args: string[] }) =>
+    c.play === refString(state) && c.stage === "publish" && (c.mode ?? f.config.clay) === f.config.clay && c.ts >= approvedAt && (/^workflows publish( |$)/.test(c.args.join(" ")) || /^approvals approve( |$)/.test(c.args.join(" ")));
+  const answered = ledger.calls.some((c) => mine(c) && !definitelyNotAccepted({ exitCode: c.exitCode, denied: c.denied ?? undefined }));
+  const unanswered = [...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved.filter((c) => c.resolution.outcome === "happened")].some(mine);
+  return answered || unanswered ? "maybe" : null;
+}
+
+function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
+  rejectPlaceholder(d.comment, "--comment");
+  rejectPlaceholderAnswers(d.comment);
   if (d.approve && d.gate !== "A") throw new FactoryError("--approve applies to Gate A only; Gate B (publishing) always needs your explicit approval");
   const state = loadPlay(f, ref);
   assertNotRetired(state, "be reopened");
@@ -952,14 +1277,29 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
   }
   // A v0.9.0 contract (no pathNode) is stopped before any spend, but a play already at Gate B or ready to run can still be sent back to Spec.
   const legacy = d.gate === "A" && assertionsWithoutPathNode(f, state);
-  if (state.status !== "blocked" && state.status !== "manual" && !(legacy && (state.status === "gate" || state.status === "ready"))) {
-    throw new FactoryError(`${ref.client}/${ref.id} is ${whereNow(state)}; reopen is for blocked or manual plays (at a gate, reject).`);
+  const words = d.comment.trim() || undefined;
+  const instead = () => changeCommand(state, words, { answers: rulingAnswers(d.comment).answers.length > 0 });
+  // Once Publish has turned the workflow on, the play is as finished as a done one: a new plan would only build a second workflow.
+  const sent = state.status === "done" ? null : publishSent(f, state);
+  const asNew = changeCommand({ ...state, status: "done" }, words);
+  if (sent === "published") throw new FactoryError(`${ref.client}/${ref.id} is already published. ${asNew}`);
+  if (sent === "maybe") {
+    throw new FactoryError(
+      `${ref.client}/${ref.id} may already be published: Publish was sent to Clay and gw has no record that it went through, so reopening could build a second workflow next to a live one. gw retry ${refString(ref)} checks Clay and finishes it. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
+    );
+  }
+  if (sent === "unconfirmed" && d.gate === "A") {
+    throw new FactoryError(`${ref.client}/${ref.id} may already be published: Clay never confirmed the conversion. Look at the function in Clay, then: gw reopen ${refString(ref)} --gate B --comment "<what Clay shows>"`);
+  }
+  if (!["blocked", "manual", "stopped"].includes(state.status) && !(legacy && (state.status === "gate" || state.status === "ready"))) {
+    throw new FactoryError(`${ref.client}/${ref.id} is ${whereNow(state)}; reopen is for blocked, manual or stopped plays. ${instead()}`);
   }
   if (!order.includes(gateStage) || order.indexOf(state.stage) <= order.indexOf(gateStage)) {
-    throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} yet: it's ${whereNow(state)}.`);
+    throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} yet: it's ${whereNow(state)}. ${instead()}`);
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
   requireSubstance(d.comment, "A reopen comment");
+  requireSpecific(d.comment, `gw reopen ${refString(ref)} --gate ${d.gate} --comment "<what is wrong>"`);
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   if (d.approve) {
     if (!isGateApproved(f, ref, "A")) {
@@ -980,32 +1320,51 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: { gate: "A" | "B"; commen
   writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
   writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n`);
   appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
-  const back: StageId = legacy ? "spec" : revisionStage(state.deliverable, d.gate);
+  const back: StageId = legacy ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate);
+  // With --json, console.log is stderr, so stdout stays one JSON object.
+  if (d.gate === "A" && ANSWER_STAGES.includes(back)) {
+    const rulings = applyRulingAnswers(f, ref, d.comment, voided.by);
+    reportRulings(rulings, d.report ?? console.log);
+    if (rulings.length) d.answered?.(rulings);
+  }
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
   const autoApprove = expected ? { gate: d.gate, by: voided.by, at: voided.at, comment: d.comment.trim(), expected } : undefined;
   savePlay(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined });
-  setStatus(f, loadPlay(f, ref), "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : "replanning"} with feedback`);
+  setStatus(f, loadPlay(f, ref), "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
+
+/** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */
+export class ReadingConfirmed extends FactoryError {}
 
 /**
  * The person corrects Decompose's reading of the idea (`gw answer <play> reading "…"`). The reading decides the
  * deliverable, the blueprint and the destinations, so Decompose runs again with the correction and everything
  * after it follows from the new reading. It works while Clarify waits on answers, or at Gate A (a rejection back
- * to Decompose, on every route); once Gate A is approved, `gw reopen` is the way back.
+ * to Decompose, on every route); once Gate A is approved, `gw reopen` is the way back. A reply that confirms the
+ * reading throws ReadingConfirmed, and one that doesn't say what is wrong is refused; neither writes anything.
  */
 export function correctReading(f: Factory, ref: PlayRef, correction: string): void {
-  withPlayLease(f, ref, () => {
+  refuseInStage("Correcting the reading");
+  withLeaseToChange(f, ref, correction.trim() || undefined, {}, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
     const atClarify = play.stage === "clarify" && play.status === "waiting_human";
     const atGateA = play.stage === "gate_a" && play.status === "gate";
     if (!atClarify && !atGateA) {
       throw new FactoryError(
-        `${refString(ref)} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers or while the play waits at Gate A. After that, gw reopen ${refString(ref)} --gate A --comment "<correction>".`,
+        `${refString(ref)} is ${play.stage} · ${play.status}; the reading can be corrected while Clarify waits for your answers or while the play waits at Gate A. ${changeCommand(play, correction.trim() || undefined)}`,
       );
     }
     if (!correction.trim()) throw new FactoryError("The correction is empty");
+    rejectPlaceholder(correction, "The correction");
+    const kind = classifyReply(correction);
+    if (kind === "confirm" || kind === "default" || kind === "note") {
+      throw new ReadingConfirmed(`The reading of ${refString(ref)} is confirmed: "${oneLine(correction)}" corrects nothing, so nothing changed and Decompose doesn't run again.`);
+    }
+    if (kind !== "change") {
+      throw new FactoryError(`"${oneLine(correction)}" doesn't say what was read wrong, so nothing changed. ${WHAT_IS_WRONG} Say it in the same command: gw answer ${refString(ref)} reading "<what it should be>"`);
+    }
     const text = correction.trim();
     // Binding like every answer in questions.json: Research, Spec and Plan obey it.
     addReadingQuestion(f, ref, text);
@@ -1020,6 +1379,22 @@ export function correctReading(f: Factory, ref: PlayRef, correction: string): vo
     const moved = savePlay(f, { ...play, stage: "decompose", clarifyRounds: 0, attempts: play.attempts.filter((a) => a.outcome !== "needs_clarification") });
     setStatus(f, moved, "ready", "Re-reading your idea with your correction");
   });
+}
+
+/** The keys acknowledged, less those an older Greenware asked for that are now due before go-live: naming one is harmless. */
+function ackedNow(f: Factory, ref: PlayRef, acked: string[]): string[] {
+  const later = new Set(personTodos(f, ref).filter((x) => x.readAsLaunch).map((x) => x.key));
+  return acked.filter((x) => !later.has(x.trim()));
+}
+
+/** Gate B: the open to-dos the person publishes without, by key. A value the workflow needs isn't one of them, and neither is a key the plan doesn't have. */
+function publishWithout(f: Factory, ref: PlayRef, acked: string[]): string[] {
+  const named = [...new Set(acked.map((x) => x.trim()))];
+  const all = personTodos(f, ref);
+  const unknown = named.filter((k) => !all.some((x) => x.key === k));
+  if (unknown.length) throw new FactoryError(`--ack-todo names ${unknown.join(", ")}, which ${unknown.length === 1 ? "isn't a to-do" : "aren't to-dos"} of this play${all.length ? ` (its to-dos: ${all.map((x) => x.key).join(", ")})` : " (it has none)"}.`);
+  const open = owedTodos(f, ref);
+  return named.filter((k) => open.some((x) => x.key === k && !x.needsValue));
 }
 
 /**
