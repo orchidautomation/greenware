@@ -63,8 +63,10 @@ export function nowIso(): string {
 }
 
 // An agent may read these, so neither asks for anything to be moved: a person's steps are in the docs. git puts the file back over either one.
-const folderInstead = (path: string) => new FactoryError(`${path} is a folder where a file should be. Restoring the file from git also deletes everything in that folder, so a person has to look in it first.`);
-const deadLink = (path: string) => new FactoryError(`${path} is a link to a file that isn't there. Restore the file from git.`);
+// git has every such file but a client's ledger (its folder's .gitignore), so git can't be the way back for that one.
+export const neverInGit = (path: string): boolean => /(^|\/)ledger\.jsonl$/.test(path);
+const folderInstead = (path: string) => new FactoryError(`${path} is a folder where a file should be. ${neverInGit(path) ? "A" : "Restoring the file from git also deletes everything in that folder, so a"} person has to look in it first.`);
+const deadLink = (path: string) => new FactoryError(`${path} is a link to a file that isn't there. ${neverInGit(path) ? "A person has to put that file back." : "Restore the file from git."}`);
 
 /** A file's text. A folder in its place is an error that names it: the disk's own error doesn't say which file it was. */
 export function readFile(path: string): string {

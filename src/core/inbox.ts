@@ -150,8 +150,9 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
   const { plays, problems } = listPlaysWithProblems(f, opts.client);
   const fromPlays = inOnePass(f, () => plays.flatMap((p) => {
+    const damage = playDamage(f, p);
+    if (damage) return [damagedItem(damage)];
     try {
-      requireFiles(f, p);
       return [...playItems(f, p), ...staleItems(f, p)];
     } catch (e) {
       return [damagedItem(damageFrom(f, p, e))];

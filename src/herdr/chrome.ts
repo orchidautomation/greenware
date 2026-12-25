@@ -153,11 +153,11 @@ export function needsPerson(play: PlayState): boolean {
   return Boolean(play.attention) || ["waiting_human", "gate", "manual", "blocked"].includes(play.status);
 }
 
-/** A client workspace's token: "2 waiting · 5 plays", or "5 plays" when nothing waits. Retired plays don't count. */
-export function clientToken(plays: PlayState[]): string {
+/** A client workspace's token: "2 waiting · 5 plays", or "5 plays" when nothing waits. Retired plays don't count; a damaged one waits for a person, as in the inbox. */
+export function clientToken(plays: PlayState[], damaged: string[] = []): string {
   const live = plays.filter((p) => p.status !== "retired");
-  const waiting = live.filter(needsPerson).length;
-  const count = plural(live.length, "play");
+  const waiting = new Set([...live.filter(needsPerson).map(refString), ...damaged]).size;
+  const count = plural(new Set([...live.map(refString), ...damaged]).size, "play");
   return waiting ? `${waiting} waiting · ${count}` : count;
 }
 

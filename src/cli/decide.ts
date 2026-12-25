@@ -5,6 +5,7 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
+import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -159,13 +160,14 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunI
   // The refusal is the answer; a next step that can't be worked out (the artifact the refusal names is unreadable) points at gw show.
   let next: string;
   try {
-    next = nextFor(play, nextStep(f, play, run));
+    // Nothing else can be offered on a damaged play, and its refusal can say so itself.
+    next = !playDamage(f, play) ? nextFor(play, nextStep(f, play, run)) : e.message.endsWith("next: gw doctor") ? "" : nextLine("gw doctor");
   } catch {
     next = nextLine(`gw show ${refString(play)}`);
   }
   console.error(`gw: ${e.message}`);
   if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
-  io.print(next);
+  if (next) io.print(next);
   return 1;
 }
 
