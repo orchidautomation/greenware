@@ -26,7 +26,7 @@ const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 function repositoryArg(typed: string): string {
   const r = parseRepository(typed);
-  if (!r) throw new UsageError(`--repo takes a GitHub repository as <owner>/<name>, not "${printable(typed)}"`);
+  if (!r) throw new UsageError(`--repo takes a GitHub repository as <owner/name>, not "${printable(typed)}"`);
   return r;
 }
 
@@ -34,7 +34,7 @@ export function cmdSave(f: Factory, io: Io, o: SaveFlags): number {
   refuseInStage("Saving plays");
   const asked = [o.play && "a play", o.to !== undefined && "--to", o.all && "--all", o.pull && "--pull", o.files && "--files"].filter(Boolean);
   if (asked.length > 1) throw new UsageError(`gw save does one thing at a time, not ${asked.join(" and ")} together`);
-  if ((o.repo !== undefined || o.create) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : "--create"} goes with --to github: gw save --to github --repo <owner>/<name>`);
+  if ((o.repo !== undefined || o.create) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : "--create"} goes with --to github: gw save --to github --repo <owner/name>`);
   const say = (line: string) => io.json || io.print(`${green("✓")} ${line}`);
   if (o.to !== undefined) return choose(f, io, o, say);
   if (o.play) {
@@ -92,7 +92,7 @@ function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void): num
   else {
     if (o.repo === undefined) {
       const origin = originOf(f.root);
-      throw new UsageError(`--to github needs the private repository to save to: gw save --to github --repo ${origin ? shown(origin) : "<owner>/<name>"}`);
+      throw new UsageError(`--to github needs the private repository to save to: gw save --to github --repo ${origin ? shown(origin) : "<owner/name>"}`);
     }
     next = chooseGitHub(f, repositoryArg(o.repo), { create: o.create }, say);
   }
@@ -129,14 +129,14 @@ function show(f: Factory, io: Io): number {
   if (!s.to) {
     const origin = originOf(f.root);
     for (const l of OFFER) io.print(l);
-    io.print(nextLine(`gw save --to github --repo ${origin ? shown(origin) : "<owner>/<name>"}`));
+    io.print(nextLine(`gw save --to github --repo ${origin ? shown(origin) : "<owner/name>"}`));
     io.print(`${dim("or:")} gw save --to computer`);
     return 0;
   }
   io.print(s.to === "github" ? `Plays are saved to ${shown(s.repository ?? "a repository nobody named")}, a private GitHub repository.` : "Plays are saved to git on this computer only.");
   if (s.to === "github" && !s.chosenHere) {
     io.print(yellow("! factory.yaml says so, and nobody chose it on this computer, so nothing is sent."));
-    io.print(nextLine(`gw save --to github --repo ${s.repository ? shown(s.repository) : "<owner>/<name>"}`, undefined));
+    io.print(nextLine(`gw save --to github --repo ${s.repository ? shown(s.repository) : "<owner/name>"}`, undefined));
   }
   if (!plays.length) io.print("No plays yet.");
   for (const x of plays) {
@@ -184,7 +184,7 @@ export async function askWhereToSave(f: Factory, ask: (q: string) => Promise<str
     const typed = await ask(`  Which private repository? [${fallback}]`);
     if (typed === null) return f;
     const repository = parseRepository(typed || fallback);
-    if (!repository) throw new FactoryError(`"${printable(typed)}" isn't a repository; one looks like ${login}/factory.\nnext: gw save --to github --repo <owner>/<name>`);
+    if (!repository) throw new FactoryError(`"${printable(typed)}" isn't a repository; one looks like ${login}/factory.\nnext: gw save --to github --repo <owner/name>`);
     let next: Factory;
     try {
       next = chooseGitHub(f, repository, {}, say);

@@ -1,6 +1,6 @@
 /**
  * A pretend GitHub for the saves gw makes by itself (ORCHID-753): a bare repository on this disk, reached because the
- * person's own git settings (GIT_CONFIG_GLOBAL) send https://github.com/<owner>/<name>.git to it, and a `gh` on PATH that
+ * person's own git settings (GIT_CONFIG_GLOBAL) send https://github.com/<owner/name>.git to it, and a `gh` on PATH that
  * answers from one JSON file. The product has no switch for tests: it runs the git and gh it finds.
  */
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

@@ -138,7 +138,7 @@ Used when `runner: herdr`. See [Herdr](/guides/herdr).
 | Key | Default | What it does |
 | --- | --- | --- |
 | `saves.to` | unset | `github` or `computer`. Unset: plays aren't committed by `gw` |
-| `saves.repository` | unset | The private repository, as `github.com/<owner>/<name>`. Typing it here isn't enough: each computer sends plays only after someone ran `gw save --to github` on it |
+| `saves.repository` | unset | The private repository, as `github.com/<owner/name>`. Typing it here isn't enough: each computer sends plays only after someone ran `gw save --to github` on it |
 
 An older `gw` refuses a `factory.yaml` with this key, so update every machine first.
 

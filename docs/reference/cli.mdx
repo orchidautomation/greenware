@@ -821,14 +821,14 @@ The last `n` events (default 40) from `events.jsonl`: date and time, stage, type
 
 ```bash
 gw save [<client>/<play>] [--all] [--json]
-gw save --to github --repo <owner>/<name> [--create]
+gw save --to github --repo <owner/name> [--create]
 gw save --to computer
 gw save --pull | --files
 ```
 
 Where plays are saved in git, and saving by hand. Alone, it shows the choice and each play's last save with its pull request. `gw` asks the choice once, in `gw start`; until someone chooses, nothing is committed or sent.
 
-- **`--to github --repo <owner>/<name>`** saves plays to a private GitHub repository. Each play has its own branch, `greenware/<client>/<play>`, and a draft pull request from Gate A on. `gw` never merges one. `--create` makes the repository, private. A public repository is refused. The choice is written to `factory.yaml` as `saves`, and remembered on this computer: a factory copied to another computer sends nothing until someone chooses there too.
+- **`--to github --repo <owner/name>`** saves plays to a private GitHub repository. Each play has its own branch, `greenware/<client>/<play>`, and a draft pull request from Gate A on. `gw` never merges one. `--create` makes the repository, private. A public repository is refused. The choice is written to `factory.yaml` as `saves`, and remembered on this computer: a factory copied to another computer sends nothing until someone chooses there too.
 - **`--to computer`** makes the same branches in the factory's own git repository and sends nothing.
 - **`<client>/<play>`** saves that play now. `gw` does it by itself when the play's idea is accepted, at Gate A, at Gate B, when it is published and documented, and when it is retired. Refused while a stage runs.
 - **`--all`** saves every play, for the ones already there when you chose.

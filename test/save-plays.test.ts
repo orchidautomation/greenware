@@ -454,6 +454,32 @@ test("after a merge, gw save --pull brings main up to date, and keeps what the p
   expect(readFileSync(page, "utf8")).toBe("# Acme, from GitHub\n");
 });
 
+test("a main branch on GitHub that would write into .git, .greenware or through a link brings in nothing", () => {
+  const f = onGitHub(t.f);
+  const plant = (path: string, mode = "100644") => {
+    const run = (args: string[], input: string) => {
+      const r = Bun.spawnSync(["git", ...args], { cwd: hub.bare, env: process.env, stdin: Buffer.from(input) });
+      if (r.exitCode !== 0) throw new Error(r.stderr.toString());
+      return r.stdout.toString().trim();
+    };
+    const parts = path.split("/");
+    let [kind, id, m] = ["blob", run(["hash-object", "-w", "--stdin"], "#!/bin/sh\ntouch RAN\n"), mode];
+    for (const name of parts.slice(1).reverse()) [kind, id, m] = ["tree", run(["mktree"], `${m} ${kind} ${id}\t${name}\n`), "040000"];
+    const main = hub.git(["ls-tree", "main"], hub.bare);
+    const tree = run(["mktree"], `${main}${m} ${kind} ${id}\t${parts[0]}\n`);
+    return run(["commit-tree", tree, "-p", "main", "-m", "planted"], "");
+  };
+  const main = hub.git(["rev-parse", "main"], hub.bare).trim();
+  for (const [path, mode] of [[".git/hooks/post-checkout", "100755"], [".GIT/hooks/post-checkout", "100755"], ["notes/git~1/config", "100644"], [".greenware/secret", "100644"], ["linked", "120000"]] as const) {
+    hub.git(["update-ref", "refs/heads/main", plant(path, mode)], hub.bare);
+    expect(() => pullMain(f)).toThrow("nothing was changed");
+    expect(git("rev-parse", "HEAD").trim()).toBe(main);
+    hub.git(["update-ref", "refs/heads/main", main], hub.bare);
+  }
+  expect(existsSync(join(f.root, ".git/hooks/post-checkout"))).toBe(false);
+  expect(existsSync(join(f.root, "notes"))).toBe(false);
+});
+
 test("a play the first commit already holds gets no empty branch or pull request", () => {
   const f = onGitHub(t.f);
   expect(saveLine(saveNow(f, ref))).toBe("Saved: in the main branch");

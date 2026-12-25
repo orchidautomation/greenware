@@ -144,7 +144,7 @@ Run and watch
       where plays are saved, and each play's pull request
       with a play: save it now, as gw does by itself when its idea is accepted,
       at Gate A, at Gate B and when it is published; --all: every play
-  gw save --to github --repo <owner>/<name> [--create]
+  gw save --to github --repo <owner/name> [--create]
       choose a private GitHub repository to save plays to
       a branch per play and a draft pull request from Gate A on, which gw never
       merges. --create makes the repository, private

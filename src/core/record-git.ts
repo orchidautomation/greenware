@@ -350,10 +350,10 @@ export function readRepository(call: FactoryGit["gh"], repository: string): Remo
   if (!value) throw githubProblem(ran, `GitHub didn't say whether ${repository} is private, so nothing was sent`, repository);
   if (value.private !== true || (value.visibility !== undefined && value.visibility !== "private")) {
     const is = value.private === false || value.visibility === "public" ? "public" : value.visibility === "internal" ? "open to everyone in its organization" : "not known to be private";
-    throw new SaveProblem(`${repository} is ${is}, and plays hold client context, so nothing was sent. Make it private, or choose another`, "gw save --to github --repo <owner>/<name>");
+    throw new SaveProblem(`${repository} is ${is}, and plays hold client context, so nothing was sent. Make it private, or choose another`, "gw save --to github --repo <owner/name>");
   }
   if (typeof value.full_name !== "string" || value.full_name.toLowerCase() !== `${owner}/${name}`.toLowerCase()) {
-    throw new SaveProblem(`${repository} is now ${printable(String(value.full_name ?? "another repository"))} on GitHub, so nothing was sent. If that is yours, choose it`, "gw save --to github --repo <owner>/<name>");
+    throw new SaveProblem(`${repository} is now ${printable(String(value.full_name ?? "another repository"))} on GitHub, so nothing was sent. If that is yours, choose it`, "gw save --to github --repo <owner/name>");
   }
   return { repository, host, owner, name, url: `https://${host}/${owner}/${name}.git`, defaultBranch: typeof value.default_branch === "string" && value.default_branch ? value.default_branch : "main" };
 }
@@ -481,7 +481,7 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
     if (settings.to === "github") {
       // GitHub is asked first, so the commit goes on top of its main branch. When it can't be, the commit is made all the same.
       try {
-        if (!settings.repository) throw new SaveProblem("no repository is chosen", "gw save --to github --repo <owner>/<name>");
+        if (!settings.repository) throw new SaveProblem("no repository is chosen", "gw save --to github --repo <owner/name>");
         if (!settings.chosenHere) throw new SaveProblem(`factory.yaml names ${settings.repository}, and nobody chose it on this computer`, `gw save --to github --repo ${settings.repository}`);
         const g = git;
         to = readRepository((a, o) => g.gh(a, o), settings.repository);
@@ -576,7 +576,7 @@ export function gateApproved(f: Factory, ref: PlayRef, gate: "A" | "B"): void {
 export function saveNow(asked: Factory, ref: PlayRef): SaveRecord {
   const f = current(asked);
   const settings = saveSettings(f);
-  if (!settings.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner>/<name>");
+  if (!settings.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
     if (play.status === "running") throw new FactoryError(`${refString(ref)} was in the middle of ${play.stage}, so it wasn't saved: a play is saved between stages.\nnext: gw show ${refString(ref)}`);

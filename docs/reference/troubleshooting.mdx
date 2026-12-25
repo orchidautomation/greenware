@@ -1779,15 +1779,15 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `… holds a key`, `… holds people's contacts`, `… holds a list of companies` | Take it out of the file it names, or add that file to `.gitignore`. If it's a real key, revoke it too |
 | `… holds this factory's signing secret` | Delete that copy. The secret belongs in `.greenware/secret` only |
 | `… is a link` | Replace the link with the file, or remove it |
-| `… is public`, `… is open to everyone in its organization` | Make the repository private on GitHub, or choose another with `gw save --to github --repo <owner>/<name>` |
+| `… is public`, `… is open to everyone in its organization` | Make the repository private on GitHub, or choose another with `gw save --to github --repo <owner/name>` |
 | `GitHub didn't say whether … is private` | Nothing was sent. Try again; if it stays, run `gh auth status` |
-| `… is now … on GitHub` | The repository was renamed or given to someone. If the new one is yours, choose it with `gw save --to github --repo <owner>/<name>` |
+| `… is now … on GitHub` | The repository was renamed or given to someone. If the new one is yours, choose it with `gw save --to github --repo <owner/name>` |
 | `factory.yaml names …, and nobody chose it on this computer` | If that repository is yours, run the `next:` command. If you don't know it, someone else put it there: choose your own |
 | `… on GitHub has commits this computer doesn't, and the other way round` | The play was probably run on two computers. Compare the two branches with git; `gw` replaces neither |
 | `someone changed … on … in GitHub` | Undo that change on the branch, or merge the pull request first |
 | `… is the branch you have checked out` | `git switch main` in the factory folder |
 | `git has no name and email for you` | Run the two `git config --global` commands it prints |
-| `this factory isn't a git repository` | Run `gw save --to github --repo <owner>/<name>` (or `--to computer`) again: it makes one |
+| `this factory isn't a git repository` | Run `gw save --to github --repo <owner/name>` (or `--to computer`) again: it makes one |
 | `the factory is inside another git repository` | Run the `git init` it prints, then choose again with `gw save --to …` |
 | `the last save was cut short` | `gw save <client>/<play>` |
 

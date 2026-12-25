@@ -24,7 +24,7 @@ Offer: "Want to see a whole play run on a simulated Clay first? It takes about a
 ## 3. The factory
 If `gw doctor` says there's no factory, ask where it should live (default `~/factory`), then run `gw init <folder>`. gw uses it from any folder from then on. If gw already remembers another factory that still exists, `gw init` leaves that one remembered; add `--remember` only when the user wants the new folder to become their default.
 - **Where plays are saved:** once the first client is ready (so its files are in the first commit), ask one question: "Should I save every play, and what it taught, to a private GitHub repository with pull requests (recommended), or to git on this computer only?" Then run what they chose, never a choice they didn't make:
-  - GitHub: ask for the repository as `<owner>/<name>` and run `gw save --to github --repo <owner>/<name>`. If gw says it isn't there, ask before adding `--create`, which makes it private. gw refuses a public repository. It needs `gh` signed in: if it isn't, the user runs `gh auth login` themselves.
+  - GitHub: ask for the repository as `<owner/name>` and run `gw save --to github --repo <owner/name>`. If gw says it isn't there, ask before adding `--create`, which makes it private. gw refuses a public repository. It needs `gh` signed in: if it isn't, the user runs `gh auth login` themselves.
   - This computer: `gw save --to computer`.
   - Not now: leave it. `gw save` offers it again any time.
   Don't run `git init`, `git add` or `gh repo create` for it yourself: gw checks every file for logins, keys and contact lists before it commits.

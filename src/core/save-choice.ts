@@ -4,7 +4,7 @@
  * main branch up to date after merging, and sending the factory's own files (client context, blueprints) as a pull request.
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseDocument } from "yaml";
 import { addMissingIgnores, type Factory, FactoryError, missingIgnores } from "./factory.ts";
 import { writeFactoryGuide } from "./factory-guide.ts";
@@ -232,7 +232,7 @@ const FILES_BRANCH = "greenware-files";
 /** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. */
 export function saveFactoryFiles(f: Factory): { branch: string; pullRequest?: PullRequest; unchanged: boolean } {
   const s = saveSettings(f);
-  if (!s.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner>/<name>");
+  if (!s.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");
   if (s.to === "github" && !s.chosenHere) throw new FactoryError(`factory.yaml names ${s.repository}, and nobody chose it on this computer.\nnext: gw save --to github --repo ${s.repository}`);
   try {
     return withGit(f.root, (git) => {
@@ -281,6 +281,8 @@ export function pullMain(f: Factory): { from: string | null; to: string; written
       if (git.local(["config", "--type=bool", "--get", "core.sparseCheckout"]).out.trim() === "true") throw new SaveProblem("this is a sparse checkout, so bringing it up to date is for you to do with git", byHand);
       if (existsSync(index) && (head ? !git.own(["diff-index", "--cached", "--quiet", head, "--"], real).ok : git.must("read what is staged", ["ls-files", "-z"], real) !== "")) throw new SaveProblem("you have staged changes, and gw doesn't touch them. Commit or unstage them first", byHand);
       const plan = incoming(git, head, base);
+      // git's own rule for paths that would reach its folder on any disk, before a file is written.
+      git.must("take the main branch's file names", ["-c", "core.protectHFS=true", "-c", "core.protectNTFS=true", "read-tree", base]);
       if (plan.clash.length) throw new SaveProblem(`${printable(plan.clash[0]!)}${plan.clash.length > 1 ? ` and ${plan.clash.length - 1} more` : ""} changed both here and on GitHub, so nothing was changed. Commit yours on a branch, or move it aside, then run this again`, byHand);
       for (const x of plan.write) {
         const at = join(git.root, x.path);
@@ -306,7 +308,7 @@ function incoming(git: FactoryGit, head: string | null, base: string): { write: 
   for (let i = 0; i + 1 < cells.length; i += 2) {
     const [, mode = "", was = "", id = ""] = cells[i]!.slice(1).split(" ");
     const path = cells[i + 1]!;
-    if (/^\.greenware(?:\/|$)/i.test(path) || basename(path).toLowerCase() === ".git") throw new SaveProblem(`the main branch on GitHub holds ${printable(path)}, which no factory's repository should, so nothing was changed`);
+    if (/^\.greenware(?:\/|$)/i.test(path) || path.split("/").some((x) => /^(?:\.git|git~\d+|\.\.?)$/i.test(x))) throw new SaveProblem(`the main branch on GitHub holds ${printable(path)}, which no factory's repository should, so nothing was changed`);
     const linked = path.split("/").some((_, n, all) => n > 0 && lstatSync(join(git.root, all.slice(0, n).join("/")), { throwIfNoEntry: false })?.isSymbolicLink());
     const at = lstatSync(join(git.root, path), { throwIfNoEntry: false });
     const here = at?.isFile() ? git.must("read a file", ["hash-object", "--no-filters", "--", join(git.root, path)]).trim() : null;
