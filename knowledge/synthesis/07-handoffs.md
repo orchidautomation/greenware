@@ -37,7 +37,7 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 5. **Leave `onNodeFailure` unset** for lookups and writes. `continue_empty` fits only a step whose empty answer is harmless, such as optional enrichment. Even then missing inputs, credits, account problems, misconfigured steps and Clay errors fail the run [recorded].
 6. **Bind fields as `<container>|<field>`**: `object_fields|OwnerId`. A bare `OwnerId` is dropped at run time without an error [recorded]. List the fields with `actions dynamic-fields <pkg> <key> object_fields --type input --account <id> --inputs '{"object_type":"Task"}'`.
 7. **Prove the output path before go-live.** Most of these actions declare no output [recorded], so `$.result.records[0]…` is [assumed]. If it differs live, every known account looks like "no account" and becomes a lead. The contract needs an assertion that one account known to be in the CRM reaches the task step in the client's workspace.
-8. **Test runs write for real.** Every write here reaches outside Clay, so it sits behind the live-run guard (05 P2).
+8. **Test runs write for real.** Every write here reaches outside Clay, so it sits behind the live-run check (05 P2; `07-handoffs-graph.md` shows where). `gw clay` refuses a test that could reach one without it.
 9. **Reruns repeat writes.** Look for the earlier record before each create, and write a marker only after a step has read that the send worked.
 
 ## Who gets it

@@ -619,7 +619,7 @@ gw clay workflows nodes test <wf> <nodeId> --inputs inputs.json          # parti
 gw clay workflows nodes test <wf> <nodeId> --source-run <runId>
 gw clay workflows nodes test <wf> <nodeId> --source-run <runId> --from-here   # node + downstream path, upstream reused
 
-# ── 11. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
+# ── 11. Full draft run on a REAL record (refused if it could reach a write outside Clay: put a live-run check before it) ──
 gw clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
 #   or: gw clay workflows runs test <wf> --inputs real-record.json
 #   an audience member: gw clay workflows test-data add <wf> --trigger <trg> --rows '[{"recordId":8814}]' first

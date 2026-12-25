@@ -574,6 +574,20 @@ gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
 
 Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the troubleshooting entry](/reference/troubleshooting#a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran) for the full message.
 
+#### Steps no test ran for real
+
+A test can't take back a message or a CRM record, so Greenware never runs a step from a test that can send or write outside Clay. Verify tests everything before it and checks the message or record it would receive. `gw show` lists each such step at Gate B, because approving is the first time it runs:
+
+```txt
+Never run for real: 2 steps that can send or write outside Clay. Tests stop before them; after publishing, ops.md says how to try them on a few records first
+  "Create account task": calls create-object, which can reach outside Clay
+  "Tell the team": calls send-message-to-channel-botname, which can reach outside Clay
+```
+
+After Publish, `ops.md` has a **First live check** with the same steps: pick two or three records you know, pause the trigger if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+
+A step that calls a function is listed too, unless Greenware read the function during a test and every step in it stays inside Clay. See [`test_writes_outside`](/reference/troubleshooting#test_writes_outside-exit-77) for how a test is checked.
+
 #### The audience it will run on
 
 When the play reaches Gate B, the engine reads from Clay the saved audience each trigger will run on (after `golive.md`'s edits), with its member count, and records it in `audience-live.json`. `gw show` prints it under the trigger. A person can rename or re-cut an audience after Plan, so Greenware compares it with the audience the plan named (the cut Gate A created, or an existing audience the plan reuses) and flags any difference, as a `!` line in `gw show` and on the Gate B status line:

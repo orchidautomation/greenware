@@ -667,7 +667,7 @@ A Clay test run executes every step for real, including CRM writes, enrollment a
 - **T2, sandbox destination:** during Verify, write nodes point at a sandbox app-account (a Salesforce sandbox, a HubSpot test portal, `#factory-shadow` in Slack, a draft sequence). Before Gate B the builder swaps them to production. The verifier then diffs the two snapshots (`snapshots get` + `jq`, `clay/workflows-snapshots/SKILL.md`) and confirms the diff touches **only** connection and destination fields, and re-runs T1 on the production mapping. Gate B approves the post-swap snapshot. This is the factory's digital twin (`wf/factory-strongdm-ai.md`), and it gives the same effect as Vercel's `dryRun` (`wf/vercel-com-docs-agent-resources-software-factory.md`).
 - **T3, human-in-the-loop write:** when the play's write is a Reps task or an AE approval message, the first live window *is* the shadow. A human sees every record before the CRM changes. Cap that window with `batchProcessing` or a per-run record cap.
 
-Any test run that would reach a real production write needs recorded consent (`approvals/test-write-*.json`), as Clay's hand-off rule requires. Sequences publish with `--no-launch-sequences`, always.
+`gw clay` enforces T1: it refuses every test that could reach a write outside Clay, whoever asks for it. The first real write is a person's, after publishing, on a few records they name (`ops.md`, First live check). Sequences publish with `--no-launch-sequences`, always.
 
 ### 5.4 Evaluator independence
 

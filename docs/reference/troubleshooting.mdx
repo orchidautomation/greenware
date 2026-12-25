@@ -770,15 +770,37 @@ A stage tried to pause, bulk pause or resume a run that no test call of its play
 
 The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
 
-### `downstream_writes_outside` (exit 77)
+### `test_writes_outside` (exit 77)
 
-`gw clay workflows nodes test <wf> <node> --source-run <run> --from-here` re-runs a node and everything after it, so a stage can re-test a fix without paying again for the nodes above it. Greenware reads the draft first, and refuses the call when a node on that path can write outside Clay (a CRM, sequencer, Slack or HTTP action) or is one it can't prove stays inside Clay (any agent, a Use AI step other than Classify, a function call, an action that isn't on Greenware's reviewed list of Clay actions, an unknown node type), because the test would run writes nobody named:
+A test runs every step for real, so before each one Greenware reads the draft and works out which steps the test would run. It refuses the test when one of them can send a message, enroll a contact or write to a system outside Clay, or when it can't prove that a step stays inside Clay:
 
 ```txt
-nodes test --from-here would also run "Notify AE" (wfn_…): calls send-slack-message, which can reach outside Clay
+this test would run "Tell the AE" (wfn_…): calls send-message-to-channel-botname, which can reach outside Clay.
+Greenware never runs a step from a test unless it is proven to stay inside Clay
 ```
 
-Nothing ran. Test the path's nodes one at a time with `--source-run` and no `--from-here`, and check the payload the write node would receive; Verify's full runs still cover the path on real rows.
+Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
+
+To test the whole draft in one run, every such step has to sit behind a rules route that needs `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step. Build is told to do this; for a draft that lacks it, send the play back with `gw reject <client>/<play> --gate B --to build --comment "put every write behind a live-run check"`.
+
+What else is refused, and why:
+
+- **An agent** whose Claygent has an MCP server or an integration, has account context, or can't be read. Searching the web and reading documents are fine.
+- **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
+- **A one-step test of a function with a write switch.** `--inputs` and `--source-run` can replace the switch, so test it in a run of the whole draft.
+- **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
+
+### `test_unverifiable` (exit 77)
+
+The draft couldn't be read, or it changed between the check and the test. Nothing started. Retry in a moment, once nobody is editing the draft in Clay. For `runs resume` it means the version that run started on couldn't be read: leave the run paused and start a new test.
+
+### `test_call_unclear` (exit 77)
+
+A test named a flag twice, used a flag Greenware hasn't reviewed, or named more than one step, so what Clay would run isn't clear. The message shows how to write it. For a held request it means the request names an older version of the draft or a single action: deny it in Clay and start the test again.
+
+### `downstream_writes_outside` (exit 77)
+
+What `nodes test --from-here` said before every test was checked. It is now [`test_writes_outside`](#test_writes_outside-exit-77).
 
 ### `approval_requires_person` (exit 77)
 
