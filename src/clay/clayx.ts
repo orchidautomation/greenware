@@ -1290,12 +1290,14 @@ function heldTestOf(action: string, shown: Record<string, unknown>, mine: HeldRe
   const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
   // Typed inputs are judged by their names. Any that can't be read here may change what an AI step does.
   const own = mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
-  const inputs = mine.typed ? (own && (shown.inputs === undefined || object(shown.inputs)) ? { ...own, ...object(shown.inputs) } : "not known") : shown.inputs;
+  // One Clay shows as null is one it doesn't show, here too.
+  const told = shown.inputs ?? undefined;
+  const inputs = mine.typed ? (own && (told === undefined || object(told)) ? { ...own, ...object(told) } : "not known") : told;
   return {
     action,
     input: {
       ...shown, ...(inputs === undefined ? {} : { inputs }), ...(mine.sourceRun ? { sourceRunId: mine.sourceRun } : {}),
-      ...(node && shown.nodeId === undefined && shown.startingNodeId === undefined ? { nodeId: node } : {}),
+      ...(node && (shown.nodeId ?? shown.startingNodeId ?? undefined) === undefined ? { nodeId: node } : {}),
     },
   };
 }
