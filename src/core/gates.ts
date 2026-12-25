@@ -975,6 +975,16 @@ function ruledOn({ open, answers }: { open: OpenDecision[]; answers: Map<string,
   });
 }
 
+/** What the person ruled on each decision Gate A left open, by its name, read again from the signed approval. Empty when they approved without a ruling. */
+export function ruledAtGateA(f: Factory, state: PlayState): Map<string, string> {
+  const words = loadApproval(f, state, "A")?.comment?.trim();
+  if (!words || isYes(words)) return new Map();
+  const pending = pendingRulings(f, state);
+  const open = openDecisions(f, state, pending);
+  const { answers } = sortWords(state, words, pending, open, true);
+  return new Map(ruledOn({ open, answers }).map((r) => [r.name, r.ruling]));
+}
+
 /** What became of an approval's words: null when there were none, or only a yes. */
 function approvalComment(state: PlayState, gate: "A" | "B", comment: string | undefined, rulings: string[], rest: string[], decided: ApprovalComment["rulings"]): ApprovalComment | null {
   if (!rulings.length && !rest.length) return null;

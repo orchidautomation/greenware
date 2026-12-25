@@ -45,14 +45,14 @@ function runner(raise: { audit?: () => Finding[]; verify?: () => Finding | null 
     },
   };
 }
-async function approved(): Promise<PlayRef> {
+async function approved(comment = "1: everyone, and keep the 25 cap"): Promise<PlayRef> {
   t = tempFactory();
   prompts = {};
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "p" });
   await advance(t.f, ref, { runner: runner({}) });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: runner({}) });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No history to hold out", comment: "Watch everyone as recommended; keep the 25 cap" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment });
   return ref;
 }
 const human = (over: Finding = {}): Finding => ({ area: "simplify", severity: "needs_human", finding: "It watches everyone, not only champions", ...over });
@@ -63,18 +63,29 @@ test("Verify and Audit are given every settled point by id; one Audit cites does
   const play = await audit(ref, human({ ruling: "decision.scope" }));
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
   for (const stage of ["verify", "audit"]) {
-    expect(prompts[stage]).toContain("`decision.scope`: Who is watched?: Everyone at closed-won accounts");
-    expect(prompts[stage]).toContain("`gold-waived`: no gold data: No history to hold out");
-    expect(prompts[stage]).toContain('`gate-a`: their words at Gate A: "Watch everyone as recommended; keep the 25 cap"');
+    expect(prompts[stage]).toContain("`decision.scope`: Who is watched?: everyone, and keep the 25 cap (");
+    expect(prompts[stage]).toContain("`gold-waived`: no gold data: No labelled history");
+    expect(prompts[stage]).toContain('`gate-a`: their words at Gate A: "1: everyone, and keep the 25 cap"');
   }
   expect(play.statusMessage).toContain("1 finding under your earlier rulings");
   expect(gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n")).toContain("F1 didn't stop the play, under your ruling decision.scope: Who is watched?");
 });
 
+test("a recommendation they took is named as what it says, and a ruling against it is never named as the recommendation", async () => {
+  const told = async (comment: string) => {
+    const ref = await approved(comment);
+    return settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id === "decision.scope")!.what;
+  };
+  expect(await told("all as recommended")).toBe("Who is watched?: as recommended: Everyone at closed-won accounts");
+  t.cleanup();
+  const own = await told("1: only the three named accounts");
+  expect(own).toBe("Who is watched?: only the three named accounts");
+});
+
 test("when the facts changed, the play stops and names the ruling and the change", async () => {
   const play = await audit(await approved(), human({ ruling: "decision.scope", changed: "the audience grew from 40 people to 4,100" }));
   expect(play).toMatchObject({ stage: "audit", status: "manual" });
-  expect(play.statusMessage).toStartWith("Needs a human: F1 reopens your ruling decision.scope (Who is watched?: Everyone at closed-won accounts");
+  expect(play.statusMessage).toStartWith("Needs a human: F1 reopens your ruling decision.scope (Who is watched?: everyone, and keep the 25 cap)");
   expect(play.statusMessage).toContain("What changed: the audience grew from 40 people to 4,100");
 });
 

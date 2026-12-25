@@ -55,7 +55,7 @@ async function atGateA(plan: Stage, id = "p"): Promise<PlayRef> {
   await advance(t.f, ref, { runner: runner({ plan }) });
   return ref;
 }
-const approveA = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history to hold out", ackTodos });
+const approveA = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no closed-won history", ackTodos });
 
 const channel = { key: "slack.channel", what: "The Slack channel id reviews go to", neededBy: "launch", setting: { name: "review_channel", where: "Slack > the channel > About", kind: "id" } };
 const cases = [{ id: "no-channel", holds: "review_channel", inputs: { domain: "northwind.example" }, expect: "is posted for review" }];
@@ -121,7 +121,7 @@ describe("the two plays real models wrote", () => {
       const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n");
       expect(lines).toContain(`This plan put ${todos} to-dos before Gate A or Build. Greenware reads them as due before go-live`);
       expect(lines).not.toContain("Do these before you approve");
-      decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history yet", comment: "Take every recommendation that keeps this version" });
+      decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment: id === "champion" ? "1: watch everyone at customer accounts; 2: accounts with a won deal are customers; 3-4 as recommended" : undefined });
       const seen: string[] = [];
       await advance(t.f, ref, { runner: { name: "scripted", runStage: async (ctx) => (seen.push(ctx.stage), { ok: false, error: "far enough" }) }, maxSteps: 2 });
       expect(seen).toEqual(["build"]);
@@ -159,7 +159,7 @@ test("an old play's before-Build to-do doesn't stop Build, and Gate B and Publis
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(prompt).toContain("Not done yet, and not a reason to stop");
   expect(play.statusMessage).toContain("only you can supply form.sample, and nothing publishes without it: gw todo done acme/p form.sample");
-  const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin holds no gold history for A2", ackNoStandards: true });
+  const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
   expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission): gw todo done acme/p form.sample");
   // Past Gate B by an older version: Publish itself refuses.
   recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" });
@@ -246,7 +246,7 @@ describe("a value a person owes", () => {
     expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(prompt).toContain("`review_channel` (id): The Slack channel id reviews go to. Empty: only they can supply it");
     expect(prompt).toContain("`test-rows/closed-won.json`, 1 row");
-    const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin holds no gold history for A2", ackNoStandards: true });
+    const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
     expect(approve).toThrow('review_channel (The Slack channel id reviews go to; find it in Slack > the channel > About): gw todo done acme/p slack.channel --value "<value>"');
     expect(() => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" })).toThrow("needs --value");
     expect(() => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", value: "the ops channel" })).toThrow("has spaces");

@@ -1,6 +1,6 @@
 {
   "blocked": true,
-  "prereq": "crm.hubspot",
-  "blockedReason": "Clay has no HubSpot connection (gw clay app-accounts list --filter type=hubspot shows none), so the workflow has nothing to write to",
-  "personAction": "Connect HubSpot in Clay: Settings > Connections"
+  "prereq": "crm.attio",
+  "blockedReason": "Clay has no Attio connection (gw clay app-accounts list --filter type=attio shows none), so the workflow has nothing to write to",
+  "personAction": "Connect Attio in Clay: Settings > Connections"
 }

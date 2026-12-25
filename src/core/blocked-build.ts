@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
-import { isGateApproved, loadApproval } from "./gates.ts";
+import { isGateApproved, loadApproval, ruledAtGateA } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, decisions, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
 import { CHECKED_BY, connectionIn, noteChecks } from "./owed.ts";
 import { playDir, refString } from "./play.ts";
@@ -164,11 +164,17 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
   const dir = playDir(f, play);
   const a = isGateApproved(f, play, "A") ? loadApproval(f, play, "A") : null;
   if (a) {
-    for (const d of decisions(rawPrereqs(dir))) {
+    const ruled = ruledAtGateA(f, play);
+    decisions(rawPrereqs(dir)).forEach((d, i) => {
+      // needs-ruling.md numbers them in this order (renderDecisions).
+      const said = ruled.get(String(i + 1));
       const pick = d.options.find((o) => o.id === d.recommended);
-      if (pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${clause(pick.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`, by: a.by, specific: false });
+      if (said || pick) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${said ? clause(said) : `${clause(pick!.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`}`, by: a.by, specific: false });
+    });
+    for (const r of blockedRequirements(dir)) {
+      const said = ruled.get(r.key);
+      out.push({ id: `requirement.${r.key}`, what: said ? `${r.key}: ${clause(said)}` : `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by, specific: false });
     }
-    for (const r of blockedRequirements(dir)) out.push({ id: `requirement.${r.key}`, what: `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by, specific: false });
     if (a.waiveGold) out.push({ id: "gold-waived", what: `no gold data: ${clause(a.waiveGold)}`, by: a.by, specific: false });
     if (a.comment?.trim()) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by, specific: false });
   }
