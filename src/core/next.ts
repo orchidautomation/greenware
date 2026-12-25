@@ -359,13 +359,15 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
       const free = owed.filter((x) => !x.needsValue);
       const settled = [...settledIds(f, play)];
+      const openingNote = opening ? `tell the user this before anything else, word for word: "${opening}" Then ` : "";
+      const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : "";
       const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
       const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;
       return {
         action: "approve_gate",
         command: approve,
         needsHuman: true,
-        reason: `${owed.length ? `first tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : ""}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): ${opening ? `tell them first, word for word: "${opening}" Then ` : ""}show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every assertion that isn't confirmed on real records included${underNote}${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
+        reason: `${openingNote}${owedNote}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every assertion that isn't confirmed on real records included${underNote}${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
         review: gateReviewFiles(f, play, "B"),
         alternatives: [
           ...(free.length && free.length === owed.length ? [{ action: "approve_gate" as const, command: `${approve} ${free.map((x) => `--ack-todo ${x.key}`).join(" ")}`, needsHuman: true, reason: `only if the user says to publish without ${free.map((x) => x.key).join(", ")}` }] : []),

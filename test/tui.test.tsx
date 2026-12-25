@@ -128,7 +128,7 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   s.mockInput.pressKey("a");
   const frame = await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
   expect(frame).toContain("Verification (verification.json)");
-  expect(frame).toContain("passed");
+  expect(frame).toContain("confirmed on real records");
   await s.mockInput.typeText("yes");
   s.mockInput.pressEnter();
   await untilRendered(s, () => s.captureCharFrame().includes("Not approved"));

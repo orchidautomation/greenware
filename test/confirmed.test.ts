@@ -215,7 +215,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     expect(gateSummary(f, play, "B")).toStartWith(NOTHING.slice(0, -1));
     expect(gateBReport(f, play).confirmed).toMatchObject({ total: 4, by: { unverified: ["A1", "A2", "A3", "A4"] } });
     expect(showJson(f, play).statusMessage).toContain(NOTHING);
-    expect(nextStep(f, play).reason).toContain(`tell them first, word for word: "${NOTHING}"`);
+    expect(nextStep(f, play).reason).toContain(`tell the user this before anything else, word for word: "${NOTHING}"`);
     expect(maestroMessage(f, play, 0)!.text).toContain(NOTHING);
     expect(landedText(play, nextStep(f, play), { width: 60 }).join(" ").replace(/\x1b\[\d+m/g, "").replace(/\s+/g, " ")).toContain(`acme/la-01 is at Gate B: ${NOTHING}`);
     expect(detailLines(f, play, "Review").map((l) => l.text)).toContain(NOTHING);
