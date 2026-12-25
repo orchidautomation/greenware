@@ -587,7 +587,7 @@ test("what people write about emails with merge tags in them is never taken for 
     expect(() => rejectPlaceholderAnswers(text)).not.toThrow();
     expect(() => rejecting(text).refuseBlanks()).not.toThrow();
   }
-  for (const text of ["D1: “<your ruling>”", "Only the US, D2: <your ruling>", "Only the US\n**Q3**: “<call>”", "1: yes; 2: “<your answer>”"]) {
+  for (const text of ["D1: “<your ruling>”", "Only the US, D2: <your ruling>", "Only the US\n**Q3**: “<call>”", "1: yes; 2: “<your answer>”", "Qn: <their answer>", "Q1: <their answer>", "Only the US\nD2: <the cap>"]) {
     expect([text, numberedBlank(text)]).toEqual([text, expect.stringContaining("<")]);
     expect(() => rejecting(text).refuseBlanks()).toThrow("must be real text");
   }

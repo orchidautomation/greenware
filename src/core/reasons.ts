@@ -88,14 +88,15 @@ export function curlyBlank(args: readonly string[]): string | undefined {
   return undefined;
 }
 
-const NTH = "\\d{1,3}[*_]{0,2}\\s*[:=][*_]{0,2}\\s*";
+const IS = "[*_]{0,2}\\s*[:=][*_]{0,2}\\s*";
 /**
- * `1: <your ruling>` anywhere, and `D1: <any blank>` or `Q1: …` at the start of a clause, with nothing else in it.
- * Anything more is a person's words about an email: `In email 1: “<First name>, saw your post” is too casual`.
+ * `1: <your ruling>` anywhere. And at the start of a clause, the id of a question or decision (`Q1`, `D2`, or `Qn` as gw
+ * writes "any of them") with any blank and nothing else: what stands behind an id is its answer. Behind anything but an
+ * id it is a person's words about an email: `Email 2: <First name>`, `In email 1: “<First name>, saw your post” is too casual`.
  */
 const NUMBERED_BLANKS = [
-  new RegExp(`(?<![\\p{L}\\p{N}_])(\\p{L}{0,2})${NTH}(${QUOTE}\\s*${OWN}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;,\\n]))`, "imu"),
-  new RegExp(`(?<=^|[;\\n])[ \\t*_]*([QD])${NTH}(${QUOTE}\\s*${BLANK}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;\\n]|,[ \\t]*\\p{L}{0,2}\\d{1,3}[ \\t]*[:=]))`, "imu"),
+  new RegExp(`(?<![\\p{L}\\p{N}_])(\\p{L}{0,2})\\d{1,3}${IS}(${QUOTE}\\s*${OWN}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;,\\n]))`, "imu"),
+  new RegExp(`(?<=^|[;\\n])[ \\t*_]*([QD])(?:\\d{1,3}|n)${IS}(${QUOTE}\\s*${BLANK}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;\\n]|,[ \\t]*\\p{L}{0,2}\\d{1,3}[ \\t]*[:=]))`, "imu"),
 ];
 
 /**
