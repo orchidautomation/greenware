@@ -38,12 +38,20 @@ const Start = z.object({
   label: z.string(),
   workflowId: z.string().nullable(),
   workflowName: z.string(),
-  /** False for a workflow or schedule that calls this one. */
+  /** The play's own: a trigger of its workflow, or a schedule the play made. Anything else may do other work too. */
   own: z.boolean(),
-  /** True when this pause stopped it. False: it was paused already, so resume leaves it alone. */
+  /** Not its own, and a person said yes to stopping this one by name in the run that is under way. */
+  agreed: z.boolean().optional(),
+  /** A resume sent it, and Clay hasn't been read since: if it is paused now, a person may have paused it. */
+  sent: z.boolean().optional(),
+  /** True when this pause stopped it. False: it was paused already, or a person left it running, so resume leaves it alone. */
   ours: z.boolean(),
 });
 export type Start = z.infer<typeof Start>;
+
+/** A Clay schedule as it was: what its agent is told, and when. */
+const SavedSchedule = z.object({ id: z.string(), name: z.string(), prompt: z.string(), scheduleConfig: z.unknown(), permissionMode: z.string() });
+export type SavedSchedule = z.infer<typeof SavedSchedule>;
 
 export const PauseRecord = z.object({
   play: z.string(),
@@ -62,6 +70,8 @@ export const PauseRecord = z.object({
   starts: z.array(Start),
   /** Each workflow it touched, as it was before the pause. */
   states: z.array(LiveState),
+  /** Each schedule it stopped, as it was before the pause. */
+  schedules: z.array(SavedSchedule).default([]),
   /** The sequences the workflow enrolls people in, with their status before the pause. */
   sequences: z.array(z.object({ id: z.string(), name: z.string(), status: z.string(), url: z.string().nullable() })),
   /** Set while a resume is under way: the ids it may start. */
@@ -81,11 +91,11 @@ export function loadPause(f: Factory, ref: PlayRef): PauseRecord | null {
   try {
     raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   } catch (e) {
-    throw new FactoryError(`the pause record of ${refString(ref)} can't be read (${path}): ${(e as Error).message}. Pause or resume its triggers in Clay, then move the file aside`);
+    throw new FactoryError(`the pause record of ${refString(ref)} can't be read (${path}): ${(e as Error).message}. Pause or resume its triggers in Clay; the troubleshooting page says how a person clears the record`);
   }
-  if (!verifyRecord(f.root, raw)) throw new FactoryError(`the pause record of ${refString(ref)} can't be trusted: ${unverifiedRecordProblem(f.root, path)}. Pause or resume its triggers in Clay, then move the file aside`);
+  if (!verifyRecord(f.root, raw)) throw new FactoryError(`the pause record of ${refString(ref)} can't be trusted: ${unverifiedRecordProblem(f.root, path)}. Pause or resume its triggers in Clay; the troubleshooting page says how a person clears the record`);
   const rec = PauseRecord.safeParse(raw);
-  if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). Pause or resume its triggers in Clay, then move the file aside`);
+  if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). Pause or resume its triggers in Clay; the troubleshooting page says how a person clears the record`);
   return rec.data;
 }
 

@@ -1,0 +1,274 @@
+import { type ClayCallResult } from "../clay/clayx.ts";
+import { loadResources } from "../clay/resources.ts";
+import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import type { LivePlay } from "./live-plays.ts";
+import { liveReader, readTriggers } from "./live-state.ts";
+import type { SavedSchedule, Start } from "./pause-record.ts";
+import { type PlayRef, refString } from "./play.ts";
+import { visible } from "./reasons.ts";
+
+/**
+ * Everything that can start a play's workflow, read from Clay now (ORCHID-762). `gw pause`, `gw resume`, `gw check` and
+ * a saved opt-out list all ask this, so none of them says "stopped" from memory: a record says what was done, only a
+ * read says what is. What can't be read is a problem to report, never an absence.
+ */
+
+export const workflowUrl = (id: string) => `https://app.clay.com/workflows/${id}`;
+export const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** Every string in a value as one safe line: names and prompts come from Clay, and some end up in a terminal. */
+export function clean<T>(v: T): T {
+  if (typeof v === "string") return visible(v) as T;
+  if (Array.isArray(v)) return v.map(clean) as T;
+  return v && typeof v === "object" ? (Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clean(x)])) as T) : v;
+}
+
+export const reason = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "denied">) => (r.denied ?? r.stderr.trim().split("\n").at(-1) ?? "").slice(0, 200) || `exit ${r.exitCode}`;
+
+/** Every string anywhere in a value. */
+export function strings(v: unknown): string[] {
+  if (typeof v === "string") return [v];
+  if (Array.isArray(v)) return v.flatMap(strings);
+  return v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+}
+/** Whether a graph names a workflow: a call's id is a whole value, bare or prefixed, wherever Clay keeps it. */
+const names = (graph: unknown, id: string) => strings(graph).some((x) => x === id || x === `workflow:${id}` || x === `function:${id}`);
+
+export function pages(read: (args: string[]) => unknown, command: string[], max = 1000): { rows: Record<string, unknown>[]; more: boolean } {
+  const rows: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  for (let i = 0; i < max; i++) {
+    const body = read([...command, ...(cursor ? ["--cursor", cursor] : [])]) as { data?: unknown; cursor?: unknown } | undefined;
+    if (!Array.isArray(body?.data)) throw new FactoryError(`Clay returned no list for \`clay ${command.slice(0, 3).join(" ")}\``);
+    rows.push(...(body.data as Record<string, unknown>[]));
+    if (typeof body.cursor !== "string" || !body.cursor) return { rows, more: false };
+    if (seen.has(body.cursor)) throw new FactoryError(`Clay repeated a page of \`clay ${command.slice(0, 3).join(" ")}\``);
+    seen.add(body.cursor);
+    cursor = body.cursor;
+  }
+  return { rows, more: true };
+}
+
+/** A person's reads of one play's workspace, and what they couldn't read or prove. */
+export class Reads {
+  readonly ref: string;
+  readonly client;
+  readonly clay;
+  /** What could still start the workflow, or couldn't be read. */
+  readonly problems: string[] = [];
+  /** The ones of `problems` that are a failed read: Clay may answer next time. */
+  readonly unread: string[] = [];
+  constructor(readonly f: Factory, readonly play: PlayRef, who: string) {
+    this.ref = refString(play);
+    this.client = loadClient(f, play.client);
+    this.clay = liveReader(f, play.client, who);
+  }
+
+  failed(what: string): void {
+    this.problems.push(what);
+    this.unread.push(what);
+  }
+
+  /** `what` as a problem instead of an exception, so one unreadable corner never hides the rest of the answer. */
+  attempt<T>(what: string, fn: () => T): T | null {
+    try {
+      return fn();
+    } catch (e) {
+      this.failed(`${what}: ${(e as Error).message}`);
+      return null;
+    }
+  }
+}
+
+export interface Listed {
+  id: string;
+  name: string;
+  /** The versions that run: the published one, and any older one a live trigger is pinned to. */
+  versions: string[];
+  fn: boolean;
+}
+export interface Caller extends Listed {
+  /** Its steps that have nothing to do with this play. */
+  others: string[];
+}
+export interface Touched {
+  id: string;
+  name: string;
+  own: boolean;
+  fn: boolean;
+}
+
+/** `string`: published. `null`: Clay says it isn't. `undefined`: Clay left it out, which its help calls unknown. */
+export const publishedVersion = (w: { publishedSnapshotId?: unknown } | null | undefined): string | null | undefined =>
+  typeof w?.publishedSnapshotId === "string" ? w.publishedSnapshotId : w?.publishedSnapshotId === null ? null : undefined;
+
+/** Every workflow and function that runs in the workspace, with the versions to read. */
+export function listLive(s: Reads): Listed[] {
+  const all = new Map<string, { id: string; name: string; published: string | null | undefined; fn: boolean }>();
+  for (const w of s.attempt("couldn't list the client's other workflows, so a caller may still start it", () => pages(s.clay.read, ["workflows", "list", "--limit", "200"]).rows) ?? []) {
+    if (typeof w.id === "string") all.set(w.id, { id: w.id, name: String(w.name ?? w.id), published: publishedVersion(w), fn: false });
+  }
+  for (const fn of s.attempt("couldn't list the client's functions, so one that calls it may still start it", () => pages(s.clay.read, ["functions", "list", "--limit", "100"]).rows) ?? []) {
+    const wf = typeof fn.id === "string" && fn.kind === "workflow_function" ? fn.id.replace(/^workflow:/, "") : null;
+    if (!wf) continue;
+    const known = all.get(wf);
+    if (known) known.fn = true;
+    else all.set(wf, { id: wf, name: String(fn.name ?? wf), published: undefined, fn: true });
+  }
+  // A trigger can be pinned to an older version than the published one, which may call something else.
+  const pinned = new Map<string, Set<string>>();
+  for (const t of s.attempt("couldn't list the workspace's live triggers, so one pinned to an older version may still start it", () => pages(s.clay.read, ["workflows", "triggers", "list", "--scope", "live"]).rows) ?? []) {
+    const at = t.reactionSettings as { workflowId?: unknown; snapshotId?: unknown } | undefined;
+    if (typeof at?.workflowId === "string" && typeof at.snapshotId === "string") pinned.set(at.workflowId, (pinned.get(at.workflowId) ?? new Set()).add(at.snapshotId));
+  }
+  return [...all.values()].flatMap((w): Listed[] => {
+    let { published } = w;
+    if (published === undefined) {
+      const got = s.attempt(`couldn't read whether "${w.name}" (${w.id}) is live, and it may call this one`, () => s.clay.tryRead(["workflows", "get", w.id]) as { publishedSnapshotId?: unknown } | null);
+      if (got) published = publishedVersion(got);
+      if (got && published === undefined) s.failed(`Clay doesn't say whether "${w.name}" (${w.id}) is live, and it may call this one`);
+    }
+    const versions = [...new Set([...(published ? [published] : []), ...(pinned.get(w.id) ?? [])])];
+    return versions.length ? [{ id: w.id, name: w.name, versions, fn: w.fn }] : [];
+  });
+}
+
+/** The live workflows with the graph of each version that runs. */
+export interface LiveMap {
+  live: Listed[];
+  graphs: ReadonlyMap<string, unknown[]>;
+}
+const graphReads = (live: Listed[]) => live.flatMap((w) => w.versions.map((v) => ({ w, args: ["workflows", "snapshots", "get", w.id, v] })));
+function mapOf(s: Reads, live: Listed[], answers: ClayCallResult[]): LiveMap {
+  const graphs = new Map<string, unknown[]>();
+  graphReads(live).forEach(({ w }, i) => {
+    const r = answers[i]!;
+    if (r.exitCode === 0 && r.json) graphs.set(w.id, [...(graphs.get(w.id) ?? []), r.json]);
+    else s.failed(`couldn't read the live workflow "${w.name}" (${w.id}), which may call it: ${reason(r)}`);
+  });
+  return { live, graphs };
+}
+export async function readMap(s: Reads): Promise<LiveMap> {
+  const live = listLive(s);
+  return mapOf(s, live, await s.clay.readAll(graphReads(live).map((x) => x.args)));
+}
+export function readMapSync(s: Reads): LiveMap {
+  const live = listLive(s);
+  return mapOf(s, live, graphReads(live).map((x) => s.clay.call(x.args)));
+}
+
+/** Every other live workflow and function that calls this one, directly or through another. */
+export function callersOf(s: Reads, map: LiveMap, id: string): Caller[] {
+  const callers = new Map<string, Listed>();
+  const targets = [id];
+  // A caller's callers count too: `targets` grows while it is walked.
+  for (const t of targets) for (const w of map.live) if (w.id !== id && !callers.has(w.id) && names(map.graphs.get(w.id), t)) {
+    // A function is told from a workflow by its type, which the lists leave out.
+    const got = w.fn ? null : s.attempt(`couldn't read "${w.name}" (${w.id}), which calls it`, () => s.clay.read(["workflows", "get", w.id]) as { type?: unknown });
+    callers.set(w.id, { ...w, fn: w.fn || got?.type === "subworkflow" });
+    targets.push(w.id);
+  }
+  return [...callers.values()].map((w) => {
+    const nodes = (map.graphs.get(w.id) ?? []).flatMap((g) => (g as { nodes?: unknown[] }).nodes ?? []) as Array<{ id?: unknown; name?: unknown } | null>;
+    return { ...w, others: [...new Set(nodes.filter((n) => !targets.some((t) => names(n, t))).map((n) => String(n?.name ?? n?.id ?? "a step")))] };
+  });
+}
+
+/** Every live workflow this one runs, itself included. `unread`: one of them whose steps couldn't be read. */
+export function reachedFrom(map: LiveMap, id: string): { ids: Set<string>; unread: string[] } {
+  const ids = new Set([id]);
+  const unread: string[] = [];
+  for (const at of ids) {
+    const graph = map.graphs.get(at);
+    if (!graph) unread.push(map.live.find((w) => w.id === at)?.name ?? at);
+    else for (const w of map.live) if (names(graph, w.id)) ids.add(w.id);
+  }
+  return { ids, unread };
+}
+
+/** Every trigger of a workflow that is live or paused. `ours`: live, so stopping it would be this pause's doing. */
+export function readStarts(s: Reads, w: Touched): Start[] {
+  const triggers = s.attempt(`couldn't read the triggers of "${w.name}" (${w.id})`, () => readTriggers(s.clay.read, w.id)) ?? [];
+  return triggers.filter((t) => t.status !== "draft").map((t) => {
+    if (t.status !== "live" && t.status !== "paused") s.problems.push(`the ${t.triggerType} trigger ${t.id} of "${w.name}" is "${t.status}", which Greenware doesn't know`);
+    return { kind: "trigger" as const, id: t.id, label: t.triggerType, workflowId: w.id, workflowName: w.name, own: w.own, ours: t.status === "live" };
+  });
+}
+
+/** The play that made each schedule, from the client's registry. */
+export function scheduleOwners(s: Reads): Map<string, string | null> {
+  const listed = s.attempt("couldn't read which Clay schedules are this play's own", () => loadResources(s.f, s.client)) ?? [];
+  return new Map(listed.filter((r) => r.kind === "schedule").map((r) => [r.id, r.play]));
+}
+
+/** What an agent on a schedule is told, and when: what resume compares. */
+export const savedSchedule = (x: Record<string, unknown>): SavedSchedule => ({ id: String(x.id), name: String(x.name ?? ""), prompt: String(x.prompt ?? ""), scheduleConfig: x.scheduleConfig ?? null, permissionMode: String(x.permissionMode ?? "") });
+
+export interface FoundSchedule {
+  start: Start;
+  saved: SavedSchedule;
+  /** A task of it is under way now, whatever the schedule's own status. */
+  running: boolean;
+}
+
+/** Clay agent schedules the play made, or whose instructions name one of the workflows. Clay lists only the ones this login made. */
+export function readSchedules(s: Reads, touched: Touched[], owners: ReadonlyMap<string, string | null>): FoundSchedule[] {
+  const rows = s.attempt("couldn't list the Clay schedules that may start it", () => pages(s.clay.read, ["schedules", "list"]).rows) ?? [];
+  return rows.flatMap((x) => {
+    if (typeof x.id !== "string") return [];
+    const own = owners.get(x.id) === s.ref;
+    const w = touched.find((t) => JSON.stringify(x).includes(t.id)) ?? (own ? touched[0] : undefined);
+    const running = !!x.currentTask;
+    if (!w || (x.status === "completed" && !running)) return [];
+    if (!["active", "paused", "completed"].includes(String(x.status))) s.problems.push(`the Clay schedule "${String(x.name ?? x.id)}" (${x.id}) is "${String(x.status)}", which Greenware doesn't know`);
+    return [{ start: { kind: "schedule" as const, id: x.id, label: String(x.name || "Clay schedule"), workflowId: w.id, workflowName: w.name, own, ours: x.status === "active" }, saved: savedSchedule(x), running }];
+  });
+}
+
+/** Starts no trigger list shows, and Clay gives no command to stop. `callers`: what the read-back said of the workflows that call a function. */
+export function otherStarts(s: Reads, touched: Touched[], own: Touched, callers: string): void {
+  const sync = s.attempt("couldn't list the routines the API may start", () => pages(s.clay.read, ["routines", "list", "--filter", "mode=sync", "--limit", "100"]).rows) ?? [];
+  for (const w of touched) {
+    const id = `workflow:${w.id}`;
+    const routine = s.attempt(`couldn't read whether "${w.name}" is registered as a routine`, () => s.clay.tryRead(["routines", "get", id]));
+    if (routine || sync.some((x) => x.id === id)) s.problems.push(`"${w.name}" is registered as a Clay routine, so an API call or a Clay agent may still start it, and Clay has no command to pause a routine. Remove it from Routines in Clay, or stop whatever calls it`);
+    if (w.fn) s.problems.push(`"${w.name}" is a function: a Clay table, an agent or a person can still call it, and Clay has no command to pause a function or list its callers. ${w.id === own.id ? `${callers}Unpublish it in Clay to stop the rest` : "Unpublish it in Clay to be sure"}: ${workflowUrl(w.id)}`);
+  }
+}
+
+export const startName = (x: Start) => visible(`${x.kind === "schedule" ? `Clay schedule "${x.label}"` : `${x.label} trigger`} (${x.id})${x.own ? "" : x.kind === "schedule" ? `, which names "${x.workflowName}"` : ` of "${x.workflowName}"`}`);
+
+/** What can start a live play right now, for something that only reads. */
+export interface StartsNow {
+  /** Live this moment. */
+  live: Start[];
+  /** What Clay has no switch for (a function, a routine), and what couldn't be read. */
+  problems: string[];
+  unread: string[];
+}
+
+/** `map` is read once for all of a client's plays. */
+export function startsNow(f: Factory, live: LivePlay, map: () => { map: LiveMap; problems: string[]; unread: string[] }, who: string): StartsNow {
+  const s = new Reads(f, live.play, who);
+  const shared = map();
+  s.problems.push(...shared.problems);
+  s.unread.push(...shared.unread);
+  const own: Touched = { id: live.workflowId, name: live.ref, own: true, fn: live.kind === "function" };
+  const touched = [own, ...callersOf(s, shared.map, own.id).map((w) => ({ id: w.id, name: w.name, own: false, fn: w.fn }))];
+  const found = [...touched.flatMap((w) => readStarts(s, w)), ...readSchedules(s, touched, scheduleOwners(s)).map((x) => x.start)];
+  otherStarts(s, touched, own, "");
+  return { live: found.filter((x) => x.ours), problems: [...new Set(s.problems)], unread: [...new Set(s.unread)] };
+}
+
+/** One reading of the client's live workflows, made the first time it is asked for. */
+export function sharedMap(f: Factory, play: PlayRef, who: string): () => { map: LiveMap; problems: string[]; unread: string[] } {
+  let got: { map: LiveMap; problems: string[]; unread: string[] } | undefined;
+  return () => {
+    if (!got) {
+      const s = new Reads(f, play, who);
+      got = { map: readMapSync(s), problems: s.problems, unread: s.unread };
+    }
+    return got;
+  };
+}

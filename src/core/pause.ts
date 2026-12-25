@@ -1,7 +1,9 @@
 import { rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { clayx, clayErrorCode, type ClayCallResult, notFound } from "../clay/clayx.ts";
+import { workflowOwner } from "../clay/actions.ts";
 import { type LivePause, pauseArgs } from "../clay/live-pause.ts";
+import { loadResources } from "../clay/resources.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
@@ -11,14 +13,16 @@ import { pauseTarget } from "./live-plays.ts";
 import { graphChanges, liveReader, readLiveState, readSnapshotGraph, readTriggers, snapshotGraph, stateChanges } from "./live-state.ts";
 import { loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, savePause, type Start } from "./pause-record.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
+import { printable, shellArg } from "./printable.ts";
 import { refuseInStage } from "./questions.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
 
 /**
  * `gw pause` and `gw resume` (ORCHID-762). Pausing is the one change to a client's live workflow a person makes in a
- * single step, so it is built to be believed: it stops every start Clay lets it stop, reads each one back, and says
- * plainly when something could still start the workflow. Clay has no command that unpublishes a workflow, and no
+ * single step, so it is built to be believed: it stops every start of the play's own, reads each one back, and says
+ * plainly when something could still start the workflow. Another live workflow that calls it may do other work for the
+ * client, so it is stopped only when a person says yes to that one by name. Clay has no command that unpublishes a workflow, and no
  * switch on a function, a routine or a table column: those are named as what is left, never counted as stopped.
  */
 
@@ -34,6 +38,28 @@ export interface StillRunning {
   stop: string;
 }
 
+/** Something else that can still start the workflow, and does other work: stopped only on a person's yes to this one. */
+export interface AlsoStarts {
+  kind: "workflow" | "schedule";
+  /** What `--also` takes. */
+  id: string;
+  name: string;
+  /** The play it belongs to, when Greenware knows. */
+  play: string | null;
+  /** What would be paused. */
+  starts: Start[];
+  /** What else stops with it. */
+  stops: string;
+}
+
+export interface PauseOptions {
+  say?: (line: string) => void;
+  /** Ids the person already named with `--also`. */
+  also?: readonly string[];
+  /** Puts one to the person. Without it nobody is there to ask, so each is left running. */
+  ask?: (x: AlsoStarts) => Promise<boolean>;
+}
+
 export interface PauseResult {
   ref: string;
   workflowId: string;
@@ -47,6 +73,12 @@ export interface PauseResult {
   already: Start[];
   problems: string[];
   still: StillRunning[];
+  /** Can still start it, and left running: nobody said yes to stopping it. */
+  also: AlsoStarts[];
+  /** The command that stops exactly those too. */
+  alsoCommand: string | null;
+  /** Ids given with `--also` that don't start it, so nothing was done to them. */
+  unused: string[];
 }
 
 interface Listed {
@@ -54,6 +86,10 @@ interface Listed {
   name: string;
   publishedSnapshotId: string | null;
   fn: boolean;
+}
+interface Caller extends Listed {
+  /** Its steps that have nothing to do with this play. */
+  others: string[];
 }
 
 const reason = (r: Pick<ClayCallResult, "exitCode" | "stderr" | "denied">) => (r.denied ?? r.stderr.trim().split("\n").at(-1) ?? "").slice(0, 200) || `exit ${r.exitCode}`;
@@ -141,7 +177,7 @@ function locked<T>(f: Factory, ref: PlayRef, fn: () => Promise<T>): Promise<T> {
 }
 
 /** Every other published workflow and function that calls this one, directly or through another function. */
-async function findCallers(s: Session, id: string): Promise<Listed[]> {
+async function findCallers(s: Session, id: string): Promise<Caller[]> {
   const all = new Map<string, Listed>();
   const listed = s.attempt("couldn't list the client's other workflows, so a caller may still start it", () => pages(s.clay.read, ["workflows", "list", "--limit", "200"]).rows);
   for (const w of listed ?? []) if (typeof w.id === "string") all.set(w.id, { id: w.id, name: String(w.name ?? w.id), publishedSnapshotId: typeof w.publishedSnapshotId === "string" ? w.publishedSnapshotId : null, fn: false });
@@ -174,7 +210,11 @@ async function findCallers(s: Session, id: string): Promise<Listed[]> {
     callers.set(w.id, { ...w, fn: w.fn || got?.type === "subworkflow" });
     targets.push(w.id);
   }
-  return [...callers.values()];
+  return [...callers.values()].map((w) => {
+    const nodes = (graphs.get(w.id) as { nodes?: unknown } | undefined)?.nodes;
+    const others = Array.isArray(nodes) ? nodes.filter((n) => !targets.some((t) => names(n, t))).map((n: Node) => String(n?.name ?? n?.id ?? "a step")) : [];
+    return { ...w, others };
+  });
 }
 
 interface Touched {
@@ -192,27 +232,59 @@ function readStarts(s: Session, w: Touched): Start[] {
   });
 }
 
-/** Clay agent schedules whose instructions name one of the workflows. Clay lists only the ones this login made. */
-function readSchedules(s: Session, touched: Touched[]): Array<Start & { active: boolean }> {
+/** The play that made each schedule, from the client's registry. */
+function scheduleOwners(s: Session): Map<string, string | null> {
+  const listed = s.attempt("couldn't read which Clay schedules are this play's own", () => loadResources(s.f, s.client)) ?? [];
+  return new Map(listed.filter((r) => r.kind === "schedule").map((r) => [r.id, r.play]));
+}
+
+/** Clay agent schedules the play made, or whose instructions name one of the workflows. Clay lists only the ones this login made. */
+function readSchedules(s: Session, touched: Touched[], owners: ReadonlyMap<string, string | null>): Array<Start & { active: boolean }> {
   const rows = s.attempt("couldn't list the Clay schedules that may start it", () => pages(s.clay.read, ["schedules", "list"]).rows) ?? [];
   return rows.flatMap((x) => {
-    const w = touched.find((t) => JSON.stringify(x).includes(t.id));
+    const own = typeof x.id === "string" && owners.get(x.id) === s.ref;
+    const w = touched.find((t) => JSON.stringify(x).includes(t.id)) ?? (own ? touched[0] : undefined);
     if (!w || typeof x.id !== "string" || (x.status !== "active" && x.status !== "paused")) return [];
-    return [{ kind: "schedule" as const, id: x.id, label: String(x.name ?? x.title ?? "Clay schedule"), workflowId: w.id, workflowName: w.name, own: w.own, ours: x.status === "active", active: x.status === "active" }];
+    return [{ kind: "schedule" as const, id: x.id, label: String(x.name ?? x.title ?? "Clay schedule"), workflowId: w.id, workflowName: w.name, own, ours: x.status === "active", active: x.status === "active" }];
   });
 }
 
-export const startName = (x: Start) => `${x.kind === "schedule" ? `Clay schedule "${x.label}"` : `${x.label} trigger`} (${x.id})${x.own ? "" : ` of "${x.workflowName}"`}`;
+export const startName = (x: Start) => printable(`${x.kind === "schedule" ? `Clay schedule "${x.label}"` : `${x.label} trigger`} (${x.id})${x.own ? "" : x.kind === "schedule" ? `, which names "${x.workflowName}"` : ` of "${x.workflowName}"`}`);
+
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** `"Nightly batch" (wf_x), the play acme/nightly`: names come from Clay, so nothing in one can act on the terminal. */
+export function alsoName(x: Pick<AlsoStarts, "kind" | "id" | "name" | "play">): string {
+  return printable(`${x.kind === "schedule" ? "Clay schedule " : ""}"${x.name}" (${x.id}), ${x.play ? `the play ${x.play}` : "which no play here made"}`);
+}
+
+function workflowAlso(s: Session, w: Caller, starts: Start[]): AlsoStarts {
+  // Whose it is only helps the person decide: not knowing never holds up the question.
+  let play: string | null = null;
+  try {
+    play = workflowOwner(s.f, s.play.client, w.id);
+  } catch {}
+  const shown = w.others.slice(0, 3).map((x) => `"${printable(x)}"`).join(", ");
+  const more = w.others.length - 3;
+  return {
+    kind: "workflow", id: w.id, name: w.name, play, starts,
+    stops: w.others.length ? `Everything else it does stops too: ${shown}${more > 0 ? ` and ${count(more, "more step")}` : ""}.` : "It has no other steps.",
+  };
+}
 
 /** Merge what this run found into what an earlier pause recorded: a start it stopped stays its to resume. */
 function merged(before: PauseRecord | null, found: Start[]): Start[] {
-  const out = new Map((before?.starts ?? []).map((x) => [x.id, x]));
+  const out = new Map((before?.starts ?? []).map((x): [string, Start] => [x.id, x]));
   for (const x of found) out.set(x.id, { ...x, ours: x.ours || (out.get(x.id)?.ours ?? false) });
   return [...out.values()];
 }
 
-export async function pausePlay(f: Factory, ref: PlayRef, say: (line: string) => void = () => {}): Promise<PauseResult> {
+/** A yes covers the run it was given in: the next pause asks again. */
+const spent = (rec: PauseRecord): PauseRecord => ({ ...rec, starts: rec.starts.map(({ agreed: _agreed, ...x }) => x) });
+
+export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {}): Promise<PauseResult> {
   refuseInStage("Pausing a live play");
+  const say = opts.say ?? (() => {});
   const target = pauseTarget(f, loadPlay(f, ref));
   if (typeof target === "string") throw new FactoryError(target);
   return locked(f, ref, async () => {
@@ -223,8 +295,8 @@ export async function pausePlay(f: Factory, ref: PlayRef, say: (line: string) =>
     if (!wf) throw new FactoryError(`Clay has no workflow ${target.workflowId} for ${s.ref} any more, so there is nothing to pause`);
     const own: Touched = { id: target.workflowId, name: String(wf.name ?? target.workflowId), own: true, fn: target.kind === "function" };
     const touched: Touched[] = [own];
-    const result: PauseResult = { ref: s.ref, workflowId: own.id, name: own.name, url: typeof wf.url === "string" ? wf.url : (target.url ?? workflowUrl(own.id)), proven: false, stopped: [], already: [], problems: s.problems, still: s.still };
-    const same = before && before.mode === f.config.clay && before.workspaceId === workspaceId && before.workflowId === own.id ? before : null;
+    const result: PauseResult = { ref: s.ref, workflowId: own.id, name: own.name, url: typeof wf.url === "string" ? wf.url : (target.url ?? workflowUrl(own.id)), proven: false, stopped: [], already: [], problems: s.problems, still: s.still, also: [], alsoCommand: null, unused: [] };
+    const same = before && before.mode === f.config.clay && before.workspaceId === workspaceId && before.workflowId === own.id ? spent(before) : null;
 
     let record: PauseRecord | null = null;
     /** Records the starts first, then stops the live ones: a pause cut short still knows what it stopped. */
@@ -254,26 +326,45 @@ export async function pausePlay(f: Factory, ref: PlayRef, say: (line: string) =>
     const graph = typeof wf.publishedSnapshotId === "string" ? s.look("couldn't read the published steps, so what they started elsewhere isn't known", () => readSnapshotGraph(s.clay.read, own.id, wf.publishedSnapshotId as string)) : null;
     const sequences = readSequences(s, graph?.nodes ?? []);
 
+    const owners = scheduleOwners(s);
+    const bare = ({ active: _active, ...x }: Start & { active: boolean }): Start => x;
+    // The play's own first, and at once: nobody is asked anything while it still runs.
     stop(readStarts(s, own));
+    stop(readSchedules(s, touched, owners).filter((x) => x.own).map(bare));
     // Only now the slow part: every other live workflow is read for a call to this one.
     say("Looking for other live workflows that start it…");
+    const named = new Set(opts.also ?? []);
+    const seen = new Set<string>();
+    /** One thing that isn't the play's own: stopped on a yes to it, else left running and named. */
+    const offer = async (x: AlsoStarts, found: Start[]) => {
+      seen.add(x.id);
+      stop(found.filter((y) => !y.ours));
+      if (!x.starts.length) return;
+      if (named.has(x.id) || (await opts.ask?.(x))) stop(x.starts.map((y) => ({ ...y, agreed: true })));
+      else result.also.push(x);
+    };
     for (const w of await findCallers(s, own.id)) {
       const caller = { id: w.id, name: w.name, own: false, fn: w.fn };
       touched.push(caller);
-      stop(readStarts(s, caller));
+      const found = readStarts(s, caller);
+      await offer(workflowAlso(s, w, found.filter((x) => x.ours)), found);
     }
-    stop(readSchedules(s, touched));
+    for (const x of readSchedules(s, touched, owners).filter((y) => !y.own).map(bare)) {
+      await offer({ kind: "schedule", id: x.id, name: x.label, play: owners.get(x.id) ?? null, starts: x.ours ? [x] : [], stops: `It names "${printable(x.workflowName)}"; whatever else it was told to do stops too.` }, [x]);
+    }
+    result.unused = [...named].filter((id) => !seen.has(id));
+    const declined = new Set(result.also.flatMap((x) => x.starts.map((y) => y.id)));
+    if (result.also.length) result.alsoCommand = `gw pause ${s.ref} ${result.also.map((x) => `--also ${shellArg(x.id)}`).join(" ")}`;
 
     // Read back. A trigger still live gets one more try: a rate limit or a dropped connection is not an answer.
-    const found = [...result.already, ...((record as PauseRecord | null)?.starts ?? [])];
     const stillLive = () => {
       const live: Start[] = [];
       for (const w of touched) live.push(...readStarts(s, w).filter((x) => x.ours));
-      live.push(...readSchedules(s, touched).filter((x) => x.active));
-      return live;
+      live.push(...readSchedules(s, touched, owners).filter((x) => x.active));
+      return live.filter((x) => !declined.has(x.id));
     };
     let live = stillLive();
-    const again = live.filter((x) => found.some((y) => y.id === x.id) && !heldAs(held.get(x.id) ?? { stderr: "" }));
+    const again = live.filter((x) => held.has(x.id) && !heldAs(held.get(x.id)!));
     if (again.length) {
       for (const x of again) held.set(x.id, s.send("pause", x));
       live = stillLive();
@@ -284,17 +375,20 @@ export async function pausePlay(f: Factory, ref: PlayRef, say: (line: string) =>
       s.problems.push(waits ? `${startName(x)} is still live: Clay holds the pause for approval (${waits}). Approve it in Clay, then run gw pause ${s.ref} again`
         : `${startName(x)} is still live${r && r.exitCode !== 0 ? `: Clay refused to pause it (${reason(r)})` : r ? ": Clay accepted the pause but still shows it live" : ": it started while this ran"}. Pause it in Clay: ${workflowUrl(x.workflowId ?? own.id)}`);
     }
+    for (const x of result.also) s.problems.push(`${alsoName(x)}, is still live and can start it: ${x.starts.map((y) => (y.kind === "schedule" ? "it is active" : `${y.label} trigger ${y.id}`)).join(", ")}`);
     const down = (x: Start) => !live.some((y) => y.id === x.id);
     result.stopped = ((record as PauseRecord | null)?.starts ?? []).filter((x) => held.has(x.id) && down(x));
 
-    otherStarts(s, touched, own);
-    stillGoing(s, touched, own, graph, sequences);
+    // What was left running is named once, with the command that stops it. A function has no switch either way.
+    const left = new Set(result.also.map((x) => x.id));
+    otherStarts(s, touched.filter((w) => w.fn || !left.has(w.id)), own);
+    stillGoing(s, touched.filter((w) => !left.has(w.id)), own, graph, sequences);
     // The two read-backs name the same unreadable corner twice.
     const problems = [...new Set(s.problems)];
     s.problems.splice(0, s.problems.length, ...problems);
     result.proven = problems.length === 0;
     const last = (record ?? same) as PauseRecord | null;
-    if (last) savePause(f, ref, { ...last, resuming: undefined, verifiedAt: nowIso(), proven: result.proven, problems, sequences: last.sequences.length ? last.sequences : sequences });
+    if (last) savePause(f, ref, { ...spent(last), resuming: undefined, verifiedAt: nowIso(), proven: result.proven, problems, sequences: last.sequences.length ? last.sequences : sequences });
     return result;
   });
 }

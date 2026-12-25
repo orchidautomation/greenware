@@ -1,6 +1,6 @@
 import type { Factory } from "../core/factory.ts";
 import { UsageError } from "./args.ts";
-import { pausePlay, type PauseResult, previewResume, resumePlay, type ResumePreview, type ResumeResult, startName } from "../core/pause.ts";
+import { alsoName, type AlsoStarts, pausePlay, type PauseResult, previewResume, resumePlay, type ResumePreview, type ResumeResult, startName } from "../core/pause.ts";
 import { updateListCommand } from "../core/opt-outs.ts";
 import type { PlayRef } from "../core/play.ts";
 import type { Asker } from "../herdr/interactive.ts";
@@ -33,14 +33,35 @@ export function pauseLines(r: PauseResult, width: number): string[] {
   if (before.length) out.push("", "Paused already:", ...before.flatMap((x) => bullet(`${startName(x)}${x.ours ? "" : dim(" (not by gw pause, so gw resume leaves it)")}`, width)));
   if (r.problems.length) out.push("", "Could still start it:", ...r.problems.flatMap((x) => bullet(x, width, red)));
   if (r.still.length) out.push("", "Still running, and how to stop it:", ...r.still.flatMap((x) => [...bullet(`${x.what}.`, width, yellow), ...wrap(x.stop, width - 4).map((l) => `    ${l}`)]));
+  if (r.unused.length) out.push("", ...wrap(`${r.unused.join(", ")} doesn't start ${r.ref}, so nothing was done to ${r.unused.length === 1 ? "it" : "them"}.`, width));
   if (all.length) out.push("", ...wrap("A person can still run it by hand in Clay.", width).map(dim));
-  if (!r.proven) out.push(nextLine(`gw pause ${r.ref}`, "once that is fixed"));
+  if (r.alsoCommand) out.push(nextLine(r.alsoCommand, "also stops what is named above"));
+  else if (!r.proven) out.push(nextLine(`gw pause ${r.ref}`, "once that is fixed"));
   else if (all.some((x) => x.ours) || r.stopped.length) out.push(nextLine(`gw resume ${r.ref}`, "when it should run again"));
   return out;
 }
 
-export async function pauseCommand(f: Factory, io: Out, ref: PlayRef): Promise<number> {
-  const r = await pausePlay(f, ref, io.json ? undefined : (line) => io.print(dim(line)));
+/** One thing that starts the play and isn't its own: what it is, what stops with it, and the question. */
+export function alsoLines(x: AlsoStarts, width: number): string[] {
+  return ["", ...wrap(`${alsoName(x)}, can still start this one.`, width).map(yellow), ...x.starts.flatMap((y) => bullet(`would pause: ${startName(y)}`, width)), ...wrap(x.stops, width - 2).map((l) => `  ${l}`)];
+}
+
+/** `ask`: a person is at the terminal, so each thing that isn't the play's own is put to them. Without it (cron, a script, --json) each is left running and named. */
+export async function pauseCommand(f: Factory, io: Out, ref: PlayRef, opts: { also?: readonly string[]; ask?: () => Asker } = {}): Promise<number> {
+  const { ask } = opts;
+  const r = await pausePlay(f, ref, {
+    also: opts.also,
+    ...(io.json ? {} : { say: (line: string) => io.print(dim(line)) }),
+    ...(ask && !io.json ? { ask: async (x: AlsoStarts) => {
+      for (const l of alsoLines(x, termWidth())) io.print(l);
+      const asker = ask();
+      try {
+        return yesOr(await asker.question(`Pause ${x.kind === "schedule" ? "this schedule" : "this whole workflow"} too? [y/N] › `), false);
+      } finally {
+        asker.close();
+      }
+    } } : {}),
+  });
   if (io.json) io.emit({ command: "pause", ...r });
   else for (const l of pauseLines(r, termWidth())) io.print(l);
   return r.proven ? 0 : 1;

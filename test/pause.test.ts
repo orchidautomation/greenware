@@ -5,10 +5,11 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { pauseArgs } from "../src/clay/live-pause.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
-import { pauseLines, previewLines, resumeCommand } from "../src/cli/pause.ts";
+import { addResource } from "../src/clay/resources.ts";
+import { pauseCommand, pauseLines, previewLines, resumeCommand } from "../src/cli/pause.ts";
 import { clientDir, type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
-import { pausePath, provenPause } from "../src/core/pause-record.ts";
-import { pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
+import { loadPause, pausePath, provenPause, savePause } from "../src/core/pause-record.ts";
+import { type AlsoStarts, pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 import { addRuns, addWorkflow, editPublished, editTwin, publishedPlay, republishWith, sendStep, twinState } from "./twin-post-publish.ts";
@@ -43,6 +44,25 @@ const status = (id: string) => Object.values(twinState(f).workflows).flatMap((w)
 const sent = () => readFileSync(join(clientDir(f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args?: string[]; class?: string; denied?: string | null; confirmedBy?: string; exitCode?: number }).filter((l) => l.args?.join(" ").includes('"status":') && l.exitCode !== undefined);
 const o = () => ({ factory: f, client: loadClient(f, "acme"), stage: "human" as const, mode: "twin" as const, play: ref });
 const text = (lines: string[]) => lines.join("\n");
+/** A Clay schedule this login made. `play`: the play the registry says made it. */
+const DIGEST = "00000000-0000-4000-8000-0000000000aa";
+const addSchedule = (prompt: string, play?: string) => {
+  editTwin(f, (s) => {
+    const life = (s.lifecycles ??= { seq: 0, signals: {}, schedules: {}, alerts: {}, subscribed: {} } as never);
+    life.schedules[DIGEST] = { id: DIGEST, name: "Digest", prompt, scheduleConfig: {}, status: "active", permissionMode: "tier_2", hasRun: false, nextRunAt: null, lastRunAt: null, createdAt: "2026-12-01T00:00:00Z", updatedAt: "2026-12-01T00:00:00Z" };
+  });
+  if (play) addResource(f, loadClient(f, "acme"), { kind: "schedule", id: DIGEST, name: "Digest", createdAt: "2026-12-01T00:00:00Z", stage: "human", play });
+};
+const scheduleStatus = () => (twinState(f).lifecycles!.schedules[DIGEST] as { status: string }).status;
+/** `gw pause` as the CLI runs it, with a person answering `answer` or nobody there. */
+const cli = async (opts: { also?: string[]; answer?: string | null; json?: boolean } = {}) => {
+  const out: string[] = [];
+  const asked: string[] = [];
+  const emitted: Record<string, unknown>[] = [];
+  const io = { json: opts.json ?? false, print: (l: string) => void out.push(l), emit: (x: unknown) => void emitted.push(x as Record<string, unknown>) };
+  const code = await pauseCommand(f, io, ref, { also: opts.also, ...("answer" in opts ? { ask: () => ({ question: async (q: string) => (asked.push(q), opts.answer ?? null), close: () => {} }) } : {}) });
+  return { code, out: out.join("\n"), asked, emitted };
+};
 
 test("pause stops the live trigger in Clay, reads it back, and records exactly what it stopped", async () => {
   const r = await pausePlay(f, ref);
@@ -78,11 +98,94 @@ test("every kind of live trigger is paused, one deleted in the draft but still p
   for (const t of types) expect(status(`trg_${t}`)).toBe("paused");
 });
 
-test("live workflows that call it are paused too, through a function in between; an unrelated one isn't", async () => {
+test("another live workflow that calls it is never stopped unasked: named, left running, not proven, with the command", async () => {
+  addWorkflow(f, "wf_nightly", "Nightly batch", { nodes: [{ id: "nd_c", name: "Call it", nodeType: "subworkflow_call", nodeConfig: { subworkflowId: wf } }, sendStep("nd_x", "Send the weekly report", { channel: "C1" })] });
+  addWorkflow(f, "wf_other", "Unrelated");
+  for (const json of [false, true]) {
+    const r = await cli({ json });
+    expect(r.code).toBe(1);
+    expect([status(trigger), status("trg_wf_nightly"), status("trg_wf_other")]).toEqual(["paused", "live", "live"]);
+    if (json) expect(r.emitted[0]).toMatchObject({ command: "pause", proven: false, alsoCommand: "gw pause acme/lookalikes --also wf_nightly", also: [{ id: "wf_nightly", play: null, starts: [{ id: "trg_wf_nightly" }], stops: expect.stringContaining('"Send the weekly report"') }] });
+    else {
+      expect(r.out).toContain("✗ acme/lookalikes is not proven stopped.");
+      expect(r.out.replace(/\s+/g, " ")).toContain('"Nightly batch" (wf_nightly), which no play here made, is still live and can start it');
+      expect(r.out.split("\n").at(-1)).toContain("gw pause acme/lookalikes --also wf_nightly");
+    }
+  }
+  expect(sent().length).toBe(1); // only the play's own trigger was ever sent
+  expect(provenPause(f, ref)).toBeNull();
+});
+
+test("a person is asked about each, after the play's own triggers are paused, and told what else stops", async () => {
+  addWorkflow(f, "wf_a", "Batch A", { nodes: [{ id: "nd_c", name: "Call it", nodeType: "subworkflow_call", nodeConfig: { subworkflowId: wf } }, sendStep("nd_x", "Send the weekly report", { channel: "C1" })] });
+  addWorkflow(f, "wf_b", "Batch\u001b[2K B", { calls: wf });
+  addResource(f, loadClient(f, "acme"), { kind: "workflow", id: "wf_a", name: "Batch A", createdAt: "2026-12-01T00:00:00Z", stage: "build", play: "acme/weekly" });
+  const seen: Array<[AlsoStarts, string | undefined]> = [];
+  const r = await pausePlay(f, ref, { ask: async (x) => (seen.push([x, status(trigger)]), x.id === "wf_a") });
+  expect(seen.map(([x, own]) => [x.id, x.play, own])).toEqual([["wf_a", "acme/weekly", "paused"], ["wf_b", null, "paused"]]);
+  // A yes to one is not a yes to the other.
+  expect([status("trg_wf_a"), status("trg_wf_b")]).toEqual(["paused", "live"]);
+  expect(r).toMatchObject({ proven: false, alsoCommand: "gw pause acme/lookalikes --also wf_b" });
+  editTwin(f, (s) => void (s.workflows.wf_a!.triggers[0]!.status = "live"));
+  for (const answer of ["", "n", null]) expect((await cli({ answer })).code).toBe(1);
+  expect([status("trg_wf_a"), status("trg_wf_b")]).toEqual(["live", "live"]);
+  const yes = await cli({ answer: "y" });
+  expect(yes).toMatchObject({ code: 0, asked: ["Pause this whole workflow too? [y/N] › ", "Pause this whole workflow too? [y/N] › "] });
+  expect(yes.out.replace(/\s+/g, " ")).toMatch(/"Batch A" \(wf_a\), the play acme\/weekly, can still start this one\..*Everything else it does stops too: "Send the weekly report"/);
+  expect(yes.out).not.toContain("\u001b[2K");
+});
+
+test("--also stops exactly the ones it names; one that turned up since is left running and named", async () => {
+  addWorkflow(f, "wf_a", "Batch A", { calls: wf });
+  const { alsoCommand } = await pausePlay(f, ref);
+  expect(alsoCommand).toBe("gw pause acme/lookalikes --also wf_a");
+  addWorkflow(f, "wf_b", "Batch B", { calls: wf });
+  addWorkflow(f, "wf_other", "Unrelated");
+  const r = await cli({ also: ["wf_a", "wf_other"] });
+  expect(r.code).toBe(1);
+  expect([status("trg_wf_a"), status("trg_wf_b"), status("trg_wf_other")]).toEqual(["paused", "live", "live"]);
+  expect(r.out).toContain("wf_other doesn't start acme/lookalikes, so nothing was done to it.");
+  expect(r.out.split("\n").at(-1)).toContain("--also wf_b");
+  expect((await cli({ also: ["wf_b"] })).code).toBe(0);
+  // Resume undoes both, and only those.
+  const p = previewResume(f, ref);
+  expect(p.starts.map((x) => x.id).sort()).toEqual([trigger, "trg_wf_a", "trg_wf_b"].sort());
+  await resumePlay(f, ref, p);
+  expect([status(trigger), status("trg_wf_a"), status("trg_wf_b")]).toEqual(["live", "live", "live"]);
+});
+
+test("a yes lasts one run: the next pause asks again, and clayx refuses a start nobody agreed to", async () => {
+  addWorkflow(f, "wf_a", "Batch A", { calls: wf });
+  expect((await pausePlay(f, ref, { also: ["wf_a"] })).proven).toBe(true);
+  editTwin(f, (s) => void (s.workflows.wf_a!.triggers[0]!.status = "live"));
+  const send = () => clayx(pauseArgs("trigger", "pause", "trg_wf_a"), { ...o(), livePause: { action: "pause" } }).denied;
+  expect(send()).toContain("nobody agreed to stop it");
+  expect(await pausePlay(f, ref)).toMatchObject({ proven: false, also: [{ id: "wf_a" }] });
+  expect(status("trg_wf_a")).toBe("live");
+  // What resume would do with it: nothing, since someone started it again.
+  expect(previewResume(f, ref).starts.map((x) => x.id)).toEqual([trigger]);
+});
+
+test("the play's own Clay schedule is paused at once and resumed; one it didn't make is asked about first", async () => {
+  addSchedule(`Run workflow ${wf} every morning`, "acme/lookalikes");
+  expect(await pausePlay(f, ref)).toMatchObject({ proven: true, also: [], stopped: [{ id: trigger }, { id: DIGEST, kind: "schedule", own: true }] });
+  expect(scheduleStatus()).toBe("paused");
+  await resumePlay(f, ref, previewResume(f, ref));
+  expect(scheduleStatus()).toBe("active");
+  for (const play of [null, "acme/weekly"]) {
+    addResource(f, loadClient(f, "acme"), { kind: "schedule", id: DIGEST, name: "Digest", createdAt: "2026-12-01T00:00:00Z", stage: "human", play });
+    expect(await pausePlay(f, ref)).toMatchObject({ proven: false, alsoCommand: `gw pause acme/lookalikes --also ${DIGEST}`, also: [{ kind: "schedule", id: DIGEST, play }] });
+    expect(scheduleStatus()).toBe("active");
+  }
+  expect((await pausePlay(f, ref, { also: [DIGEST] })).proven).toBe(true);
+  expect(scheduleStatus()).toBe("paused");
+});
+
+test("workflows that call it are found through a function in between; an unrelated one isn't", async () => {
   addWorkflow(f, "wf_fn", "Route function", { calls: wf, fn: true });
   addWorkflow(f, "wf_outer", "Nightly batch", { calls: "workflow:wf_fn" });
   addWorkflow(f, "wf_other", "Unrelated");
-  const r = await pausePlay(f, ref);
+  const r = await pausePlay(f, ref, { also: ["wf_outer"] });
   expect(status("trg_wf_outer")).toBe("paused");
   expect(status("trg_wf_other")).toBe("live");
   expect(r.stopped.map((x) => [x.id, x.own])).toEqual([[trigger, true], ["trg_wf_outer", false]]);
@@ -260,9 +363,8 @@ test("a caller two paused plays share waits for the last of them", async () => {
   addWorkflow(f, "wf_both", "Calls both", { calls: wf });
   const second = { ...ref, id: "second" };
   cpSync(playDir(f, ref), playDir(f, second), { recursive: true });
-  await pausePlay(f, ref);
+  await pausePlay(f, ref, { also: ["wf_both"] });
   // The second play's pause found the caller stopped already.
-  const { loadPause, savePause } = await import("../src/core/pause-record.ts");
   const rec = loadPause(f, ref)!;
   savePause(f, second, { ...rec, play: "acme/second", starts: rec.starts.filter((x) => !x.own).map((x) => ({ ...x, ours: false })) });
   const p = previewResume(f, ref);

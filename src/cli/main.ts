@@ -239,12 +239,14 @@ Decide
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
       that stopped on it carries on; at Gate A, approve next
-  gw pause <client>/<play> [--json]
+  gw pause <client>/<play> [--also <id>]... [--json]
       stop a live play in Clay, now
-      pauses every trigger that starts its workflow, and those of the live
-      workflows that call it, then reads each one back. Says what still runs
-      (runs under way, people already in a sequence) and how to stop it. Exit 1
-      when something could still start it. A person's: refused inside a stage
+      pauses its own triggers and schedules and reads each one back. Then it
+      names each other live workflow or schedule that can still start it, says
+      what else stops with it, and asks. --also: yes to that one, by its id;
+      without a terminal the rest is left running. Says what still runs (runs
+      under way, people already in a sequence) and how to stop it. Exit 1 when
+      something could still start it. A person's: refused inside a stage
   gw resume <client>/<play> [--yes] [--json]
       start again what gw pause stopped, and nothing else
       shows what changed in Clay since, then asks. --yes answers the prompt, at
@@ -1506,7 +1508,8 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "pause": {
       const { pauseCommand } = await import("./pause.ts");
-      return pauseCommand(f, io, existingPlay(f, need(p.positional[0], "play")));
+      const { ttyAsker } = await import("./tty.ts");
+      return pauseCommand(f, io, existingPlay(f, need(p.positional[0], "play")), { also: p.list("also"), ...(process.stdin.isTTY === true ? { ask: ttyAsker } : {}) });
     }
     case "resume": {
       const { resumeCommand } = await import("./pause.ts");
@@ -2416,7 +2419,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     if (ask) {
       const { pauseCommand, pauseThese } = await import("./pause.ts");
       const { ttyAsker } = await import("./tty.ts");
-      return pauseThese(sending.map((x) => x.live.play), ttyAsker, (ref) => pauseCommand(f, { json: false, print: (l) => console.log(l), emit: () => {} }, ref));
+      return pauseThese(sending.map((x) => x.live.play), ttyAsker, (ref) => pauseCommand(f, { json: false, print: (l) => console.log(l), emit: () => {} }, ref, { ask: ttyAsker }));
     }
     return 0;
   }

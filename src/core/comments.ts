@@ -46,6 +46,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "herdr open": ["its Herdr tab runs it", "its agent needs you"],
 
   pause: ["once that is fixed"],
+  "pause --also": ["also stops what is named above"],
   resume: ["when it should run again"],
 
   "client add --domain": [...DOCTOR, START, "or gw start", "or gw start for a guided setup", "add a client first", "then gw client login"],
