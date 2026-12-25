@@ -38,7 +38,8 @@ export type ReadJson = (args: string[]) => unknown;
 /**
  * What a step may do. Known: `sends` sends or writes outside Clay; `saves` can add a record to Audiences; `changes`
  * only updates one that exists. Not known: `unproven` is a function or an agent Clay doesn't show in full, which a
- * person may declare read-only; `spreads` is a write to Audiences that something live may start from; `unsure` is any other step Greenware can't judge; `unread` is the draft itself.
+ * person may declare read-only; `spreads` is a write to Audiences that something live may start from; `unsure` is any
+ * other step Greenware can't judge; `unread` is the draft itself.
  */
 export type WriteKind = "sends" | "saves" | "changes" | "spreads" | "unproven" | "unsure" | "unread";
 /** What a step is known to do. Only for telling a table's writing column from one a person may settle. */
@@ -310,7 +311,7 @@ function everyRow(read: ReadJson, args: readonly string[]): Raw[] | null {
  * and tables, whose source is only on the table itself. A draft's own trigger isn't live, so a play never stops itself.
  */
 function startsFromAudiences(read: ReadJson): string | null {
-  const named = (x: Raw) => `"${(str(x.name).trim() || str(x.id)).replace(/[\s\p{Cc}]+/gu, " ").slice(0, 80)}"`;
+  const named = (x: Raw) => `"${(str(x.name).trim() || str(x.id)).replace(/[\s\p{Cc}]+/gu, " ").replaceAll('"', "'").slice(0, 80)}"`;
   const unread = (what: string) => `Clay didn't show every ${what} in this workspace, so something live may start from Audiences`;
 
   const triggers = ["workflows", "triggers", "list"];

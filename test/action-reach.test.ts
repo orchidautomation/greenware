@@ -4,9 +4,8 @@ import { join } from "node:path";
 import catalog from "../src/clay/action-catalog.json" with { type: "json" };
 import { actionReach, REVIEWED_INSIDE, REVIEWED_OUTSIDE, WRITE_WORDS } from "../src/clay/action-reach.ts";
 import { sha256 } from "../src/core/fsutil.ts";
-import { draftWrites, stepWrites, type WriteStep } from "../src/core/draft-reach.ts";
+import { draftWrites, stepWrites, type WriteStep, leavesClay } from "../src/core/draft-reach.ts";
 import { type DoorSwitch, nodeFacts, nodeReach } from "../src/core/golive.ts";
-import { leavesClay } from "../src/core/test-guard.ts";
 import { catalogChanges, catalogText, recordActions, type RecordedAction } from "../scripts/record-clay-actions.ts";
 
 /** What a test run can reach outside Clay (ORCHID-752): a step runs for real, so only a proven read is "inside". */

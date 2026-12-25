@@ -27,7 +27,7 @@ import { refuseInStage } from "./questions.ts";
 export const READ_ONLY_FILE = "read-only-functions.json";
 
 export const ReadOnlyFunctions = z.object({
-  functions: z.array(z.object({ 
+  functions: z.array(z.object({
     id: z.string().regex(/^[tc]_[A-Za-z0-9_-]+$/), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1),
     /** The fingerprint of what Clay showed of it then. */
     seen: z.string().min(1),
