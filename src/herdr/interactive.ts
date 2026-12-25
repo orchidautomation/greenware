@@ -5,7 +5,7 @@ import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, Fact
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, recordGatePreview, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, openGateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
@@ -298,12 +298,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // What the person is shown below. A popup can sit open for hours: if the play's gate artifacts change
       // meanwhile (rejected and replanned from the maestro or the CLI), a keypress would decide a review they
       // never saw, so a decision is taken only against the artifacts shown here.
-      const shown = reviewedHash(f, play, gate);
-      // Record the digests behind the hash too, so a refused --expect can name the files that changed.
-      recordGatePreview(f, play, gate);
+      const files = reviewedHash(f, play, gate);
+      // At Gate B the hash also covers the steps as Clay shows them now, so those are the ones printed below.
+      const { hash: shown, steps } = openGateReview(f, play, gate);
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
       const decide = async (d: Parameters<typeof decideGate>[2], before?: HeldWords): Promise<void> => {
-        if (shown === null || reviewedHash(f, play, gate) !== shown) {
+        if (shown === null || reviewedHash(f, play, gate) !== files) {
           say(`${refString(play)} changed while this popup was open, so nothing was decided. Open the gates popup again to review what is there now.`, red);
           refused = true;
           return;
@@ -376,7 +376,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (play.deliverable !== "workflow") {
         say(plainText(play.statusMessage ?? ""));
         say(plainText(clayTarget(f, play)));
-        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", steps)) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         for (const file of gateArtifacts(play.deliverable, gate)) {
           console.log(bold(file));
           say(read(file), undefined, 0);
@@ -404,7 +404,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       } else {
         say(plainText(play.statusMessage ?? ""));
         // The engine's records (verification.json, contract.json, audit.json), not the agents' prose about them.
-        for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        for (const l of gateReviewLines(f, play, "B", steps)) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         say(`full review, in ${dir}: ${gateReviewFiles(f, play, "B").join(", ")}`, dim);
       }
       // The same warning the board and gw show give: a measured cost above a cap a person set.

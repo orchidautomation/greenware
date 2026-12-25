@@ -1,3 +1,4 @@
+import { mayHoldKey } from "./http-step.ts";
 import { secretKinds } from "./secrets.ts";
 
 /**
@@ -37,7 +38,7 @@ export function lookupAddress(given: string, more: readonly (readonly [string, s
     if (fields.some(([name, value], i) => !name || asksOtherwise(name) || /[{}]/.test(name + (value ?? "")) || fields[i + 1]?.[0] === name)) return null;
     const address = `${url.origin}${url.pathname}${fields.length ? `?${fields.map(([name, value]) => `${encodeURIComponent(name)}=${value === null ? ROW : encodeURIComponent(value)}`).join("&")}` : ""}`;
     // One that holds a key would put it in a record, a command and a message.
-    return address.length <= LONGEST && !secretKinds(address).length ? address : null;
+    return address.length <= LONGEST && !secretKinds(address).length && !mayHoldKey(url.hostname, url.pathname, fields) ? address : null;
   } catch {
     return null; // not an address, or not written as one
   }

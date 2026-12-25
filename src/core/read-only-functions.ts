@@ -40,7 +40,7 @@ import { withClientLock } from "./standards.ts";
 export const READ_ONLY_FILE = "read-only-functions.json";
 
 export const ReadOnlyFunctions = z.object({
-  functions: z.array(z.object({ 
+  functions: z.array(z.object({
     id: z.string().refine((id) => /^[tc]_[A-Za-z0-9_-]+$/.test(id) || lookupAddress(id) === id), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1),
     /** What Clay answered to each read of it then: a fingerprint, or that it doesn't show this. */
     seen: z.record(z.string(), z.string().min(1)),
@@ -118,6 +118,8 @@ const HOLDS: [string, (body: Raw, id: string) => boolean][] = [
   ["claygents get", (body, id) => typeof body.id === "string" && bareId(body.id) === bareId(id)],
   ["functions get", (body, id) => typeof body.id === "string" && bareId(body.id) === bareId(id)],
   ["workflows graph get", (body) => isRecord(body.summary) || Array.isArray(body.nodes)],
+  // A published version has steps.
+  ["workflows snapshots get", (body) => Array.isArray(body.nodes) && body.nodes.length > 0],
 ];
 /** The keys an error's own body has. A run that failed has an `error` too, beside everything else about it. */
 const ERROR_ONLY = new Set(["error", "message", "code", "status", "statusCode", "details", "hint", "retryable", "requestId", "ok", "success"]);
@@ -146,6 +148,43 @@ const COLUMNS = "tables columns get";
 const keep = (part: string, answer: unknown, whole: boolean): string =>
   typeof answer === "string" ? answer : answer === null || answer === undefined ? "not shown" : sha256([canonical(whole && part === COLUMNS ? without(rowsOf(answer) ?? answer, new Set([...COUNTS, "updatedAt"])) : without(answer, COUNTS))]);
 
+/** Rows in one order, whatever order Clay lists them in. */
+export const inOrder = <T>(rows: readonly T[]): T[] => rows.map((row) => [canonical(row), row] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => row);
+
+/** What Clay's help calls a setting of a column, a source, an agent or a tool: whatever is in there counts, a number or a time included. */
+const SETTINGS: ReadonlySet<string> = new Set(["settings", "config", "inputSchema", "outputSchema", "search", "audience"]);
+/** Lists that say the same in any order. */
+const ANY_ORDER: ReadonlySet<string> = new Set(["data", "tools", "sources"]);
+const FIGURES = "(?:run|row|record|call|execution|credit|error|success|failure)s?";
+const FIGURE = new RegExp(`^(?:num|total)(?:Source)?${FIGURES}$|^${FIGURES}(?:Count|Total|Used|Spent)$|^runs$`, "i");
+/** Beside those settings: when it was made, edited or last ran, and how much it has run. `maxRuns` or `retryCount` is a setting. */
+const isUse = (key: string, v: unknown): boolean =>
+  (/^(?:created|updated|modified|edited|last[A-Z][A-Za-z]*)At$/.test(key) && (v === null || typeof v === "string" || typeof v === "number")) ||
+  (typeof v === "number" && FIGURE.test(key));
+/** What it is set to do, without its use. A field nobody knows counts. */
+const setTo = (v: unknown, key = ""): unknown => {
+  if (SETTINGS.has(key)) return v;
+  if (Array.isArray(v)) return ANY_ORDER.has(key) ? inOrder(v.map((x) => setTo(x))) : v.map((x) => setTo(x));
+  return isRecord(v) ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (isUse(k, x) ? [] : [[k, setTo(x, k)]]))) : v;
+};
+
+/**
+ * One answer about a function or a Claygent as a short text that changes when what it does may have, and not when it
+ * runs. Of a workflow function that is the version its callers run. Undefined for a read that failed, and for one that
+ * says nothing of its own.
+ */
+export function contentOf(args: readonly string[], answer: unknown): string | undefined {
+  const part = partOf(args);
+  if (args[0] === "workflows") return part === "workflows get" && answer !== undefined ? (isRecord(answer) && typeof answer.publishedSnapshotId === "string" ? answer.publishedSnapshotId : "not published") : undefined;
+  if (answer === undefined || typeof answer === "string") return answer;
+  if (answer === null) return "not shown";
+  // Of what Clay shows only from outside, the time of the last edit is all that tells of one.
+  const outside = part === COLUMNS || (isRecord(answer) && isRecord(answer.version) && Array.isArray(answer.tools)) ? undefined : isRecord(answer) ? answer.updatedAt : undefined;
+  // Clay puts its workspace around every answer, and somebody may rename that one.
+  const own = isRecord(answer) && isRecord(answer.workspace) ? { ...answer, workspace: answer.workspace.id } : answer;
+  return sha256([canonical({ is: setTo(own), ...(outside === undefined ? {} : { edited: outside }) })]).slice(0, 16);
+}
+
 const some = (names: readonly string[], one: string) => `the ${one}${names.length === 1 ? "" : "s"} ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 const doing = (rows: readonly Raw[]) => rows.filter((c) => c.type !== "basic" && c.type !== "source").map((c) => `"${plain(c.name) || plain(c.id)}"${isRecord(c.settings) && plain(c.settings.actionKey) ? ` (${plain(c.settings.actionKey)})` : ""}`);
 /** What one answer shows, in a few words. */
@@ -170,7 +209,9 @@ export function whatClayShows(id: string, readClay: (args: string[]) => unknown)
     const agent = read(["claygents", "get", id]);
     const a = isRecord(agent) ? agent : {};
     const version = isRecord(a.version) ? a.version : {};
-    const whole = a.id === id && typeof version.id === "string" && typeof version.number === "number" && Array.isArray(a.tools) && typeof a.prompt === "string" && a.prompt.trim() !== "";
+    // What an MCP server or a function it calls does can change while the agent stays the same.
+    const own = Array.isArray(a.tools) && a.tools.every((x) => isRecord(x) && (x.type === "document_source" || x.type === "integration"));
+    const whole = a.id === id && typeof version.id === "string" && typeof version.number === "number" && own && typeof a.prompt === "string" && a.prompt.trim() !== "";
     const has = Array.isArray(a.tools) ? (a.tools.length ? `the ${a.tools.length} tool${a.tools.length === 1 ? "" : "s"} it has now` : "no tools now") : "tools Clay doesn't show";
     return {
       unread: agent === undefined, seen: { "claygents get": keep("claygents get", agent, whole) }, showed: inWords("claygents get", agent), whole,

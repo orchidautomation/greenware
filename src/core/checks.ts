@@ -1,7 +1,7 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, extractTestRuns, mayStillLand, refusedOnApproval, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
@@ -34,9 +34,12 @@ import { runSearch } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
+import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
+import { capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, earlierPublishes, NO_ACCESS, NO_ANSWER, notLiveCommand, type Refused, reopenForDraft, settleSeenLive, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { liveWaysOn, WENT_LIVE } from "./live-version.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
+import { firstLiveCheck } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -597,8 +600,52 @@ function snapshotRecord(s: Record<string, unknown>) {
 }
 
 const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
-const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
+const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional(), refused: z.boolean().optional() });
+/**
+ * `draft`: Clay refused the draft itself and shows nothing live, so the play goes back to Build instead of waiting for a
+ * retry. `unclear`: Clay's reasons, when they don't show whether the draft is at fault; a person decides. `waits`: the
+ * refusal, while an earlier publish may still put the draft live; the next Publish goes on from it.
+ */
+type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]> };
+
+/**
+ * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
+ * Clay gives no verdict, because a check that couldn't be read says nothing about the draft.
+ */
+export function clayDraftErrors(f: Factory, play: PlayState, stage: "human" | "publish"): string[] {
+  const snap = snapshotOf(f, play);
+  if (!snap) return []; // Gate B and Publish refuse a missing snapshot themselves
+  const r = clayx(["workflows", "graph", "validate", snap.workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+  const verdict = z.object({ valid: z.boolean(), errors: z.array(z.object({ message: z.string() })).catch([]) }).safeParse(r.json);
+  if (!verdict.success) throw new ClayUnavailableError(`clay workflows graph validate gave no verdict on ${snap.workflowId} (exit ${r.exitCode}): ${errorMessage(r.stderr) || "no answer"}`);
+  if (verdict.data.valid) return [];
+  const found = verdict.data.errors.map((e) => e.message.replace(/\s+/g, " ").trim().slice(0, 400)).filter(Boolean);
+  return found.length ? found : ["Clay says the draft isn't valid and names no error"];
+}
+
+/** The same, for a refusal that already has Clay's reason: null when Clay gives no verdict. */
+function draftErrorsIfRead(f: Factory, play: PlayState): string[] | null {
+  try {
+    return clayDraftErrors(f, play, "publish");
+  } catch (e) {
+    if (e instanceof ClayUnavailableError) return null;
+    throw e;
+  }
+}
+
+/** Clay refused to convert the group: sorted as a refused workflow is, once Clay shows that nothing was converted. */
+function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, failure: string, answer: Parameters<typeof draftRefusal>[0]): PublishResult {
+  const refusal = draftRefusal(answer, draftNames(snap));
+  if (!refusal) return { ok: false, error: `${failure}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
+  const found = refusal.about === "access" ? null : draftErrorsIfRead(f, play);
+  // A conversion leaves a new source snapshot, so the tested one being the latest shows there was none.
+  const now = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+  const latest = (now.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id;
+  if (now.exitCode !== 0 || latest !== snap.snapshotId) return { ok: false, error: `Clay refused the draft (${capReasons(refusal.reasons).join("; ")}), but Clay didn't confirm that nothing was converted (snapshots list exit ${now.exitCode}, latest ${latest ?? "unknown"}). gw retry reads Clay before anything is sent again.` };
+  const reasons = capReasons([...refusal.reasons, ...(found ?? [])]);
+  if (draftAtFault(refusal, found)) return { ok: false, error: `Clay refused the draft: ${reasons[0]}`, draft: { reasons } };
+  return { ok: false, error: personDecides(play, refusal, failure, "Nothing was converted"), unclear: reasons };
+}
 
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
@@ -612,7 +659,8 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash, approvedAt: approval.at };
   if (existsSync(journal)) {
     const prior = readJson(journal, FunctionSubmission);
-    if (!prior.receipt && !prior.requestId && !sameApproval(prior, approval)) rmSync(journal);
+    // A request that was denied, or that Clay refused once approved, converted nothing: a new approval starts over.
+    if (!prior.receipt && (prior.refused || !prior.requestId) && !sameApproval(prior, approval)) rmSync(journal);
     else {
       submission = prior;
       if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
@@ -634,9 +682,9 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     if (result.exitCode) {
       const id = approvalRequestId(result.stderr);
       if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) {
-        if (!definitelyNotAccepted(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
+        if (mayStillLand(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
         rmSync(journal);
-        return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
+        return functionRefused(f, play, snap, `publish-as-function failed: ${errorMessage(result.stderr)}`, result);
       }
       submission.requestId = id;
       writeJson(journal, submission);
@@ -656,7 +704,13 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     }).safeParse(read.json);
     if (read.exitCode || !request.success) return { ok: false, error: `Cannot confirm the action and target of Clay approval ${id}. Inspect it in Clay; no resubmission.` };
     if (!request.data.decision) return { ok: false, error: `Clay approval ${id} is pending. Check that the source is still snapshot ${snap.snapshotId} before deciding it in Clay; gw retry reads that decision without submitting again.` };
-    if (request.data.decision === "denied") return { ok: false, error: `Clay approval ${id} was denied. The function was not confirmed; this play will not resubmit it.` };
+    const answer = request.data.decision === "denied" ? null : refusedOnApproval(request.data.result);
+    if (request.data.decision === "denied" || answer) {
+      submission.refused = true;
+      writeJson(journal, submission);
+      if (answer) return functionRefused(f, play, snap, `Clay refused the conversion once approval ${id} was given: ${errorMessage(answer.stderr)}`, answer);
+      return { ok: false, error: `Clay approval ${id} was denied, so nothing was converted, and this play will not resubmit it under this approval. ${reopenForDraft(play)} has Build change it, and asks you again` };
+    }
     const receipt = z.union([
       FunctionReceipt,
       z.object({ status: z.number().min(200).max(299).optional(), body: z.union([FunctionReceipt, z.object({ result: FunctionReceipt }).transform((v) => v.result)]) }).transform((v) => v.body),
@@ -801,8 +855,9 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
     );
+    settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
     recordFunctionContracts(f, play, snap.workflowId, (args) => {
       const r = clay(f, play, "publish", args);
@@ -810,6 +865,11 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       return r.json;
     });
     return { ok: true, versionNumber: version?.number ?? null } as const;
+  };
+  /** The version is live as sent, but doesn't hold what Gate B approved: not recorded, and a person acts in Clay. */
+  const liveButWrong = (snapshotId: string, back: Parameters<typeof wentLiveWrong>[2]): PublishResult => {
+    settleSeenLive(f, play, snapshotId, true);
+    return { ok: false, error: wentLiveWrong(snap.workflowId, snapshotId, back) };
   };
   const edits = goLiveEdits(f, play);
   if (typeof edits === "string") return { ok: false, error: `${edits}; nothing was changed or published. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
@@ -822,9 +882,62 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (goesLive && before.publishedSnapshotId === goesLive) {
     if (!edits.length) return record(before, null, true);
     const back = readBackPublished(f, play, snap.workflowId, edits);
-    if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, goesLive, back) };
+    if (typeof back === "string" || back.errors.length) return liveButWrong(goesLive, back);
     return record(before, null, true, back.applied);
   }
+  // Clay refused a draft of this play before: what is live now is a publish that landed late, and a second would hide it.
+  if (play.publishRefused && before.publishedSnapshotId) return { ok: false, error: `${WENT_LIVE}: ${snap.workflowId} at snapshot ${before.publishedSnapshotId}. An earlier publish may have landed late, or somebody published it in Clay. Nothing more was published. ${liveWaysOn(play, `gw retry ${refString(play)}`)}` };
+  let publishing = goesLive ?? snap.snapshotId;
+  /** golive.md's edits as read back from the draft `publishing` is a snapshot of. */
+  let goingLive: AppliedEdit[] = [];
+  const readsFirst = "gw retry reads the workflow before publishing again, so it never publishes a second version of this draft";
+  /** A publish Clay didn't accept: what is live is read from Clay, never worked out from the failure. */
+  const notPublished = (failure: string, refusal: Refused | null): PublishResult => {
+    /** What a read of the workflow settles by itself: null when Clay shows nothing live. */
+    const settled = (applied: () => AppliedEdit[] | Parameters<typeof wentLiveWrong>[2]): PublishResult | null => {
+      const now = readWorkflow();
+      if (typeof now === "string") return { ok: false, error: `${failure}, and gw ${now}. A version may be live; ${readsFirst}.` };
+      if (now.publishedSnapshotId === publishing) {
+        const held = applied();
+        return Array.isArray(held) ? record(now, null, true, held) : liveButWrong(publishing, held);
+      }
+      return now.publishedSnapshotId ? { ok: false, error: `${failure}, and Clay shows ${snap.workflowId} live at another snapshot, ${now.publishedSnapshotId}. Nothing was recorded, and the play stays here while that version is live: look at it in Clay and unpublish it if it shouldn't run, then gw retry.` } : null;
+    };
+    const readBack = (): AppliedEdit[] | Parameters<typeof wentLiveWrong>[2] => {
+      if (!edits.length) return [];
+      const back = readBackPublished(f, play, snap.workflowId, edits);
+      return typeof back === "string" || back.errors.length ? back : back.applied;
+    };
+    const first = settled(readBack);
+    if (first) return first;
+    if (!refusal) return { ok: false, error: `${failure}. Clay shows no published version; ${readsFirst}.` };
+    // Until every publish of this draft has a known answer, the draft stays as it was sent: what goes live is the draft
+    // as it is when Clay gets to it, so nobody may change it, neither gw nor Build.
+    const unsure = mayGoLive(f, play);
+    if (unsure) {
+      if (refusal.about === "access") return { ok: false, error: `${failure}. Clay shows no published version. ${NO_ACCESS}: fix that in Clay, then gw retry ${refString(play)} publishes the same draft` };
+      return { ok: false, error: `${failure}. ${unsure}`, waits: { snapshotId: snap.snapshotId, approvedAt: approval!.at, failure, about: refusal.about, reasons: refusal.reasons } };
+    }
+    const found = refusal.about === "access" ? null : draftErrorsIfRead(f, play);
+    const sent = goingLive.length ? goingLive : readBack();
+    if (edits.length) {
+      // Build and Verify get the draft as it was tested, in test mode, also when a person reopens Gate B from here.
+      const why = revertGoLive(f, play, snap, approval!.artifactHash, edits);
+      if (why) return { ok: false, error: `${failure}. Clay shows nothing live, but golive.md's edits are still in the draft and putting the tested values back failed: ${why}. The play stays here until they are back; gw retry tries again.` };
+    }
+    const goLive = edits.length > 0 && Boolean(found?.length) && draftErrorsIfRead(f, play)?.length === 0;
+    // Read once more, last of all: Clay may have shown the workflow late. A snapshot never changes, so what went live
+    // holds the values read back when it was made, although the draft holds the tested ones again.
+    const last = settled(() => sent);
+    if (last) return last;
+    const reasons = capReasons([...refusal.reasons, ...(found ?? [])]);
+    if (draftAtFault(refusal, found)) return { ok: false, error: failure, draft: { reasons, ...(goLive ? { goLive } : {}) } };
+    return { ok: false, error: personDecides(play, refusal, failure, "Clay shows no published version"), unclear: reasons };
+  };
+  // Clay refused this very draft on an earlier try, and Build couldn't have it yet: go on from that answer. Publishing it
+  // again would only be held or refused again.
+  const waits = play.refusalWaits;
+  if (waits && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);
@@ -833,7 +946,6 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
     return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
   };
-  let publishing = snap.snapshotId;
   if (!edits.length) {
     const why = tested();
     if (why) return { ok: false, error: why };
@@ -841,23 +953,31 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     const prepared = applyGoLive(f, play, snap, approval!.artifactHash, edits, tested);
     if (typeof prepared === "string") return { ok: false, error: prepared };
     publishing = prepared.goLiveSnapshotId;
+    goingLive = prepared.applied;
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
   // Workspaces that require approval for publishing answer with an approval request. Gate B is the
   // person's consent to publish this exact draft, so approve it (clayx checks action, workflow and Gate B).
   const pending = approvalRequestId(r.stderr);
+  const names = draftNames(snap);
   if (r.exitCode !== 0 && pending) {
     r = clay(f, play, "publish", ["approvals", "approve", pending]);
-    if (r.exitCode !== 0) return { ok: false, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
+    const refused = r.exitCode !== 0 ? r : refusedOnApproval(result);
+    if (refused) {
+      const refusal = draftRefusal(refused, names);
+      // Clay can answer with a request it already had, and that one runs nothing any more.
+      const decided = refusal || mayStillLand(refused) ? null : approvalDecision(f, play, pending);
+      if (decided && decided !== "unread") return notPublished(`Clay holds this publish on approval ${pending}, which is already ${decided}, so approving it does nothing. If gw retry ends here again, publish ${snap.workflowId} in Clay yourself, as it is: the next gw retry sees that and records it`, null);
+      return notPublished(`publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(refused.stderr)}`, refusal);
+    }
     out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
-  } else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
+  } else if (r.exitCode !== 0) return notPublished(`publish failed: ${errorMessage(r.stderr)}`, draftRefusal(r, names));
   // Clay's answer is a claim; only a read of the workflow shows what is live.
   const after = readWorkflow();
-  const retry = "gw retry reads the workflow before publishing again, so it never publishes twice";
-  if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${retry}.` };
-  if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${retry}.` };
+  if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${readsFirst}.` };
+  if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${readsFirst}.` };
   const claimed = out?.workflow?.publishedSnapshotId;
   if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
     const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
@@ -866,8 +986,46 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
   // What went live is read back from Clay, never assumed from the edit having been sent.
   const back = readBackPublished(f, play, snap.workflowId, edits);
-  if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, publishing, back) };
+  if (typeof back === "string" || back.errors.length) return liveButWrong(publishing, back);
   return record(after, out?.publishedVersion ?? null, false, back.applied);
+}
+
+/** A refusal a person has to sort out: something outside the draft, or an answer that doesn't show what it is about. */
+const personDecides = (play: PlayState, refusal: Refused, failure: string, shown: string): string =>
+  refusal.about === "access"
+    ? `${failure}. ${shown}. ${NO_ACCESS}: fix that in Clay, then gw retry ${refString(play)} publishes the same draft. If it's the draft after all, ${reopenForDraft(play)}`
+    : `${failure}. ${shown}. ${UNCLEAR}. If it is, ${reopenForDraft(play)}; if something else is, fix that, then gw retry ${refString(play)}`;
+
+const HeldRequest = z.object({ decision: z.enum(["approved", "denied"]).nullable(), result: z.unknown() });
+
+/** What Clay shows of a held publish: undecided (null), approved, denied, or that it couldn't be read. */
+function approvalDecision(f: Factory, play: PlayState, id: string): "approved" | "denied" | "unread" | "refused" | null {
+  const read = clay(f, play, "publish", ["approvals", "get", id]);
+  const request = HeldRequest.extend({ id: z.literal(id) }).safeParse(read.json);
+  if (read.exitCode !== 0 || !request.success) return "unread";
+  return request.data.decision === "approved" && refusedOnApproval(request.data.result) ? "refused" : request.data.decision;
+}
+
+/**
+ * Why a version may still go live although Clay just refused the draft, or null: an earlier publish of this play that
+ * waits for a decision in Clay, or one whose answer never came. No wait ends that, however long: only seeing the version
+ * live, the request denied, or a person who looked in Clay and recorded that it didn't happen.
+ */
+function mayGoLive(f: Factory, play: PlayState): string | null {
+  const { running, open, held } = earlierPublishes(f, play);
+  if (running) return `Another gw process is still publishing it, so the play stays here: gw retry ${refString(play)} once that has ended`;
+  // What became of an approval is read from its request.
+  const ask = open.filter((c) => c.args[0] !== "approvals");
+  for (const h of held) {
+    const decision = approvalDecision(f, play, h.id);
+    if (decision === "unread") return `Clay approval ${h.id} couldn't be read, and it may still publish this draft, so the play stays here: gw retry ${refString(play)} reads it again`;
+    if (!decision) return `Clay approval ${h.id} ${UNDECIDED}, so the play stays here: deny ${h.id} in Clay, then gw retry ${refString(play)}`;
+    if (decision === "approved" && !h.settled) ask.push(h.call);
+  }
+  if (!ask.length) return null;
+  const at = (c: { ts: string }) => `${c.ts.slice(0, 10)} ${c.ts.slice(11, 16)} UTC`;
+  const wf = snapshotOf(f, play)?.workflowId ?? "the workflow";
+  return `A publish sent at ${ask.map(at).join(" and ")} ${NO_ANSWER}, and Build doesn't get the draft until that is known. Look at ${wf} in Clay. If no version of it went live, record that: ${ask.map((c) => notLiveCommand(play, c)).join(" and ")}. Then, or if one is live, gw retry ${refString(play)}`;
 }
 
 /** Publish stopped because the live workflow doesn't hold what Gate B approved going live. It is live: a person acts in Clay. */

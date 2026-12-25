@@ -9,18 +9,23 @@ import { parseRef, playDir } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
- * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
- * (resolveInterruptedCall below) writes a resolution line. Nothing rewrites or deletes a line. Four kinds of line:
+ * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only resolveInterruptedCall
+ * below (`gw client resolve-call`, and Publish) writes a resolution line. Nothing rewrites or deletes a line. Four kinds of line:
  *
  * - A call record: what Clay answered (exitCode, denied, testRuns, …). Ledgers written before ORCHID-239 have only
  *   these, with no callId.
  * - A `started` line, appended before any call that can change Clay or spend credits reaches the CLI. Its call
  *   record carries the same callId. A started line with no call record is a call whose answer was never written:
  *   `gw` was killed, crashed or timed out mid-call, and Clay may have done the work and spent the credits.
- * - A `resolved` line (ORCHID-450): a person checked Clay and recorded whether an interrupted call happened. It has
- *   no play, stage or mode, so it is never a call record and never Verify evidence or a Build read-back.
+ * - A `resolved` line (ORCHID-450): a person checked Clay and recorded whether a call without an answer happened (one
+ *   that was interrupted, or that Clay never clearly answered), or gw saw the version live that a publish was sent for
+ *   (ORCHID-770). It has no play, stage or mode, so it is never a call record and never Verify evidence or a Build
+ *   read-back.
  * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
+
+/** The data a held test runs on, as Greenware's own receipt of the held call says (src/clay/held.ts): test rows, another run's data, or typed inputs. Without that receipt it counts as typed. */
+export interface HeldData { rows?: string[]; sourceRun?: string; typed?: true }
 
 /** A step a test could run that sends or writes outside Clay, or may: as the draft was when the test started (ORCHID-739). */
 export interface LeavingStep {
@@ -30,6 +35,16 @@ export interface LeavingStep {
   why: string;
   /** It is known to send. Without it, Greenware can't tell. */
   sends?: true;
+}
+
+/** What the test guard found of a step that calls a function or an agent, or that writes, when a test was asked for (ORCHID-752). Gate B compares it with what the step is by then. */
+export interface JudgedStep {
+  id: string;
+  /** Its own settings and wiring, and what Clay showed of each function and agent behind it (draft-reach.ts, stepsNow). */
+  step: string;
+  behind?: Record<string, string>;
+  /** `inside`: it wrote nothing. `saves`: only to Audiences. `leaves`: it might leave Clay when nothing holds it off. */
+  was: "inside" | "saves" | "leaves";
 }
 
 export interface LedgerCall {
@@ -47,6 +62,14 @@ export interface LedgerCall {
   heldTestId?: string;
   /** The approval request Clay held this call on. The line's own `args` then say what an approval would run (src/clay/held.ts). */
   heldRequest?: string;
+  /** The approval request Clay held a `workflows publish` on: nothing ran, and approving it publishes. */
+  heldPublish?: string;
+  /** Whether the call may still have gone through, on one that failed without Clay refusing it (exit 1, 5, 81). An older gw's line has none. */
+  unanswered?: boolean;
+  /** Clay took the approval and refused what was approved, so nothing was published although the call itself went well. */
+  refused?: true;
+  /** What became of a call without an answer (`unanswered` below). Read from its `resolved` line, never written here. */
+  resolution?: LedgerResolution;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
   /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
@@ -65,8 +88,12 @@ export interface LedgerCall {
   changedRows?: boolean;
   /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
   started?: string[] | null;
+  /** On the approval of a held test: what it runs on. Absent from an older gw. */
+  held?: HeldData;
   /** On a test: the steps it could run that may leave Clay, as the draft was then. Absent when the draft couldn't be read, and from an older gw. */
   leaves?: LeavingStep[];
+  /** On a test, refused ones too: what those steps were then. */
+  judged?: JudgedStep[];
 }
 
 export interface LedgerStart {
@@ -85,7 +112,7 @@ export interface LedgerStart {
   start?: string | null;
   /** After this the call can no longer be running: clayx's own time limit plus a margin. */
   deadline: string;
-  starts?: { leaves?: LeavingStep[] };
+  starts?: { leaves?: LeavingStep[]; judged?: JudgedStep[] };
   rowsChecked?: true;
 }
 
@@ -103,6 +130,19 @@ export interface LedgerResolution {
 
 export interface ResolvedCall extends LedgerStart {
   resolution: LedgerResolution;
+}
+
+/** The two calls that put a play's workflow live: `workflows publish`, and approving the request Clay held it on. */
+export const isPublishCall = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && ["workflows publish", "approvals approve"].includes(c.args.slice(0, 2).join(" "));
+
+/**
+ * Whether Clay left open what became of a call: it timed out, or failed without a clear refusal. A publish Clay accepted
+ * is open too, until a read shows it live. Calls from before v0.16.0 have no id to record an answer under.
+ */
+export function unanswered(c: LedgerCall): boolean {
+  if (!c.callId || c.denied || c.heldPublish || c.refused) return false;
+  if (c.exitCode === 0) return isPublishCall(c);
+  return c.unanswered ?? [1, 5, 81].includes(c.exitCode);
 }
 
 /** The longest note a resolution carries. */
@@ -181,12 +221,20 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
     else if (resolution) resolved.push({ ...s, resolution });
     else interrupted.push(s);
   }
+  for (const c of calls) {
+    const resolution = c.callId ? resolutions.get(c.callId) : undefined;
+    if (resolution && resolvable(c)) c.resolution = resolution;
+  }
   return { calls, interrupted, inFlight, resolved };
 }
 
+/** A publish Clay held has an answer, but whether the request went through once somebody approved it can be as open. */
+const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && c.heldPublish);
+
 /**
- * Appends a person's answer to an interrupted call: whether Clay did it. Only a call that is interrupted now can be
- * answered, and only once; the earlier lines are never touched. Throws a FactoryError naming why when it can't.
+ * Appends the answer to a call that has none: whether Clay did it. Only a call that was interrupted, or that Clay never
+ * clearly answered, can be answered, and only once; the earlier lines are never touched. Throws a FactoryError naming
+ * why when it can't.
  */
 export function resolveInterruptedCall(
   f: Factory,
@@ -194,18 +242,18 @@ export function resolveInterruptedCall(
   callId: string,
   outcome: ResolutionOutcome,
   o: { by: string; note?: string; now?: number; vouched?: Vouched },
-): ResolvedCall {
+): (LedgerStart | LedgerCall) & { resolution: LedgerResolution } {
   refuseSecrets(o.note, "--note", o.vouched);
   const now = o.now ?? Date.now();
   const ledger = readLedger(f, clientId, now);
-  const done = ledger.resolved.find((c) => c.callId === callId);
-  if (done) {
-    const r = done.resolution;
+  const answered = ledger.calls.find((c) => c.callId === callId);
+  const r = ledger.resolved.find((c) => c.callId === callId)?.resolution ?? answered?.resolution;
+  if (r) {
     throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
   }
   if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);
-  if (ledger.calls.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} has an answer from Clay, so there is nothing to resolve.`);
-  const call = ledger.interrupted.find((c) => c.callId === callId);
+  if (answered && !resolvable(answered)) throw new FactoryError(`Call ${callId} has an answer from Clay, so there is nothing to resolve.`);
+  const call = answered ?? ledger.interrupted.find((c) => c.callId === callId);
   if (!call) throw new FactoryError(`No call ${callId} in ${clientId}'s ledger. gw show <client>/<play> lists the calls that never answered.`);
   const ref = call.play ? parseRef(call.play) : null;
   const seen = outcome === "did-not-happen" && ref && existsSync(playDir(f, ref)) ? [...readMeter(f, ref, call.mode).runs.values()].filter((r) => r.found === callId).map((r) => r.runId) : [];

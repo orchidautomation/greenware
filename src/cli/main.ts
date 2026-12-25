@@ -9,7 +9,7 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, gateACommand, isGateApproved, openGateReview, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -88,6 +88,12 @@ Run and watch
       advance every ready play, or one
       (--detach needs one). Without one, a play whose idea names another client
       is left and named: only gw run <client>/<play> starts it
+  gw resume [--detach] [--json]
+      after a reboot: go on with every play whose run died
+      (the machine went down, gw was killed, a terminal closed). Leaves, with
+      the reason, plays that are running, that wait for you, that you stopped
+      and that nobody started. One at a time, --detach in the background;
+      a damaged play is named and never run
   gw status [<client>] [--json [--full]] [--watch]
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's
@@ -193,7 +199,8 @@ Decide
       --max-fanout <N>: does nothing, and says so; old commands still work.
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
-      both hashes and the changed files, if the artifacts moved since
+      what changed, if the files moved since or (B) Clay shows other steps.
+      Without it, B counts the last review somebody opened
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
@@ -602,11 +609,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const replan = gateReplan(f, play);
   const found = forReader(nextStep(f, play, run));
   // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
-  const gateAHash = play.stage === "gate_a" ? recordGatePreview(f, ref, "A") : null;
+  const gateAHash = play.stage === "gate_a" ? openGateReview(f, ref, "A").hash : null;
   const next = !replan && found.gate && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, found.gate.asks, gateAHash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
+  let reviewed: string | undefined;
+  /** An approval of Gate B names the review printed here: without its hash it is about whichever was opened last. */
+  const withHash = (command: string) => (reviewed && command.startsWith("gw approve ") ? `${command} --expect ${reviewed}` : command);
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
@@ -686,12 +696,13 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
-    const hash = recordGatePreview(f, ref, "B");
+    const { hash, steps } = openGateReview(f, ref, "B");
     if (hash) {
+      reviewed = hash;
       say(dim(`gate B hash ${hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
-    for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", steps)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
@@ -709,11 +720,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${withHash(forPerson(a.command))}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "show");
-  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext({ ...step, command: withHash(step.command) }, width)}`);
   return 0;
 }
 
@@ -1129,6 +1140,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;
+    }
+    case "resume": {
+      const { resumeCommand } = await import("./resume.ts");
+      return resumeCommand(f, io, p.bool("detach"));
     }
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));

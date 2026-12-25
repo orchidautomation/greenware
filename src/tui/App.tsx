@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, recordGatePreview, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, openGateReview, WordsRefused } from "../core/gates.ts";
 import { askLines, type Consents, type GateAList, gateAList, withConsents } from "../core/gate-asks.ts";
 import { gateSummary, plainText } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
@@ -455,14 +455,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
+      // This reads the steps from Clay and keeps the list the hash covers, which the Review tab then shows.
+      const { hash, steps } = openGateReview(f, row.play, gate);
       let list: GateAList | null = null;
       try {
         list = gate === "A" ? gateAList(f, row.play) : null;
       } catch (e) {
         return say(`Gate A can't be approved here: ${(e as Error).message}`);
       }
-      const summary = [gateSummary(f, row.play, gate), ...(list && (list.asks.length || list.accepts.length || list.waits.length || list.risks.length || list.settled) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
-      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: recordGatePreview(f, row.play, gate), consents: list ? withConsents(list.asks) : {} });
+      const summary = [gateSummary(f, row.play, gate, steps), ...(list && (list.asks.length || list.accepts.length || list.waits.length || list.risks.length || list.settled) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash, consents: list ? withConsents(list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);

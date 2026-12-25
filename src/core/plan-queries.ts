@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { publishedObject } from "../clay/soql-fields.ts";
-import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlDoubts, soqlLeftOut, soqlNever, soqlProblems, type SoqlQuery, soqlTests, soqlWanted, withSubqueries } from "../clay/soql.ts";
+import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlApart, soqlDoubts, soqlLeftOut, soqlNever, soqlProblems, type SoqlQuery, soqlSides, soqlTests, soqlWanted, STAYS, withSubqueries } from "../clay/soql.ts";
 import { simulatedLookupGap, simulatedObjects, simulatedSoqlGaps } from "../clay/twin-crm.ts";
 import type { LedgerCall } from "./ledger.ts";
 import { loadRequirements } from "./requirements.ts";
@@ -246,7 +246,9 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   const nodes = primitiveNodes(read(dir, "plan.md"));
   const { written, unwritten } = queriesOf(nodes);
   const known = confirmations(dir, reads);
-  const guesses = new Map<string, string>();
+  /** By what follows when one is wrong, the worst first: each field or value, and the first step that uses it. */
+  const guesses = { stays: new Map<string, string>(), dropped: new Map<string, string>(), nothing: new Map<string, string>() };
+  const guess = (kind: keyof typeof guesses, what: string, step: string) => guesses[kind].set(what, guesses[kind].get(what) ?? step);
   const answered = new Set<string>();
   /** The objects this plan compares each field on: a question that names no object is about the only one. */
   const tested = new Map<string, Set<string>>();
@@ -256,6 +258,8 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   const names = [...new Set(unwritten.map((n) => nameOf(n) || label(n)))];
   const unchecked = new Set(names.length ? [`the quer${names.length > 1 ? "ies" : "y"} of ${names.join(", ")}, which the plan doesn't write out`] : []);
   const suspects = new Set<string>();
+  /** Build shows a query that finds nothing, and not one that leaves nothing out. */
+  let silent = false;
   /** Each value a step puts into a query, once, with every step that uses it. */
   const unescaped = new Map<string, Set<string>>();
   const empty = new Map<string, Set<string>>();
@@ -266,18 +270,23 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
     if (!own && !publishedObject(q.parsed.object) && !/__c$/i.test(q.parsed.object)) continue;
     if (!q.certain) for (const e of soqlProblems(q.parsed)) suspects.add(`${e.message}, in ${q.name}`);
     for (const what of soqlDoubts(q.parsed)) unchecked.add(`${what}, in ${q.name}`);
+    for (const what of soqlApart(q.parsed)) unchecked.add(`${what}, in ${q.name}`);
     const leftOut = soqlLeftOut(q.parsed);
     for (const one of withSubqueries(q.parsed)) {
-      for (const what of guessesOf(one, known)) guesses.set(what, guesses.get(what) ?? q.name);
+      const out = leftOut.has(one);
+      for (const what of guessesOf(one, known)) guess(out ? "stays" : "nothing", what, q.name);
       for (const c of claimsOf(one)) {
         const alone = tested.get(c.field)!.size === 1;
         const claim = { ...c, alone, onlyCrm: alone && !otherCrm };
         if (known.some((k) => k.value(claim))) continue;
-        guesses.set(c.what, guesses.get(c.what) ?? q.name);
-        for (const k of known) for (const said of c.wanted && !leftOut.has(one) ? [k.differs?.(claim)] : []) if (said) answered.add(`You answered ${said}; the query of ${q.name} looks for ${c.what}.`);
+        guess(c.finds ? (out ? "stays" : "nothing") : out ? "dropped" : "stays", c.what, q.name);
+        for (const k of known) for (const said of c.wanted && !out ? [k.differs?.(claim)] : []) if (said) answered.add(`You answered ${said}; the query of ${q.name} looks for ${c.what}.`);
       }
       for (const what of unlistedOf(one)) unchecked.add(`${what}, a field Greenware has no list for, in ${q.name}`);
-      for (const what of soqlNever(one)) suspects.add(`${what}, in ${q.name}`);
+      for (const what of soqlNever(one, out)) {
+        suspects.add(`${what}, in ${q.name}`);
+        silent ||= out;
+      }
       // An object the reference file doesn't list, or a typo: `guessesOf` can't tell which of its fields hold a fixed value.
       if (one.object && !publishedObject(one.object) && !/__\w$/.test(one.object)) unchecked.add(`the fields and values of ${one.object}, an object Greenware has no list for, in ${q.name}`);
     }
@@ -295,17 +304,22 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   }
   const all = (x: Iterable<string>) => [...x].join("; ");
   const steps = (x: Map<string, Set<string>>) => all([...x].map(([value, of]) => `${value} (${[...of].join(", ")})`));
+  const fields = [...guesses.stays.keys()].some((what) => /^the (?:field|object) /.test(what));
+  const wrong = [
+    [guesses.stays, `${STAYS}${fields ? ", or the lookup fails" : ""}`], [guesses.dropped, "more is left out than meant, so records that belong on the list are missing"], [guesses.nothing, "the lookup finds nothing or fails"],
+  ] as const;
+  const guessed = wrong.filter(([of]) => of.size).map(([of, then]) => `${all([...of].map(([what, step]) => `${what} (${step})`))}. If it differs, ${then}`);
   const values = [
     ...(unescaped.size ? [`nothing says ${steps(unescaped)} is escaped, so an apostrophe or a backslash in it can break the query or change what it finds`] : []),
     ...(empty.size ? [`nothing says what happens when ${steps(empty)} is empty`] : []),
   ];
   return {
     ...(answered.size ? { answered: [...answered].join(" ") } : {}),
-    ...(guesses.size ? { guesses: `Guess: nothing confirms for this client's Salesforce ${[...guesses].map(([what, step]) => `${what} (${step})`).join("; ")}. If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce` } : {}),
+    ...(guessed.length ? { guesses: `Guess: nothing confirms for this client's Salesforce ${guessed.join(". Nor does anything confirm ")}: check it with whoever runs their Salesforce` } : {}),
     ...(gaps.size ? { notSimulated: `Simulated Clay can't answer ${all(gaps)}. Real Clay can, but Build here will stop on it: reject to Plan for another form, or run this play on live Clay` } : {}),
     ...(unchecked.size ? { unchecked: `Not checked in the plan's Salesforce queries: ${all(unchecked)}` } : {}),
     ...(values.length ? { values: `Values put into a Salesforce query: ${values.join(". And ")}` } : {}),
-    ...(suspects.size ? { suspects: `May not work, and Build will show it: ${all(suspects)}` } : {}),
+    ...(suspects.size ? { suspects: `May not work${silent ? "" : ", and Build will show it"}: ${all(suspects)}` } : {}),
   };
 }
 
@@ -544,11 +558,11 @@ function asksAbout(question: string, c: Asked): boolean {
 }
 
 /** The fixed values of a query that are a list each client sets for itself, a record type's names, a fixed ID, or in the client's own fields. */
-function claimsOf(q: SoqlQuery): (Claim & { what: string; wanted: boolean })[] {
+function claimsOf(q: SoqlQuery): (Claim & { what: string; wanted: boolean; finds: boolean })[] {
   if (!q.object) return [];
   const wanted = new Set(soqlWanted(q.where));
   const sobject = soqlTests(q.where).find((t) => t.field.at(-1) === "SobjectType" && t.op === "=")?.values[0];
-  const out = soqlTests(q.where).filter((t) => !t.fn).flatMap((t) => {
+  const out = soqlSides(q.where).filter(([t]) => !t.fn).flatMap(([t, finds]) => {
     const f = resolveField(q.object, t.field);
     const own = f.path.at(-1)!;
     const isType = (f.on === "RecordType" || t.field.at(-2) === "RecordType") && /^(?:Developer)?Name$/i.test(own);
@@ -556,7 +570,7 @@ function claimsOf(q: SoqlQuery): (Claim & { what: string; wanted: boolean })[] {
     // What a record type is a type of: the object before it, or the SobjectType its own query asks for.
     const on = !isType ? (f.on ?? (t.field.length === 1 ? q.object : t.field.slice(0, -1).join("."))) : t.field.length > 1 ? (t.field.length === 2 ? q.object : (resolveField(q.object, [...t.field.slice(0, -2), "Id"]).on ?? "")) : sobject?.kind === "text" ? sobject.text : "RecordType";
     const beside = own === "Id" ? [] : isType ? ["RecordType", "record type", "DeveloperName"] : [own];
-    return t.values.flatMap((v) => (v.kind === "text" && !v.filled && v.text.trim() ? [{ value: v.text, field: isType ? "RecordType" : own, beside, on, others: [] as string[], what: `${f.path.join(".")} '${v.text}'`, wanted: wanted.has(t) && ["=", "IN"].includes(t.op) }] : []));
+    return t.values.flatMap((v) => (v.kind === "text" && !v.filled && v.text.trim() ? [{ value: v.text, field: isType ? "RecordType" : own, beside, on, others: [] as string[], what: `${f.path.join(".")} '${v.text}'`, wanted: wanted.has(t) && ["=", "IN"].includes(t.op), finds }] : []));
   });
   return out.map((c) => ({ ...c, others: out.filter((x) => x !== c && x.wanted && c.wanted && x.field === c.field && x.on === c.on && x.value !== c.value).map((x) => x.value) }));
 }

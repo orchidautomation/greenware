@@ -3,7 +3,7 @@ import type { Factory } from "./factory.ts";
 import { appendJsonl, sha256 } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { canonical } from "./integrity.ts";
-import { type LeavingStep, ledgerPath } from "./ledger.ts";
+import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath } from "./ledger.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -42,6 +42,10 @@ export interface SpendStart {
   seed?: true;
   /** The steps a test could run that may leave Clay (made-guard.ts, stepsThatLeave). */
   leaves?: LeavingStep[];
+  /** What the test guard found of the draft's steps (test-guard.ts). */
+  judged?: JudgedStep[];
+  /** On the approval of a held test: what it runs on. */
+  held?: HeldData;
 }
 
 /** How long Clay may take to list a run after the call that started it; `runs list` can miss one a few seconds old. */
@@ -296,8 +300,8 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
   for (const [at, line] of lines.entries()) {
     if (at < first || first < 0) continue;
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
-    // It names the call, not the play.
-    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && call.answeredAt === undefined) call.cleared = at;
+    // It names the call, not the play. Only one that named no runs has it (ledger.ts, resolveInterruptedCall).
+    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && !call.answered) call.cleared = at;
     if (line.play !== play) continue;
     const ts = Date.parse(String(line.ts));
     // Build's allowance is one for the play: a test in the other mode uses one credit of it.

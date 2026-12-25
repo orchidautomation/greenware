@@ -90,6 +90,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
 
   idea: { value: ["id", "from"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
+  resume: { boolean: ["json", "detach"], positionals: [] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   recheck: { boolean: ["json"], positionals: [] },
   show: { boolean: ["json"], positionals: ["<client>/<play>"] },

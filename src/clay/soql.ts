@@ -62,6 +62,8 @@ export interface SoqlQuery {
   orderBy: { field: string[]; descending: boolean; nulls?: "first" | "last" }[];
   limit?: number;
   offset?: number;
+  /** Its clauses after FROM, by their first word: one is here even when a step fills in what it holds. */
+  clauses: string[];
   /** What Salesforce answers and the simulator doesn't, by name. */
   beyond: string[];
   /** Everything the grammar refuses. */
@@ -152,7 +154,7 @@ class Reader {
   constructor(private readonly query: string, private readonly plan: boolean) {}
 
   private blank(): SoqlQuery {
-    return { object: "", fields: [], others: [], children: [], orderBy: [], beyond: [], errors: this.errors, unchecked: this.unchecked };
+    return { object: "", fields: [], others: [], children: [], orderBy: [], clauses: [], beyond: [], errors: this.errors, unchecked: this.unchecked };
   }
   /** A form these rules don't settle: Salesforce may take it, and the simulator doesn't answer it. */
   private unsure(what: string): void {
@@ -546,6 +548,7 @@ class Reader {
           this.leave("a part of the query that a step fills in");
           return;
         }
+        q.clauses.push(name);
         const place = CLAUSES.indexOf(name);
         if (place <= last) {
           // select: its syntax gives the order. Where the rarer clauses go against each other, these rules don't say.
@@ -884,12 +887,15 @@ export const withSubqueries = (q: SoqlQuery): SoqlQuery[] => [q, ...[...q.childr
 /** The queries inside a query whose records it leaves out: `Id NOT IN (SELECT …)`, one under a NOT, and any query inside those. */
 export function soqlLeftOut(q: SoqlQuery): Set<SoqlQuery> {
   const out = new Set<SoqlQuery>();
-  for (const one of withSubqueries(q)) {
-    const wanted = soqlWanted(one.where);
-    for (const t of soqlTests(one.where)) if (t.subquery && (out.has(one) || t.op !== "IN" || !wanted.includes(t))) out.add(t.subquery);
-  }
+  for (const one of withSubqueries(q)) for (const [t, finds] of soqlSides(one.where, !out.has(one))) if (t.subquery && !finds) out.add(t.subquery);
   return out;
 }
+/** Each comparison, and whether what it matches is found or left out: `!=`, NOT IN, EXCLUDES and NOT each turn that round. */
+export const soqlSides = (c: SoqlCondition | undefined, finds = true): [SoqlTest, boolean][] =>
+  !c ? [] : "test" in c ? [[c.test, finds !== ["!=", "NOT IN", "EXCLUDES"].includes(c.test.op)]] : "not" in c ? soqlSides(c.not, !finds) : ("all" in c ? c.all : c.any).flatMap((x) => soqlSides(x, finds));
+
+/** What follows when a query that leaves records out matches none. */
+export const STAYS = "nothing is left out, so records meant to be excluded, such as customers, stay on the list";
 
 export const RECORD_ID = /^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$/;
 
@@ -948,6 +954,8 @@ function findings(q: SoqlQuery): Findings {
     const inside = findings(x);
     out.wrong.push(...inside.wrong);
     out.doubts.push(...inside.doubts);
+    // select_comparisonoperators: "not in a subquery WHERE statement", among its limits for a subquery in WHERE.
+    if (soqlTests(x.where).some((t) => t.subquery)) out.doubts.push("IN (SELECT …) in the WHERE of a subquery in SELECT, which Salesforce's page may rule out");
   }
   if (!q.object) return out;
   const say = (code: SoqlCode, message: string, fix = "") => out.wrong.push(new SoqlRefused(code, message, fix));
@@ -1011,22 +1019,47 @@ function pointsTo(object: string, path: string[]): string | undefined {
   return to === "Name" ? undefined : to;
 }
 
+/** Object Reference: what a field that can point to several objects may hold the ID of. WhatId is for "nonhuman objects". */
+const MAY_HOLD: Record<string, RegExp> = { OwnerId: /^(?:User|Group)$/i, WhoId: /^(?:Contact|Lead)$/i, WhatId: /^(?!(?:User|Group|Contact|Lead)$)/i };
+/** Each `IN (SELECT …)` of a query whose two sides can never hold the same ID, and what comes of it. A field that points to one object only is an error instead. */
+export function soqlApart(q: SoqlQuery): string[] {
+  const out = soqlLeftOut(q);
+  return withSubqueries(q).flatMap((one) => soqlTests(one.where).flatMap((t) => {
+    const [column, s] = [t.subquery?.fields[0], t.subquery];
+    if (!s?.object || !column || !one.object) return [];
+    const sides = [[one.object, t.field], [s.object, column]] as const;
+    return sides.flatMap(([object, path], i) => {
+      const f = resolveField(object, path);
+      const other = pointsTo(...(sides[1 - i] as [string, string[]]));
+      const may = f.path.length === 1 && f.on && publishedField(f.on, f.path[0]!)?.to === "Name" ? MAY_HOLD[f.path[0]!] : undefined;
+      return may && other && !may.test(other) ? [`${t.field.join(".")} ${t.op} (SELECT ${column.join(".")} FROM ${s.object} …) can never match, because ${f.path[0]} on ${object} never holds the ID of one ${other}: ${out.has(s) ? STAYS : "the query finds nothing"}`] : [];
+    });
+  }));
+}
+/** The field of an object that holds the ID of `to`, to suggest in a subquery. */
+const columnFor = (object: string, to: string | undefined): string | undefined =>
+  !to ? undefined : upper(object) === upper(to) ? "Id" : publishedField(object, `${to}Id`)?.to === to ? `${to}Id` : undefined;
+
 function checkTest(q: SoqlQuery, t: SoqlTest, f: SoqlField, must: boolean, say: (code: SoqlCode, message: string, fix?: string) => void, doubts: string[]): void {
   const name = t.field.join(".");
   if (t.subquery) {
     // select_comparisonoperators, "Considerations for Semi-Join and Anti-Join Queries".
     const s = t.subquery;
-    if (t.field.length > 1) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) goes through a related record`, `${t.field.at(-2)}Id ${t.op} (SELECT …)`);
-    if (s.fields.length > 1 || (s.fields[0]?.length ?? 0) > 1) say("MALFORMED_QUERY", "a subquery selects one ID field of its own object", "SELECT AccountId FROM Contact");
+    if (t.field.length > 1) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) goes through a related record`, t.field.length === 2 && upper(t.field[1]) === "ID" ? `${t.field[0]}Id ${t.op} (SELECT …)` : "");
     const isId = (type: FieldType | null) => !type || type === "id" || type === "ref";
     const [column] = s.fields;
-    if (!isId(f.type)) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) compares a field that holds no ID`, `Id ${t.op} (SELECT AccountId FROM Contact)`);
-    if (column?.length === 1 && s.object && !isId(resolveField(s.object, column).type)) say("MALFORMED_QUERY", `a subquery selects an ID field, and ${column[0]} on ${s.object} holds none`, "SELECT AccountId FROM Contact");
-    const [holds, gives] = [pointsTo(q.object, t.field), s.object && column ? pointsTo(s.object, column) : undefined];
-    if (holds && gives && upper(holds) !== upper(gives)) say("MALFORMED_QUERY", `${name} holds the ID of one ${holds}, and the subquery's ${column![0]} the ID of one ${gives}`, "compare two fields that point to the same object");
+    const holds = pointsTo(q.object, t.field);
+    // Only a field that this comparison can take: otherwise the next plan is refused for it.
+    const better = columnFor(s.object, holds);
+    const select = better ? `SELECT ${better} FROM ${s.object}` : "";
+    if (s.fields.length > 1 || (column?.length ?? 0) > 1) say("MALFORMED_QUERY", "a subquery selects one ID field of its own object", select);
+    if (!isId(f.type)) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) compares a field that holds no ID`, "read both lists and compare them in a code step");
+    if (column?.length === 1 && s.object && !isId(resolveField(s.object, column).type)) say("MALFORMED_QUERY", `a subquery selects an ID field, and ${column[0]} on ${s.object} holds none`, select);
+    const gives = s.object && column ? pointsTo(s.object, column) : undefined;
+    if (holds && gives && upper(holds) !== upper(gives)) say("MALFORMED_QUERY", `${name} holds the ID of one ${holds}, and the subquery's ${column![0]} the ID of one ${gives}`, select || "compare two fields that point to the same object");
     if (NOT_INSIDE.test(s.object)) say("MALFORMED_QUERY", `a subquery in WHERE can't read ${s.object}`, `look the ${s.object} records up in a step of their own`);
     if (soqlTests(s.where).some((x) => x.subquery)) say("MALFORMED_QUERY", "a subquery in WHERE can't hold another one", "look the inner one up in a step of its own");
-    if (s.orderBy.length || s.limit !== undefined || s.offset !== undefined || s.beyond.some((x) => /^(?:ORDER BY .*|COUNT\(\)|FOR UPDATE)$/.test(x))) say("MALFORMED_QUERY", "a subquery in WHERE takes no ORDER BY, LIMIT, OFFSET, COUNT() or FOR UPDATE", "leave it out");
+    if (s.clauses.some((x) => /^(?:ORDER|LIMIT|OFFSET)$/.test(x)) || s.beyond.some((x) => /^(?:COUNT\(\)|FOR UPDATE)$/.test(x))) say("MALFORMED_QUERY", "a subquery in WHERE takes no ORDER BY, LIMIT, OFFSET, COUNT() or FOR UPDATE", "leave it out");
     if (s.object && upper(s.object) === upper(q.object)) say("MALFORMED_QUERY", "a subquery can't read the object the query itself reads", "filter through the relationship: Parent.Name = 'Acme'");
     return;
   }
@@ -1123,8 +1156,8 @@ export function soqlRange(name: string, n = 0, now = Date.now()): { from: number
   return whole(unit!, { LAST: -1, THIS: 0, NEXT: 1 }[which!]!);
 }
 
-/** What makes a valid query find nothing whatever Salesforce holds: LIMIT 0, or limits on one field that leave no value. */
-export function soqlNever(q: SoqlQuery): string[] {
+/** What makes a valid query find nothing whatever Salesforce holds: LIMIT 0, or limits on one field that leave no value. `leftOut`: another query leaves out what this one finds. */
+export function soqlNever(q: SoqlQuery, leftOut = false): string[] {
   const out = q.limit === 0 ? ["LIMIT 0 reads no record"] : [];
   const fields = new Map<string, { low: number; high: number; lowOut: boolean; highOut: boolean; said: string[]; wide?: true }>();
   for (const t of required(q.where)) {
@@ -1153,7 +1186,7 @@ export function soqlNever(q: SoqlQuery): string[] {
     if (f.low < f.high || (f.low === f.high && !f.lowOut && !f.highOut)) continue;
     // Only this one window has another form that surely means the same: the last days, up to today. For any other, `=` could find the very records it leaves out.
     const [, since] = (f.said.length === 2 && f.said.some((x) => x.endsWith(" <= TODAY")) && /(?:^|\n)(\S+ > LAST_(?:N_DAYS:\d+|90_DAYS))(?:\n|$)/.exec(f.said.join("\n"))) || [];
-    out.push(`${f.said.join(" and ")} ${f.wide ? `may find nothing${since ? `; use ${since.replace(" > ", " = ")}` : ""}` : "can't be true together, so the query finds nothing"}`);
+    out.push(`${f.said.join(" and ")} ${f.wide ? `may find nothing${since ? `; use ${since.replace(" > ", " = ")}` : ""}${leftOut ? `. If so, ${STAYS}` : ""}` : `can't be true together${leftOut ? `: ${STAYS}` : ", so the query finds nothing"}`}`);
   }
   return out;
 }

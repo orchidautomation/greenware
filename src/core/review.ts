@@ -22,7 +22,8 @@ import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { type DraftSteps, draftStepLines, draftSteps, madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
+import { type DraftSteps, draftStepLines, draftSteps } from "./gate-steps.ts";
+import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -170,11 +171,11 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
   for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${whole(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${whole(x.setting.where)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
   for (const x of personRowUses(playDir(f, play))) lines.push({ text: `  ${x.text}`, tone: x.warn ? "warn" : "dim" });
-  // A suggestion, never a stop: undeclared, it counts as a write, and what needs a made event reaches Gate B unproven.
+  // A suggestion, never a stop: undeclared, it counts as a write, and what needs a test through it reaches Gate B unproven.
   const open = openDeclarations(f, play);
   if (open.length) {
     const one = open.length === 1;
-    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Greenware can't see everything ${one ? "it does" : "they do"}, so it counts ${one ? "it as a write and won't test a made event or row through it" : "them as writes and won't test a made event or row through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
+    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Greenware can't see everything ${one ? "it does" : "they do"}, so it counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
     for (const x of open) {
       // Until Clay was asked, it isn't known whether one play is all it can hold for.
       const every = x.shown?.whole === true;
@@ -355,7 +356,8 @@ function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: play.replanned.why, tone: "warn" }, ...(kept.length ? [{ text: `Kept from your earlier approval: ${kept.join("; ")}` }] : [])];
 }
 
-export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+/** `steps` is the list a review was just opened with (openGateReview); without it a pane shows the last one read. */
+export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -367,7 +369,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     const queries = queryLines(f, play);
     return plainLines([...lead, ...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), ...reps, target, ...cost, ...queries.answered, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
   }
-  const report = gateBReport(f, play);
+  const report = gateBReport(f, play, steps);
   const trusts = trustsListLine(f, play);
   const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
   return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
@@ -380,7 +382,7 @@ export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
-export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): string {
+export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): string {
   const parts: string[] = [`${f.config.clay} Clay`, loadClient(f, play.client).clayWorkspaceId ?? "no workspace"];
   const e = creditEstimate(f, play);
   if (e) parts.push(creditsShort(e));
@@ -396,7 +398,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     return plainLine(parts.join(" · "));
   }
   if (play.deliverable === "workflow" && nothingReachedARep(f, play)) parts.unshift("nothing was handed off in testing");
-  const r = gateBReport(f, play);
+  const r = gateBReport(f, play, steps);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);
   const open = r.assertions.filter((a) => a.status !== "passed").map((a) => a.id);
@@ -404,6 +406,10 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   if (r.audit) parts.push(`audit: ${r.audit.verdict === "pass" ? "pass" : "changes requested"}`);
   const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
   if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
+  const listed = r.draftSteps;
+  // Read from Clay a moment ago, so what is new since the pane was drawn is said here, next to the word to type.
+  if (listed?.steps.length) parts.push(`${listed.steps.length} step${listed.steps.length === 1 ? "" : "s"} not proven by a test${listed.steps.some((s) => s.began || s.moved || s.changed) ? ", CHANGED since tested" : ""} (see the Review tab)`);
+  if (listed?.missing?.length) parts.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
   if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
   return plainLine(parts.join(" · "));
 }
@@ -471,7 +477,7 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
-  /** Workflows: the steps no test of something invented ran through, and those that stay off after go-live. */
+  /** Workflows and functions: every step that may send or write, or that Greenware can't judge, with what its tests say of it (ORCHID-752). */
   draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
@@ -537,7 +543,7 @@ function findMismatches(dir: string, verification: Verification, audit: AuditRec
   return out;
 }
 
-export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
+export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftSteps): GateBReport {
   const dir = playDir(f, ref);
   const problems: string[] = [];
   const verification = readOptional(dir, "verification.json", (raw) => Verification.parse(raw));
@@ -605,7 +611,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
-    ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
+    ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: steps ?? draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
@@ -641,7 +647,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
-  for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : x.warn ? { tone: "warn" as const } : {}) });
+  for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

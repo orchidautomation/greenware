@@ -41,6 +41,8 @@ test("one address is written one way, and what a person couldn't judge from it i
     "", "api.example.com/x", "http://api.example.com/x", "ftp://api.example.com/x", "https://localhost/x", "https://api.example.com./x", "https://pat:pw@api.example.com/x", "https://api.example.com@evil.example/x",
     `${HOST}#x`, `${HOST}/{row}`, "https://{row}.example.com/x", `${HOST}?a={{x}}`, `${HOST}?{row}=1`, `${HOST}?a=x{row}`, `${HOST}?a=1&a=2`, `${HOST}?a=1?b=2`, `${HOST}?=1`, `${HOST}?a=%zz`,
     `${HOST}?_method=DELETE`, `${HOST}?X-HTTP-Method-Override=POST`, `${HOST}?%5Fmethod=DELETE`, `${HOST} x`, `${HOST}\nx`, `${HOST}"x`, `${HOST}$(x)`, `${HOST}\`x\``, `${HOST}?q=${"x".repeat(300)}`,
+    // What http-step.ts would never show whole.
+    "https://hooks.example.com/run", "https://api.example.com/hooks/catch/123456/abcdef", "https://api.example.com/v1/T0ABC123/x", `${HOST}?token=abc`, `${HOST}?q=a1b2c3d4e5f6g7h8i9`,
     `${HOST}?key=sk_live_${"51H8xYzAbCdEfGhIjKlMnOpQr"}`,
   ]) expect([given, lookupAddress(given)]).toEqual([given, null]);
 });
@@ -84,6 +86,9 @@ describe("a step in the draft", () => {
       ["a body", http({ ...LOOKUP, body: lit('{"delete":true}') })],
       ["a body from the row", http({ ...LOOKUP, body: ref("{{body}}") })],
       ["a setting nobody knows", http({ ...LOOKUP, action: lit("delete") })],
+      // What http-step.ts can't tell for sure is never one a person is asked about.
+      ["a method that says GET and brings another", http({ ...LOOKUP, method: { type: "static", value: "GET", expression: "{{method}}" } })],
+      ["a method named inside a header's text", http({ ...LOOKUP, "headers|X-Settings": lit('{"method":"DELETE"}') })],
       ["a second method", http({ ...LOOKUP, Method: lit("POST") })],
       ["an address pinned to an earlier step", http(LOOKUP, { inputSchema: { properties: { url: { sourceNodeId: "tn", sourcePath: "$.url" } } } })],
       ["another copy of the inputs", http(LOOKUP, { nodeConfig: { inputMappingConfig: { url: lit("https://api.example.org/x"), method: lit("GET") } } })],

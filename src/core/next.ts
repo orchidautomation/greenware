@@ -25,6 +25,8 @@ import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
+import { WENT_LIVE } from "./live-version.ts";
+import { GO_LIVE_REFUSED, NO_ACCESS, NO_ANSWER, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -56,6 +58,7 @@ export type NextAction =
   | "attend"
   | "retry"
   | "record_todo"
+  | "resolve_call"
   | "answer"
   | "supply_list"
   | "rule"
@@ -558,6 +561,71 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
+      if (play.status === "manual" && msg.startsWith(GO_LIVE_REFUSED)) {
+        return {
+          action: "reopen",
+          command: `gw reopen ${ref} --gate A --comment "<what golive.md should change instead>"`,
+          needsHuman: true,
+          reason: `${cut(msg.split(". gw reopen ")[0]!, 400)}: the user reopens Gate A so Plan writes other go-live edits, then approves again`,
+          review: existing(f, play, ["golive.md"]),
+        };
+      }
+      if (play.status === "blocked" && msg.includes(WENT_LIVE)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: true,
+          reason: `${cut(msg.replace(/^Publish: /, "").split(". Unpublish it")[0]!, 400)}. Only the user can unpublish it, in Clay: once they have, retry goes on. To keep that version instead, end this play with gw stop`,
+        };
+      }
+      const said = msg.replace(/^Publish: /, "");
+      // While a publish may still go live, Build doesn't get the draft: a person says what Clay shows.
+      if (play.status === "blocked" && play.stage === "publish" && msg.includes(NO_ANSWER)) {
+        return {
+          action: "resolve_call",
+          command: /gw client resolve-call \S+ \S+ did-not-happen/.exec(msg)?.[0] ?? null,
+          needsHuman: true,
+          reason: `${cut(said.split(". If no version of it went live")[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" }],
+        };
+      }
+      if (play.status === "blocked" && play.stage === "publish" && (msg.includes(UNDECIDED) || /^Publish: Clay approval \S+ is pending/.test(msg))) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said.split(", so the play stays here")[0]!, 400)}${msg.includes(UNDECIDED) ? ", so it has to be denied" : ""}. Only the user can decide it, in Clay: once they have, retry goes on` };
+      }
+      if (play.status === "blocked" && play.stage === "publish" && msg.includes(NO_ACCESS)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: true,
+          reason: `${cut(said.split(`. ${NO_ACCESS}`)[0]!, 400)}. ${NO_ACCESS}: the user fixes that in Clay first, then retry publishes the same draft`,
+          // Not offered while an earlier publish may still land: reopening is refused then.
+          ...(msg.includes("gw reopen ") ? { alternatives: [{ action: "reopen" as const, command: reopenForDraft(play), needsHuman: true, reason: "when it's the draft after all" }] } : {}),
+        };
+      }
+      // A function's request somebody denied: only a new Gate B approval sends another.
+      if (play.status === "blocked" && play.stage === "publish" && /^Publish: Clay approval \S+ was denied/.test(msg)) {
+        return { action: "reopen", command: reopenForDraft(play), needsHuman: true, reason: `${cut(said.split(", and this play")[0]!, 300)}, so the user reopens Gate B: Build changes it as the comment says, and they approve again` };
+      }
+      // Only a person can say what to change in the draft: Clay's answer doesn't show it, or Build's change didn't help.
+      if (play.status === "blocked" && play.stage === "publish" && (msg.includes(UNCLEAR) || msg.includes(SAME_REFUSAL))) {
+        return {
+          action: "reopen",
+          command: reopenForDraft(play),
+          needsHuman: true,
+          reason: `${cut(msg.replace(/^Publish: /, "").split(msg.includes(UNCLEAR) ? ". If it is, " : ". gw reopen ")[0]!, 400)}, so the user reopens Gate B: Build gets Clay's reason with the comment, and they approve again`,
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "once something outside the draft is fixed: it publishes the same draft again" }],
+        };
+      }
+      // An older gw stopped here on every refusal, with Clay's words and nothing after them; now that retry is the way back to Build (ORCHID-770).
+      if (play.status === "blocked" && play.stage === "publish" && msg.startsWith("Publish: publish failed: Cannot publish") && !/Clay shows|gw retry/.test(msg)) {
+        return {
+          action: "retry",
+          command: `gw retry ${ref}`,
+          needsHuman: false,
+          reason: `${cut(msg.replace(/^Publish: /, ""), 300)}. An older gw stopped here. gw retry asks Clay once more: when Clay names something in the draft, the play goes back to Build with that reason, and the user is asked at Gate B again; otherwise it stops with what to do`,
+          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
+        };
+      }
       if (play.status === "blocked" && /^Clay unavailable/.test(msg)) {
         return {
           action: "retry",
@@ -567,7 +635,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
-      // A Gate B rejection with no build loop left stops here: only a fresh budget (--from) lets Build go on.
+      // A Gate B rejection, or a draft Clay won't publish, with no build loop left stops here: only a fresh budget (--from) lets Build go on.
       if (play.status === "manual" && /no build loop left/.test(msg)) {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
       }
