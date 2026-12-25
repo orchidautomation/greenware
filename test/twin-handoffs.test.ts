@@ -5,7 +5,8 @@ import { actionReach } from "../src/clay/action-reach.ts";
 import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
 import { outsideSteps } from "../src/core/golive.ts";
-import { draftWrites, ungatedWrites } from "../src/core/made-guard.ts";
+import { draftWrites } from "../src/core/draft-reach.ts";
+import { ungatedWrites } from "../src/core/made-guard.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 

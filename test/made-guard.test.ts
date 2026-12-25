@@ -9,11 +9,11 @@ import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { loadGoLive } from "../src/core/golive.ts";
 import { addMadeEvents } from "../src/core/made-events.ts";
-import { type DraftFacts, draftWrites, eventRule, loadMadeEvents, madeEventRefusal, ungatedWrites } from "../src/core/made-guard.ts";
+import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
+import { eventRule, loadMadeEvents, madeEventRefusal, ungatedWrites } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -94,7 +94,7 @@ describe("what a signal event may be made from", () => {
 
   test("a table function counts as a write until a person says it only reads", () => {
     const table = draft({ table: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
-    expect(rule(table)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, which Greenware can\'t read, so it counts as a write. If it only reads, say so once with gw client read-only acme t_1' });
+    expect(rule(table)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so once with gw client read-only acme t_1' });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], none, ["t_1"]))).toEqual({ use: "records" });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], none, ["t_12"])).use).toBe("none");
   });
@@ -110,7 +110,7 @@ describe("what a signal event may be made from", () => {
   });
 
   test("a step Greenware can't judge gets the made-up sample only", () => {
-    for (const body of [{ nodeType: "teleport" }, {}, { nodeType: "agent" }, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) expect(rule(draft({ odd: body as Body })).use).toBe("sample");
+    for (const body of [{ nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) expect(rule(draft({ odd: body as Body })).use).toBe("sample");
   });
 
   // Review scene 1: 9 samples were made and run through an ungated Salesforce step.
@@ -211,40 +211,41 @@ describe("what Build must hold off", () => {
   test("an ungated outside write is named with the exact gate to add, on any play and any trigger", () => {
     const two = [{ id: "trg_1", nodeId: "tn", triggerType: "webhook" }, { id: "trg_2", nodeId: "tn2", triggerType: "audience_scheduled" }];
     for (const signal of [true, false]) {
-      expect(errors(draft({ look: READ, "Create AE task": { from: "tn2", ...TASK } }, "wf_1", two), signal)).toEqual(['The draft\'s step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule\'s route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live']);
+      expect(errors(draft({ look: READ, "Create AE task": { from: "tn2", ...TASK } }, "wf_1", two), signal)).toEqual(['The draft\'s step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule\'s route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off']);
     }
   });
 
-  test("a gate read from the row is enough on a play tested on real records, and not on a signal's", () => {
-    expect(errors(byRow(), false)).toEqual([]);
-    expect(errors(byRow(), true)).toHaveLength(1);
+  test("a gate read from the row or a workflow input holds nothing off, on any play", () => {
+    for (const signal of [true, false]) expect(errors(byRow(), signal)).toHaveLength(1);
     expect(errors(gated(lit("test")), true)).toEqual([]);
   });
 
-  // fixtures/plays/inbound-routing: "off" stands in the rule itself, and golive.md is what changes it.
-  test("a switch in the rule that golive.md turns on holds a write off for a play tested on real records", () => {
-    const d = draft({
-      payload: { nodeType: "code" },
+  // fixtures/plays/inbound-routing: "off" stands in the rule itself, its code step always says "live", and golive.md
+  // changes the rule.
+  test("a rule whose own value is off holds a write off, on any play, while nothing in the draft can match it", () => {
+    const d = (code: string, value = "off") => draft({
+      payload: { nodeType: "code", code },
       "Create Task now?": { from: "payload", nodeType: "conditional", conditionalMode: "rules", inputSchema: { properties: { task_release: { sourceNodeId: "payload", sourcePath: "$.task_release" } } },
-        rulesConditionalConfig: { rules: [{ id: "go", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["task_release"], operator: "Equal", value: "off" }] } }] } },
+        rulesConditionalConfig: { rules: [{ id: "go", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["task_release"], operator: "Equal", value }] } }] } },
       "Create AE task": { from: { sourceNode: "Create Task now?", ruleId: "go" }, ...TASK },
     });
-    const edits = loadGoLive(join(PACKAGE_ROOT, "fixtures/plays/inbound-routing"))!.edits;
-    expect(edits).toHaveLength(1);
-    expect(ungatedWrites(d, factsOf(), false, edits)).toEqual([]);
-    expect(ungatedWrites(d, factsOf(), false)).toHaveLength(1);
-    expect(ungatedWrites(d, factsOf(), true, edits)).toHaveLength(1); // nothing the draft fixes closes it
+    const always = 'def main(context):\n    return {"Subject": context.get_input("subject"), "task_release": "live"}';
+    for (const signal of [true, false]) {
+      expect(errors(d(always), signal)).toEqual([]);
+      expect(errors(d(always, "live"), signal)).toHaveLength(1);
+      expect(errors(d('def main(context):\n    return {"task_release": context.get_input("task_release")}'), signal)).toHaveLength(1);
+    }
   });
 
   // fixtures/plays/champion-change: settings in a merge step, a kill switch at "off", status writes behind run_mode.
-  test("the champion play as planned: every write is held off, so its events may stand on real records but for its agent", () => {
+  test("the champion play as planned: every write is held off, so its events may stand on real records once its table and its agent are known to read", () => {
     const pinned = (key: string, path = `$.${key}`, from = "Play settings") => ({ properties: { [key]: { sourceNodeId: from, sourcePath: path } } });
     const when = (id: string, key: string, value: string) => ({ rules: [{ id, condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: [key], operator: "Equal", value }] } }] });
     const champion = (over: { kill?: string; agent?: boolean } = {}) => draft({
       "Play settings": { nodeType: "merge", mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit("test")] }, kill_switch: { type: "coalesce", candidates: [lit(over.kill ?? "off")] } } },
       "Look up new company": { from: "Play settings", ...READ },
       suppression_check: { from: "Look up new company", nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "t_suppress" }] },
-      "Label field service": { from: "suppression_check", nodeType: over.agent === false ? "code" : "agent" },
+      "Label field service": { from: "suppression_check", ...(over.agent === false ? { nodeType: "code" } : { nodeType: "agent", agentClaygentId: "c_label" }) },
       "Kill switch": { from: "Label field service", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned("kill_switch"), rulesConditionalConfig: when("on", "kill_switch", "on") },
       "Create AE task": { from: { sourceNode: "Kill switch", ruleId: "on" }, ...TASK },
       "Hold handoff": { from: { sourceNode: "Kill switch", isDefaultRoute: true }, nodeType: "code" },
@@ -255,7 +256,10 @@ describe("what Build must hold off", () => {
     const declared = factsOf([], none, ["t_suppress"]);
     expect(errors(champion(), true)).toEqual([]);
     expect(rule(champion()).why).toContain("gw client read-only acme t_suppress");
-    expect(eventRule(champion(), ["trg_1", "tn"], declared)).toMatchObject({ use: "sample", why: expect.stringContaining("Label field service") });
+    expect(eventRule(champion(), ["trg_1", "tn"], declared)).toMatchObject({ use: "none", why: expect.stringContaining("gw client read-only acme c_label") });
+    // With Clay showing the table's columns and the agent's tools, nobody has to declare anything.
+    const reads = (args: string[]) => (args[0] === "tables" ? { data: [{ type: "basic", id: "f_1", name: "Domain", settings: {} }] } : args[0] === "claygents" ? { id: "c_label", version: { id: "v_1", number: 1 }, tools: [], internetSearchEnabled: true } : undefined);
+    expect(eventRule(champion(), ["trg_1", "tn"], factsOf([], reads))).toEqual({ use: "records" });
     expect(eventRule(champion({ agent: false }), ["trg_1", "tn"], declared)).toEqual({ use: "records" });
     expect(errors(champion({ kill: "on" }), true)).toEqual([expect.stringContaining('"Create AE task" writes or sends outside Clay')]);
   });
@@ -337,7 +341,7 @@ describe("on simulated Clay", () => {
     const b = await advance(t.f, play, { runner });
     expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(twin(["workflows", "test-data", "list", wf]).data).toEqual([]);
-    const why = 'The step "Partner check" calls the table function t_suppress, which Greenware can\'t read, so it counts as a write. If it only reads, say so once with gw client read-only acme t_suppress';
+    const why = 'The step "Partner check" calls the table function t_suppress, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so once with gw client read-only acme t_suppress';
     expect(prompts.verify).toContain(why);
     const note = `Greenware sent no made-up signal event: ${why}. What only such an event can show is not proven.`;
     const report = readFileSync(join(playDir(t.f, play), "verification.md"), "utf8");
@@ -490,7 +494,7 @@ describe("on simulated Clay", () => {
     const { play, wf } = await built("full");
     expect(addMadeEvents(t.f, loadPlay(t.f, play))).toBeNull();
     twin(["workflows", "test-data", "add", wf, "--rows", JSON.stringify(Array.from({ length: 41 }, (_, i) => ({ inputs: { i } })))]);
-    twin(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "Research", agentPrompt: "x", incomingEdges: [{ sourceNode: twin(["workflows", "graph", "get", wf]).summary.nodes[0].id }] })]);
+    twin(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...action("update-audiences-record"), name: "Set the title", incomingEdges: [{ sourceNode: twin(["workflows", "graph", "get", wf]).summary.nodes[0].id }] })]);
     expect(addMadeEvents(t.f, loadPlay(t.f, play))).toBeNull();
     expect(loadMadeEvents(t.f, play)).toMatchObject({ source: "none", why: "The draft's test data is full (50 rows)", events: [] });
   });
@@ -564,20 +568,19 @@ describe("a play that listens to no signal", () => {
     return { play, runner, wf, type, first: () => twin(["workflows", "graph", "get", wf]).summary.nodes[0].id as string, run: (row: string) => verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row]) };
   }
 
-  test("a gated draft tests as before: seeded rows, a typed row that isn't live, and the report says what they were", async () => {
-    // Its table function is undeclared, and its gate reads run_mode from the row.
+  test("a gated draft tests as before: seeded rows, any typed row, and the report says what they were", async () => {
+    // Its table function is undeclared, and its gate reads the run_mode a merge step fixes at test.
     const { play, runner } = await lookalikes("gated");
     expect(await advance(t.f, play, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(readFileSync(join(playDir(t.f, play), "verification.md"), "utf8")).toContain("3 test rows were run: 3 real records. Greenware counted this itself");
     const other = await lookalikes("typed-test");
-    expect(other.run(other.type({ domain: "typed.example", run_mode: "test" })).stderr).toBe("");
-    expect(other.run(other.type({ domain: "bare.example" })).stderr).toBe(""); // no run_mode is not live
+    // What the row says about the mode changes nothing: the draft fixes it.
+    for (const inputs of [{ domain: "bare.example" }, { domain: "typed.example", run_mode: "live" }]) expect(other.run(other.type(inputs)).stderr).toBe("");
   });
 
-  test("a typed row that opens the gate, or an ungated write: refused, while a seeded row isn't", async () => {
+  test("a typed row in a draft with a write that nothing holds off: refused, whatever it says, while a seeded row isn't", async () => {
     const { wf, type, run, first } = await lookalikes("typed");
     const seeded = (twin(["workflows", "test-data", "seed", wf]).data as { id: string; origin: string }[]).find((r) => r.origin === "record")!.id;
-    expect(refused(run(type({ domain: "typed.example", run_mode: "live" })))).toMatchObject({ code: "made_event_write", message: expect.stringContaining("writes to Audiences") });
     twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]);
     expect(refused(run(type({ domain: "typed.example", run_mode: "test" }))).message).toContain('"Save the new employer" writes to Audiences');
     expect(run(seeded).stderr).toBe("");

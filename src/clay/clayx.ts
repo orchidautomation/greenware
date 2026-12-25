@@ -675,16 +675,6 @@ function heldApproval(stderr: string): string | undefined {
 
 const AddedRows = z.object({ data: z.array(z.object({ id: z.string(), inputs: z.unknown() })) });
 
-/** Typed inputs as an object, from the JSON or the file a flag holds; undefined when they can't be read as one. */
-function typedValues(given: string, cwd: string): unknown {
-  try {
-    const body: unknown = JSON.parse(/^\s*[{[]/.test(given) ? given : readFileSync(isAbsolute(given) ? given : resolve(cwd, given), "utf8"));
-    return body && typeof body === "object" && !Array.isArray(body) ? body : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 const inputsDigest = (inputs: unknown) => sha256([canonical(inputs ?? null)]);
 
 /** The returned rows that are the submitted events: a row whose `inputs` match none of them is never counted. */
@@ -1958,7 +1948,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
         const rows = approval ? heldRows : flags.get("--rows")?.split(",").map((x) => x.trim()).filter(Boolean);
         const typedInputs = approval ? undefined : flags.get("--inputs") ?? flags.get("--input");
         const invented = madeEventRefusal(o.factory, o.play, {
-          command, workflowId, human: o.stage === "human", typed: approval ? heldTyped : typedInputs !== undefined || command === "workflows runs test", ...(typedInputs !== undefined ? { inputs: typedValues(typedInputs, callDir(o)) } : {}), ...(rows ? { rows } : {}), ...((testNode ?? nodeId) ? { nodeId: testNode ?? nodeId } : {}),
+          command, workflowId, human: o.stage === "human", typed: approval ? heldTyped : typedInputs !== undefined || command === "workflows runs test", ...(rows ? { rows } : {}), ...((testNode ?? nodeId) ? { nodeId: testNode ?? nodeId } : {}),
           fromHere: args.includes("--from-here") || (approval && !!sourceRun), ...((sourceRun ?? flags.get("--source-run")) ? { sourceRun: sourceRun ?? flags.get("--source-run") } : {}),
         }, (read) => meterRead(read, o, deadline) ?? undefined);
         if (invented) return deny(EXIT_DENIED, invented.code, invented.message, { retryable: invented.retryable, hint: invented.hint });

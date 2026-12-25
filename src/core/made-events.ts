@@ -9,7 +9,8 @@ import { isRealOrigin } from "./coverage.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
-import { digestOf, draftFacts, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, type ReadJson, saveMadeEvents as save, signalTriggers, stricter } from "./made-guard.ts";
+import { draftFacts, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, refString } from "./play.ts";
 import { Contract, type PlayState, Verification } from "./schemas.ts";
@@ -230,11 +231,10 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     return r.exitCode === 0 ? r.json : undefined;
   };
   const dir = playDir(f, play);
-  const facts = draftFacts(f, play, tryRead);
   /** What an event may be made from, for the draft as Clay returns it now. One that can't be read allows no real record. */
   const ruleNow = (ids: readonly string[][]): EventRule => {
     const now = tryRead(["workflows", "graph", "get", workflowId, "--mode", "full"]);
-    return ids.map((x) => eventRule(now, x, facts)).reduce(stricter, floor);
+    return ids.map((x) => eventRule(now, x, draftFacts(f, play, tryRead))).reduce(stricter, floor);
   };
   const graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   const found = signalTriggers(graph, tryRead);
@@ -258,7 +258,7 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
     if (before && (before.events.length || before.source === "none")) save(f, play, { ...before, source: before.source === "none" ? "sample" : before.source, events: [], earlier });
     return null;
   }
-  const rule = found.map((t) => eventRule(graph, t.ids, facts)).reduce(stricter, floor);
+  const rule = found.map((t) => eventRule(graph, t.ids, draftFacts(f, play, tryRead))).reduce(stricter, floor);
   const prereqs = loadPrereqs(dir);
   const cases = testCases(rawPrereqs(dir));
   const signals = prereqs?.signals ?? [];

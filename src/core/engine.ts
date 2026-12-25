@@ -67,8 +67,9 @@ import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
-import { draftFacts, listensToSignal, loadMadeEvents, ungatedWrites } from "./made-guard.ts";
-import { loadGoLive, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
+import { draftFacts } from "./draft-reach.ts";
+import { listensToSignal, loadMadeEvents, ungatedWrites } from "./made-guard.ts";
+import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
@@ -1126,7 +1127,7 @@ function draftErrors(f: Factory, play: PlayState): string[] {
     const r = read(args);
     return r.exitCode === 0 ? r.json : undefined;
   });
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), loadGoLive(playDir(f, play))?.edits)];
+  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play))];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
