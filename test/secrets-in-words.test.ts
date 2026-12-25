@@ -139,6 +139,21 @@ test("a known key in a proposed standard: none of them is adopted, and the propo
   expect(acceptProposedStandards(f, "acme", "jo")).toHaveLength(2);
 });
 
+test("gw client standard: a secret in any of the flags that can be given more than once is refused, and saved nowhere", () => {
+  const { f } = play();
+  const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const set = (...more: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "standard", "acme", "customer.definition", "--rule", "Active accounts", ...more], { stdin: "ignore", env });
+  // Each is written the way its flag takes it, so nothing but this check stops it.
+  for (const flags of [["--golden", `companies:123=password: ${PASSWORD}`], ["--golden", "companies:1=excluded", "--golden", `companies:2=${KEY}`], ["--requires-input", `t_abc123:Login=password: ${PASSWORD}`], ["--precedes", `${KEY} before findymail`]]) {
+    const r = set(...flags);
+    const said = `${r.stdout}${r.stderr}`;
+    expect([r.exitCode, said]).toEqual([1, expect.stringContaining(`${flags.at(-2)} looks like it holds`)]);
+    expect([PASSWORD, KEY].filter((x) => said.includes(x) || holding(f.root, x).length)).toEqual([]);
+  }
+  expect(loadStandards(f, "acme")).toEqual([]);
+  expect(set("--golden", "companies:123=excluded as customer").exitCode).toBe(0);
+});
+
 test("a refused command comes back with only what gw knows: its name, the play, flag names, question ids and gates", () => {
   const again = ([cmd, ...args]: string[], others = ["Q1", "Q2", "A", "B"]) => sameWordsAgain(cmd!, SPECS[cmd!]!, args, { subject: "acme/p-01", others });
   const said = ["login", `password: ${PASSWORD}`];
