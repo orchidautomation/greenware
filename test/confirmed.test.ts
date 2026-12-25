@@ -268,6 +268,10 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     // Nothing of what the engine writes now.
     edit(v, "verification.json", (r) => { for (const x of r.verdicts) for (const k of ["confirmedBy", "assumptions"]) delete x[k]; });
     expect(confirmedChecks(v.f, v.play)!.by).toMatchObject({ graph: ["A1"], step_test: ["A2"], records: ["A3"], unverified: [] });
+    // Nor who supplied the rows, which it never checked.
+    expect(confirmedLine(confirmedChecks(v.f, v.play)!)).toMatch(/^1 of 3 checks was confirmed on real records, .*; an older Greenware counted those records without checking who supplied them\.$/);
+    edit(v, "verification.json", (r) => { r.suppliersRead = true; });
+    expect(confirmedLine(confirmedChecks(v.f, v.play)!)).not.toContain("older Greenware");
   }, 60_000);
 });
 

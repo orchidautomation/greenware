@@ -28,6 +28,8 @@ export interface Confirmed {
   /** Assertion ids by what they rest on, cost caps left out. */
   by: Record<Proof, string[]>;
   realRecords: number;
+  /** An older Greenware counted the real records by Clay's label alone, so nothing checked who supplied them. */
+  unchecked?: true;
   stopped?: NonNullable<Verification["stopped"]>;
   /** What Verify wrote of the first check it couldn't confirm, for a report that names no step. */
   why?: { id: string; evidence: string };
@@ -62,6 +64,7 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
       total: verdicts.length,
       by,
       realRecords: report.realRecordsTested,
+      ...(report.realRecordsTested && !report.suppliersRead ? { unchecked: true as const } : {}),
       ...(report.stopped ? { stopped: report.stopped } : {}),
       ...(open ? { why: { id: open.id, evidence: open.evidence } } : {}),
     };
@@ -96,8 +99,9 @@ function otherCounts(c: Confirmed): string[] {
 /** Gate B's first line. */
 export function confirmedLine(c: Confirmed): string {
   const real = c.by.records.length;
-  if (!real) return `Nothing was confirmed on real records: 0 of ${checks(c.total)}, ${c.realRecords ? `though ${records(c.realRecords)} ${c.realRecords === 1 ? "was" : "were"} tested` : "and no real record was tested"}.`;
-  return `${[`${real} of ${checks(c.total)} ${real === 1 ? "was" : "were"} confirmed on real records`, ...otherCounts(c)].join(", ")}.`;
+  const unchecked = c.unchecked ? `; an older Greenware counted ${c.realRecords === 1 ? "that record" : "those records"} without checking who supplied ${c.realRecords === 1 ? "it" : "them"}` : "";
+  if (!real) return `Nothing was confirmed on real records: 0 of ${checks(c.total)}, ${c.realRecords ? `though ${records(c.realRecords)} ${c.realRecords === 1 ? "was" : "were"} tested` : "and no real record was tested"}${unchecked}.`;
+  return `${[`${real} of ${checks(c.total)} ${real === 1 ? "was" : "were"} confirmed on real records`, ...otherCounts(c)].join(", ")}${unchecked}.`;
 }
 
 /** The counts alone, for a line that has no room for more: "0 of 10 checks confirmed on real records, 4 by step tests on made-up inputs, 6 not confirmed". */

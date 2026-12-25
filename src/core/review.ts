@@ -442,6 +442,8 @@ export interface GateBReport {
   /** The ones of a person's own test-rows file, and the ones copied from an earlier run. */
   ownRows?: number;
   runRows?: number;
+  /** An older gw counted these rows and didn't read who supplied them; `fix` has them checked. */
+  uncheckedRows?: { fix: string };
   /** Tested rows that are a person's signal events (`gw test-data add --signal-event`): Clay lists them as manual, and Verify counts them as real. */
   signalEventRows?: string[];
   /** Tested rows that are events Greenware made (made-events.ts), in the engine's words: they never count as real records. */
@@ -582,6 +584,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     ...(verification.value?.csvRows ? { csvRows: verification.value.csvRows } : {}),
     ...(verification.value?.ownRows ? { ownRows: verification.value.ownRows } : {}),
     ...(verification.value?.runRows ? { runRows: verification.value.runRows } : {}),
+    ...(play && verification.value?.realRecordsTested && !verification.value.suppliersRead ? { uncheckedRows: { fix: `gw reject ${play.client}/${play.id} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "Check who supplied the test rows"` } } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
@@ -633,6 +636,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.confirmed ? confirmedCounts(r.confirmed) : `${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} not confirmed`}${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
+    if (r.uncheckedRows) lines.push({ text: `  An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: ${r.uncheckedRows.fix}`, tone: "warn" });
     if (r.csvRows) lines.push({ text: `  ${csvRowsLine(r.csvRows)}`, tone: "warn" });
     if (r.runRows) lines.push({ text: `  ${runRowsLine(r.runRows)}`, tone: "warn" });
     if (r.ownRows) lines.push({ text: `  ${ownRowsLine(r.ownRows)}` });

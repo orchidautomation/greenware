@@ -386,6 +386,12 @@ The name in quotes is the agent's, not a statement of Greenware's. Rows of your 
 
 To have such a write tested, add a few rows you know yourself: `gw test-data acme/lookalikes-csv add --rows '[{"inputs":{"domain":"northbeam.io"}}]'` ([more](/reference/troubleshooting#a-test-is-refused-made_event_write)).
 
+A play that an older `gw` had verified carries that version's count, which took Clay's label for each row. Gate B's first line ends with `an older Greenware counted those records without checking who supplied them`, and the review gives the command that has the rows checked:
+
+```txt
+An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: gw reject acme/lookalikes-01 --gate B --to verify --comment "Check who supplied the test rows"
+```
+
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
 
 Build is held to the writes Greenware knows. When a test can reach a step known to send, enroll or write outside Clay, on any play, Build fails its check, is told the step and the exact fix, and tries again:
