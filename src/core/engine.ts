@@ -657,7 +657,7 @@ function askedAgain(f: Factory, play: PlayState): string {
   const last = loadApproval(f, play, "B");
   if (last?.decision === "approved" && last.at < refused.at) voidGateB(f, play, `Clay refused to publish it: ${refused.reasons[0] ?? "it gave no reason"}`);
   const snap = snapshotOf(f, play);
-  return ` · asked again because Clay refused to publish the draft you approved before: ${refused.reasons[0] ?? "it gave no reason"}${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`;
+  return ` · asked again because Clay refused to publish the draft you approved before: ${refused.reasons[0] ?? "it gave no reason"}${snap ? ` · ${changedSinceRefused(refused, snap)}` : ""} · ${buildsFunction(play.deliverable) ? "nothing was converted into a function" : `Clay showed nothing live at ${nowIso().slice(11, 16)} UTC`}`;
 }
 
 /**
@@ -676,7 +676,7 @@ function draftRefused(f: Factory, play: PlayState, refusal: DraftRefusal): PlayS
   appendEvent(f, play, "note", { publishRefused: refusal }, "publish");
   if (repeated) {
     clayList(f, next, "publish", "the same reason as before, so a person was asked", refusal.reasons);
-    return setStatus(f, next, "blocked", `Publish: ${SAME_REFUSAL}: ${first}. Clay shows no published version. ${reopenForDraft(play)} gives Build your words with Clay's reason`);
+    return setStatus(f, next, "blocked", `Publish: ${SAME_REFUSAL}: ${first}. ${buildsFunction(play.deliverable) ? "Nothing was converted" : "Clay shows no published version"}. ${reopenForDraft(play)} gives Build your words with Clay's reason`);
   }
   // The state moves first: a gw killed in between leaves an approval of an older draft, never a play stuck at Publish.
   const back = refusal.goLive
@@ -1068,11 +1068,14 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. Nothing was published`);
     play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
+    if (!r.ok && r.waits) return setStatus(f, { ...loadPlay(f, ref), refusalWaits: r.waits }, "blocked", `Publish: ${r.error}`);
+    // Every other result is past what it waited for.
+    if (play.refusalWaits) savePlay(f, { ...loadPlay(f, ref), refusalWaits: undefined });
     if (!r.ok && r.draft) return draftRefused(f, loadPlay(f, ref), r.draft);
     if (!r.ok && r.unclear) {
       // Kept for a person who reopens Gate B: Build then gets Clay's reasons beside their words.
       const at = loadPlay(f, ref);
-      clayList(f, at, "publish", "a person decides whether the draft is at fault", r.unclear);
+      clayList(f, at, "publish", "a person decides what to do", r.unclear);
       return setStatus(f, { ...at, publishRefused: refusedDraft(snapshotOf(f, at)!, r.unclear) }, "blocked", `Publish: ${r.error}`);
     }
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);

@@ -8,9 +8,11 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, recoverInterrupted, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
+import { forReader } from "../src/cli/next-words.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { capReasons, draftRefusal, earlierPublishes, PUBLISH_SETTLE_S } from "../src/core/publish-refusal.ts";
+import { capReasons, draftRefusal, earlierPublishes } from "../src/core/publish-refusal.ts";
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -185,7 +187,7 @@ const showsLive = (id: string | null) => answer((args) => (is(args, "workflows g
 const realGet = (args: string[]) => realExec.call(new ClayTwin(t.f.root), args, t.f.root, undefined as never)!.stdout;
 
 describe("a refusal that doesn't show whether the draft is at fault is a person's to judge", () => {
-  for (const [what, message] of [["an argument", "--name must be at most 255 characters"], ["the plan", "Your plan does not include publishing"], ["no word about what", "The request is not valid"]] as const) {
+  for (const [what, message] of [["an argument", "--name must be at most 255 characters"], ["no word about what", "The request is not valid"]] as const) {
     test(what, async () => {
       await approved();
       injectFault(t.f.root, { ...REFUSED, message });
@@ -202,11 +204,20 @@ describe("a refusal that doesn't show whether the draft is at fault is a person'
     }, 60_000);
   }
 
-  test("the plan, although Clay's validation of the draft fails too", async () => {
+  test("the plan, although Clay's validation of the draft fails too: the first step is to fix the plan, and the retry publishes", async () => {
     await approved();
     injectFault(t.f.root, { ...REFUSED, message: "Your plan does not include publishing" });
     answer((args) => (is(args, "workflows graph validate") ? { exitCode: 0, stdout: JSON.stringify({ valid: false, errors: [{ message: "no trigger" }] }) } : undefined));
-    expect(await step()).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+    const stopped = await step();
+    expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+    expect(runMode()).toBe("test");
+    const next = nextStep(t.f, stopped);
+    expect(next).toMatchObject({ action: "retry", command: "gw retry acme/p-01", needsHuman: true, alternatives: [{ action: "reopen" }] });
+    expect(next.reason).toContain("the user fixes that in Clay first, then retry publishes the same draft");
+    expect(forReader(next).reason).toContain(": fix that in Clay first");
+    ClayTwin.prototype.exec = realExec;
+    expect((await retry()).stage).toBe("document");
+    expect(publishes()).toEqual([2, 0]);
   }, 60_000);
 
   test("no word about what, and Clay's validation fails: that is the draft", async () => {
@@ -234,16 +245,81 @@ test("the same reason for the rebuilt draft stops for a person, and a retry does
 }, 90_000);
 
 describe("a publish that lands after Clay refused a later one", () => {
-  test("Build doesn't get the draft while a publish without an answer may still land", async () => {
+  /** The first publish times out and leaves nothing behind; the retry, ten minutes on, is refused. */
+  async function lostThenRefused() {
     await approved();
-    injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 5, code: "network_error", message: "socket hang up" });
+    injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
+    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+    injectFault(t.f.root, REFUSED);
+    later(600);
+    return retry();
+  }
+  const lost = () => earlierPublishes(t.f, loadPlay(t.f, ref)).open.map((c) => c.callId!);
+
+  test("however long ago the lost one was sent, Build waits, the draft stays as sent, and the person is told what to record", async () => {
+    const held = await lostThenRefused();
+    expect(lost()).toHaveLength(1);
+    const command = `gw client resolve-call acme ${lost()[0]} did-not-happen`;
+    for (const stopped of [held, (later(86_400), await retry())]) {
+      expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+      expect(stopped.statusMessage).toMatch(/A publish sent at \S+ \d\d:\d\d UTC never got a clear answer from Clay, so it may still go live/);
+      expect(stopped.statusMessage).toContain(command);
+      const next = nextStep(t.f, stopped);
+      expect(next).toMatchObject({ action: "resolve_call", command, needsHuman: true, alternatives: [{ command: "gw retry acme/p-01" }] });
+      expect(next.reason).not.toContain("older gw");
+    }
+    expect(runMode()).toBe("live"); // nobody touched the draft the lost publish would put live
+    expect(feedback()).toEqual([]);
+    expect(publishes()).toEqual([81, 2]); // Clay's refusal is on record: the last retry didn't ask for it again
+    expect(() => reopenGate(t.f, ref, { gate: "B", comment: "Lower the limit of Find similar companies to 10" })).toThrow(/may already be published/);
+
+    const gw = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...command.split(" ").slice(1)], { env: { ...process.env, GW_STAGE: "", GW_STAGE_PROOF: "", GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
+    expect([gw.exitCode, gw.stderr.toString()]).toEqual([0, expect.any(String)]);
+    expect(await retry()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
+    expect(feedback()[0]).toContain(REASON);
+    expect(runMode()).toBe("test");
+    expect(publishes()).toEqual([81, 2]);
+  }, 60_000);
+
+  test("when the lost one lands, gw retry finds it live and records it, and nobody has to say so", async () => {
+    await lostThenRefused();
+    const [id] = lost();
+    expect(realExec.call(new ClayTwin(t.f.root), ["workflows", "publish", wf(), "--no-launch-sequences"], t.f.root, undefined as never)!.exitCode).toBe(0);
+    expect((await retry()).stage).toBe("document");
+    expect(lost()).toEqual([]);
+    expect(readLedger(t.f, "acme").calls.find((c) => c.callId === id)!.resolution).toMatchObject({ outcome: "happened", by: "greenware" });
+    expect(publishes()).toEqual([81, 2]);
+    expect(loadPlay(t.f, ref).refusalWaits).toBeUndefined();
+  }, 60_000);
+
+  test("a second publish of the same draft makes no second version, launches nothing, and settles the lost one", async () => {
+    await approved();
+    injectFault(t.f.root, { command: "workflows publish", kind: "timeout" }); // it lands, and Clay shows it only after the next one is sent
+    let sent = 0;
+    const flags: boolean[] = [];
+    answer((args) => {
+      if (is(args, "workflows publish")) flags.push(args.includes("--no-launch-sequences")), sent++;
+      if (sent < 2 && is(args, "workflows get")) return { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: null }) };
+    });
+    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+    const first = JSON.parse(realGet(["workflows", "get", wf()])).publishedSnapshotId;
+    expect((await retry()).stage).toBe("document");
+    expect(publishes()).toEqual([81, 0]);
+    expect(flags).toEqual([true, true]);
+    expect(JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8"))).toMatchObject({ publishedSnapshotId: first, version: { number: 1 } });
+    expect(readLedger(t.f, "acme").calls.find((c) => c.exitCode === 81)!.resolution).toMatchObject({ outcome: "happened", by: "greenware" });
+  }, 60_000);
+
+  test("nor is the changed draft published on a retry while the lost one is out", async () => {
+    await approved();
+    injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
     await step();
-    injectFault(t.f.root, { ...REFUSED, times: 2 });
-    const held = await retry();
-    expect(held).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
-    expect(held.statusMessage).toMatch(/never got an answer and may still land.*gw retry acme\/p-01 after \d\d:\d\d UTC/);
-    later(PUBLISH_SETTLE_S + 5);
-    expect(await retry()).toMatchObject({ stage: "build", buildLoops: 1 });
+    const node = (read(["workflows", "graph", "get", wf(), "--mode", "full"]).nodes as Record<string, any>[]).find((n) => n.name === "Find similar companies")!;
+    realExec.call(new ClayTwin(t.f.root), ["workflows", "nodes", "update", wf(), node.id, "--input", '{"description":"edited after Gate B"}'], t.f.root, undefined as never);
+    const stopped = await retry();
+    expect(stopped).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(stopped.statusMessage).toContain("changed after Gate B");
+    expect(publishes()).toEqual([81]);
   }, 60_000);
 
   test("Clay showed it late: the second read, before Build, records it", async () => {
@@ -369,22 +445,93 @@ describe("never to Build while a version may be live", () => {
     expect(await step()).toMatchObject({ stage: "build", buildLoops: 1 });
   }, 60_000);
 
-  test("an approval request nobody decided would still publish the draft: it stays until the person denies it", async () => {
-    await approved();
-    process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
-    let decision: string | null = null;
+  /** Clay's snapshot of the draft as it is now. */
+  const latest = () => (JSON.parse(realExec.call(new ClayTwin(t.f.root), ["workflows", "snapshots", "list", wf()], t.f.root, undefined as never)!.stdout) as { data: { id: string }[] }).data[0]!.id;
+  type Request = { snapshot: string; decision: "approved" | "denied" | null; result?: unknown };
+  /**
+   * A workspace that holds every publish for approval, denied ones too. Asked again for the same draft, it answers with the
+   * `same` request, decided or not, or makes a `new` one each time. It refuses to publish the first draft it is asked for.
+   */
+  function holdsPublishes(asks: "same" | "new", refuse: (r: Request) => { exitCode: number; stdout?: string; stderr?: string } = () => ({ exitCode: 2, stderr: refusal(REASON) })) {
+    const requests = new Map<string, Request>();
+    let bad: string | undefined;
     answer((args) => {
-      if (decision && is(args, "workflows publish")) return { exitCode: 2, stderr: refusal(REASON) };
-      if (is(args, "approvals approve")) return { exitCode: 2, stderr: refusal(REASON) };
-      if (is(args, "approvals get")) return { exitCode: 0, stdout: JSON.stringify({ id: args[2], action: "workflows.publish", input: { workflowId: wf(), input: { launchSequences: false } }, decision }) };
+      if (is(args, "workflows publish")) {
+        const snapshot = latest();
+        bad ??= snapshot;
+        let id = asks === "same" ? [...requests].find(([, r]) => r.snapshot === snapshot)?.[0] : undefined;
+        if (!id) requests.set((id = `aar_held${requests.size + 1}`), { snapshot, decision: null });
+        return { exitCode: 1, stderr: JSON.stringify({ error: { code: "approval_required", message: "Approval required for this action.", details: { actionApprovalRequestId: id } } }) };
+      }
+      const r = requests.get(args[2]!);
+      if (is(args, "approvals get")) return { exitCode: 0, stdout: JSON.stringify({ id: args[2], action: "workflows.publish", input: { workflowId: wf(), input: { launchSequences: false } }, decision: r!.decision, result: r!.result ?? null }) };
+      if (is(args, "approvals approve")) {
+        if (r!.decision) return { exitCode: 1, stderr: refusal("This approval request already has a decision.", "conflict") };
+        if (r!.snapshot === bad) return refuse(r!);
+        const done = realExec.call(new ClayTwin(t.f.root), ["workflows", "publish", wf(), "--no-launch-sequences"], t.f.root, undefined as never)!;
+        r!.decision = "approved";
+        return { exitCode: 0, stdout: JSON.stringify({ id: args[2], decision: "approved", result: { status: 200, body: JSON.parse(done.stdout) } }) };
+      }
     });
+    return requests;
+  }
+  for (const asks of ["same", "new"] as const) {
+    test(`a request nobody decided would still publish the draft: once the person denies it, Clay's refusal is used, not asked for again (Clay answers a second publish with ${asks === "same" ? "the same request" : "a new request"})`, async () => {
+      await approved();
+      const requests = holdsPublishes(asks);
+      for (const stopped of [await step(), await retry()]) {
+        expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+        expect(stopped.statusMessage).toMatch(/Clay approval aar_held1 is undecided.*deny aar_held1 in Clay, then gw retry/);
+        expect(nextStep(t.f, stopped)).toMatchObject({ action: "retry", needsHuman: true, reason: expect.stringContaining("by denying it") });
+      }
+      expect(runMode()).toBe("live");
+      requests.get("aar_held1")!.decision = "denied";
+      expect(await retry()).toMatchObject({ stage: "build", buildLoops: 1 });
+      expect(feedback()[0]).toContain(REASON);
+      expect([...requests.keys()]).toEqual(["aar_held1"]);
+      expect(publishes()).toEqual([1]);
+      expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+      approve();
+      expect((await step()).stage).toBe("document");
+      expect(live()).not.toBeNull();
+    }, 60_000);
+  }
+
+  test("a request somebody approved in Clay may still publish: it stays until that shows, or a person records that it didn't", async () => {
+    await approved();
+    const requests = holdsPublishes("same");
+    await step();
+    requests.get("aar_held1")!.decision = "approved";
+    const stopped = await retry();
+    expect(stopped).toMatchObject({ stage: "publish", status: "blocked" });
+    const id = /gw client resolve-call acme (\S+) did-not-happen/.exec(stopped.statusMessage!)![1]!;
+    resolveInterruptedCall(t.f, "acme", id, "did-not-happen", { by: "pat" });
+    expect(await retry()).toMatchObject({ stage: "build", buildLoops: 1 });
+    expect(publishes()).toEqual([1]);
+  }, 60_000);
+
+  test("Clay takes the approval and refuses the draft in its result: the same way back to Build, with nothing to deny", async () => {
+    await approved();
+    holdsPublishes("same", (r) => {
+      r.decision = "approved";
+      r.result = { status: 400, body: { error: { code: "validation_error", message: REASON } } };
+      return { exitCode: 0, stdout: JSON.stringify({ id: "aar_held1", decision: "approved", result: r.result }) };
+    });
+    expect(await step()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
+    expect(feedback()[0]).toContain(REASON);
+  }, 60_000);
+
+  test("Clay answers with a request that was denied already: it says so and what to do, not that the draft is at fault", async () => {
+    await approved();
+    const requests = holdsPublishes("same");
+    requests.set("aar_held1", { snapshot: "", decision: "denied" });
+    const realFind = ClayTwin.prototype.exec;
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      return is(args, "workflows publish") ? { exitCode: 1, stdout: "", stderr: JSON.stringify({ error: { code: "approval_required", message: "Approval required", details: { actionApprovalRequestId: "aar_held1" } } }) } : realFind.call(this, args, cwd, scenario);
+    };
     const stopped = await step();
     expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
-    expect(stopped.statusMessage).toMatch(/Clay approval aar_\w+ is undecided.*deny aar_\w+ in Clay, then gw retry/);
-    decision = "denied";
-    resetForRetry(t.f, ref);
-    expect(await step()).toMatchObject({ stage: "build", buildLoops: 1 });
-    expect(live()).toBeNull();
+    expect(stopped.statusMessage).toMatch(/approval aar_held1, which is already denied.*publish wf_\w+ in Clay yourself.*records it/);
   }, 60_000);
 
   test("the go-live values can't be put back: it stays, so Verify never tests a live draft", async () => {
@@ -434,11 +581,11 @@ await advance(loadFactory(${JSON.stringify(t.f.root)}), ${JSON.stringify(ref)}, 
     await approved();
     injectFault(t.f.root, { ...REFUSED, times: 2 });
     await killedAfterPublish();
-    // gw can't know that Clay refused it, so the lost answer gets its time to land first.
-    expect((await step()).statusMessage).toContain("may still land");
+    // gw can't know that Clay refused it, so a person looks before Build gets the draft.
+    const stopped = await step();
+    expect(stopped.statusMessage).toContain("may still go live");
     expect(feedback()).toEqual([]);
-    later(PUBLISH_SETTLE_S + 5);
-    injectFault(t.f.root, REFUSED);
+    resolveInterruptedCall(t.f, "acme", /resolve-call acme (\S+)/.exec(stopped.statusMessage!)![1]!, "did-not-happen", { by: "pat" });
     expect(await retry()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
     expect(feedback()).toHaveLength(1);
     expect(live()).toBeNull();
@@ -462,18 +609,26 @@ describe("what counts as a refusal of the draft", () => {
     expect(says({ code: "validation_error", message: 'Cannot publish: "X" is unfinished' }, {}, ["X"])).toEqual({ about: "draft", reasons: ['Cannot publish: "X" is unfinished'] });
     expect(says({ code: "validation_error", message: "invalid", details: { issues: [{ field: "nodes.0.tools", message: "missing input" }, { field: "nodes.1", message: "no edge" }] } })).toEqual({ about: "draft", reasons: ["missing input (nodes.0.tools)", "no edge (nodes.1)"] });
   });
-  test("a step's own name never decides it", () => {
-    for (const name of ["Send --now", "Look up workflowId", "Check required argument", "Upgrade your plan", "Billing permission"]) {
+  test("a step's own name never decides it, except that an unquoted one may be Clay's words about the plan: a person reads those", () => {
+    for (const name of ["Send --now", "Look up workflowId", "Check required argument", "Upgrade your plan", "Billing permission", "Your plan"]) {
       expect([name, about(`Cannot publish: Tool node "${name}" has no input`, name)]).toEqual([name, "draft"]);
-      expect([name, about(`Cannot publish: ${name} has no input`, name)]).toEqual([name, "draft"]);
+      expect([name, about(`Cannot publish: ${name} has no input`, name)]).toEqual([name, /plan|Billing/.test(name) ? "access" : "draft"]);
     }
+    expect(about("Your plan does not include publishing", "Your plan")).toBe("access");
     // A one-word name is only a name in quotes.
     expect(about("name must be at most 255 characters", "name")).toBe("unnamed");
   });
   test("an argument, the plan and a right somebody lacks are not the draft", () => {
     for (const message of ["workflowId argument is required", "--name must be at most 255 characters", "unknown option '--no-launch-sequences'", "too many arguments for 'publish'. Expected 1 argument but got 2."]) expect([message, about(message, "Find people")]).toEqual([message, "argument"]);
     expect(says({ code: "validation_error", message: "invalid", details: { issues: [{ field: "name", message: "too long" }] } })!.about).toBe("argument");
-    for (const message of ["Your plan does not include publishing", "Upgrade to publish workflows", "You do not have permission to publish", "Workflow quota exceeded", "Update your billing details", 'Your plan does not include the "Find people" step']) expect([message, about(message, "Find people")]).toEqual([message, "access"]);
+    for (const message of ["Your plan does not include publishing", "Upgrade to publish workflows", "You do not have permission to publish", "Workflow quota exceeded", "Update your billing details", "The connected account has expired, reconnect it", "Find people is only on the Pro package", "No seat left for publishing", "Reconnect Salesforce to publish", 'Your plan does not include the "Find people" step']) expect([message, about(message, "Find people")]).toEqual([message, "access"]);
+  });
+  test("a group Clay won't convert into a function, in the words of its own help", () => {
+    for (const message of ["The group's members have validation errors that block conversion", "The members are not one connected component"]) expect([message, about(message)]).toEqual([message, "draft"]);
+  });
+  test("a step about accounts is still a step", () => {
+    for (const name of ["Find accounts", "Match account owner"]) expect([name, about(`Cannot publish: "${name}" has no input`, name)]).toEqual([name, "draft"]);
+    expect(about('Cannot publish: "Find accounts" maps "account_domain" to a missing field', "Find accounts")).toBe("draft");
   });
   test("nothing gw stopped itself, no other code or exit, and nothing it can't read", () => {
     const draft = { code: "validation_error", message: "Cannot publish: node X is unfinished" };
@@ -489,16 +644,22 @@ describe("what counts as a refusal of the draft", () => {
   });
 });
 
-test("an earlier publish without a clear answer gets five minutes to land, a refused or held one none", async () => {
+test("which publishes may still go live: one with no clear answer, whenever and under whichever approval, and never one Clay refused", async () => {
   await approved();
   const path = join(t.f.root, "clients/acme/ledger.jsonl");
-  const now = Date.now() + 1000;
-  const call = (over: Record<string, unknown>) => writeFileSync(path, `${[...ledger(), JSON.stringify({ ts: new Date(now).toISOString(), play: "acme/p-01", stage: "publish", mode: "twin", class: "gated", args: ["workflows", "publish", wf()], exitCode: 2, ...over })].join("\n")}\n`);
-  call({});
-  call({ exitCode: 1, heldPublish: "aar_1" });
-  call({ exitCode: 5, play: "acme/other" });
-  expect(earlierPublishes(t.f, loadPlay(t.f, ref), now)).toEqual({ held: ["aar_1"], waitMs: 0, running: false });
-  call({ exitCode: 5 });
-  expect(earlierPublishes(t.f, loadPlay(t.f, ref), now + 10_000).waitMs).toBe(PUBLISH_SETTLE_S * 1000 - 10_000);
-  expect(earlierPublishes(t.f, loadPlay(t.f, ref), now + PUBLISH_SETTLE_S * 1000 + 1).waitMs).toBe(0);
+  const ts = new Date(Date.parse(loadApproval(t.f, ref, "B")!.at) - 1).toISOString();
+  const call = (callId: string, over: Record<string, unknown>) => writeFileSync(path, `${[...ledger(), JSON.stringify({ ts, callId, play: "acme/p-01", stage: "publish", mode: "twin", class: "gated", args: ["workflows", "publish", wf()], exitCode: 2, ...over })].join("\n")}\n`);
+  const now = () => earlierPublishes(t.f, loadPlay(t.f, ref));
+  call("refused", {});
+  call("quota", { exitCode: 1, unanswered: false });
+  call("held", { exitCode: 1, heldPublish: "aar_1" });
+  call("else", { exitCode: 5, play: "acme/other" });
+  expect(now()).toMatchObject({ open: [], held: [{ id: "aar_1", settled: false }], running: false, happened: false });
+  call("timeout", { exitCode: 81 }); // as an older gw wrote it
+  call("network", { exitCode: 5, unanswered: true });
+  call("accepted", { exitCode: 0 });
+  expect(now().open.map((c) => c.callId)).toEqual(["timeout", "network", "accepted"]);
+  for (const [id, outcome] of [["timeout", "did-not-happen"], ["network", "happened"], ["accepted", "did-not-happen"], ["held", "did-not-happen"]] as const) resolveInterruptedCall(t.f, "acme", id, outcome, { by: "pat" });
+  expect(now()).toMatchObject({ open: [], held: [{ id: "aar_1", settled: true }], happened: true });
+  expect(() => resolveInterruptedCall(t.f, "acme", "refused", "did-not-happen", { by: "pat" })).toThrow("has an answer from Clay");
 }, 60_000);

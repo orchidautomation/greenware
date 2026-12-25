@@ -7,6 +7,7 @@ import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
+import { earlierPublishes } from "./publish-refusal.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -21,8 +22,7 @@ import { decisions, PLANNER_FILE, quotedAside, rawPrereqs, rulingParts } from ".
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
-import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
-import { readLedger } from "./ledger.ts";
+import { ClayUnavailableError } from "../clay/clayx.ts";
 import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
@@ -1696,7 +1696,7 @@ export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0 }, () => reopenGateLocked(f, ref, d));
 }
 
-const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional() });
+const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional(), refused: z.boolean().optional() });
 
 /**
  * Whether Publish put this play's workflow live, or may have. `published`: it left a record, or the play got past it.
@@ -1710,19 +1710,16 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
   if (buildsFunction(state.deliverable)) {
     if (!existsSync(journal)) return null;
     const sent = readJson(journal, FunctionJournal);
+    if (sent.refused) return null; // Clay refused the conversion it had held, or a person denied it
     return sent.receipt || sent.requestId ? "maybe" : "unconfirmed";
   }
   if (state.deliverable !== "workflow") return null;
-  const approvedAt = loadApproval(f, state, "B")?.at ?? "";
-  const ledger = readLedger(f, state.client);
-  const mine = (c: { ts: string; play?: string | null; stage: string; mode?: string; args: string[] }) =>
-    c.play === refString(state) && c.stage === "publish" && (c.mode ?? f.config.clay) === f.config.clay && c.ts >= approvedAt && (/^workflows publish( |$)/.test(c.args.join(" ")) || /^approvals approve( |$)/.test(c.args.join(" ")));
-  // Publish read Clay after every one of these: they had their time to land, and nothing was live.
-  const sentLast = [...ledger.calls, ...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved].filter(mine).map((c) => c.ts).sort().at(-1);
-  if (state.publishRefused && !ledger.inFlight.some(mine) && (!sentLast || sentLast <= state.publishRefused.at)) return null;
-  const answered = ledger.calls.some((c) => mine(c) && !definitelyNotAccepted({ exitCode: c.exitCode, denied: c.denied ?? undefined }));
-  const unanswered = [...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved.filter((c) => c.resolution.outcome === "happened")].some(mine);
-  return answered || unanswered ? "maybe" : null;
+  // Publish still has to settle an earlier publish, and to put golive.md's tested values back.
+  if (state.refusalWaits) return "maybe";
+  const sent = earlierPublishes(f, state);
+  // Publish settled every one of these before it put Clay's refusal on record, and nothing was live.
+  if (state.publishRefused && !sent.running && sent.last <= state.publishRefused.at) return null;
+  return sent.running || sent.open.length || sent.held.length || sent.happened ? "maybe" : null;
 }
 
 /** Who a voided approval names when no person took it back. */

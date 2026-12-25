@@ -1,9 +1,9 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { acceptFindings, advance, recoverInterrupted, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -136,3 +136,89 @@ test("a function play is checked before Gate B, and one Clay refuses to convert 
   approve();
   expect(await advance(t.f, fn, { runner: scripted })).toMatchObject({ stage: "publish", status: "done" });
 }, 60_000);
+
+describe("a function Clay refuses to convert", () => {
+  const fn = { client: "acme", id: "fn-01" };
+  const scripted = new ScriptedRunner("function");
+  const approve = () => decideGate(t.f, fn, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  const go = (maxSteps?: number) => advance(t.f, fn, { runner: scripted, ...(maxSteps ? { maxSteps } : {}) });
+  const retry = () => (resetForRetry(t.f, fn), go(1));
+  const error = (message: string, code = "validation_error") => JSON.stringify({ error: { code, message } });
+  const BAD = "The group's members have validation errors that block conversion";
+  /** Answers one Clay command itself; undefined lets the twin answer. */
+  const answer = (reply: (args: string[]) => { exitCode: number; stdout?: string; stderr?: string } | undefined) => {
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      const r = reply(args);
+      return r ? { stdout: "", stderr: "", ...r } : realExec.call(this, args, cwd, scenario);
+    };
+  };
+  async function approved() {
+    t = tempFactory({ gold: true });
+    process.env.GW_SCENARIO = "function";
+    writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
+    createPlay(t.f, "acme", "Create a reusable domain-normalization function", { id: "fn-01" });
+    await go();
+    decideGate(t.f, fn, { gate: "A", decision: "approved" });
+    expect(await go()).toMatchObject({ stage: "gate_b", status: "gate" });
+    approve();
+  }
+
+  test("for the Clay plan: the plan comes first, and gw retry converts the same draft", async () => {
+    await approved();
+    let sent = 0;
+    answer((args) => (args.includes("publish-as-function") && sent++ === 0 ? { exitCode: 2, stderr: error("Functions are only on the Pro package") } : undefined));
+    const stopped = await go(1);
+    expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+    expect(stopped.statusMessage).toContain("Nothing was converted");
+    expect(nextStep(t.f, stopped)).toMatchObject({ action: "retry", command: "gw retry acme/fn-01", needsHuman: true });
+    expect(await retry()).toMatchObject({ stage: "publish", status: "done" });
+  }, 60_000);
+
+  test("without an answer: Build doesn't get the draft, nothing is sent again, and the person looks in Clay first", async () => {
+    await approved();
+    let sent = 0;
+    answer((args) => (args.includes("publish-as-function") ? (sent++, { exitCode: 81, stderr: error("timed out", "timeout") }) : undefined));
+    for (const stopped of [await go(1), await retry()]) {
+      expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
+      expect(nextStep(t.f, stopped)).toMatchObject({ action: "reopen", command: 'gw reopen acme/fn-01 --gate B --comment "<what Clay shows>"', needsHuman: true });
+    }
+    expect(sent).toBe(1);
+  }, 60_000);
+
+  /** Clay holds the conversion on aar_fn1; `decided` is what it shows of that request. */
+  const holds = (decided: () => object) => {
+    let held = 0;
+    const target = () => JSON.parse(readFileSync(join(playDir(t.f, fn), "build.json"), "utf8")) as { workflowId: string; functionGroupId: string };
+    answer((args) => {
+      if (args.includes("publish-as-function") && held++ === 0) return { exitCode: 1, stderr: JSON.stringify({ error: { code: "approval_required", message: "Approval required", details: { actionApprovalRequestId: "aar_fn1" } } }) };
+      if (args[0] === "approvals" && args[1] === "get") return { exitCode: 0, stdout: JSON.stringify({ id: "aar_fn1", action: "workflow-node-groups.publish-as-function", input: { workflowId: target().workflowId, nodeGroupId: target().functionGroupId }, result: null, ...decided() }) };
+    });
+  };
+
+  test("once somebody approves the request it was held on: back to Build with Clay's reason, and the new draft is converted", async () => {
+    await approved();
+    let decided: object = { decision: null };
+    holds(() => decided);
+    const waiting = await go(1);
+    expect(nextStep(t.f, waiting)).toMatchObject({ action: "retry", needsHuman: true, reason: expect.stringContaining("Only the user can decide it, in Clay") });
+    decided = { decision: "approved", result: { status: 422, body: { error: { code: "validation_error", message: BAD } } } };
+    expect(await retry()).toMatchObject({ stage: "build", status: "ready", buildLoops: 1 });
+    const again = await go();
+    expect(again).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(again.statusMessage).toContain("nothing was converted into a function");
+    approve();
+    expect(await go()).toMatchObject({ stage: "publish", status: "done" });
+  }, 60_000);
+
+  test("a denied request has a way on: reopen Gate B, and a new approval sends a new request", async () => {
+    await approved();
+    holds(() => ({ decision: "denied" }));
+    const stopped = await go(1);
+    expect(stopped.statusMessage).toContain("was denied, so nothing was converted");
+    expect(nextStep(t.f, stopped)).toMatchObject({ action: "reopen", needsHuman: true, command: 'gw reopen acme/fn-01 --gate B --comment "<what Build should change in the draft>"' });
+    reopenGate(t.f, fn, { gate: "B", comment: "Normalize the domain to lower case before the presence check" });
+    expect(await go()).toMatchObject({ stage: "gate_b", status: "gate" });
+    approve();
+    expect(await go()).toMatchObject({ stage: "publish", status: "done" });
+  }, 60_000);
+});

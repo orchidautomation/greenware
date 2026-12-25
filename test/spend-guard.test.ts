@@ -7,7 +7,7 @@ import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.t
 import { showJson } from "../src/cli/views.ts";
 import { creditLines, spentCredits } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
+import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { readMeter } from "../src/core/meter.ts";
 import { NO_TEST_DATASET_TRIGGERS, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
@@ -1140,6 +1140,17 @@ describe("fourth review", () => {
       t.cleanup();
     }
     live();
+  });
+
+  test("3. so does a test that timed out, once a person records that it did-not-happen", () => {
+    const d = live();
+    d.row({ status: "completed", data: 200 });
+    patchClay('cat "$(dirname "$0")/answer.json";;', `echo '{"error":{"code":"network_error","message":"reset"}}' >&2; exit 5;;`);
+    d.call(1);
+    later(61);
+    expect(d.spent()).toMatchObject({ total: 400, assumed: 200 });
+    resolveInterruptedCall(t.f, "acme", readLedger(t.f, "acme").calls.at(-1)!.callId!, "did-not-happen", { by: "someone" });
+    expect(d.spent()).toMatchObject({ total: 200, assumed: 0 });
   });
 
   test("3. a run of that call that turns up after the person's answer counts", () => {

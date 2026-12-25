@@ -1,17 +1,15 @@
 import { z } from "zod";
-import { definitelyNotAccepted } from "../clay/clayx.ts";
 import type { Factory } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
-import { loadApproval } from "./gates.ts";
 import { canonical } from "./integrity.ts";
-import { readLedger } from "./ledger.ts";
+import { isPublishCall, type LedgerCall, readLedger, type ResolvedCall, resolveInterruptedCall, unanswered } from "./ledger.ts";
 import { refString } from "./play.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 
 /**
  * Whether Clay refused a publish because of the draft, which Build can fix, or for another reason, which only a retry
- * or a person can (ORCHID-770). Clay's help documents no refusal of its own for a bad draft, so nothing here goes by its
- * wording: what neither names a step of the draft nor comes with a failed validation of it stays at Publish.
+ * or a person can (ORCHID-770). Clay's help documents the wording for a function's group only (ABOUT_GROUP), so for a
+ * workflow what neither names a step of the draft nor comes with a failed validation of it stays at Publish.
  */
 
 /** What Clay found wrong with the draft, in its words, when it refused to publish it (capReasons). */
@@ -30,11 +28,33 @@ export const UNCLEAR = "It isn't clear whether the draft is the reason";
 /** How a stop starts when Build changed the draft and Clay gave the same reason again (next.ts reads it). */
 export const SAME_REFUSAL = "Clay refused the rebuilt draft for the same reason as the one before it";
 
+/** How a stop says that the Clay plan, the bill, an account or a right is in the way (next.ts reads it). */
+export const NO_ACCESS = "This is about the Clay plan, billing, an account or a permission, not the draft";
+
+/** How a stop says that an earlier publish still has no known answer (next.ts reads it). */
+export const NO_ANSWER = "never got a clear answer from Clay, so it may still go live";
+
+/** How a stop says that Clay holds a publish nobody decided yet (next.ts reads it). */
+export const UNDECIDED = "is undecided, and approving it would still publish this draft";
+
 /** What gw itself sent with the call. A refusal of one of these is about the command, not the draft. */
 const SENT = new Set(["workflowid", "name", "notes", "launchsequences", "nolaunchsequences", "nodegroupid", "groupid", "requestid", "approval"]);
 const ABOUT_ARGUMENTS = /unknown (option|command)|required (option|argument)|argument (missing|is required|is invalid)|too many arguments|\b(workflowId|nodeGroupId|requestId)\b|--[a-z]/i;
-/** The plan, the bill, the login or a right somebody lacks: no change of the draft helps. */
-const ABOUT_ACCESS = /\byour (current )?(plan|subscription|tier|workspace|account|role|seat)\b|\b(plan|subscription|tier)\b.{0,40}\b(include|allow|support|limit|upgrade)|\bupgrade\b|\bbilling\b|\bpayment\b|\binvoice\b|\btrial\b|\bpermission|\bpermitted\b|\bnot allowed to\b|\bunauthori[sz]ed\b|\bforbidden\b|\baccess (is )?denied\b|\bhave access\b|\bno access\b|\bquota\b|\b(out of|insufficient|enough) credits\b|\brate limit|\btoo many requests\b|\b(log|sign) ?in\b|\bsession (has )?expired\b|\bapi key\b/i;
+/** The plan, the bill, an account, the login or a right somebody lacks: no change of the draft helps. */
+const ABOUT_ACCESS = new RegExp([
+  String.raw`\byour (current )?(plan|subscription|tier|workspace|role)\b`,
+  String.raw`\b(plan|subscription|tier)\b.{0,40}\b(include|allow|support|limit|upgrade)`,
+  String.raw`\b(your|the|this|connected|connection|clay|auth|integration) accounts?\b`,
+  String.raw`\baccounts?\b.{0,60}\b(expired|disconnected|suspended|disabled|limit|re-?connect|re-?authenticate|re-?authori[sz]e|not connected)`,
+  String.raw`\b(packages?|seats?|licen[cs]es?)\b`,
+  String.raw`\b(free|starter|explorer|launch|growth|pro|enterprise) (plan|tier)\b`,
+  String.raw`\bre-?connect\b|\bre-?authenticate\b|\bexpired\b`,
+  String.raw`\bupgrade\b|\bbilling\b|\bpayment\b|\binvoice\b|\btrial\b|\bquota\b|\b(out of|insufficient|enough) credits\b`,
+  String.raw`\bpermission|\bpermitted\b|\bnot allowed to\b|\bunauthori[sz]ed\b|\bforbidden\b|\baccess (is )?denied\b|\bhave access\b|\bno access\b`,
+  String.raw`\brate limit|\btoo many requests\b|\b(log|sign) ?in\b|\bapi key\b`,
+].join("|"), "i");
+/** What Clay's help says of a group it won't convert into a function: its members have validation errors, or aren't one connected component. */
+const ABOUT_GROUP = /\bvalidation errors?\b|\bconnected component\b/i;
 
 const Refusal = z.object({
   error: z.object({
@@ -63,16 +83,21 @@ export const sameReason = (a: string | undefined, b: string | undefined): boolea
 export const draftNames = (snap: SnapshotRecord): string[] => [...Object.values(snap.draftNodes ?? {}).map((n) => n.name), ...Object.values(snap.planTriggers ?? {})].filter((n) => n.trim());
 
 /**
- * The text without the draft's own names, so that a step called "Send --now" or "Upgrade billing" never decides what the
- * refusal is about, and whether one was there. A one-word name counts only in quotes: "name" is also an argument.
+ * The text without the draft's own names, so that a step called "Send --now" never decides what the refusal is about,
+ * and whether one was there. A one-word name counts only in quotes: "name" is also an argument. `quoted` has only the
+ * names in quotes taken out: a step can be called "Your plan", and what Clay says of the plan must still be read.
  */
-function withoutNames(text: string, names: string[]): { text: string; named: boolean } {
+function withoutNames(text: string, names: string[]): { text: string; quoted: string; named: boolean } {
   let out = text;
+  let quoted = text;
   for (const name of [...new Set(names)].sort((a, b) => b.length - a.length)) {
-    for (const [open, close] of [['"', '"'], ["'", "'"], ["`", "`"], ["\u201c", "\u201d"]]) out = out.replaceAll(`${open}${name}${close}`, "\u0000");
+    for (const [open, close] of [['"', '"'], ["'", "'"], ["`", "`"], ["\u201c", "\u201d"]]) {
+      out = out.replaceAll(`${open}${name}${close}`, "\u0000");
+      quoted = quoted.replaceAll(`${open}${name}${close}`, "(a step)");
+    }
     if (/\s/.test(name)) out = out.replaceAll(name, "\u0000");
   }
-  return { text: out.replaceAll("\u0000", "(a step)"), named: out.includes("\u0000") };
+  return { text: out.replaceAll("\u0000", "(a step)"), quoted, named: out.includes("\u0000") };
 }
 
 /**
@@ -102,7 +127,7 @@ export function draftRefusal(r: { exitCode: number; stderr: string; denied?: str
   const said = [message, ...issues.map((i) => i.message)].map((x) => withoutNames(x, names));
   const reasons = issues.length ? issues.map((i) => oneLine(i.field ? `${i.message} (${i.field})` : i.message)) : [oneLine(message)];
   const sent = (field = "") => SENT.has(field.replace(/^(input|body|params)\./, "").replace(/[^a-z]/gi, "").toLowerCase());
-  const about = said.some((x) => ABOUT_ACCESS.test(x.text)) ? "access" : said.some((x) => ABOUT_ARGUMENTS.test(x.text)) || issues.some((i) => sent(i.field)) ? "argument" : said.some((x) => x.named) || issues.some((i) => /^(nodes|edges|triggers)\b/.test(i.field ?? "")) ? "draft" : "unnamed";
+  const about = said.some((x) => ABOUT_ACCESS.test(x.quoted)) ? "access" : said.some((x) => ABOUT_ARGUMENTS.test(x.text)) || issues.some((i) => sent(i.field)) ? "argument" : said.some((x) => x.named || ABOUT_GROUP.test(x.text)) || issues.some((i) => /^(nodes|edges|triggers)\b/.test(i.field ?? "")) ? "draft" : "unnamed";
   return { about, reasons };
 }
 
@@ -127,7 +152,7 @@ const triggerHashes = (snap: SnapshotRecord): Record<string, string> => Object.f
 export function changedSinceRefused(refused: NonNullable<PlayState["publishRefused"]>, snap: SnapshotRecord): string {
   const was = refused.draftNodes;
   const now = snap.draftNodes;
-  if (!was || !now) return "gw has no record to compare it with that draft, so look at the whole draft in Clay";
+  if (!was || !now) return "there is no record to compare it with that draft, so look at the whole draft in Clay";
   const quoted = (names: string[]) => `${names.slice(0, 4).map((n) => `"${n.length > 60 ? `${n.slice(0, 59)}…` : n}"`).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`;
   const parts: string[] = [];
   const changed = Object.keys(now).filter((id) => was[id] && (was[id].hash !== now[id]!.hash || was[id].name !== now[id]!.name)).map((id) => now[id]!.name);
@@ -140,37 +165,59 @@ export function changedSinceRefused(refused: NonNullable<PlayState["publishRefus
   return parts.length ? `since that draft, Build ${parts.join(", ")}` : "no step or trigger differs from that draft";
 }
 
-/**
- * How long a publish without an answer may still land. A publish takes the draft as it is when Clay gets to it, so until
- * then Build must not have the draft: what it changes could go live unapproved. Longer than SETTLE_S, which only keeps
- * tests and edits apart, because this one can't be taken back.
- */
-export const PUBLISH_SETTLE_S = 5 * 60;
+type PublishCall = LedgerCall | ResolvedCall | ReturnType<typeof readLedger>["interrupted"][number];
 
-/** Calls under this Gate B approval that may still turn the workflow on. */
-export interface EarlierPublishes {
-  /** Approval requests Clay held a publish on: one nobody decided publishes the moment somebody approves it. */
-  held: string[];
-  /** How long until a call without a clear answer has had PUBLISH_SETTLE_S to land. */
-  waitMs: number;
-  /** Another process is still sending one. */
-  running: boolean;
+/** A publish Clay held for approval: once somebody approves the request, Clay publishes. */
+export interface HeldPublish {
+  id: string;
+  /** The call to record an answer under, when the request was approved and nothing is live. */
+  call: PublishCall;
+  /** A person recorded what became of it, or Clay refused what was approved. */
+  settled: boolean;
 }
 
-export function earlierPublishes(f: Factory, play: PlayState, now = Date.now()): EarlierPublishes {
-  const since = loadApproval(f, play, "B")?.at ?? "";
+/** This play's publishes that may still put its workflow live. A publish takes the draft as it is when Clay gets to it. */
+export interface EarlierPublishes {
+  /** Another process is still sending one. */
+  running: boolean;
+  /** Calls without a known answer: only seeing the version live, or a person who looked in Clay, can settle one. */
+  open: PublishCall[];
+  held: HeldPublish[];
+  /** A person recorded that one went through. */
+  happened: boolean;
+  /** When the last one was sent, "" when there was none. */
+  last: string;
+}
+
+export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes {
   const ledger = readLedger(f, play.client);
-  const mine = (c: { ts: string; play: string | null; stage: string; mode: string; args: string[] }) =>
-    c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.ts >= since && ["workflows publish", "approvals approve"].includes(c.args.slice(0, 2).join(" "));
-  const calls = ledger.calls.filter(mine);
-  const lost = [...ledger.interrupted, ...ledger.resolved.filter((c) => c.resolution.outcome === "happened")].filter(mine);
-  const inFlight = ledger.inFlight.filter(mine);
-  const held = [
-    ...calls.flatMap((c) => c.heldPublish ?? []),
-    ...[...calls, ...lost, ...inFlight].flatMap((c) => (c.args[0] === "approvals" && c.args[2] ? [c.args[2]] : [])),
-  ];
-  // A held publish ran nothing by itself; every other one Clay didn't clearly refuse may be on its way.
-  const unclear = [...calls.filter((c) => !c.heldPublish && !definitelyNotAccepted({ exitCode: c.exitCode, denied: c.denied ?? undefined })), ...lost];
-  const last = Math.max(0, ...unclear.map((c) => Date.parse(c.ts)));
-  return { held: [...new Set(held)], waitMs: Math.min(PUBLISH_SETTLE_S * 1000, Math.max(0, last + PUBLISH_SETTLE_S * 1000 - now)), running: inFlight.length > 0 };
+  // Under every approval, not only the last: one from an earlier Gate B can land late too.
+  const mine = (c: { ts: string; play: string | null; stage: string; mode: string; args: string[] }) => isPublishCall(c) && c.play === refString(play) && c.mode === f.config.clay && c.ts >= play.createdAt;
+  const sent: PublishCall[] = [...ledger.calls, ...ledger.interrupted, ...ledger.resolved].filter(mine);
+  const running = ledger.inFlight.filter(mine);
+  const open: PublishCall[] = [];
+  const held = new Map<string, HeldPublish>();
+  for (const c of sent) {
+    const answer = "resolution" in c ? c.resolution : undefined;
+    const isOpen = !answer && ("phase" in c || unanswered(c));
+    if (isOpen) open.push(c);
+    const id = "phase" in c || !c.heldPublish ? (c.args[0] === "approvals" ? c.args[2] : undefined) : c.heldPublish;
+    if (!id) continue;
+    const prior = held.get(id);
+    held.set(id, { id, call: isOpen || !prior ? c : prior.call, settled: Boolean(prior?.settled || answer || ("refused" in c && c.refused)) });
+  }
+  return { running: running.length > 0, open, held: [...held.values()], happened: sent.some((c) => "resolution" in c && c.resolution?.outcome === "happened"), last: [...sent, ...running].map((c) => c.ts).sort().at(-1) ?? "" };
+}
+
+/** Where a person says that a publish never went live, once they have looked in Clay. */
+export const notLiveCommand = (play: PlayState, c: PublishCall): string => `gw client resolve-call ${play.client} ${c.callId} did-not-happen`;
+
+/**
+ * gw read the version live that these calls were sent to publish, so nobody has to say what became of them. While the
+ * play isn't finished (`only`), one of several is left for a person: which of them landed can't be told.
+ */
+export function settleSeenLive(f: Factory, play: PlayState, snapshotId: string, only = false): void {
+  const open = earlierPublishes(f, play).open.filter((c) => only || !("exitCode" in c && c.exitCode === 0));
+  if (only && open.length !== 1) return;
+  for (const c of open) resolveInterruptedCall(f, play.client, c.callId!, "happened", { by: "greenware", note: `gw read snapshot ${snapshotId} live in Clay, which this call was sent to publish` });
 }

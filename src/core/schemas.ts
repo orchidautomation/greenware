@@ -214,6 +214,18 @@ export const PlayState = z.object({
     draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
     triggers: z.record(z.string(), z.string()).optional(),
   }).optional(),
+  /**
+   * Clay refused this draft while another publish of it could still go live (ORCHID-770): a request nobody decided, or a
+   * call without an answer. Once that is settled Publish goes on from here, and doesn't publish again to hear it twice.
+   */
+  refusalWaits: z.object({
+    snapshotId: z.string(),
+    /** The Gate B approval it was published under. */
+    approvedAt: z.string(),
+    failure: z.string(),
+    about: z.enum(["draft", "unnamed", "argument"]),
+    reasons: z.array(z.string()),
+  }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
