@@ -1317,7 +1317,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 |---|---|
 | `opt-out` | a live play holds an earlier copy of an opt-out list, so it can contact people who just opted out |
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
-| `off` | the workflow is unpublished, or every trigger is paused |
+| `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it |
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
 | `spend` | the runs of the last 30 days cost 1.5× or more over what the tests measured |
 | `overlap` | another live play writes to the same campaign, list or field |

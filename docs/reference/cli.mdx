@@ -587,7 +587,7 @@ Everything that needs a person, across every client, worst first and oldest firs
 | --- | --- | --- |
 | `opt-out` | a live play still holds an earlier copy of an opt-out list you saved again, or no record says which copy it holds, so it can contact people on the new one. One that was paused or off when Clay was last read says so | the saved lists |
 | `broken` | the published workflow's recent runs fail (the latest failed, or at least half of the last 5) | `gw check` |
-| `off` | unpublished in Clay, or every trigger paused | `gw check` |
+| `off` | unpublished in Clay, or every trigger paused while no caller or schedule starts it. What could still start it, such as a routine, is named | `gw check` |
 | `drift` | the live workflow isn't what Gate B approved: its steps, a trigger or its settings, an audience's filter, its budget. Or something can still start it after `gw pause`, no record says what was approved, or it is retired and still live | `gw check` |
 | `spend` | the runs since publish (at most the last 30 days) cost 1.5× or more of what the tests measured | `gw check` |
 | `overlap` | two live plays write to the same campaign, sequence, list or field | `gw check` |
