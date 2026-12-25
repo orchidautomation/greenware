@@ -30,14 +30,16 @@ const open = { is_closed: false, is_won: false, close_date: ago(-30) };
 
 /**
  * 30 companies. 1-8 are customers now; 9 and 10 bought once and left; 1-3 and 9 won in the last month and 10 in the last year; 11-13 have an open deal;
- * 14 and 15 lost one; tier A is 5-20.
+ * 8, 13, 14 and 15 lost one; tier A is 5-20.
  */
 export function messyWorkspace(over: Partial<FakeWorkspace> = {}): FakeWorkspace {
   const deals: Record<number, Record<string, unknown>[]> = { 14: [lost(40)], 15: [lost(200)] };
   for (const id of [1, 2, 3, 9]) deals[id] = [won(20)];
   for (const id of [4, 5, 6, 7, 8]) deals[id] = [won(400)];
   deals[10] = [won(200)];
+  deals[8]!.push(lost(300));
   for (const id of [11, 12, 13]) deals[id] = [open];
+  deals[13]!.push(lost(90));
   return {
     fields: {
       companies: [{ id: "org_name", name: "Company Name", dataType: "text" }, { id: "audf_cust", name: "Active Customer", dataType: "boolean" }, { id: "audf_tier", name: "ICP Tier", dataType: "text" }, { id: "audf_region", name: "Region", dataType: "text" }, { id: "audf_arm", name: "Experiment Group", dataType: "text" }],

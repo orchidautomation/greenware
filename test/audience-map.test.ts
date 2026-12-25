@@ -83,11 +83,12 @@ describe("proposing it from what exists", () => {
       customers: ["audseg_cust", 8],
       open_deals: ["filter", 3], // the only saved one is a draft
       recent_wins: ["audseg_wins30", 4], // not "Closed-won last 45d", which holds all 30
-      lost_deals: ["filter", 2],
+      lost_deals: ["filter", 4],
       fits_profile: ["filter", 16],
       never_contact: ["audseg_dnc", 4],
       contacted_recently: ["filter", 10],
     });
+    expect(entry(f, "lost_deals").notes).toEqual(["1 of them is a customer now and 1 of them is in an open deal"]);
     const wins = fact(f, "recent_wins");
     expect(wins.says).toBe("Recent wins: companies where a deal's Is Won is true and a deal's Close Date is in the last 30 days (4).");
     expect(wins.evidence).toMatch(/^the saved audience "Fresh logos" \(audseg_wins30\); counted \d{4}-\d\d-\d\d; /);
@@ -96,7 +97,7 @@ describe("proposing it from what exists", () => {
 
   test("tests, controls, drafts, single records and empty filters are set aside with the reason", () => {
     const { f } = messy();
-    expect(Object.fromEntries(map(f).setAside.map((a) => [a.id, a.kind]))).toEqual({ audseg_wins: "empty", audseg_test: "test", audseg_ctl: "control", audseg_draft: "draft", audseg_one: "test", audseg_arm: "control" });
+    expect(Object.fromEntries(map(f).setAside.map((a) => [a.id, a.kind]))).toEqual({ audseg_wins: "empty", audseg_test: "test", audseg_ctl: "control", audseg_draft: "draft", audseg_one: "single", audseg_arm: "control" });
     expect(fact(f, "set_aside").evidence).toContain('Autumn mailing (audseg_arm): its filter picks one group of an experiment (Experiment Group is "treatment")');
     expect(fact(f, "set_aside").evidence).toContain("Closed-won last 45d (audseg_wins): its filter is empty, so it holds every record (30)");
     const used = JSON.stringify(map(f).entries);
@@ -225,11 +226,26 @@ describe("keeping it true", () => {
     expect(hash(f)).not.toBe(agreed);
     // Neither the changed cut nor the missing one is offered to a play; the moved count still is.
     expect(usableEntries(m).map((e) => e.key)).toEqual(["open_deals", "lost_deals", "fits_profile", "never_contact", "contacted_recently"]);
+    // An emptied filter is nobody's customers, and a plain yes can't make it so.
+    expect(audienceMapWarnings(m)[0]).toMatch(/^Who is already a customer isn't known: its filter changed since .* now empty, so it holds every record$/);
+    accept(f);
+    expect(entry(f, "customers").flag?.kind).toBe("filter");
+    expect(() => accept(f, { customers: "yes" })).toThrow("there is nothing to say yes to");
     accept(f, { customers: "audseg_custdup" });
     expect(map(f).entries.filter((e) => e.flag).map((e) => e.key)).toEqual(["recent_wins"]);
     const settled = hash(f);
     await recheckAudienceMap(f, "acme");
     expect(hash(f)).toBe(settled);
+  });
+
+  test("an agreed list that empties out is a gap again before the next play", async () => {
+    const { f, clay } = messy();
+    accept(f);
+    expect(audienceMapWarnings(map(f))).toEqual([]);
+    clay.edit((w) => { for (const p of w.records.people) p.fields.audf_dnc = false; });
+    expect(audienceMapWarnings((await recheckAudienceMap(f, "acme"))!)).toEqual(['Who must never be contacted isn\'t known: "Do not contact" matches nobody']);
+    accept(f);
+    expect(fact(f, "never_contact").state).toBe("proposed");
   });
 
   test("a small change in count isn't one, and Clay being down never blocks or unsettles the map", async () => {

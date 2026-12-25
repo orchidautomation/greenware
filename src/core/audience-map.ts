@@ -311,6 +311,7 @@ async function proposeFromAudiences(f: Factory, client: ClientConfig, facts: Wor
   // A role known for the other kind of record isn't also a gap, except the two a person must always see.
   const elsewhere = (e: AudienceMapEntry) => entries.some((o) => o.cut && o.state !== "gap" && o.key.startsWith(`${e.key}_`));
   const settled = entries.filter((e) => e.cut || REQUIRED.includes(e.key as Role) || !elsewhere(e));
+  sayWhoIsBack(f, client, settled);
   settled.push(...recipeEntries(active, settled, facts, names));
   const examples = pickExamples(f, client, settled, facts, unread);
   const read = ENTITIES.flatMap((e) => facts.audiences[e] ?? []);
@@ -425,6 +426,21 @@ async function compare(f: Factory, client: ClientConfig, title: string, entity: 
     question: `Which one is "${title}"? Greenware would use ${described(best.cut).replace(/,$/, "")}. ${rivals.map((r) => `${described(r.cut).replace(/^every/, "Every")} ${r.differs}.`).join(" ")}`,
     options: [best.cut, ...rivals.map((r) => r.cut)].map((cut): { label: string; cut: AudienceMapCut | null } => ({ label: labelOf(cut), cut })).concat({ label: NONE, cut: null }),
   };
+}
+
+/** A company that lost a deal may be a customer now, or in play again: a play that wins back lost deals must know. */
+function sayWhoIsBack(f: Factory, client: ClientConfig, entries: AudienceMapEntry[]): void {
+  const held = (key: Role) => {
+    const e = entries.find((x) => x.key === key);
+    return e?.cut && e.state !== "gap" ? idsOf(f, client, e.cut) : null;
+  };
+  const lost = held("lost_deals");
+  if (!lost?.size) return;
+  const back = ([["customers", "a customer now", "customers now"], ["open_deals", "in an open deal", "in open deals"]] as const).flatMap(([key, one, many]) => {
+    const both = [...(held(key) ?? [])].filter((id) => lost.has(id)).length;
+    return both ? [`${n(both)} of them ${both === 1 ? `is ${one}` : `are ${many}`}`] : [];
+  });
+  if (back.length) entries.find((e) => e.key === "lost_deals")!.notes.push(list(back));
 }
 
 /** A cut an approved play ran on, that is no role's: its own entry, so the next play finds it. */
@@ -734,15 +750,24 @@ function sectionOf(map: AudienceMap): SheetSection {
   return { id: "audiences", title: "Audiences", facts, hash: sha256([canonical(approved)]) };
 }
 
+const isRequired = (e: AudienceMapEntry) => REQUIRED.some((role) => e.key === role || e.key.startsWith(`${role}_`));
+/** Why an entry can't be anybody's answer as it is now, whoever agreed it before: it is gone, holds everyone, or holds nobody it must. */
+function broken(e: AudienceMapEntry): string | null {
+  if (!e.cut) return null;
+  if (e.flag?.kind === "gone") return e.flag.says;
+  if (e.cut.filter !== undefined && holdsEverything(e.cut.filter)) return e.flag?.says ?? `${nameOf(e.cut)} has an empty filter, so it holds every record`;
+  return isRequired(e) && e.cut.count === 0 ? `${e.cut.source.kind === "audience" ? nameOf(e.cut) : "it"} matches nobody` : null;
+}
+
 const REQUIRED_SAYS = { customers: "Who is already a customer", never_contact: "Who must never be contacted" } as Record<Role, string>;
 
 /** What a person must see before a play that sends: who can't be told apart, and what changed since it was agreed. */
 export function audienceMapWarnings(map: AudienceMap): string[] {
   const gaps = REQUIRED.flatMap((role) => {
     const mine = map.entries.filter((e) => e.key === role || e.key.startsWith(`${role}_`));
-    if (mine.some((e) => e.none || (e.cut && e.state !== "gap" && e.flag?.kind !== "gone"))) return [];
+    if (mine.some((e) => e.none || (e.cut && e.state !== "gap" && !broken(e)))) return [];
     const e = mine[0];
-    return [{ e, says: `${REQUIRED_SAYS[role]} isn't known: ${e?.gap ?? e?.flag?.says ?? "the map has no entry for it"}` }];
+    return [{ e, says: `${REQUIRED_SAYS[role]} isn't known: ${e?.gap ?? (e && broken(e)) ?? "the map has no entry for it"}` }];
   });
   return [...gaps.map((g) => g.says), ...map.entries.filter((e) => e.flag && !gaps.some((g) => g.e === e)).map((e) => `${e.title}: ${e.flag!.says}`)];
 }
@@ -779,7 +804,7 @@ function answerFor(e: AudienceMapEntry, value: string, clientId: string, facts: 
   }
   if (YES.test(value)) {
     const cut = e.cut && e.state !== "gap" ? e.cut : null;
-    if (!cut || e.flag?.kind === "gone") throw bad("there is nothing to say yes to");
+    if (!cut || broken(e)) throw bad("there is nothing to say yes to");
     return { cut };
   }
   const option = e.ask?.options.find((o) => o.label.toLowerCase() === value.toLowerCase());
@@ -850,8 +875,8 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
         const recipe = e.cut && cutId(e.cut) === cutId(cut) ? e.recipe : undefined;
         return { ...rest, recipe, entityType: cut.entityType, state: "confirmed", cut, base: { filter: cut.filter, count: cut.count, at }, by, at };
       }
-      // A yes can't settle what isn't known, or an audience that is gone.
-      if (e.none || e.state === "gap" || !e.cut || flag?.kind === "gone") return e;
+      // A yes can't settle what isn't known, or an audience that is gone, was emptied or matches nobody.
+      if (e.none || e.state === "gap" || !e.cut || broken(e)) return e;
       if (e.state === "confirmed" && (!flag || flag.kind === "unread")) return e;
       return { ...rest, state: "confirmed", base: { filter: e.cut.filter, count: flag?.kind === "count" ? (flag.count ?? e.cut.count) : flag ? e.cut.count : (e.base?.count ?? e.cut.count), at }, by, at };
     });

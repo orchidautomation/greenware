@@ -221,7 +221,7 @@ export interface Aside {
 const MARKS: Array<[Aside["kind"], string]> = [
   ["control", "control|holdout|placebo"],
   ["draft", "draft|wip|untitled|do not use|don't use|deprecated|old|copy|backup|archived?"],
-  ["test", "tests?|testing|tmp|temp|sandbox|dummy|scratch|demo|trial|debug|zz+"],
+  ["test", "tests?|testing|tmp|temp|sandbox|dummy|scratch|debug|zz+"],
 ];
 /** The words after a leading mark that show it labels the audience, unlike the one in "Test Equipment Manufacturers". */
 const LABELLED = "of|for|only|run|audiences?|segments?|lists?|filters?|cuts?|groups?|customers?|deals?|wins?|won|accounts?|companies|contacts?|people|leads?|play";
