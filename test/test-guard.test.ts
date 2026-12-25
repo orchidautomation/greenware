@@ -145,10 +145,16 @@ test("a plain enrichment draft tests as before, whole, from the middle and one s
   // The twin has no `runs test`, so it answers that itself: the guard let the call through.
   expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--inputs", '{"domain":"a.example"}'], d.verify)).code).toBe("twin_unsupported");
 
-  // Nothing live starts from Audiences, so a save stays inside Clay. Only the other rule speaks up, and only because this row was typed (ORCHID-739).
+  // Nothing live starts from Audiences, so a save stays inside Clay. Only the other rule speaks up, and only because this
+  // data was typed (ORCHID-739): as inputs, or in the row of the run that is reused. A real record's run goes through.
+  const people = d.must("workflows", "triggers", "create", d.wf, "--input", '{"triggerType":"audience_segment","segmentId":"audseg_closedwon45d","entityType":"ACCOUNT"}').resourceId as string;
+  const record = (clayx(["workflows", "test-data", "seed", d.wf, "--trigger", people], d.verify).json as Json).data[0].id as string;
+  const real = (clayx(["workflows", "test-data", "run", d.wf, "--trigger", people, "--rows", record], d.verify).json as Json).runs[0].workflowRunId as string;
+  d.settle(real);
   const save = d.tool("Save", "upsert-audiences-record", email);
   expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, save, "--inputs", '{"domain":"b.example"}'], d.verify)).code).toBe("made_event_write");
-  expect(clayx(["workflows", "nodes", "test", d.wf, save, "--source-run", run], d.verify).stderr).toBe("");
+  expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, save, "--source-run", run], d.verify)).code).toBe("made_event_write");
+  expect(clayx(["workflows", "nodes", "test", d.wf, save, "--source-run", real], d.verify).stderr).toBe("");
   // The ledger keeps what each step was for Gate B, of a refused test too. A step that writes nothing and calls nothing needs no word.
   const kept = readLedger(d.f, "acme").calls.filter((c) => c.judged);
   expect(kept.map((c) => [c.exitCode === 0, c.judged!.map((x) => [x.id, x.was])]).slice(-2)).toEqual([[false, [[save, "saves"]]], [true, [[save, "saves"]]]]);
