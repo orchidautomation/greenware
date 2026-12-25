@@ -1662,6 +1662,12 @@ Every build loop is spent and Build could still fix the failures. `gw accept` is
 
 A stage produced an invalid artifact twice, even though the second attempt was shown the first one's errors. `gw show` now says so, and `gw logs <play>` lists every attempt's errors. A bare `gw retry` repeats the same run, so read the errors first: when the cause is in the client's files or settings (standards, decisions, a stale `workspace.json`: `gw client refresh <client>`), fix that, then `gw retry <play>`.
 
+### A stage fails with "comes from the example, which is about …"
+
+The stage handed in something that is true only of the client its [finished example](/concepts#finished-examples) was made for: an id, an address, a name, a field or a record count. The error names each one and the file it is in, or `The draft in Clay` when Build put it there. The stage runs again with that error, which usually settles it.
+
+When it happens twice the play is `manual`. If the value really is this client's too, put it where the play reads the client's own facts (`gw client refresh <client>` for an audience or a field), then run `gw retry <client>/<play>`. An equal record count passes when it stands on the same line as a query this play ran.
+
 ### "attempt 2 failed with the same errors as attempt 1"
 
 A retry was given the previous attempt's validation errors and failed with exactly those errors again, so the fix changed nothing those checks read. Another attempt would run on the same inputs, so the engine stops the play in `manual` at once, even when `maxStageAttempts` allows more attempts:

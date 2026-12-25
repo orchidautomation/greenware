@@ -16,7 +16,7 @@
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { resolveBlueprints } from "./blueprints.ts";
+import { factoryBlueprintsDir, resolveBlueprints } from "./blueprints.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { readLedger } from "./ledger.ts";
@@ -154,6 +154,12 @@ export function goldenExample(f: Factory, play: Pick<PlayState, "blueprint" | "d
   return at(f.root, "factory") ?? at(null, "shipped");
 }
 
+/** For `gw blueprint show`: the example plays of this blueprint get now, and why the factory's own is passed over when it is. */
+export function exampleStatus(f: Factory, id: string): { from: GoldenExample["from"] | null; problems: string[] } {
+  const own = join(factoryBlueprintsDir(f.root), id, EXAMPLE_DIR);
+  return { from: goldenExample(f, { blueprint: id, deliverable: "workflow" })?.from ?? null, problems: existsSync(own) ? exampleProblems(own) : [] };
+}
+
 /** Copy one stage's files of the play's example into its context snapshot. Null, and nothing copied, when there are none. */
 export function offerExample(f: Factory, play: PlayState, dest: string): OfferedExample | null {
   // Decompose is what matches the blueprint, and a follow-up round of questions is about this play's answers alone.
@@ -198,7 +204,7 @@ const FACTS_IN_TEXT: [RegExp, string][] = [
   [/(?<![A-Za-z0-9_])(?:audseg|audf|aud|seg|wfrs|wfr|wfn|wfts|wfs|wf|fn|sch|snap|ver|ws|t|f|trg|sig|fld|aa|at|td|usr|nd|aar|c|r)_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{5,}/g, "id"],
   [/(?<![A-Za-z0-9])(?:001|003|005|006|00Q|00T|012)(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?(?![A-Za-z0-9])/g, "id"],
   [/[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g, "address"],
-  [/(?<![A-Za-z0-9@.-])(?:[a-z0-9][a-z0-9-]*\.)+example(?![A-Za-z0-9.-])/g, "domain"],
+  [/(?<![A-Za-z0-9.-])(?:[a-z0-9][a-z0-9-]*\.)+example(?![A-Za-z0-9.-])/g, "domain"],
 ];
 
 export interface Fact {

@@ -99,6 +99,20 @@ Each stage's output is checked by deterministic code (`src/core/validate.ts`), n
 
 **Build → Verify → Audit** loops: a failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. After Audit passes, Clay validates the draft once more: one it fails goes back to Build the same way, and you aren't asked. Otherwise the play goes to Gate B with the draft in its test values. A draft that Clay still refuses to publish after you approve goes back to Build too, as long as Clay shows nothing live, and you approve the new one. The plan's **go-live edits** (`golive.md`: for example a run mode switched to production, a batch size, a schedule's end date) are never in the tested draft: Gate B shows them in a "Will go live as" block, and Publish applies them after you approve, reads each one back, and refuses to publish on any difference.
 
+### Finished examples
+
+A blueprint describes a kind of play in words. A **finished example** shows one: the files a play of that kind left after it passed every check. A stage gets its own files of it and no other stage's, so Plan sees a finished plan and Verify a finished report. It copies the shape and the settled choices, and doesn't have to work both out again from the library.
+
+Greenware ships an example for `lookalikes`, `inbound-routing` and `crm-hygiene`. Each was made on simulated Clay for an invented client. A play whose blueprint has none runs without one. So do functions, segments, routines and one-off searches. Decompose never gets one, because Decompose is what picks the blueprint.
+
+An example is never a source of facts:
+
+- **Its facts are refused.** When a stage's files, or the draft in Clay, hold the example's own ids, addresses, names, fields or record counts, the stage fails and the error names them. A name this client also uses is fine. So is an equal count, beside a query this play ran itself. Counts under 100 can't be told apart from other numbers, so nothing checks those here; Gate A reads the plan's audiences from Clay again.
+- **This play wins.** Where the idea, your answers, the client's standards and the example differ, the stage is told to follow this play.
+- **It settles nothing.** An example that holds an approval, a waiver, a person's answer or words that tell a stage to pass over a check is not used at all.
+
+Your factory can hold its own, in `blueprints/<id>/example/`: the files by their names in a play folder, and an `example.json` with the `idea`, the `client` and that client's `facts` (`names`, and `counts` of 100 or more). It comes before the shipped one. Every client's plays in the factory get it, so never copy one client's play there as it stands. `gw blueprint show <id>` says which example is in use, or why yours isn't.
+
 ## Gates
 
 Two points where only a person decides.
