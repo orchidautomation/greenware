@@ -1,5 +1,7 @@
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
+import { nodeFacts } from "../core/golive.ts";
+import { actionReach } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { deals, type EntityType, RECORDS } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
@@ -78,10 +80,12 @@ export interface World {
   creditsOf: (n: Node) => number;
   action: (packageId: string, actionKey: string) => CatalogTool | undefined;
   /** A table function of the catalog, by id. */
-  tableFunction: (id: string) => { name: string; outputSchema?: unknown } | undefined;
+  tableFunction: (id: string) => { name: string; outputSchema?: unknown; columns?: unknown } | undefined;
   /** A workflow function: another draft of this twin, or one the catalog only describes. */
   workflowFunction: (id: string) => { world: World; outputs: Record<string, { sourceNodeId: string; path: string }> } | { outputSchema: unknown } | undefined;
   claygent: (id: string) => Claygent | undefined;
+  /** Notes a step that would have sent or written outside Clay had it been real. */
+  sent: (call: { step: string; does: string; times: number }) => void;
 }
 
 /** One run to make. */
@@ -316,6 +320,7 @@ function execute(world: World, n: Node, calls: Call[], depth: number): Outcome[]
     const rest = execute(world, n, calls.filter((c) => c.refused === undefined), depth);
     return calls.map((c) => (c.refused === undefined ? rest.shift()! : { error: c.refused }));
   }
+  for (const does of outsideCalls(world, n)) world.sent({ step: n.name, does, times: calls.length });
   switch (n.nodeType) {
     case "code": return code(world, n, calls);
     case "conditional": return conditional(world, n, calls);
@@ -452,6 +457,21 @@ function agent(world: World, n: Node, c: Call): Outcome {
     read.push(name);
   }
   return { output: shaped, notes: [`${read.length ? `${quote(read)} read from company ${company.id} and its ${held.length} stored deal${held.length === 1 ? "" : "s"}; ` : ""}anything else is a simulated answer: no model ran`] };
+}
+
+/** What a step would send or write outside Clay when it runs, whatever led to it: only known writes, never an AI step that might. */
+function outsideCalls(world: World, n: Node): string[] {
+  const isOutside = (pkg: unknown, key: unknown) => key !== "use-ai" && actionReach(String(pkg), String(key)).reach === "outside";
+  return (nodeFacts(n).tools ?? []).flatMap((tool) => {
+    if (tool === "message" || tool === "rep_task") return [tool];
+    const table = /^clay_function:([^/]+)\//.exec(tool)?.[1];
+    if (table) {
+      const columns = world.tableFunction(table)?.columns;
+      return (Array.isArray(columns) ? columns : []).flatMap((c) => (isObject(c) && c.type === "action" && isObject(c.settings) && isOutside(c.settings.actionPackageId, c.settings.actionKey) ? [`${table}: ${String(c.settings.actionKey)}`] : []));
+    }
+    const action = /^clay_action:([^/]*)\/([^?]*)/.exec(tool);
+    return action && isOutside(action[1], action[2]) ? [action[2]!] : [];
+  });
 }
 
 const NOTHING_SENT = "simulated: nothing was sent or changed";

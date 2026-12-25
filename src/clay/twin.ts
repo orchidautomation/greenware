@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
@@ -54,7 +54,8 @@ const Trigger = z.object({
 const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), queuedAt: z.number().optional(), readyAt: z.number().optional(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number(), triggerId: z.string().optional(), batchId: z.string().optional() });
 /** What a run did, in a file of its own beside the state: step payloads would make every later twin call read them. */
 const RunRecord = z.object({ input: z.record(z.string(), z.unknown()), steps: z.array(Step) });
-const Snapshot = z.object({ id: z.string(), hash: z.string(), createdAt: z.string(), nodeCount: z.number(), edgeCount: z.number() });
+/** `graph`: what it captured, kept for the latest and the published snapshot only. */
+const Snapshot = z.object({ id: z.string(), hash: z.string(), createdAt: z.string(), nodeCount: z.number(), edgeCount: z.number(), graph: z.object({ nodes: z.array(z.record(z.string(), z.unknown())), edges: z.array(z.unknown()) }).optional() });
 const Workflow = z.object({
   id: z.string(),
   type: z.literal("subworkflow").optional(),
@@ -270,6 +271,8 @@ function commandsOf(version: string): ReadonlySet<string> {
   return set;
 }
 const Workspaces = z.record(z.string(), z.object({ id: z.string(), name: z.string() }));
+/** Every step a simulated run executed that would have sent or written outside Clay, one JSON line each. No file: none did. */
+export const outsideCallsPath = (root: string) => join(twinDir(root), "outside-calls.jsonl");
 const workspacesPath = (root: string) => join(twinDir(root), "workspaces.json");
 const ok = (v: unknown): TwinResult => ({ exitCode: 0, stdout: `${JSON.stringify({ ...(v as object), workspace: activeWorkspace })}\n`, stderr: "" });
 const fail = (exitCode: number, code: string, message: string): TwinResult => ({ exitCode, stdout: "", stderr: `${JSON.stringify({ error: { code, message } })}\n` });
@@ -440,6 +443,21 @@ function allEdges(wf: Wf): Array<{ id?: string; sourceNodeId: string; targetNode
       isDefaultRoute: e.isDefaultRoute,
     })),
   );
+}
+
+/**
+ * A graph as `workflows snapshots get` shows it. The node and edge fields are Clay's own (its help). ASSUMED: that
+ * `nodeConfig` holds a step's settings under the names `graph get` uses, and that a default branch's handle is "default".
+ */
+function capturedGraph(wf: Wf) {
+  const edges = allEdges(wf);
+  return {
+    nodes: wf.nodes.map(({ id, name, nodeType, tools, incomingEdges: _in, ...nodeConfig }) => ({
+      id, name, description: null, nodeType, isInitial: !edges.some((e) => e.targetNodeId === id && wf.nodes.some((n) => n.id === e.sourceNodeId)), isTerminal: !edges.some((e) => e.sourceNodeId === id),
+      tools: Array.isArray(tools) ? tools : [], position: { x: 0, y: 0 }, nodeConfig,
+    })),
+    edges: edges.map((e, i) => ({ id: e.id ?? `edge_${i}`, sourceNodeId: e.sourceNodeId, targetNodeId: e.targetNodeId, metadata: e.routingCriteria ? { conditionalSourceHandle: e.routingCriteria } : null })),
+  };
 }
 
 interface Issue {
@@ -646,12 +664,14 @@ export class ClayTwin {
 
   private snapshot(s: State, wf: Wf) {
     const edges = allEdges(wf);
+    for (const old of wf.snapshots) if (old.id !== wf.publishedSnapshotId) delete old.graph;
     wf.snapshots.unshift({
       id: this.id(s, "snap"),
       hash: sha256([JSON.stringify(wf.triggers.map(({ testRows, seeded, drawn, ...graph }) => graph)), JSON.stringify(wf.nodes), JSON.stringify(wf.groups)]).slice(0, 16),
       createdAt: new Date().toISOString(),
       nodeCount: wf.nodes.length,
       edgeCount: edges.length,
+      graph: capturedGraph(wf),
     });
   }
 
@@ -1136,6 +1156,7 @@ export class ClayTwin {
         return known && { outputSchema: known.outputSchema };
       },
       claygent: (id) => (Object.hasOwn(s.claygents, id) ? s.claygents[id] : undefined),
+      sent: (call) => appendFileSync(outsideCallsPath(this.root), `${JSON.stringify({ workflowId: w.id, ...call })}\n`),
     };
   }
 
@@ -1277,6 +1298,22 @@ export class ClayTwin {
         const held = Object.values(this.load().claygents).filter((a) => a.name.toLowerCase().includes(search));
         return ok({ data: held.map(({ id, name, agentType, currentVersionId }) => ({ id, name, agentType, currentVersionId })) });
       }
+      case "claygents get": {
+        const agents = this.load().claygents;
+        const agent = Object.hasOwn(agents, pos0[0] ?? "") ? agents[pos0[0]!]! : undefined;
+        // Its help: one with account context is platform-managed, and is not returned.
+        if (!agent || agent.agentType === "account") return fail(6, "not_found", `No Claygent ${pos0[0]} in this workspace, or it is platform-managed`);
+        // ASSUMED: a new Claygent has no tools, and web search is on.
+        return ok({
+          id: agent.id, name: agent.name, description: null, version: { id: agent.currentVersionId ?? `${agent.id}_v1`, number: 1 }, prompt: agent.prompt ?? "", model: "simulated", inputSchema: {}, outputSchema: agent.outputSchema ?? null,
+          internetSearchEnabled: true, peopleAndCompaniesSearchEnabled: false, tools: agent.tools ?? [],
+        });
+      }
+      case "tables columns get": {
+        const want = (pos0[0] ?? "").replace(/^function:/, "");
+        const columns = cat.functions.find((f) => f.id === `function:${want}`)?.columns;
+        return Array.isArray(columns) ? ok({ data: columns }) : fail(6, "not_found", `No table ${pos0[0]} in this workspace`);
+      }
       case "workflows code test":
         return this.codeTest(parsed!, cwd);
       case "workflows runs query reference":
@@ -1316,7 +1353,10 @@ export class ClayTwin {
         const want = ref.replace(/^(?:function|workflow):/, "");
         const fn = cat.functions.find((x) => x.id.replace(/^function:/, "") === want && (x.kind === "workflow_function") === asWorkflow);
         if (!fn) return fail(6, "not_found", `Function ${ref} does not exist`);
-        return ok(fn);
+        // `columns` is what `tables columns get` answers for the function's table.
+        const { columns, ...shown } = fn;
+        // ASSUMED: Clay's help says `schema` is a string about the table's columns and actions, not how it is laid out. Nothing in Greenware reads it.
+        return ok(columns ? { ...shown, schema: JSON.stringify({ columns }) } : shown);
       }
       case "app-accounts list":
         return ok({ data: cat.appAccounts });
@@ -1780,7 +1820,16 @@ export class ClayTwin {
       case "workflows snapshots list": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ data: w.snapshots });
+        return ok({ data: w.snapshots.map(({ graph: _g, ...snapshot }) => snapshot) });
+      }
+      case "workflows snapshots get": {
+        const w = getWf(pos[0]);
+        if ("exitCode" in w) return w;
+        const held = w.snapshots.find((x) => x.id === pos[1]);
+        if (!held) return fail(6, "not_found", `No snapshot ${pos[1]} on workflow ${w.id}`);
+        if (!held.graph) return fail(80, "twin_unsupported", "Simulated Clay keeps the graph of the latest and the published snapshot only");
+        const only = flag(args, "node-id");
+        return ok({ id: held.id, workflow: { id: w.id }, hash: held.hash, createdAt: held.createdAt, containsCycles: false, nodes: held.graph.nodes.filter((n) => only === undefined || n.id === only), edges: held.graph.edges });
       }
       case "workflows snapshots restore": {
         const w = getWf(pos[0]);

@@ -35,7 +35,7 @@ function twinDraft() {
   let prev: string = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
   const nodes: string[] = [];
   for (const name of ["A", "B", "C"]) {
-    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name, agentPrompt: "x", incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
+    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name, agentName: name, agentPrompt: "x", incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
     nodes.push(prev);
   }
   const c = json(clayx(["workflows", "estimate-credits", wf], build)).estimatedCredits as { data: number; action: number };
@@ -88,14 +88,16 @@ test("calls whose run count is unbounded, or whose runs Clay never names, are re
   refused(["workflows", "runs", "test", d.wf, "--inputs", "{}", "--live"]);
   refused(["workflows", "runs", "test", d.wf, "--audience-segment", "audseg_1", "--limit", "1", "--live"]);
   // Clay CLI 1.32: nodes test --from-here runs the node's downstream path from a source run's saved results, so it needs
-  // --source-run and no --inputs. A path through agent nodes with no recorded tool is refused: Greenware can't tell
-  // what they reach (the priced path is in test/per-node-tests.test.ts).
+  // --source-run and no --inputs. A path with a step that names nothing it calls is refused: Greenware can't tell what
+  // it reaches (the priced path is in test/per-node-tests.test.ts).
   refused(["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--from-here"]);
   refused(["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--source-run", "wfr_1", "--inputs", "{}", "--from-here"]);
   const fromHere = ["workflows", "nodes", "test", d.wf, d.nodes[0]!, "--source-run", "wfr_1", "--from-here"];
+  const bare = json(clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "tool", name: "Bare", incomingEdges: [{ sourceNode: d.nodes.at(-1) }] })], d.build)).nodeId as string;
+  expect(bare).toBeString();
   for (const o of [verify, d.build]) {
     const r = clayx(fromHere, o);
-    expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "downstream_writes_outside"]);
+    expect([r.exitCode, errorOf(r).code]).toEqual([EXIT_DENIED, "test_writes_outside"]);
   }
   expect(d.runCount()).toBe(0);
   // Clay never names a segment test's runs, and this draft's trigger has test rows, whose runs it does name.
@@ -187,6 +189,7 @@ test("a Build node test whose run pauses settles for Build, so later node tests 
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;
   "workflows get") echo '{"id":"wf_mine","publishedSnapshotId":null}';;
+  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","edges":[]},"nodes":[{"id":"nd_1","nodeType":"tool","tools":[{"toolType":"clay_action","actionPackageId":"pkg_clay","actionKey":"enrich-company"}]}]}';;
   "workflows nodes") echo '{"runId":"wfr_p1"}';;
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_p1","status":"paused"}]}';

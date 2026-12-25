@@ -440,7 +440,7 @@ export interface OutsideStep {
 }
 
 /** A function call whose every declared write switch input holds its dry-run value as a real boolean on this node, so it writes nothing. */
-function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
+export function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
   const declared = switches.filter((w) => isCallTo(tool, w.function));
   if (!declared.length) return false;
   // A table function's inputs are on its tool entry; a workflow function's are on the node.
@@ -490,7 +490,7 @@ export function outsideSteps(nodes: unknown, edges: unknown, switches: readonly 
 }
 
 /** Steps so that each comes after every step wired into it; a loop, and steps with nothing between them, keep the graph's order. */
-function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
+export function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
   const left = [...steps];
   const out: T[] = [];
   while (left.length) {
