@@ -1593,9 +1593,14 @@ const NOT_DRAFTS = new Set(["app-accounts", "audiences", "folders", "knowledge-h
  * things with (draft-reach.ts `startsFromAudiences`), so a test that may save to Audiences holds it too.
  */
 const LIVE = "signals";
-/** Whether a command can: publishing, a trigger's or a signal's settings, an ad sync, a table's source. Stopping something can't. */
-const goesLive = (path: readonly string[]): boolean =>
-  (["signals", "ad-syncs", "tables"].includes(path[0]!) && !["pause", "delete"].includes(path.at(-1)!)) || ["workflows publish", "workflows triggers update"].includes(path.join(" "));
+/**
+ * Whether a command can: publishing, a trigger's or a signal's settings, an ad sync, a table's source. Stopping something
+ * can't. Approving a publish that Clay held does what the publish would have; it is the only held request of these that
+ * goes through gw, and the only approval still `gated` here (resolveApproval refuses the rest, or makes them tests).
+ */
+const goesLive = ({ path, cls }: Classified): boolean =>
+  (["signals", "ad-syncs", "tables"].includes(path[0]!) && !["pause", "delete"].includes(path.at(-1)!)) || ["workflows publish", "workflows triggers update"].includes(path.join(" ")) ||
+  (path.join(" ") === "approvals approve" && cls === "gated");
 
 const AGENT_FIELD = /agent|prompt|mcp|browser|model/i;
 /** Fields every step has, and fields only a step that isn't an agent has. */
@@ -1630,7 +1635,7 @@ function draftsChanged(args: string[], { classified: c, workflowId, stdin }: { c
   if (c.help || !["build", "testdata", "gated"].includes(c.cls) || NOT_DRAFTS.has(c.path[0]!) || command === "workflows create") return undefined;
   // It publishes a function under an id of its own, which other drafts call.
   if (command === "workflows groups publish-as-function" || editsAgent(command, args, c.path.length, stdin)) return null;
-  const live = goesLive(c.path) ? [LIVE] : [];
+  const live = goesLive(c) ? [LIVE] : [];
   if (["signals", "ad-syncs"].includes(c.path[0]!)) return live.length ? live : undefined;
   if (workflowId) return [workflowId, ...live];
   const id = argParts(args, c.path.length).positionals[0];
