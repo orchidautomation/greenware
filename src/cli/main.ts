@@ -91,11 +91,18 @@ Run and watch
       --json: one compact item per play with its next step; --full: every play's
       full state; --watch redraws every 2s (terminal only)
   gw inbox [--client <id>] [--all] [--json] [--line]
-      everything that needs a person, worst first
-      each item with its next command: plays waiting on you or stopped, and
+      everything that needs a person, worst first, oldest first in each kind
+      each item with how long it has waited and its next command: plays waiting on you or stopped, and
       published workflows the last gw check found failing, off, edited in Clay,
       overspending or not running. --all also lists hidden items; --line: one
       summary for Herdr's tab bar
+  gw inbox --notify [--client <id>] [--json]
+      send the notices that are due, for cron
+      one on this desktop and in Slack for each play that waits or stopped, then
+      a reminder after 4 and 24 hours, never twice. Exit 1 when one didn't
+      arrive
+  gw inbox --hook
+      internal: the Claude Code plugin's line at session start
   gw inbox ack|snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
@@ -471,8 +478,9 @@ Exit codes (except gw clay and gw clay-read):
   · 124 gw wait timed out (the run is still going).
 
 Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
-  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made
-  in stage agents, pipes or --json).
+  GW_SLACK_WEBHOOK_URL (your Slack incoming webhook: notices go there too),
+  GW_NO_NOTICES=1 (no notices), GW_NO_UPDATE_CHECK=1 (no daily check for a
+  newer release; it's never made in stage agents, pipes or --json).
 `;
 
 const RUNNERS = ["headless", "herdr", "scripted"] as const satisfies readonly FactoryConfig["runner"][];
@@ -1011,6 +1019,12 @@ async function main(argv: string[], io: Io): Promise<number> {
 
   if (cmd === "skills") return (await import("./skills.ts")).skillsCommand(p, io);
 
+  if (cmd === "inbox" && p.bool("hook")) {
+    const out = (await import("./notify-view.ts")).waitingHookOutput();
+    if (out) console.log(out);
+    return 0;
+  }
+
   const f = loadFactory();
   /** For the commands that keep a person's words: whether they said these hold no secret, and the command that says so. */
   const letThrough = new Set<string>();
@@ -1127,6 +1141,19 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(`${green("✓")} ${action === "ack" ? "Acknowledged" : `Snoozed until ${ack.until!.slice(0, 16).replace("T", " ")} UTC`}: ${item.play ?? item.client} (${item.kind})`);
         io.print(dim("  hidden until its facts change (a new failure, another snapshot, more spend)"));
         return 0;
+      }
+      if (p.bool("notify")) {
+        if (p.bool("all") || p.bool("line")) throw new UsageError("--notify sends notices and lists nothing, so it goes without --all and --line");
+        const { notifyWaiting } = await import("../core/notices.ts");
+        const { failedLine, notifyLines } = await import("./notify-view.ts");
+        const report = await notifyWaiting(f, { client });
+        if (io.json) io.emit({ command: "inbox notify", ok: !report.failed.length, ...report });
+        else for (const l of notifyLines(f, report)) io.print(l);
+        for (const x of report.failed) {
+          console.error(`gw: ${failedLine(x)}`);
+          if (!io.json) console.error(`docs: ${docsFor(failedLine(x))}`);
+        }
+        return report.failed.length ? 1 : 0;
       }
       const items = listInbox(f, { client, includeHidden: p.bool("all") });
       if (p.bool("line")) {

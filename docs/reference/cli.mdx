@@ -576,9 +576,10 @@ With no play named, it leaves a play whose [idea names another client](#gw-idea)
 
 ```bash
 gw inbox [--client <id>] [--all] [--json] [--line]
+gw inbox --notify [--client <id>] [--json]
 ```
 
-Everything that needs a person, across every client, worst first, each with its next command. The kinds, in order:
+Everything that needs a person, across every client, worst first and oldest first within each kind, each with its next command. A play that waits or stopped also shows how long ago that started (`since` in `--json`, an ISO time). The kinds, in order:
 
 | Kind | What it means | Where it comes from |
 | --- | --- | --- |

@@ -8,6 +8,7 @@ import { staleMaestroSettings } from "../herdr/maestro-settings.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { anyCase, BUN_PATH_CONFIGS, type Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
+import { SLACK_ENV } from "../core/notice-channels.ts";
 import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -466,7 +467,7 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
     // Its own process group (detached), so the agent and everything it starts can be killed together.
     // PWD is the folder as gw spells it: without it, Claude Code knows only the real path, and in a factory reached
     // through a link it refuses an agent the absolute paths its prompt names.
-    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env, PWD: run.cwd }, stdio: ["pipe", "pipe", "pipe"], detached: true });
+    const child = spawn(bin, run.args, { cwd: run.cwd, env: { ...process.env, ...run.env, [SLACK_ENV]: "", PWD: run.cwd }, stdio: ["pipe", "pipe", "pipe"], detached: true });
     const pgid = child.pid;
     let stopped: { interrupted: boolean; error: string } | null = null;
     let killTimer: ReturnType<typeof setTimeout> | null = null;

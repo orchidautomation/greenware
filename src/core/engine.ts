@@ -15,6 +15,7 @@ import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from ".
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
+import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
@@ -86,6 +87,7 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
     GW_STAGE: play.stage,
     GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",
     PATH: `${bin}:${process.env.PATH ?? ""}`,
+    [SLACK_ENV]: "", // whoever has it can post there: no agent gets it
     ...clayBinEnv(),
   };
 }
