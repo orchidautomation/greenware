@@ -59,6 +59,8 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "client gold --audience": [START, "holdouts"],
   "client gold --csv": [START, "holdouts"],
   "client precedent --forget": DOCTOR,
+  "client reps --accept": ["confirm the names Clay gave"],
+  "client reps --rep": ["or: left, Riley Novak takes over"],
   "client audience forget": ["drop a recipe no play should reuse"],
   check: ["find calls from plays published before Greenware recorded them", "after a re-publish: each caller whose function changed since Gate B"],
   "bench run": ["replay it on the twin"],

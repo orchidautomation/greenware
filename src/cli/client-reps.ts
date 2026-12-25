@@ -1,5 +1,5 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
-import { dealsOf, handsTo, heldReps, loadReps, ownerKey, proposedReps, readRep, REP_FORM, repLine, type RepSaid, type RepsRecord, repsPart, saveReps, unknownOwners } from "../core/reps.ts";
+import { dealsOf, handsTo, heldReps, loadReps, ownerKey, proposedReps, readRep, repLine, type RepSaid, type RepsRecord, repsPart, saveReps, unknownOwners } from "../core/reps.ts";
 import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
@@ -68,7 +68,7 @@ export function renderReps(clientId: string, v: RepsView): string {
   if (v.told.length) lines.push("", `Built with the earlier list, and told so: ${v.told.join(", ")}. They keep working; gw show <client>/<play> says how to move one to the new list.`);
   if (proposedReps(v.record).length) lines.push("", nextCommand(`gw client reps ${clientId} --accept`, "confirm the names Clay gave"));
   const blank = unknown.find((o) => !o.name || !o.email);
-  if (blank) lines.push(nextCommand(`gw client reps ${clientId} --rep '${blank.ownerId} = <name>, <work email>'`, `or ${REP_FORM.split(", or ")[1]}`));
+  if (blank) lines.push(nextCommand(`gw client reps ${clientId} --rep '${blank.ownerId} = <name, work email>'`, "or: left, Riley Novak takes over"));
   return lines.join("\n");
 }
 

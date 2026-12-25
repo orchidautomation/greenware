@@ -709,7 +709,10 @@ function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, wor
     }).map(([flag, values]) => [flag, (values ?? []).map((v) => (/^[\w.:/-]+$/.test(v) ? v : quoteArg(oneLine(v))))])),
   };
   const settled = Object.entries(own).flatMap(([flag, values]) => values.map((v) => ` --${flag}${v && ` ${v}`}`)).join("");
-  const others = (d.vouched?.typed ?? []).filter(([flag]) => flag !== "as-is" && !Object.hasOwn(own, flag));
+  const typed = d.vouched?.typed ?? [];
+  // The board and the popup vouch without a typed flag.
+  const vouched: TypedFlag[] = d.vouched?.notASecret && !typed.some(([flag]) => flag === "not-a-secret") ? [["not-a-secret"]] : [];
+  const others = [...typed.filter(([flag]) => flag !== "as-is" && !Object.hasOwn(own, flag)), ...vouched];
   return `gw approve ${refString(state)}${settled}${flagWords(keptFlags(others, settled + flagWords(others)))}${asIs ? " --as-is" : ""}`;
 }
 
