@@ -1,11 +1,14 @@
 /**
- * However a planner or a spec numbers its questions, a ruling reaches the question it names, and every ruling a person
- * types is in the file Build reads (ORCHID-756). Called directly, on one play at Gate A.
+ * A ruling reaches the question it names, with or without a leading zero or a repeated number, and every ruling a person
+ * types is in the file Build reads (ORCHID-756). Every question the reader of #328 lists is still listed. Called
+ * directly, on one play at Gate A.
  */
 import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ApprovalComment, decideGate, isGateApproved, openDecisions, ownNumbers } from "../src/core/gates.ts";
+import { showJson } from "../src/cli/views.ts";
+import { FactoryError } from "../src/core/factory.ts";
 import { askedIn, followable, openInSpec, personsWords } from "../src/core/open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
@@ -37,6 +40,8 @@ function approve(comment: string, asIs?: boolean): string | null {
   try {
     decideGate(t.f, REF, { gate: "A", decision: "approved", comment, asIs, commented: (c) => (told = c) });
   } catch (e) {
+    // Anything else is a crash, not a refusal.
+    expect([(e as Error).message, e instanceof FactoryError]).toEqual([(e as Error).message, true]);
     refused = (e as Error).message;
   }
   expect(loadPlay(t.f, REF).stage).toBe(refused === null ? "build" : "gate_a");
@@ -60,86 +65,65 @@ function read(): string {
 const rulingsRead = () => personsWords(read()).split("\n\n").slice(2).join("\n").trim().split("\n");
 
 const QUESTIONS = ["Keep the 25 cap? Recommended: yes.", "Mail EU contacts? Recommended: no."];
-/** How a file marks its first and second question, and the numbers a person would type for them. */
+/** How a file marks its first and second question, and the numbers those have. */
 const STYLES: [style: string, marks: [string, string], names?: [string, string]][] = [
   ["1.", ["1. ", "2. "]],
   ["1)", ["1) ", "2) "]],
   ["1:", ["1: ", "2: "]],
   ["1 –", ["1 – ", "2 – "]],
-  ["1.Keep", ["1.", "2."]],
-  ["1\\.", ["1\\. ", "2\\. "]],
   ["**1.**", ["**1.** ", "**2.** "]],
-  ["**1)**", ["**1)** ", "**2)** "]],
   ["01.", ["01. ", "02. "]],
   ["01)", ["01) ", "02) "]],
+  ["**01.**", ["**01.** ", "**02.** "]],
   ["09. and 10.", ["09. ", "10. "], ["9", "10"]],
-  ["(1)", ["(1) ", "(2) "]],
-  ["**(1)**", ["**(1)** ", "**(2)** "]],
-  ["[1]", ["[1] ", "[2] "]],
-  ["#1", ["#1 ", "#2 "]],
   ["#1:", ["#1: ", "#2: "]],
-  ["1️⃣", ["1️⃣ ", "2️⃣ "]],
-  ["> 1.", ["> 1. ", "> 2. "]],
-  ["- [ ] 1.", ["- [ ] 1. ", "- [ ] 2. "]],
-  ["- 1.", ["- 1. ", "- 2. "]],
-  ["- **1.**", ["- **1.** ", "- **2.** "]],
   ["Question 1:", ["Question 1: ", "Question 2: "]],
-  ["**Question 1 (cap).**", ["**Question 1 (cap).** ", "**Question 2 (EU).** "]],
-  ["**Decision 1 — cap.**", ["**Decision 1 — cap.** ", "**Decision 2 — EU.** "]],
   ["## 1.", ["## 1. ", "## 2. "]],
-  ["## 1", ["## 1 ", "## 2 "]],
   ["### Decision 1:", ["### Decision 1: ", "### Decision 2: "]],
   ["### Decision 01:", ["### Decision 01: ", "### Decision 02: "]],
-  ["### Question 1, then the text", ["### Question 1\n\n", "### Question 2\n\n"]],
-  ["### Decision D-01:", ["### Decision D-01: ", "### Decision D-02: "], ["D1", "D2"]],
-  ["1.1", ["1.1 ", "1.2 "], ["1.1", "1.2"]],
-  ["1.1.", ["1.1. ", "1.2. "], ["1.1", "1.2"]],
-  ["## 1.1", ["## 1.1 ", "## 1.2 "], ["1.1", "1.2"]],
-  ["D1.", ["D1. ", "D2. "], ["D1", "D2"]],
-  ["- D1:", ["- D1: ", "- D2: "], ["D1", "D2"]],
-  ["**R1**:", ["**R1**: ", "**R2**: "], ["R1", "R2"]],
   ["Q3:", ["- Q3: ", "- Q5: "], ["Q3", "Q5"]],
-  ["A.", ["A. ", "B. "], ["A", "B"]],
-  ["a)", ["a) ", "b) "], ["a", "b"]],
-  ["(a)", ["(a) ", "(b) "], ["A", "B"]],
-  ["## A.", ["## A. ", "## B. "], ["A", "B"]],
-  ["Question A:", ["Question A: ", "Question B: "], ["A", "B"]],
-  ["i.", ["i. ", "ii. "], ["i", "ii"]],
+  ["Q03:", ["- Q03: ", "- Q05: "], ["Q3", "Q5"]],
   ["a bullet", ["- ", "- "]],
 ];
-const TABLES: [string, string, [string, string]?][] = [
-  ["| 1 |", "| # | Decision | Recommendation |\n|---|---|---|\n| 1 | Keep the 25 cap? | yes |\n| 2 | Mail EU contacts? | no |\n"],
-  ["| 01 |", "| # | Decision | Recommendation |\n|---|---|---|\n| 01 | Keep the 25 cap? | yes |\n| 02 | Mail EU contacts? | no |\n"],
-  ["| D1 |", "| # | Decision | Recommendation |\n|---|---|---|\n| D1 | Keep the 25 cap? | yes |\n| D2 | Mail EU contacts? | no |\n", ["D1", "D2"]],
-  ["a table without numbers", "| Decision | Recommendation |\n|---|---|\n| Keep the 25 cap? | yes |\n| Mail EU contacts? | no |\n"],
-];
+const TABLE = (a: string, b: string) => `| # | Decision | Recommendation |\n|---|---|---|\n| ${a} | Keep the 25 cap? | yes |\n| ${b} | Mail EU contacts? | no |\n`;
+const listed = ([a, b]: [string, string]) => `# Needs a ruling\n\n${a}${QUESTIONS[0]}\n\n${b}${QUESTIONS[1]}\n`;
 const FILES: [string, string, [string, string]][] = [
-  ...STYLES.map(([style, marks, names]): [string, string, [string, string]] => [style, `# Needs a ruling\n\n${QUESTIONS.map((q, i) => marks[i] + q).join("\n\n")}\n`, names ?? ["1", "2"]]),
-  ...TABLES.map(([style, text, names]): [string, string, [string, string]] => [style, `# Needs a ruling\n\n${text}`, names ?? ["1", "2"]]),
+  ...STYLES.map(([style, marks, names]): [string, string, [string, string]] => [style, listed(marks), names ?? ["1", "2"]]),
+  ["| 1 |", TABLE("1", "2"), ["1", "2"]],
+  ["| 01 |", TABLE("01", "02"), ["1", "2"]],
 ];
+/** Styles gw doesn't read: the file is one question, and the person types its own numbers. */
+const UNREAD: [string, string, [string, string]][] = ([
+  ["(1)", ["(1) ", "(2) "]],
+  ["[1]", ["[1] ", "[2] "]],
+  ["#1", ["#1 ", "#2 "]],
+  ["**Question 1 (cap).**", ["**Question 1 (cap).** ", "**Question 2 (EU).** "]],
+  ["1.1", ["1.1 ", "1.2 "], ["1.1", "1.2"]],
+  ["D1.", ["D1. ", "D2. "], ["D1", "D2"]],
+  ["A.", ["A. ", "B. "], ["A", "B"]],
+  ["(a)", ["(a) ", "(b) "], ["a", "b"]],
+  ["ii.", ["i. ", "ii. "], ["i", "ii"]],
+  ["①", ["① ", "② "]],
+  ["First:", ["First: ", "Second: "]],
+] as [string, [string, string], [string, string]?][]).map(([style, marks, names]) => [style, listed(marks), names ?? ["1", "2"]]);
 
-test("every numbering style asks both questions, and takes both rulings in one go", () => {
+test("every numbering gw reads asks both questions, and takes both rulings in one go", () => {
   for (const [style, text, [a, b]] of FILES) {
-    expect([style, askedIn(text).map((d) => [d.name, d.question.replace(/^\(?\w+\)?\. /, ""), d.recommendation])]).toEqual([style, [[a.toUpperCase(), "Keep the 25 cap?", "yes"], [b.toUpperCase(), "Mail EU contacts?", "no"]]]);
+    expect([style, askedIn(text).map((d) => [d.name, d.question, d.recommendation])]).toEqual([style, [[a, "Keep the 25 cap?", "yes"], [b, "Mail EU contacts?", "no"]]]);
     ask(text);
     expect([style, approve(`${a}: 25 a day; ${b}: only opted in`)]).toEqual([style, null]);
-    expect([style, told!.rulings.map((r) => [r.name, r.ruling])]).toEqual([style, [[a.toUpperCase(), "25 a day"], [b.toUpperCase(), "only opted in"]]]);
+    expect([style, told!.rulings.map((r) => [r.name, r.ruling])]).toEqual([style, [[a, "25 a day"], [b, "only opted in"]]]);
     expect([style, rulingsRead()]).toEqual([style, [`${a}: 25 a day`, `${b}: only opted in`]]);
   }
 });
 
 test.each<[string, (names: [string, string]) => string, string[]]>([
   ["one of the two", ([a]) => `${a}: 25 a day`, ["25 a day"]],
+  ["the file's own numbers", ([a, b]) => `${a}: 25 a day; ${b}: only opted in`, ["25 a day", "only opted in"]],
   ["1 and 2, whatever the file says", () => "1: 25 a day; 2: only opted in", ["25 a day", "only opted in"]],
   ["both in brackets", ([a, b]) => `(${a}) 25 a day, (${b}) only opted in`, ["25 a day", "only opted in"]],
 ])("whatever the style, the printed command gets to Build with every ruling in what Build reads: %s typed", (_, typed, rulings) => {
-  for (const [style, text, names] of [
-    ...FILES,
-    // Styles gw doesn't read as numbers.
-    ["①", `① ${QUESTIONS[0]}\n② ${QUESTIONS[1]}\n`, ["1", "2"]],
-    ["First:", `First: ${QUESTIONS[0]}\nSecond: ${QUESTIONS[1]}\n`, ["1", "2"]],
-    ["1st:", `1st: ${QUESTIONS[0]}\n2nd: ${QUESTIONS[1]}\n`, ["1", "2"]],
-  ] as [string, string, [string, string]][]) {
+  for (const [style, text, names] of [...FILES, ...UNREAD]) {
     const words = typed(names);
     ask(text);
     let refused = approve(words);
@@ -153,6 +137,111 @@ test.each<[string, (names: [string, string]) => string, string[]]>([
   }
 });
 
+/**
+ * What #328's reader (27e29047) lists for each style and what follows the questions: `<name>. <question> → <recommendation>`.
+ * Its own gaps are here as they were: a table or a section can stand in for questions with no number (ORCHID-775).
+ */
+const TITLES = ["# Needs a ruling\n\n", "", "# GTM-12: Targeting\n\n", "# Decisions needed at Gate A\n\n"];
+const AFTER = {
+  "nothing": "",
+  "a table": "\n\n| Account | Deals |\n|---|---|\n| 1 | 14 |\n| 2 | 9 |",
+  "a footnote": "\n\n[1] https://example.com/1",
+  "an id heading": "\n\n## A2: what the data shows\nNorthwind has 14 deals.",
+  "bullets": "\n\n- Northwind has 14 deals.\n- Globex has 9.",
+  "a section": "\n\n## Background\nWhy did the count drop? A field was renamed.",
+};
+type Lists = Record<keyof typeof AFTER, string[]>;
+const NUMBERED: Lists = {
+  "nothing": ["1. Keep the 25 cap? → yes", "2. Mail EU contacts? → no"],
+  "a table": ["1. Keep the 25 cap? → yes", "2. Mail EU contacts? → no. | Account | Deals | |---|---| | 1 | 14 | | 2 | 9 |"],
+  "a footnote": ["1. Keep the 25 cap? → yes", "2. Mail EU contacts? → no. [1] https://example.com/1"],
+  "an id heading": ["1. Keep the 25 cap? → yes", "2. Mail EU contacts? → no"],
+  "bullets": ["1. Keep the 25 cap? → yes", "2. Mail EU contacts? → no. Northwind has 14 deals. Globex has 9"],
+  "a section": ["1. Keep the 25 cap? → yes", "2. Mail EU contacts? → no"],
+};
+const Q3 = Object.fromEntries(Object.entries(NUMBERED).map(([k, v]) => [k, v.map((l) => l.replace(/^1\./, "Q3.").replace(/^2\./, "Q5."))])) as Lists;
+const LISTS: [style: string, questions: string, lists: Lists][] = [
+  ["1.", `1. ${QUESTIONS[0]}\n2. ${QUESTIONS[1]}`, NUMBERED],
+  ["**2)**", `**1)** ${QUESTIONS[0]}\n**2)** ${QUESTIONS[1]}`, NUMBERED],
+  ["## 1.", `## 1. ${QUESTIONS[0]}\n\n## 2. ${QUESTIONS[1]}`, NUMBERED],
+  ["### Decision 1:", `### Decision 1: ${QUESTIONS[0]}\n\n### Decision 2: ${QUESTIONS[1]}`, NUMBERED],
+  ["Q3 —", `Q3 — ${QUESTIONS[0]}\nQ5 — ${QUESTIONS[1]}`, Q3],
+  ["- Q3:", `- Q3: ${QUESTIONS[0]}\n- Q5: ${QUESTIONS[1]}`, {
+    ...Q3,
+    "a table": ["Q3.  → null", "Q5.  → null", "1. 14 → null", "2. 9 → null"],
+    "bullets": [...Q3.nothing, "1. Northwind has 14 deals. → null", "2. Globex has 9. → null"],
+    "a section": ["1. Background Why did the count drop? A field was renamed. → null"],
+  }],
+  ["| 1 |", TABLE("1", "2").trim(), {
+    ...NUMBERED,
+    "a table": [...NUMBERED.nothing, "1. 14 → null", "2. 9 → null"],
+    "a footnote": NUMBERED.nothing,
+    "bullets": NUMBERED.nothing,
+  }],
+  ["-", `- ${QUESTIONS[0]}\n- ${QUESTIONS[1]}`, {
+    ...NUMBERED,
+    "a table": ["1. 14 → null", "2. 9 → null"],
+    "bullets": [...NUMBERED.nothing, "3. Northwind has 14 deals. → null", "4. Globex has 9. → null"],
+    "a section": ["1. Background Why did the count drop? A field was renamed. → null"],
+  }],
+  ["## Cap", `## Cap\n${QUESTIONS[0]}\n\n## EU\n${QUESTIONS[1]}`, {
+    "nothing": ["1. Cap Keep the 25 cap? → yes", "2. EU Mail EU contacts? → no"],
+    "a table": ["1. 14 → null", "2. 9 → null"],
+    "a footnote": ["1. Cap Keep the 25 cap? → yes", "2. EU Mail EU contacts? → no. [1] https://example.com/1"],
+    "an id heading": ["1. Cap Keep the 25 cap? → yes", "2. EU Mail EU contacts? → no"],
+    "bullets": ["1. Cap Keep the 25 cap? → yes", "2. EU Mail EU contacts? → no. Northwind has 14 deals. Globex has 9"],
+    "a section": ["1. Cap Keep the 25 cap? → yes", "2. EU Mail EU contacts? → no", "3. Background Why did the count drop? A field was renamed. → null"],
+  }],
+];
+const BREAKS = ["\n", "\r\n", "\r", "\u2028", "\u2029", "\u0085"];
+
+test("every question #328 listed is still listed, whole, whatever stands around it and however its lines end", () => {
+  for (const [style, questions, lists] of LISTS) for (const after of Object.keys(AFTER) as (keyof typeof AFTER)[]) for (const title of TITLES) for (const br of BREAKS) {
+    const asked = askedIn(`${title}${questions}${AFTER[after]}\n`.replaceAll("\n", br));
+    // The one case with a number twice is gw's to number: 1 to 4.
+    const expected = lists[after].map((l, i) => (style === "| 1 |" && after === "a table" ? l.replace(/^\d+/, String(i + 1)) : l));
+    expect([style, after, title, JSON.stringify(br), asked.map((d) => `${d.name}. ${d.question} → ${d.recommendation}`)]).toEqual([style, after, title, JSON.stringify(br), expected]);
+  }
+});
+
+test("a function's spec loses no question to a heading or a word that sounds settled", () => {
+  const names = (body: string, heading = "Open decisions") => openInSpec(`## Goal\nx\n## ${heading}\n${body}\n## Acceptance criteria\n1. Normalizes a domain. (A1)\n`).map((d) => `${d.name}. ${d.question}`);
+  for (const heading of ["Open decisions", "Decisions to be made", "Decisions not yet made", "Decisions needed", "Decisions made", "Settled and open decisions"]) expect([heading, names("1. On a miss?\n2. Cap at 5?", heading)]).toEqual([heading, ["1. On a miss?", "2. Cap at 5?"]]);
+  expect(names("1. Resolved domains only, or every row?\n2. Decided: lower case.")).toEqual(["1. Resolved domains only, or every row?", "2. Decided: lower case."]);
+  expect(names("There is no agreed cap. Pick 25 or 50.")).toEqual(["1. There is no agreed cap. Pick 25 or 50."]);
+  expect(names("None.")).toEqual([]);
+  // Costs an answer, which is better than losing a question.
+  expect(names("There are none.")).toHaveLength(1);
+  expect(names("01. On a miss?\n02. Cap at 5?")).toEqual(["1. On a miss?", "2. Cap at 5?"]);
+  // Two sections that both start at 1 are both asked.
+  expect(openInSpec("## Open decisions\n1. On a miss?\n## Decisions for the client\n1. Cap at 5?\n").map((d) => [d.name, d.numberedBy])).toEqual([["1", "repeated"], ["2", "repeated"]]);
+});
+
+test("no text crashes approving or showing the gate", () => {
+  const long = 200_000;
+  for (const [what, text] of [
+    ...BREAKS.map((br): [string, string] => [JSON.stringify(br), `# Needs a ruling${br}${br}1. Keep 25?${br}${br}2. Mail EU? Recommended: no.${br}`]),
+    ["U+2028 in a line", "1. Keep\u202825? Recommended:\u2028yes.\n2. Mail EU?\n"],
+    ["empty sections", "# \n##\n## \n\n1.\n2. \n###\n|\n||\n| 1 |\n- \n"],
+    ["only marks", "1.\n"],
+    ["a null byte", "1. Keep\u0000 25?\n"],
+    ["a long line", `1. ${"keep it ".repeat(long / 8)}? Recommended: yes.\n2. Mail EU?\n`],
+    ["long spaces", `1. Keep${" ".repeat(long)}25?\n${" ".repeat(long)}\n${"\t".repeat(long)}x\n`],
+    ["long marks", `${"*".repeat(long)}\n${"#".repeat(long)}\n${"| ".repeat(long / 2)}\n${"1. ".repeat(long / 3)}\n${"(".repeat(long)}\n`],
+    ["a long recommendation", `1. Go? Recommended: ${"if once when ".repeat(long / 13)}\n`],
+    ["recommended again and again", `1. Go? ${"it recommends ".repeat(long / 14)}\n`],
+  ] as [string, string][]) {
+    ask(text);
+    const at = performance.now();
+    const play = loadPlay(t.f, REF);
+    expect([what, Array.isArray(gateReviewLines(t.f, play, "A")), showJson(t.f, play).ref]).toEqual([what, true, "acme/p-01"]);
+    approve("1: weekly; 2: no");
+    openInSpec(`## Open decisions\n${text}`);
+    openInSpec(text);
+    expect([what, performance.now() - at < 5_000]).toEqual([what, true]);
+  }
+});
+
 test("a number is the same with or without its zero, bracket or word, on both sides", () => {
   for (const file of ["1. ", "01. ", "### Decision 01: "]) {
     for (const words of ["1: yes; 2: no", "01: yes; 02: no", "(1) yes; (2) no", "[1] yes; [2] no", "#1: yes; #2: no", "Question 1: yes, question 2: no", "Decision 01: yes; decision 02: no", "1 and 2 as recommended", "1 to 2 as recommended", "01-02 as recommended"]) {
@@ -161,14 +250,6 @@ test("a number is the same with or without its zero, bracket or word, on both si
       expect(told!.rulings.map((r) => r.name)).toEqual(["1", "2"]);
     }
   }
-  // A range follows the file's order when its numbers aren't plain ones.
-  ask("A. X? Recommended: yes.\nB. Y? Recommended: yes.\nC. Z? Recommended: yes.\n");
-  expect(approve("a-c as recommended")).toBeNull();
-  expect(told!.rulings).toHaveLength(3);
-  // `1` is D1's when nothing else is 1, and Build is told so.
-  ask("D1. X? Recommended: yes.\nD2. Y? Recommended: yes.\n");
-  expect(approve("1: weekly; D2: no")).toBeNull();
-  expect(rulingsRead()).toEqual(["D1: weekly", "D2: no"]);
 });
 
 test("a ruling on a number gw doesn't know waits for --as-is, then goes to Build; nothing else is filled in beside it", () => {
@@ -178,8 +259,8 @@ test("a ruling on a number gw doesn't know waits for --as-is, then goes to Build
   expect(one).toContain(`with your rulings going to Build and any other words only on record: gw approve acme/p-01 --gate A --comment "1: no; 2: yes; 7: weekly" --as-is.`);
   expect(approve("1: no; 2: yes; 7: weekly", true)).toBeNull();
   expect(rulingsRead()).toEqual(["1: no", "2: yes", "7: weekly"]);
-  ask("A. Keep 25? Recommended: yes.\nB. Mail EU? Recommended: no.\n");
-  expect(approve("1: yes; 2: yes")).toContain(`--comment "1: yes; 2: yes; A: <your ruling>; B: <your ruling>" --as-is.`);
+  ask("- Q3: Keep 25? Recommended: yes.\n- Q5: Mail EU? Recommended: no.\n");
+  expect(approve("1: yes; 2: yes")).toContain(`--comment "1: yes; 2: yes; Q3: <your ruling>; Q5: <your ruling>" --as-is.`);
   // Undecided is no ruling, and a clock time isn't one either.
   ask("1. Keep 25? Recommended: yes.\n");
   expect(approve("1: no; 7: ?; 10:00 Monday", true)).toBeNull();
@@ -240,17 +321,11 @@ test("through the CLI: gw show numbers the questions, and the printed command ru
   expect(rulingsRead()).toEqual(["01: DACH", "03: yes", "rest as recommended"]);
 });
 
-test("no question is left out: repeated numbers, lists under numbered titles, and questions beside the list", () => {
+test("a repeated number hides no question, and a file whose own numbers name each one is left as it is", () => {
   const names = (text: string) => askedIn(text).map((d) => `${d.name}. ${d.question}`);
-  expect(names("## 1. Targeting\n1. Geo?\n2. Size?\n## 2. Cost\n1. Cap?\n2. Keep?\n")).toEqual(["1. Targeting: Geo?", "2. Targeting: Size?", "3. Cost: Cap?", "4. Cost: Keep?"]);
   expect(names("1. Geo?\n1. Size?\n1. Cap?\n")).toEqual(["1. Geo?", "2. Size?", "3. Cap?"]);
-  expect(names("1. Targeting\n  1.1 Geo?\n  1.2 Size?\n2. Cap?\n")).toEqual(["1.1. Geo?", "1.2. Size?", "2. Cap?"]);
-  expect(names("| # | Decision |\n|---|---|\n| 1 | Geo? |\n| 1 | Size? |\n")).toEqual(["1. Geo?", "2. Size?"]);
-  expect(names("1. Geo?\n2. Size?\n\n## Also\n- Mail EU?\n")).toEqual(["1. Geo?", "2. Size?", "3. Mail EU?"]);
-  // Options stay part of their question, lettered or numbered.
-  expect(names("1. Cap?\na) 25\nb) 50\n2. EU?\na) yes\nb) no\n")).toEqual(["1. Cap? a) 25 b) 50", "2. EU? a) yes b) no"]);
-  expect(names("## 1. Cap\nOptions:\n1. 25\n2. 50\n\n## 2. EU\nMail?\n")).toEqual(["1. Cap Options: 1. 25 2. 50", "2. EU Mail?"]);
-  // The file's own numbers stand when they name each question.
+  expect(names("1. Geo?\n01. Size?\n")).toEqual(["1. Geo?", "2. Size?"]);
+  expect(names("- Q3: Geo?\n1. Size?\n1. Cap?\n- Q3: Keep?\n")).toEqual(["Q3. Geo?", "1. Size?", "2. Cap?", "3. Keep?"]);
   expect(askedIn("1. Geo?\n2. Size?\n").some((d) => d.numberedBy)).toBe(false);
   ask("1. Geo? Recommended: US.\n2. Size? Recommended: 50.\n");
   expect(gateReviewLines(t.f, loadPlay(t.f, REF), "A").some((l) => /gw (?:numbered|did)/.test(l.text))).toBe(false);
@@ -274,6 +349,7 @@ test("a recommendation is printed as the planner meant it, and one that says no 
     ["Raise the cap? I don't recommend raising it.", "I don't recommend raising it.", false, true],
     ["Raise the cap? I do not recommend raising it.", "I do not recommend raising it.", false, true],
     ["Mail EU? We would not recommend mailing them.", "We would not recommend mailing them.", false, true],
+    ["Raise the cap? This is not what I recommend: raising it.", "This is not what I recommend: raising it.", false, true],
     ["Raise the cap? Not recommended.", "Not recommended.", false, true],
     ["Raise the cap? Neither option is recommended.", "Neither option is recommended.", false, true],
     ["Keep 25 (recommended) or 50?", "Keep 25 (recommended) or 50?", true, true],
@@ -301,6 +377,11 @@ test("a recommendation is printed as the planner meant it, and one that says no 
     const d = askedIn(`1. ${said}\n`)[0]!;
     expect([said, d.recommendation, d.follow, Boolean(d.quoted)]).toEqual([said, recommendation, follow, Boolean(quoted)]);
   }
+  // The play waits, stops or changes, or someone else decides first.
+  for (const no of ["get legal's sign-off first", "needs client approval", "no-go", "no go", "stop here", "waiting on finance", "proceed only with consent", "rework the plan", "don't approve this version", "do not build this", "don't build it yet", "do not proceed", "hold off", "hold", "wait for the list", "pause this play", "send the plan back", "yes, unless legal objects", "pending client review", "not yet"]) expect([no, followable(no)]).toEqual([no, false]);
+  // What to do with rows, sends and fields.
+  for (const yes of ["hold rows with no domain", "pause sends at 100 a day", "exclude customers unless they churned", "Do not build a new field; reuse Tier", "reject them", "stop sends at 100", "wait 2 days", "drop rows without consent", "don't mail them", "no", "keep 25", "once a week"]) expect([yes, followable(yes)]).toEqual([yes, true]);
+  expect(followable(`keep 25${" and so on".repeat(300)}`)).toBe(false);
   expect(followable("have the CRM owner fill it in. The alternative is to treat accounts with a won deal as customers")).toBe(true);
 
   ask("1. Raise the cap? I don't recommend raising it.\n2. Rows without a domain? Recommended: reject them.\n3. Keep 25 (recommended) or 50?\n");
@@ -346,15 +427,4 @@ test("more ways to take every recommendation; yes to all only where each one is 
   expect(approve("yes to all")).toContain("isn't a plain yes");
   ask("1. Keep 25? Recommended: yes.\n2. Mail EU? Recommended: yes, with an opt-out.\n");
   expect(approve("yes to all")).toBeNull();
-});
-
-test("a function's spec: its numbers read the same way, and what is already decided isn't asked", () => {
-  const names = (body: string) => openInSpec(`## Goal\nx\n## Open decisions\n${body}\n## Acceptance criteria\n1. Normalizes a domain. (A1)\n`).map((d) => d.name);
-  expect(names("01. On a miss? Recommended: null.\n02. Cap at 5? Recommended: yes.")).toEqual(["1", "2"]);
-  expect(names("(1) On a miss?\n(2) Cap at 5?")).toEqual(["1", "2"]);
-  for (const none of ["None.", "There are none.", "There are no open decisions.", "Nothing."]) expect([none, names(none)]).toEqual([none, []]);
-  expect(names("1. Decided: lower case.\n2. On a miss?")).toEqual(["2"]);
-  expect(openInSpec("## Goal\nx\n## Decisions made\n1. Lower case the domain.\n2. Trim it.\n")).toEqual([]);
-  // Two sections that both start at 1 are both asked.
-  expect(openInSpec("## Open decisions\n1. On a miss?\n## Decisions for the client\n1. Cap at 5?\n").map((d) => [d.name, d.numberedBy])).toEqual([["1", "repeated"], ["2", "repeated"]]);
 });

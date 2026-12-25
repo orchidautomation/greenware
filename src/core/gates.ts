@@ -691,8 +691,8 @@ interface Unsettled {
 
 /** What follows the number or key in a ruling: `: <answer>`, `= <answer>` or `as recommended`. */
 const ANSWER = String.raw`\s*(?:[:=]\s*(.*)|(as recommended\.?))$`;
-/** A question's number as a person types it: `1`, `01`, `Q2`, `D-1`, `1.2`, `b`, on its own or as `(1)`, `[1]`, `#1`, `Question 1`. */
-const ID = String.raw`(?:[a-z]{0,3}-?\d+(?:\.\d+)*[a-z]?|[ivx]{1,4}|[a-z])`;
+/** A question's number as a person types it: `1`, `01`, `Q2`, and `D-1`, `1.2`, `b`, which gw reads only to pass them on, on its own or as `(1)`, `[1]`, `#1`, `Question 1`. */
+const ID = String.raw`(?:(?:[a-z]{1,3}-?)?\d+(?:\.\d+)*[a-z]?|[ivx]{1,4}|[a-z])`;
 const ONE_ID = String.raw`(?:(?:question|decision|ruling)s?\s+)?(?:\(\s*${ID}\s*\)|\[\s*${ID}\s*\]|#?${ID})`;
 /** `1: …`, `Q2 = …`, `1-4 as recommended`; and `1. …`, `1) …`, `(1) …`, `#1 …`, as a file itself numbers them. */
 const NUMBERED = new RegExp(String.raw`^(${ONE_ID}(?:\s*(?:[-–,&]|\band\b|\bto\b)\s*${ONE_ID})*)${ANSWER}`, "i");
@@ -725,7 +725,7 @@ const idsIn = (text: string) => (text.replace(/\b(?:question|decision|ruling|and
  * a number inside brackets, or one a word points at ("no (see 2)", "same as 2"): that is part of the ruling.
  */
 function answersIn(line: string, open: OpenDecision[]): string[] {
-  const typed = (d: OpenDecision) => (isNumberName(d.name) ? d.name.replace(/\d+/g, "0*$&").replace(/\./g, "\\.").replace(/^([A-Z]+)(?=0)/, "$1-?") : d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const typed = (d: OpenDecision) => (isNumberName(d.name) ? d.name.replace(/\d+/g, "0*$&") : d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const names = open.map(typed).sort((a, b) => b.length - a.length);
   const name = names.length ? `(?:${names.join("|")})` : "(?!)";
   const next = new RegExp(
@@ -756,28 +756,15 @@ function answersIn(line: string, open: OpenDecision[]): string[] {
 function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false): SortedWords {
   const byName = new Map(open.map((d) => [d.name, d]));
   const asked = pending.needsRuling ?? "";
-  /** The open decision a typed number is: `1` is also D1's, when nothing else has it. */
-  const place = (id: string): string | null => {
-    if (byName.has(id) || !/^\d+$/.test(id)) return byName.has(id) ? id : null;
-    const same = open.filter((d) => /^[A-Z]{1,3}\d+$/.test(d.name) && !/^[QU]\d/.test(d.name) && d.name.replace(/^[A-Z]+/, "") === id);
-    return same.length === 1 ? same[0]!.name : null;
-  };
   /** The open decisions a list of numbers names, or null when it names one that isn't open. */
   const numbersIn = (ids: string): string[] | null => {
     const typed = idsIn(ids);
-    const names = typed.map(place);
     // A function's or routine's spec is prose: a number gw didn't find there still goes to Build, and answers nothing it did find.
-    const known = names.every((n, i) => n || (/^Q\d/.test(typed[i]!) && namesQuestion(asked, typed[i]!)));
+    const known = typed.every((id) => byName.has(id) || (/^Q\d/.test(id) && namesQuestion(asked, id)));
     if (!known && !(buildsFunction(state.deliverable) && typed.every((id) => /\d/.test(id)))) return null;
-    const spans = typed.length === 2 && /\s*(?:[-–]|\bto\b)\s*/i.test(ids.replace(/\b[a-z]{1,3}-(?=\d)/gi, "")) ? [[0, 1]] : [...ids.matchAll(/(\d+)\s*[-–]\s*(\d+)/g)].map(([, a, b]) => [typed.indexOf(numberName(a!)), typed.indexOf(numberName(b!))]);
-    for (const [a, b] of spans) {
-      const [from, to] = [names[a!], names[b!]];
-      if (!from || !to) continue;
-      const numbers = [from, to].every((n) => /^\d+$/.test(n));
-      const at = (n: string) => open.findIndex((d) => d.name === n);
-      for (const [i, d] of open.entries()) if (isNumberName(d.name) && (numbers ? /^\d+$/.test(d.name) && +d.name > +from && +d.name < +to : i > at(from) && i < at(to))) names.push(d.name);
-    }
-    return [...new Set(names.filter((n) => n !== null))];
+    const names = typed.filter((id) => byName.has(id));
+    for (const [, a, b] of ids.matchAll(/(\d+)\W*(?:[-–]|\bto\b)\W*(\d+)/gi)) for (const d of open) if (/^\d+$/.test(d.name) && +d.name > +a! && +d.name < +b!) names.push(d.name);
+    return [...new Set(names)];
   };
   /** What the words name that is open, and what they say about it; null when they name nothing open. */
   const read = (text: string): { label: string; names: string[]; answer: string } | null => {
@@ -833,7 +820,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
       }
       // A ruling on a number gw doesn't know is never dropped: once the person lets it stand, Build reads it too.
       const stray = said ? null : numberedAs(text);
-      if (stray && open.some((d) => d.asked) && /\d|^\W*[a-z]\W*$/i.test(stray.ids) && !CLOCK.test(text) && unsettled(stray.answer) === null) {
+      if (stray && open.some((d) => d.asked) && /\d|^\W*(?:[a-z]|[ivx]{2,4})\W*$/i.test(stray.ids) && !CLOCK.test(text) && unsettled(stray.answer) === null) {
         sorted.unplaced.push(text);
         if (stands) {
           given.push({ text, names: [], answer: stray.answer, rest: false });
@@ -852,8 +839,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     const held = g.names.filter((n) => holder.get(n) === i);
     for (const n of held) sorted.answers.set(n, g.rest ? "as recommended" : g.answer);
     // Written out when it no longer covers all it says, or reads as if it covered what was ruled on alone.
-    const other = g.names.some((n) => !idsIn(numberedAs(g.text)?.ids ?? n).includes(n)) && idsIn(numberedAs(g.text)?.ids ?? "").length === 1;
-    const whole = other ? false : g.rest ? open.every((d) => !d.asked || holder.get(d.name)! >= 0) && !(some && /\ball\b|everything(?! else)|^as\b/i.test(g.text)) : held.length === g.names.length;
+    const whole = g.rest ? open.every((d) => !d.asked || holder.get(d.name)! >= 0) && !(some && /\ball\b|everything(?! else)|^as\b/i.test(g.text)) : held.length === g.names.length;
     if (whole) return void (g.rest && i !== restAt ? 0 : sorted.rulings.push(g.text));
     for (const n of held) sorted.rulings.push(g.rest || /^as recommended/i.test(g.answer) ? `${n} as recommended` : `${n}: ${g.answer}`);
   });
