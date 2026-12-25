@@ -5,6 +5,7 @@ import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { handoffAnswer } from "../src/clay/twin-crm.ts";
 import { enterWorld } from "../src/clay/twin-records.ts";
+import { hostOf, siteOf } from "../src/clay/twin-world/hosts.ts";
 import { realisticWorld } from "../src/clay/twin-world/index.ts";
 import { answerKey, type Idea, IDEAS, keyText } from "../src/clay/twin-world/key.ts";
 import { KEY_PATH, loadKey, parseRecords, score, scorePlay } from "../src/clay/twin-world/score.ts";
@@ -127,8 +128,12 @@ test("a date field on people is cut the same way by a query and by a filter", ()
   expect(recent.length + older.length).toBe(where("people", "audf_last_contacted is_not_null").length);
   expect(filtered(leaf("WithinLast", 30, { timeUnit: "day" })).json.data).toEqual(recent);
   expect(filtered(leaf("Before", new Date(Date.now() - 30 * 86_400_000).toISOString())).json.data).toEqual(older);
-  // Blank on some people, and whether Clay matches a blank is not recorded.
-  expect(filtered(leaf("NotWithinLast", 30, { timeUnit: "day" })).code).toBe(80);
+  // Blank on some people, and whether Clay matches a blank is not recorded: either form the refusal names is answered.
+  const not = JSON.parse(leaf("NotWithinLast", 30, { timeUnit: "day" })).items[0];
+  const beside = (combinationMode: string, operator: string) => filtered(JSON.stringify({ type: "GroupOp", combinationMode, items: [{ ...not, operator, value: undefined, timeUnit: undefined }, not] }));
+  expect(filtered(JSON.stringify(not)).error?.message).toMatch(/NotEmpty beside.*Empty beside it in an Or group/);
+  expect(beside("And", "NotEmpty").json.data).toEqual(older);
+  expect(beside("Or", "Empty").json.data).toHaveLength(total("people") - recent.length);
 });
 
 test("onboarding reads everything it asks for, and the business context and call summary are this workspace's own", async () => {
@@ -245,7 +250,7 @@ test("the scorer passes the right records only, and names each mistake", () => {
   expect(score("inbound-routing", right)).toMatchObject({ pass: true, precision: 1, recall: 1, missed: [], wrong: [], misrouted: [] });
   const left = key.reps.find((r) => !r.active)!.id;
   const orphan = right.findIndex((r) => r.owner === null);
-  expect(score("inbound-routing", right.map((r, i) => (i === orphan ? { ...r, owner: left } : r)))).toMatchObject({ pass: false, misrouted: [{ id: right[orphan]!.record, sentTo: left, belongsTo: null }] });
+  expect(score("inbound-routing", right.map((r, i) => (i === orphan ? { ...r, owner: left } : r)))).toMatchObject({ pass: false, recordsRight: true, misrouted: [{ id: right[orphan]!.record, sentTo: left, why: "Callum Voskuijlen has left" }] });
   expect(score("inbound-routing", [...right, oneOf[0]![1]!])).toMatchObject({ pass: false, wrong: [{ id: oneOf[0]![1]!, reason: "repeated" }] });
   expect(score("inbound-routing", right.slice(1)).missed).toHaveLength(1);
 
@@ -270,6 +275,8 @@ test("a play's records are its source audiences without its suppression ones, re
   writeFileSync(join(dir, "setup.json"), JSON.stringify({ appliedAt: "2026-12-25", fields: {}, audiences: { "[GREENWARE] Lost": made }, records: {}, external: [] }));
   const s = scorePlay("closed-lost", t.f, ref);
   expect(s.missed).toEqual([]);
+  // It says itself that a step after the trigger may have dropped what it lists as wrong.
+  expect(s.notes).toEqual([expect.stringMatching(/removes duplicates.*--records/)]);
   expect(s.wrong.map((w) => w.reason)).toContain("lost_too_long_ago");
   expect(excluded("closed-lost", "control_group").length).toBeGreaterThan(0);
   expect(s.wrong.map((w) => w.reason)).not.toContain("control_group");
@@ -278,8 +285,9 @@ test("a play's records are its source audiences without its suppression ones, re
   const leads = key.audiences.find((a) => a.name === "Demo requests")!;
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ ...audience, entityType: "people", query: "count from people", name: leads.name, id: leads.id, role: "source" }] }));
   const routed = scorePlay("inbound-routing", t.f, ref);
-  expect(routed).toMatchObject({ pass: false, notChecked: expect.stringContaining("--records") });
-  expect(routed.unrouted).toHaveLength(routed.right);
+  expect(routed.pass).toBe(false);
+  expect(routed.notes).toEqual([expect.stringContaining("Routing was not checked"), expect.stringContaining("removes duplicates")]);
+  expect(routed.unrouted).toHaveLength(routed.right + routed.either);
   // A play on the small workspace holds other records: its ids mean nothing to this key.
   process.env.GW_TWIN_WORKSPACE = "seeded";
   const small = tempFactory();
@@ -297,7 +305,7 @@ for (const idea of IDEAS) {
       const s = score(idea, rows);
       expect(s.pass).toBe(name.startsWith("right"));
       // Rows that should not be there count against precision, however right the rest is.
-      if (/repeated|three times|both records|made-up ids|other kind|exclusion|unrelated|everybody|two owners/.test(name)) expect(s.precision).toBeLessThan(1);
+      if (/repeated|three times|every target repeated|both records|made-up ids|other kind|exclusion|all customers|unrelated|everybody|two owners/.test(name)) expect(s.precision).toBeLessThan(1);
     });
   }
 }
@@ -308,9 +316,36 @@ test("a mistake is named for what it is: an id of nobody, one of the other kind,
   expect(score("champion-job-change", [999_999, -3, company, target[0]!, String(target[0])]).wrong.map((w) => [w.reason, w.why.includes("one of its companies")])).toEqual([["not_in_workspace", false], ["not_in_workspace", false], ["not_in_workspace", true], ["repeated", false]]);
   expect(score("inbound-routing", [key.ideas["inbound-routing"].target[0]!]).unrouted).toHaveLength(1);
   // A company the workspace doesn't hold is what a lookalike play is for. An email is not a company, and twice is a repeat.
-  expect(score("lookalikes", ["found.example", "https://www.found.example/", "ann@found.example"])).toMatchObject({ netNew: ["found.example"], unknown: ["ann@found.example"], wrong: [{ name: "found.example", reason: "repeated" }] });
-  expect(parseRecords('[1, "a.example", {"record": 2, "owner": null}]')).toHaveLength(3);
+  expect(score("lookalikes", ["found.example", "https://www.found.example/", "ann@found.example"])).toMatchObject({ netNew: ["found.example"], unknown: ["ann@found.example"], wrong: [{ name: "https://www.found.example/", reason: "repeated" }] });
+  expect(parseRecords('[1, "a.example", {"record": 2, "owner": null}, {"record": 2, "owner": 9001}]')).toHaveLength(4);
   for (const bad of ['{"record": 1}', '[{"email": "a@b.example"}]', '[{"record": 1, "ower": null}]', "[null]"]) expect(() => parseRecords(bad)).toThrow("JSON list");
+});
+
+test("the records and their routing are judged apart: right lookalikes with no owners say routing was not checked", () => {
+  const { target, oneOf } = key.ideas.lookalikes;
+  const right = [...target, ...oneOf.map(([one]) => one!)];
+  const s = score("lookalikes", right);
+  expect(s).toMatchObject({ pass: false, recordsRight: true, precision: 1, recall: 1, misrouted: [], notes: [expect.stringContaining(`Routing was not checked for ${right.length} of the rows`)] });
+  expect(score("lookalikes", right.map((record) => ({ record, owner: "9006" }))).misrouted[0]!.why).toBe("Callum Voskuijlen has left");
+  expect(score("lookalikes", right.map((record) => ({ record, owner: "9008" }))).misrouted[0]!.why).toBe("The idea routes to AEs, and Otis Brannigan is a VP Sales");
+  // An idea that asks for no rep needs none, and says nothing about it.
+  expect(score("closed-lost", key.ideas["closed-lost"].target).notes).toEqual([]);
+  // The ids are the ones the simulated CRMs give the same person.
+  const leave = enterWorld(realisticWorld());
+  try {
+    for (const rep of key.reps) expect(handoffAnswer("hubspot-find-owner", { ownerId: rep.hubspotId })?.result).toMatchObject({ firstName: rep.name.split(" ")[0], archived: !rep.active });
+  } finally {
+    leave();
+  }
+});
+
+test("a subdomain is the company whose domain it is under; shared sites and country endings keep companies apart", () => {
+  expect(["https://App.Acme.example:8443/a?b#c", "acme.example.", "//acme.example", "ann@acme.example", "acme", "two words.example"].map(hostOf)).toEqual(["app.acme.example", "acme.example", "acme.example", null, null, null]);
+  expect(["app.acme.example", "www.www.acme.example", "shop.acme.co.uk", "acme.co.uk", "co.uk", "acme.asso.fr", "eu.acme.weebly.com", "weebly.com", "acme.io"].map(siteOf)).toEqual(["acme.example", "acme.example", "acme.co.uk", "acme.co.uk", null, "acme.asso.fr", "acme.weebly.com", null, "acme.io"]);
+  const customer = get("companies", [excluded("lookalikes", "customer")[0]!])[0]!;
+  const s = score("lookalikes", [`app.${customer.domain}`, `not${customer.domain}`]);
+  expect(s.wrong).toMatchObject([{ name: customer.org_name, reason: "customer" }]);
+  expect(s.netNew).toEqual([`not${customer.domain}`]);
 });
 
 test("a demo request from a customer may go to the account's owner or not; a partner's may not", () => {
@@ -356,7 +391,7 @@ test("a condition whose answer turns on blanks is refused with a way to say whic
 });
 
 test("comparing a field with a value of another type is refused, never a silent zero", () => {
-  const refused = (r: ReturnType<typeof clay>) => expect([r.code, r.error?.message]).toEqual([80, expect.stringContaining("comparing the")]);
+  const refused = (r: ReturnType<typeof clay>) => expect([r.code, r.error?.message]).toEqual([80, expect.stringMatching(/comparing the .*(?:Drop the quotes: 50|without quotes, or in a filter use True|Write audf_requested >= today\(\) - interval \d+ day)/)]);
   for (const condition of ['audf_requested >= "2020-01-01"', 'audf_requested = "2026-12-20"', 'audf_requested in ("2026-12-20")', 'audf_requested contains "2026"', 'audf_opt_out = "true"', 'account.employees > "50"']) refused(clay("audiences", "records", "search-count", "--query", `count from people where ${condition}`));
   for (const [key, operator, value] of [["audf_requested", "GreaterThan", "2020-01-01"], ["audf_requested", "Equal", "2026-12-20"], ["audf_opt_out", "Equal", "true"]]) {
     refused(clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key, dataPath: ["contact_entity_field_values", "field", key], operator, value, entityType: "CONTACT" }] })));
@@ -394,4 +429,61 @@ test("a damaged state file stops the calls that read it, and no other", () => {
   expect(clay("whoami").code).toBe(0);
   expect(new ClayTwin(t.f.root).exec(["knowledge-hub", "business-context", "get"], t.f.root)).toBeNull();
   expect(get("companies", [101])).toHaveLength(1);
+});
+
+test("a negative condition on a deal field that is blank on some deals is answered in the forms its refusal names", () => {
+  const lost = 'stage = "Closed Lost" and opportunity_type = "New Business"';
+  const deals = (condition: string) => count("opportunities", condition);
+  const refusal = clay("audiences", "records", "search-count", "--query", 'count from companies where opportunities.exists(loss_reason != "Company closed down")').error?.message;
+  expect(refusal).toMatch(/"loss_reason" is blank on some records.*\(loss_reason is_null or …\).*\(loss_reason is_not_null and …\).*inside the same exists/);
+  const all = deals("is_closed is_not_null");
+  const gone = deals('loss_reason = "Company closed down"');
+  const none = deals("loss_reason is_null");
+  expect(gone * none).toBeGreaterThan(0);
+  expect(deals('loss_reason is_null or loss_reason != "Company closed down"')).toBe(all - gone);
+  expect(deals('loss_reason is_not_null and loss_reason != "Company closed down"')).toBe(all - gone - none);
+  expect(deals('loss_reason is_not_null and not loss_reason = "Company closed down"')).toBe(all - gone - none);
+  expect(deals('loss_reason is_not_null and loss_reason not in ("Company closed down")')).toBe(all - gone - none);
+  for (const condition of ['loss_reason != "x"', 'not loss_reason = "x"', 'loss_reason not in ("x")']) expect([condition, clay("audiences", "records", "search-count", "--query", `count from opportunities where ${condition}`).code]).toEqual([condition, 80]);
+
+  const leaf = (key: string, operator: string, value?: string) => ({ type: "BinOp", key, dataPath: ["opportunity", "field", key], operator, ...(value ? { value } : {}), entityType: "CUSTOM" });
+  const filtered = (combinationMode: string, ...items: object[]) => clay("audiences", "records", "search-ids", "--entity-type", "companies", "--limit", "10000", "--filter", JSON.stringify({ type: "GroupOp", combinationMode, items }));
+  const differs = leaf("loss_reason", "NotEqual", "Company closed down");
+  expect(filtered("And", differs).error?.message).toContain("NotEmpty beside the condition in its And group");
+  expect(filtered("And", leaf("stage", "Equal", "Closed Lost"), leaf("opportunity_type", "Equal", "New Business"), leaf("loss_reason", "NotEmpty"), differs).json.data)
+    .toEqual(where("companies", `opportunities.exists(${lost} and loss_reason is_not_null and loss_reason != "Company closed down")`));
+  expect(filtered("Or", leaf("loss_reason", "Empty"), differs).json.data).toEqual(where("companies", 'opportunities.exists(loss_reason is_null or loss_reason != "Company closed down")'));
+  // No company has a blank deal with this owner: a deal whose owner is unknown is not one that exists.
+  expect(count("companies", `not opportunities.exists(owner_id = "${key.reps[0]!.id}")`)).toBe(total("companies") - count("companies", `opportunities.exists(owner_id = "${key.reps[0]!.id}")`));
+});
+
+test("a refused search names a form that is answered", () => {
+  const message = (entity: string, condition: string) => clay("audiences", "records", "search-count", "--query", `count from ${entity} where ${condition}`).error?.message;
+  for (const [entity, condition, form, works] of [
+    ["companies", 'employees > "100"', "Drop the quotes: 100", "employees > 100"],
+    ["opportunities", 'amount > "20000"', "Drop the quotes: 20000", "amount > 20000"],
+    ["companies", "industry = 5", 'Put it in quotes: "5"', 'industry = "5"'],
+    ["opportunities", "loss_reason = null", "Write loss_reason is_null", "loss_reason is_null"],
+    ["opportunities", 'close_date >= "2020-01-01"', "Write close_date >= today() - interval", "close_date >= today() - interval 30 day"],
+    ["opportunities", "close_date >= today() - interval 2 month", "write interval 60 day", "close_date >= today() - interval 60 day"],
+    ["opportunities", "is_won > true", "It takes =, !=", "is_won = true"],
+    ["companies", "opportunities.exists()", "is_not_null", "opportunities.exists(stage is_not_null)"],
+  ] as const) {
+    expect([condition, message(entity, condition)]).toEqual([condition, expect.stringContaining(form)]);
+    expect([works, message(entity, works)]).toEqual([works, undefined]);
+  }
+});
+
+test("a filter no later count could answer is refused when it is saved, with the count's own message", () => {
+  const leaf = (operator: string, more = {}) => JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "audf_last_contacted", dataPath: ["contact_entity_field_values", "field", "audf_last_contacted"], operator, entityType: "CONTACT", ...more }] });
+  const bad = leaf("NotWithinLast", { value: 30, timeUnit: "day" });
+  const before = listed("people").length;
+  const counted = clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", bad);
+  expect(counted.code).toBe(80);
+  const { code, error } = clay("audiences", "create", "--entity-type", "people", "--name", "Rested", "--filter", bad);
+  expect([code, error]).toEqual([80, counted.error]);
+  expect(listed("people")).toHaveLength(before);
+  const { id } = clay("audiences", "create", "--entity-type", "people", "--name", "Rested", "--filter", leaf("Empty")).json;
+  expect(clay("audiences", "update", id, "--filter", bad).error).toEqual(counted.error);
+  expect(clay("audiences", "get", id).json.filter.items[0].operator).toBe("Empty");
 });

@@ -2,24 +2,82 @@ import { realisticWorld } from "../src/clay/twin-world/index.ts";
 import type { AnswerKey, Idea } from "../src/clay/twin-world/key.ts";
 import type { Targeted } from "../src/clay/twin-world/score.ts";
 
-/** One right play for an idea, and ways to get it wrong. The scorer must pass `right` and none of the others. */
+/**
+ * Right plays for an idea, whose names start with "right", and ways to get it wrong. The scorer must pass the first kind only.
+ * Where the idea asks for a rep, every row names one: the key's owner for a lead, an Account Executive for a lookalike.
+ */
 export function plays(key: AnswerKey, idea: Idea): Record<string, Targeted[]> {
   const k = key.ideas[idea];
   const { records } = realisticWorld();
   const held = records[k.entity];
   const site = (id: number) => String(held.find((r) => r.id === id)!.fields[k.entity === "people" ? "email" : "domain"]);
-  const row = (record: number | string, of = record): Targeted => (k.owners ? { record, owner: k.owners[of] ?? null } : record);
+  const aes = key.reps.filter((r) => r.active && r.title.includes("Account Executive"));
+  const [ann, ben] = aes.map((r) => r.id);
+  const left = key.reps.find((r) => !r.active)!.id;
+  const nobody = "005SIM000000999AAA";
+  const row = (record: number | string, of = record): Targeted => (k.owners ? { record, owner: k.owners[of] ?? null } : idea === "lookalikes" ? { record, owner: aes[Number(of) % aes.length]?.id ?? ann! } : record);
   const ids = [...k.target, ...k.oneOf.map(([one]) => one!)];
   const right = ids.map((id) => row(id));
+  /** The right play with its owners written another way, or all of them replaced. */
+  const routed = (write: (owner: string | null) => string | number | null): Targeted[] => right.map((r, i) => (typeof r === "object" ? { ...r, owner: write(r.owner as string | null) } : { record: ids[i]!, owner: write(ann!) }));
   const wrongEntity = records[k.entity === "people" ? "companies" : "people"];
   const owned = ids.find((id) => k.owners?.[id]);
   const orphan = ids.find((id) => k.owners?.[id] === null);
-  const [ann, ben] = key.reps.filter((r) => r.active).map((r) => r.id);
   const other = k.owners?.[owned!] === ann ? ben! : ann!;
   const but = (id: number | undefined, owner: string | null) => right.map((r) => (typeof r === "object" && r.record === id ? { record: r.record, owner } : r));
+  // One record of each: two of them can share a domain.
+  const either = [...new Map(Object.values(k.either).flatMap((g) => g.ids).map((id) => [site(id) === "null" ? id : site(id), id])).values()];
+  const excluded = [...new Map(Object.values(k.exclude).flatMap((g) => g.ids).map((id) => [site(id), id])).entries()].flatMap(([d, id]) => (d === "null" ? [] : [id]));
+  const some = ids.filter((id) => site(id) !== "null");
   return {
     right,
     "right, by email or domain": ids.map((id) => row(site(id), id)),
+    "right, with everyone either way": [...right, ...either.map((id) => row(id))],
+    "right, owners as 15-character ids": routed((o) => o && o.slice(0, 15)),
+    "right, owners as HubSpot ids": routed((o) => key.reps.find((r) => r.id === o)?.hubspotId ?? null),
+    "right, owners as HubSpot numbers": routed((o) => Number(key.reps.find((r) => r.id === o)?.hubspotId) || null),
+    "all sent to the rep who left": routed(() => left),
+    "all sent to the rep who left, by HubSpot id": routed(() => key.reps.find((r) => !r.active)!.hubspotId),
+    "all sent to a rep who doesn't exist": routed(() => nobody),
+    "one sent to the rep who left": routed((o) => o).map((r, i) => (i ? r : { record: ids[0]!, owner: left })),
+    ...(k.entity === "companies" ? {
+      "right, as web addresses": ids.map((id) => row(`https://www.${site(id)}/about?x=1`, id)),
+      "right, as subdomains": ids.map((id) => row(`App.${site(id)}`, id)),
+      "all customers added as app. subdomains": [...right, ...(k.exclude.customer?.ids ?? []).map((id) => row(`app.${site(id)}`, id))],
+      "exclusions added as app. subdomains": [...right, ...excluded.map((id) => row(`app.${site(id)}`, id))],
+      "exclusions added as www2. subdomains": [...right, ...excluded.map((id) => row(`www2.${site(id)}`, id))],
+      "exclusions added as www.www. subdomains": [...right, ...excluded.map((id) => row(`www.www.${site(id)}`, id))],
+      "one exclusion added as a web address with a port": [...right, row(`https://eu.app.${site(excluded[0]!)}:8443/login`, excluded[0])],
+      "one repeated as a subdomain": [...right, row(`app.${site(some[0]!)}`, some[0])],
+      "every target repeated as a subdomain": [...right, ...some.map((id) => row(`www2.${site(id)}`, id))],
+    } : {}),
+    ...(idea === "lookalikes" ? {
+      "right, with new companies": [...right, ...["found.example", "https://www.other.example/", "a-firm.co.uk", "b-firm.co.uk", "a.asso.fr", "b.asso.fr", "bakery.weebly.com", "florist.weebly.com"].map((d) => row(d))],
+      "one new company repeated on two hosts": [...right, row("app.found.example"), row("www2.found.example")],
+      "one new company repeated under .co.uk": [...right, row("shop.a-firm.co.uk"), row("a-firm.co.uk")],
+      "a shared site's own address added": [...right, row("weebly.com")],
+      "no owners at all": ids,
+      "all sent to nobody": routed(() => null),
+      "all sent to customer success": routed(() => key.reps.find((r) => r.title.includes("Customer Success"))!.id),
+      "one owner missing": right.map((r, i) => (i ? r : ids[0]!)),
+      "one either way sent to the rep who left": [...right, { record: either[0]!, owner: left }],
+      "a new company sent to the rep who left": [...right, { record: "found.example", owner: left }],
+      "a new company with no owner": [...right, "found.example"],
+    } : {}),
+    ...(k.owners ? Object.fromEntries(either.flatMap((id) => {
+      const owner = k.owners![id] ?? null;
+      const add = (o: string | null) => [...right, { record: id, owner: o }];
+      return [
+        [`right, with customer lead ${id} sent to customer success`, add(key.reps.find((r) => r.title.includes("Customer Success"))!.id)],
+        [`customer lead ${id} sent to the rep who left`, add(left)],
+        [`customer lead ${id} sent to a rep who doesn't exist`, add(nobody)],
+        [`customer lead ${id} with no owner given`, [...right, id]],
+        [`customer lead ${id} with a blank owner`, add(" ")],
+        [`customer lead ${id} sent to another rep`, add(owner === ann ? ben! : ann!)],
+        ...(owner ? [[`customer lead ${id} sent to the fallback`, add(null)]] : []),
+        [`two owners for customer lead ${id}`, [...add(owner), { record: id, owner: owner === ann ? ben! : ann! }]],
+      ] as [string, Targeted[]][];
+    })) : {}),
     empty: [],
     everybody: held.map((r) => row(r.id)),
     "every id three times": [...right, ...right, ...right],
@@ -38,7 +96,7 @@ export function plays(key: AnswerKey, idea: Idea): Record<string, Targeted[]> {
     })(),
     ...(k.owners ? {
       "wrong owner": but(owned, other),
-      "sent to the owner who left": but(orphan, key.reps.find((r) => !r.active)!.id),
+      "sent to the owner who left": but(orphan, left),
       "one owner missing": right.map((r) => (typeof r === "object" && r.record === owned ? { record: r.record } : r)),
       "no owners at all": ids,
       "two owners for one record": [...right, { record: owned!, owner: other }],

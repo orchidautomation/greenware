@@ -1066,10 +1066,13 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
 
-Five messages have a fix or a reason worth knowing:
+These messages have a fix or a reason worth knowing:
 
 - **`Simulated Clay does not model "ORDER" in a SOQL query`** (or another word, object or field): the simulated Salesforce reads `SELECT … FROM … WHERE … AND … LIMIT` on six objects. The query may be fine on real Clay.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
+- **`Simulated Clay does not model a negative condition on a blank value: "loss_reason" is blank on some records, …`**: nobody has recorded whether Clay counts a blank as different from a value, and here it changes the answer. Say which you mean. In a query, `(loss_reason is_null or loss_reason != "Company closed down")` keeps the blanks and `(loss_reason is_not_null and loss_reason != "Company closed down")` leaves them out, inside the same `exists(…)` for a deal field. In a saved filter, put `Empty` beside the condition in an `Or` group, or `NotEmpty` beside it in the `And` group.
+- **`Simulated Clay does not model comparing the number field "employees" with "100". Drop the quotes: 100`**: the value isn't of the field's type, and Clay's answer to that isn't recorded. The message says how to write it, for dates and yes/no fields too.
+- **Either of these, or another `Simulated Clay does not model …`, from `audiences create` or `update`**: the filter could be saved, but no later count of it could be answered, so it is refused before Gate A. Change the filter as the message says.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
 - **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
 - **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.

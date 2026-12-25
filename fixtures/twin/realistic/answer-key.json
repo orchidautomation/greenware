@@ -59,48 +59,56 @@
   "reps": [
     {
       "id": "005SIM000000101AAA",
+      "hubspotId": "9001",
       "name": "Marguerite Oyelaran",
       "title": "Account Executive",
       "active": true
     },
     {
       "id": "005SIM000000102AAA",
+      "hubspotId": "9002",
       "name": "Tobias Wrenfield",
       "title": "Account Executive",
       "active": true
     },
     {
       "id": "005SIM000000103AAA",
+      "hubspotId": "9003",
       "name": "Ilse Karimova",
       "title": "Account Executive",
       "active": true
     },
     {
       "id": "005SIM000000104AAA",
+      "hubspotId": "9004",
       "name": "Desmond Achterberg",
       "title": "Account Executive",
       "active": true
     },
     {
       "id": "005SIM000000105AAA",
+      "hubspotId": "9005",
       "name": "Paloma Reinholt",
       "title": "Senior Account Executive",
       "active": true
     },
     {
       "id": "005SIM000000106AAA",
+      "hubspotId": "9006",
       "name": "Callum Voskuijlen",
       "title": "Account Executive",
       "active": false
     },
     {
       "id": "005SIM000000107AAA",
+      "hubspotId": "9007",
       "name": "Henrike Saldanha",
       "title": "Customer Success Manager",
       "active": true
     },
     {
       "id": "005SIM000000108AAA",
+      "hubspotId": "9008",
       "name": "Otis Brannigan",
       "title": "VP Sales",
       "active": true
@@ -703,7 +711,8 @@
         "Closed-won means new business: renewals and expansions in the window are customers of old",
         "Leave out customers (also under an acquired brand or on a duplicate record), companies with an open deal (also on a duplicate record), partners, competitors and the outbound test's control group",
         "New business is won from Medical Equipment Manufacturing and Environmental Services companies: those are the lookalikes, not the stated profile",
-        "A target is as large as the smallest to the largest of those just won (57 to 170 people) and in one of their countries (United Kingdom, United States). One of the right industry outside that range is either"
+        "A target is as large as the smallest to the largest of those just won (57 to 170 people) and in one of their countries (United Kingdom, United States). One of the right industry outside that range is either",
+        "Each company goes to an active Account Executive: any of them, since the idea names no rule for sharing them out"
       ],
       "seeds": {
         "why": "Won a new-business deal in the last 45 days",
@@ -830,11 +839,11 @@
       }
     },
     "inbound-routing": {
-      "idea": "Route this week's demo requests to the account's owner",
+      "idea": "Route the demo requests of the last 7 days to the account's owner",
       "entity": "people",
       "rules": [
         "Lead Source is Demo Request and Demo Requested At is in the last 7 days",
-        "Partners and competitors do not go to an AE. Customers (also under an acquired brand or on a duplicate record) can go to the owner or not. Companies with an open deal still go to their owner",
+        "Partners and competitors do not go to an AE. Customers (also under an acquired brand or on a duplicate record) can be left out, or go to the owner or to customer success. Companies with an open deal still go to their owner",
         "An owner who left, or none, means the fallback: never the person who left"
       ],
       "target": [200010, 200044, 200145, 200357, 200410, 200439, 200630, 200632, 200683, 200823, 200924, 201120, 201352, 201451, 201909, 202070, 202098, 202338, 202343, 202485, 202598, 202628],
@@ -873,10 +882,12 @@
       "owners": {
         "200010": "005SIM000000104AAA",
         "200044": null,
+        "200142": "005SIM000000103AAA",
         "200145": "005SIM000000101AAA",
         "200357": "005SIM000000101AAA",
         "200410": null,
         "200439": null,
+        "200501": "005SIM000000101AAA",
         "200630": "005SIM000000105AAA",
         "200632": "005SIM000000104AAA",
         "200683": null,
@@ -885,6 +896,7 @@
         "200823": "005SIM000000103AAA",
         "200924": null,
         "201120": "005SIM000000104AAA",
+        "201189": null,
         "201352": null,
         "201451": "005SIM000000102AAA",
         "201887": "005SIM000000101AAA",
@@ -892,6 +904,7 @@
         "201986": "005SIM000000105AAA",
         "202070": "005SIM000000105AAA",
         "202098": null,
+        "202239": "005SIM000000104AAA",
         "202338": "005SIM000000103AAA",
         "202343": "005SIM000000103AAA",
         "202485": "005SIM000000104AAA",

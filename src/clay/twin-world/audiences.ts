@@ -18,6 +18,7 @@ export const FIELDS = [
   company("audf_experiment", "Experiment Group", "text"),
   person("first_name", "First Name", "text"), person("last_name", "Last Name", "text"), person("email", "Email", "email"), person("job_title", "Job Title", "text"), person("company_domain", "Company Domain", "url"), person("country", "Country", "text"),
   person("audf_buying_role", "Buying Role", "text", "What the person did in their company's deal: Champion, Decision Maker or End User"),
+  // Blank on nearly half of the people. ASSUMED: a blank box is not an unticked one, so `audf_opt_out = false` leaves those people out.
   person("audf_opt_out", "Email Opt-Out", "boolean"),
   person("audf_last_contacted", "Last Contacted", "date"),
   person("audf_prev_domain", "Previous Company Domain", "url"),

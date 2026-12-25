@@ -315,7 +315,7 @@ function salesforceWrite(actionKey: string, inputs: Inputs): Answer {
   return { result: { id: recordId, success: true, ...(actionKey === "upsert-object" ? { created: true } : {}) }, note: notes.join("; "), assumed: SHAPE };
 }
 
-const hubspotOwners = () => users().map((u, i) => ({ id: String(9001 + i), email: u.Email, firstName: u.FirstName, lastName: u.LastName, userId: 9001 + i, archived: !u.IsActive }));
+export const hubspotOwners = () => users().map((u, i) => ({ id: String(9001 + i), email: u.Email, firstName: u.FirstName, lastName: u.LastName, userId: 9001 + i, archived: !u.IsActive }));
 const HUBSPOT_COMPANIES = [
   { id: "8001", properties: { name: "Northwind", domain: "northwind.example", hubspot_owner_id: "9001" } },
   { id: "8002", properties: { name: "Globex", domain: "globex.example", hubspot_owner_id: "9002" } },

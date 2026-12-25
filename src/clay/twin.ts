@@ -767,9 +767,10 @@ export class ClayTwin {
       try {
         matchFilter(saved, filter, (e) => this.fieldTypes(s, e));
       } catch (e) {
-        // A filter the twin can't evaluate is still saved; counting it answers exit 80. A field that doesn't exist is refused here.
+        // A filter the twin can't evaluate is refused now, with what counting it would say, not first at Gate A's count.
         if (e instanceof InvalidScope) return invalid(`--filter: ${e.message}`);
-        if (!(e instanceof UnmodelledScope)) throw e;
+        if (e instanceof UnmodelledScope) return unsupported(e.message);
+        throw e;
       }
     }
     if (!filter) return invalid("--filter is required");

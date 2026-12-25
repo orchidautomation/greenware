@@ -7,6 +7,7 @@ import { type PlayRef, playDir } from "../../core/play.ts";
 import { Prereqs, SetupRecord } from "../../core/schemas.ts";
 import { clayx } from "../clayx.ts";
 import type { EntityType, TwinRecord } from "../twin-records.ts";
+import { domainsOf, hostOf, siteOf } from "./hosts.ts";
 import { realisticWorld } from "./index.ts";
 import type { AnswerKey, Idea } from "./key.ts";
 
@@ -16,24 +17,27 @@ export const KEY_PATH = join(PACKAGE_ROOT, "fixtures", "twin", "realistic", "ans
 export const loadKey = (): AnswerKey => JSON.parse(readFileSync(KEY_PATH, "utf8")) as AnswerKey;
 
 /**
- * One row a play sent: a record's id, a company's domain or a person's email, and for routing the CRM user id it went to
- * (null for the fallback, when nobody can own it).
+ * One row a play sent: a record's id, a company's domain or a person's email, and the rep it went to: a Salesforce user id
+ * (18 characters, or its first 15) or a HubSpot owner id; null for the fallback, when nobody can own it.
  */
-const Row = z.union([z.number(), z.string(), z.strictObject({ record: z.union([z.number(), z.string()]), owner: z.string().nullable().optional() })]);
+const Row = z.union([z.number(), z.string(), z.strictObject({ record: z.union([z.number(), z.string()]), owner: z.union([z.string(), z.number()]).nullable().optional() })]);
 export type Targeted = z.infer<typeof Row>;
 /** The rows of a records file; throws when it isn't a list of them. */
 export function parseRecords(text: string): Targeted[] {
   const rows = z.array(Row).safeParse(JSON.parse(text));
-  if (!rows.success) throw new Error(`the records must be a JSON list of ids, domains or emails, or {"record": …, "owner": "<CRM user id>" or null}: ${z.prettifyError(rows.error)}`);
+  if (!rows.success) throw new Error(`the records must be a JSON list of ids, domains or emails, or {"record": …, "owner": "<Salesforce user id or HubSpot owner id>" or null}: ${z.prettifyError(rows.error)}`);
   return rows.data;
 }
 
-interface Named { id: number; name: string }
-interface Mistake { id?: number; name: string; reason: string; why: string }
+interface Named { id?: number; name: string }
+interface Mistake extends Named { reason: string; why: string }
+type Rep = AnswerKey["reps"][number];
 export interface Score {
   idea: Idea;
-  /** Every target reached once, nothing wrong or unknown, and for routing every one sent to its owner. */
+  /** Every target reached once, nothing wrong or unknown, and every row with a rep the idea allows. */
   pass: boolean;
+  /** The same without the reps: true with `pass` false means the right records, and routing wrong or not checked. */
+  recordsRight: boolean;
   /** Of the rows judged, the share that was right; of the targets, the share that was reached. */
   precision: number;
   recall: number;
@@ -41,19 +45,34 @@ export interface Score {
   missed: Named[];
   /** Rows that should not be there: excluded or unrelated records, ids the workspace doesn't hold, and every repeat. */
   wrong: Mistake[];
-  /** For routing: right records with the wrong owner, and ones whose owner wasn't given, which is not a pass. */
-  misrouted: (Named & { sentTo: string | null; belongsTo: string | null })[];
+  /** Rows sent to a rep who can't have them: one who left, one the CRM doesn't hold, or not the one the idea names. */
+  misrouted: (Named & { sentTo: string | null; why: string })[];
+  /** Where the idea asks for a rep, the rows that don't say which. Not a pass. */
   unrouted: Named[];
-  /** Records a sound play could include or leave out: not judged. */
+  /** Records a sound play could include or leave out: not judged, but for the rep they went to. */
   either: number;
   /** Emails and domains the workspace doesn't hold. Nothing says they are right, so they stop a pass. */
   unknown: string[];
   /** For lookalikes: companies the workspace doesn't hold, which a play that searches for new ones should find. Not judged. */
   netNew: string[];
+  /** What this score could not check. */
+  notes: string[];
 }
 
 const nameOf = (r: TwinRecord) => String(r.fields.org_name ?? r.fields.email ?? `${r.fields.first_name} ${r.fields.last_name}`);
-const DOMAIN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
+/** The ideas that ask for a rep on every row. In the others a row may name one, who must then be able to take it. */
+const ROUTED: readonly Idea[] = ["lookalikes", "inbound-routing"];
+
+/** Why a rep can't have a row; undefined when they can. `belongsTo` is the owner the key gives the record, if it gives one. */
+function misroute(idea: Idea, sentTo: string | null, reps: readonly Rep[], belongsTo: string | null | undefined, customer: boolean): string | undefined {
+  const rep = reps.find((r) => sentTo !== null && [r.id, r.id.slice(0, 15), r.hubspotId].includes(sentTo));
+  if (sentTo !== null && !rep) return "The CRM holds no rep with this id";
+  if (rep && !rep.active) return `${rep.name} has left`;
+  if (idea === "lookalikes") return rep?.title.includes("Account Executive") ? undefined : `The idea routes to AEs, and ${rep ? `${rep.name} is a ${rep.title}` : "this went to nobody"}`;
+  // The key has an owner for every inbound lead it lists. A customer's may also go to customer success.
+  if (belongsTo === undefined || (rep?.id ?? null) === belongsTo || (customer && rep?.title.includes("Customer Success"))) return undefined;
+  return belongsTo === null ? "Nobody active owns the account, so this goes to the fallback" : `The account belongs to ${reps.find((r) => r.id === belongsTo)!.name}`;
+}
 
 export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): Score {
   const k = key.ideas[idea];
@@ -61,57 +80,85 @@ export function score(idea: Idea, rows: readonly Targeted[], key = loadKey()): S
   const held = records[k.entity];
   const [one, field] = k.entity === "people" ? ["person", "email"] : ["company", "domain"];
   const byId = new Map(held.map((r) => [r.id, r]));
-  const named = (id: number): Named => ({ id, name: nameOf(byId.get(id)!) });
+  const named = (id: number) => ({ id, name: nameOf(byId.get(id)!) });
   const excluded = new Map(Object.entries(k.exclude).flatMap(([reason, g]) => g.ids.map((id) => [id, { reason, why: g.why }] as const)));
   const either = new Set(Object.values(k.either).flatMap((g) => g.ids));
   const wanted = [...k.target.map((id) => [id]), ...k.oneOf];
   const targets = new Set(wanted.flat());
   const listed = new Set([...targets, ...excluded.keys(), ...either]);
 
-  const result: Score = { idea, pass: false, precision: 0, recall: 0, right: 0, missed: [], wrong: [], misrouted: [], unrouted: [], either: 0, unknown: [], netNew: [] };
+  const result: Score = { idea, pass: false, recordsRight: false, precision: 0, recall: 0, right: 0, missed: [], wrong: [], misrouted: [], unrouted: [], either: 0, unknown: [], netNew: [], notes: [] };
   /** Who has been reached, by email or domain where there is one, so a second record of a person or company is a repeat. */
   const reached = new Set<string>();
   const right = new Set<number>();
   for (const row of rows) {
     const { record, owner } = typeof row === "object" ? row : { record: row, owner: undefined };
-    const text = String(record).trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+    const text = String(record).trim().toLowerCase();
     const numeric = typeof record === "number" || /^-?\d+$/.test(text);
-    // An email or a domain can be on two records: the one the key lists stands for both.
-    const hits = numeric ? [byId.get(Number(record))].filter((r) => r !== undefined) : held.filter((r) => r.fields[field!] === text);
+    const host = k.entity === "companies" && !numeric ? hostOf(text) : null;
+    // A host under a domain the workspace holds is that company. Two records can share an email or a domain: the listed one stands for both.
+    const domain = host ? domainsOf(host).find((d) => held.some((r) => r.fields.domain === d)) : text;
+    const hits = numeric ? [byId.get(Number(record))].filter((r) => r !== undefined) : held.filter((r) => r.fields[field!] === domain);
     const id = (hits.find((r) => listed.has(r.id)) ?? hits[0])?.id;
-    const who = id === undefined ? text : String(byId.get(id)!.fields[field!] ?? `record ${id}`);
+    const site = host && siteOf(host);
+    const who = id === undefined ? (site ?? text) : String(byId.get(id)!.fields[field!] ?? `record ${id}`);
     const again = reached.has(who);
     reached.add(who);
+    const it: Named = id === undefined ? { name: String(record) } : named(id);
     if (id === undefined && numeric) {
       const kind = k.entity === "people" ? "companies" : "people";
       result.wrong.push({ name: text, reason: "not_in_workspace", why: `The workspace holds no ${one} with this id${records[kind].some((r) => r.id === Number(record)) ? `: it is one of its ${kind}` : ""}` });
-    } else if (id !== undefined && excluded.has(id)) result.wrong.push({ ...named(id), ...excluded.get(id)! });
-    else if (again) result.wrong.push({ ...(id === undefined ? { name: text } : named(id)), reason: "repeated", why: `This ${one} is already in the list, on this record or another with the same ${field}` });
-    else if (id === undefined) (idea === "lookalikes" && DOMAIN.test(text) ? result.netNew : result.unknown).push(String(record));
-    else if (either.has(id)) result.either++;
-    else if (!targets.has(id)) result.wrong.push({ ...named(id), reason: "unrelated", why: "Nothing about it meets the idea" });
-    else {
-      right.add(id);
-      const belongsTo = k.owners?.[id];
-      if (belongsTo === undefined) continue;
-      if (owner === undefined) result.unrouted.push(named(id));
-      else if (owner !== belongsTo) result.misrouted.push({ ...named(id), sentTo: owner, belongsTo });
+      continue;
     }
+    if (id !== undefined && excluded.has(id)) {
+      result.wrong.push({ ...it, ...excluded.get(id)! });
+      continue;
+    }
+    if (again) {
+      result.wrong.push({ ...it, reason: "repeated", why: `This ${one} is already in the list, on this record or another with the same ${field}${id === undefined && site ? ` (${site})` : ""}` });
+      continue;
+    }
+    if (id === undefined && !(idea === "lookalikes" && site)) {
+      result.unknown.push(String(record));
+      continue;
+    }
+    if (id === undefined) result.netNew.push(String(record));
+    else if (either.has(id)) result.either++;
+    else if (targets.has(id)) right.add(id);
+    else {
+      result.wrong.push({ ...it, reason: "unrelated", why: "Nothing about it meets the idea" });
+      continue;
+    }
+    // Every row that may stand, judged or not, has to have gone to someone who can take it.
+    const sentTo = owner === undefined || owner === null ? owner : String(owner).trim() || undefined;
+    if (sentTo === undefined) {
+      if (ROUTED.includes(idea)) result.unrouted.push(it);
+      continue;
+    }
+    // Where the idea asks for no rep, a row without one is fine.
+    if (sentTo === null && !ROUTED.includes(idea)) continue;
+    const why = misroute(idea, sentTo, key.reps, id === undefined ? undefined : k.owners?.[id], id !== undefined && either.has(id));
+    if (why) result.misrouted.push({ ...it, sentTo, why });
   }
   result.missed = wanted.filter((ids) => !ids.some((id) => right.has(id))).map((ids) => named(ids[0]!));
   result.right = right.size;
   const judged = right.size + result.wrong.length;
   result.precision = judged ? right.size / judged : 0;
   result.recall = right.size / wanted.length;
-  result.pass = ![result.missed, result.wrong, result.misrouted, result.unrouted, result.unknown].some((x) => x.length);
+  result.recordsRight = ![result.missed, result.wrong, result.unknown].some((x) => x.length);
+  result.pass = result.recordsRight && !result.misrouted.length && !result.unrouted.length;
+  if (result.unrouted.length) {
+    result.notes.push(`Routing was not checked for ${result.unrouted.length} of the rows, so this is not a pass: the idea sends each ${one} to a rep, and they don't say who. Give each row's owner with --records <file.json>`);
+  }
   return result;
 }
 
 /** Scores a play from its folder, and says what its folder can't show. */
-export function scorePlay(idea: Idea, f: Factory, ref: PlayRef): Score & { notChecked?: string } {
+export function scorePlay(idea: Idea, f: Factory, ref: PlayRef): Score {
   if (idea === "lookalikes") throw new Error("a lookalikes play's saved audience is the won customers it starts from, not the companies it finds. Give what it found with --records <file.json>");
   const s = score(idea, playRecords(f, ref));
-  return s.unrouted.length ? { ...s, notChecked: "Routing: a play's folder does not say who got each person, so this can't pass. Give each person's owner with --records <file.json>" } : s;
+  s.notes.push("This reads who enters the workflow, not what the workflow then drops. A play that removes duplicates or exclusions in a step after its trigger can be right and still fail here: look at `wrong`, and score what it reached with --records <file.json>");
+  return s;
 }
 
 /**

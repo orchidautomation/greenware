@@ -5,9 +5,10 @@
  *   bun scripts/twin-world.ts key [--check]                      write the key, or fail when the file is out of date
  *   bun scripts/twin-world.ts score <idea> --play <client>/<play>    score the records a play's plan points it at
  *   bun scripts/twin-world.ts score <idea> --records <file.json>     score these records: ids, domains, emails, or
- *                                                                {"record": …, "owner": "<CRM user id>" or null}
+ *                                                                {"record": …, "owner": "<Salesforce or HubSpot id>" or null}
  *
- * `score --play` reads the factory in GW_HOME. It can't score lookalikes or check routing: use --records for those.
+ * `score --play` reads the factory in GW_HOME. It can't score lookalikes, check routing or see
+ * what a workflow drops after its trigger: use --records for those.
  * Both print the comparison as JSON, and exit 1 unless the play is right, or 2 when it can't be scored.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";

@@ -1,3 +1,4 @@
+import { hubspotOwners } from "../twin-crm.ts";
 import { type EntityType, enterWorld, matchFilter } from "../twin-records.ts";
 import { AUDIENCES, FIELDS, type Standing } from "./audiences.ts";
 import { BUYER_TITLES, type Company, type GeneratedDeal, generated, JOB_TOPIC, type Person, REPS, STATED, WINNING } from "./generate.ts";
@@ -27,7 +28,7 @@ export interface IdeaKey {
   oneOf: number[][];
   exclude: Record<string, Group>;
   either: Record<string, Group>;
-  /** For routing: each target's owner, by CRM user id; null where nobody can take it and the fallback must. */
+  /** For inbound routing: the owner of each target and each `either`, by Salesforce user id; null where nobody can take it and the fallback must. */
   owners?: Record<string, string | null>;
 }
 
@@ -190,7 +191,8 @@ function ideas(): Record<Idea, IdeaKey> {
     lookalikes: {
       idea: "Lookalikes of the companies we closed-won in the last 45 days, routed to AEs", entity: "companies",
       rules: ["Closed-won means new business: renewals and expansions in the window are customers of old", clean, `New business is won from ${WINNING.industries.join(" and ")} companies: those are the lookalikes, not the stated profile`,
-        `A target is as large as the smallest to the largest of those just won (${band.join(" to ")} people) and in one of their countries (${countries.join(", ")}). One of the right industry outside that range is either`],
+        `A target is as large as the smallest to the largest of those just won (${band.join(" to ")} people) and in one of their countries (${countries.join(", ")}). One of the right industry outside that range is either`,
+        "Each company goes to an active Account Executive: any of them, since the idea names no rule for sharing them out"],
       seeds: { why: "Won a new-business deal in the last 45 days", ids: companies.filter(recentlyWon).map((c) => c.id) },
       ...sorted(companies, lookalike, sameCompany),
     },
@@ -200,10 +202,10 @@ function ideas(): Record<Idea, IdeaKey> {
       ...sorted(people, mover, samePerson),
     },
     "inbound-routing": {
-      idea: "Route this week's demo requests to the account's owner", entity: "people",
-      rules: ["Lead Source is Demo Request and Demo Requested At is in the last 7 days", "Partners and competitors do not go to an AE. Customers (also under an acquired brand or on a duplicate record) can go to the owner or not. Companies with an open deal still go to their owner", "An owner who left, or none, means the fallback: never the person who left"],
+      idea: "Route the demo requests of the last 7 days to the account's owner", entity: "people",
+      rules: ["Lead Source is Demo Request and Demo Requested At is in the last 7 days", "Partners and competitors do not go to an AE. Customers (also under an acquired brand or on a duplicate record) can be left out, or go to the owner or to customer success. Companies with an open deal still go to their owner", "An owner who left, or none, means the fallback: never the person who left"],
       ...routed,
-      owners: Object.fromEntries([...routed.target, ...routed.oneOf.flat()].sort((a, b) => a - b).map((id) => {
+      owners: Object.fromEntries([...routed.target, ...routed.oneOf.flat(), ...Object.values(routed.either).flatMap((g) => g.ids)].sort((a, b) => a - b).map((id) => {
         const owner = employer(people.find((p) => p.id === id)!)?.owner;
         return [String(id), owner?.active ? owner.id : null];
       })),
@@ -242,7 +244,7 @@ export interface AnswerKey {
   schema: "greenware.twin-world-key/v1";
   workspace: "realistic";
   profile: ReturnType<typeof profile>;
-  reps: { id: string; name: string; title: string; active: boolean }[];
+  reps: { id: string; hubspotId: string; name: string; title: string; active: boolean }[];
   traps: Record<string, { entity: string; what: string; ids: number[] }>;
   audiences: { id: string; name: string; entityType: EntityType; standing: Standing; count: number; why?: string }[];
   ideas: Record<Idea, IdeaKey>;
@@ -254,7 +256,7 @@ export function answerKey(): AnswerKey {
     const types = (entity: EntityType) => new Map(FIELDS.filter((f) => f.entityType === entity).map((f) => [f.id, f.dataType]));
     return {
       schema: "greenware.twin-world-key/v1", workspace: "realistic", profile: profile(),
-      reps: REPS.map((r) => ({ id: r.id, name: `${r.first} ${r.last}`, title: r.title, active: r.active })),
+      reps: REPS.map((r) => ({ id: r.id, hubspotId: hubspotOwners().find((o) => o.email === r.email)!.id, name: `${r.first} ${r.last}`, title: r.title, active: r.active })),
       traps: Object.fromEntries(Object.entries(generated().traps).map(([name, t]) => [name, { entity: t.entity, what: t.what, ids: t.ids }])),
       audiences: AUDIENCES.map((a) => ({ id: a.id, name: a.name, entityType: a.entityType, standing: a.standing, count: matchFilter(a.entityType, a.filter, types).length, ...(a.why ? { why: a.why } : {}) })),
       ideas: ideas(),
