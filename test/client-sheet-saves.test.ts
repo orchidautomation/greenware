@@ -13,6 +13,7 @@ import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, refreshShe
 import { clientDir } from "../src/core/factory.ts";
 import { loadMeanings } from "../src/core/field-meanings.ts";
 import { loadFieldMap } from "../src/core/fields.ts";
+import { onboardClient } from "../src/core/onboard.ts";
 import { loadStandards, setStandard } from "../src/core/standards.ts";
 import { fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
@@ -163,6 +164,29 @@ describe("an approval saves the very data the page was made from", () => {
     clearInterval(watch);
     expect([early, existsSync(`${held}-done`)]).toEqual([false, true]);
     expect(await holder.exited).toBe(0);
+  });
+
+  test("research's proposals wait for it too", async () => {
+    const seen = join(t.f.root, "seen");
+    const dir = clientDir(t.f, "acme");
+    // Holds the client from before research starts until well after it has written its context, which comes just before the proposals.
+    const holder = Bun.spawn(["bun", "-e", `
+      const { withClientLock } = await import(${JSON.stringify(join(import.meta.dir, "../src/core/standards.ts"))});
+      const { existsSync, readFileSync, writeFileSync } = await import("node:fs");
+      const at = (n) => existsSync(${JSON.stringify(dir)} + "/" + n) ? readFileSync(${JSON.stringify(dir)} + "/" + n, "utf8") : "";
+      const context = () => at("CLAUDE.md") + at("CLAUDE.proposed.md");
+      withClientLock({ root: ${JSON.stringify(t.f.root)}, config: ${JSON.stringify(t.f.config)} }, "acme", () => {
+        const before = context();
+        writeFileSync(${JSON.stringify(seen)}, "");
+        for (let i = 0; i < 1000 && context() === before; i++) Bun.sleepSync(20);
+        Bun.sleepSync(1000);
+        writeFileSync(${JSON.stringify(seen)}, JSON.stringify([context() !== before, at("standards.proposed.json"), at("fields.proposed.yaml")]));
+      });`], { stderr: "inherit" });
+    while (!existsSync(seen)) await Bun.sleep(20);
+    await onboardClient(t.f, "acme", { domain: "acme.example" });
+    expect(await holder.exited).toBe(0);
+    expect(JSON.parse(readFileSync(seen, "utf8"))).toEqual([true, "", ""]);
+    expect([existsSync(file("standards.proposed.json")), existsSync(file("fields.proposed.yaml"))]).toEqual([true, true]);
   });
 });
 
