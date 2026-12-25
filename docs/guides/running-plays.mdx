@@ -1006,7 +1006,7 @@ What happens depends on why:
 | The draft, with no build loop left | Stops `manual` at Build with the reason. `gw retry <client>/<play> --from build` starts a fresh loop budget |
 | Only `golive.md`'s edits (Clay passes the tested draft) | Stops `manual`: Build has nothing to fix. `gw reopen <client>/<play> --gate A --comment "<what golive.md should change instead>"` |
 | The rebuilt draft, for the same reason as before | Stops `blocked` at Publish instead of using up the rebuilds. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` gives Build your words with Clay's reason |
-| Your Clay plan, billing, a seat, an expired account or a permission | Stops `blocked` at Publish. Fix that in Clay first, then `gw retry` publishes the same draft |
+| Your Clay plan, billing, a seat, credits, an expired account, a permission, or Clay being unavailable | Stops `blocked` at Publish. Fix that in Clay first, then `gw retry` publishes the same draft. If it is the draft after all, `gw reopen … --gate B` |
 | It isn't clear whether the draft is at fault (an answer that names no step) | Stops `blocked` at Publish and asks you. If it is the draft, the same `gw reopen … --gate B`; if not, fix that and `gw retry` |
 | Something else: the network, a login, a lock | Stays `blocked` at Publish. `gw retry` reads the workflow in Clay before it publishes, and records a version that is live already |
 | The draft, but an earlier publish of it may still go live: Clay never answered it, or holds it for an approval nobody decided | Stops `blocked` at Publish and says what to do in Clay ([below](#a-publish-without-an-answer)). Build doesn't get the draft until that is known |
@@ -1033,20 +1033,33 @@ acme/p-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin36
 
 A publish can time out and still go live later, with the draft as it is by then. So while any publish of the play has no known answer, however old it is:
 
-- Build doesn't get the draft, the tested values aren't put back, and `gw reopen` is refused. Nothing changes the draft Clay may still publish.
+- Build doesn't get the draft, the tested values aren't put back, and `gw reopen` is refused with what to do in Clay. Nothing changes the draft Clay may still publish. Once you have done it, `gw reopen` works: it checks Clay itself.
 - `gw retry` may publish again, but only while the draft is exactly the one you approved. That can't double anything: Clay keeps the live version when an unchanged draft is published again, and Greenware never launches sequences.
-- Once Clay has refused the draft, `gw retry` doesn't publish it again. It waits for the open publish to be settled, then goes back to Build with the refusal it already has.
+- Once Clay has refused the draft, `gw retry` doesn't publish it again. It waits for the open publish to be settled, then goes back to Build with the refusal it already has. A read that fails on the way doesn't lose that refusal.
+- `gw stop` says which publish may still go live, so you can deny or check it.
 
 If the version turns out to be live, `gw retry` records it and nobody has to do anything. Otherwise look at the workflow in Clay and record that it never went live, with the command in the play's message:
 
 ```text
 Publish: publish failed: Cannot publish: Node "Find similar companies": input "limit" is not valid. A publish
 sent at 2026-12-25 17:35 UTC never got a clear answer from Clay, so it may still go live, and Build doesn't get
-the draft until that is known. Look at wf_twin1 in Clay. If no version of it went live, record that: gw client
-resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then, or if one is live, gw retry acme/p-01
+the draft until that is known. Look at wf_twin1 in Clay. If no version of it went live and no request to publish it
+waits there, record that: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then, or
+if one is live, gw retry acme/p-01
 ```
 
 In a workspace that holds publishes for approval, a request nobody decided works the same way: approving it would still publish the refused draft. Deny it in Clay, then `gw retry`.
+
+Clay's reason can be about an account and still be the draft. Then you decide, and the message has both ways on:
+
+```text
+Publish: publish needs Clay approval aar_held1, and approving it failed: Tool node "Find similar companies" has
+no connected account selected. Clay shows no published version. This looks like the Clay plan, billing, an
+account, a permission or Clay itself, not the draft: fix that in Clay, then gw retry acme/p-01 publishes the same
+draft. If it's the draft after all: Clay approval aar_held1 is undecided, and approving it would still publish
+this draft. Deny aar_held1 in Clay. Then gw reopen acme/p-01 --gate B --comment "<what Build should change in
+the draft>"
+```
 
 ### Changing a published workflow
 
@@ -1076,7 +1089,8 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's reason in the message, then the command it ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "never got a clear answer from Clay, so it may still go live" | Look at the workflow in Clay. If no version went live, run the `gw client resolve-call … did-not-happen` command in the message, then `gw retry`; if one is live, only `gw retry` ([details](#a-publish-without-an-answer)) |
-| `blocked` at Publish: "This is about the Clay plan, billing, an account or a permission" | Fix that in Clay, then `gw retry <client>/<play>` |
+| `blocked` at Publish: "This looks like the Clay plan, billing, an account, a permission or Clay itself" | Fix that in Clay, then `gw retry <client>/<play>`. If it is the draft after all, do what the message says about an earlier publish, then `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` |
+| `blocked` at Publish: "Clay holds this publish on approval …, which is already denied" | Clay gives the same request for the same draft, so `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` ([details](#when-clay-refuses-to-publish)) |
 | `blocked`: "A version of this workflow is live in Clay, although Clay had refused to publish it" | Unpublish it in Clay, then `gw retry <client>/<play>`; or keep it and `gw stop` the play |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |

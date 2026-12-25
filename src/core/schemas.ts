@@ -215,15 +215,16 @@ export const PlayState = z.object({
     triggers: z.record(z.string(), z.string()).optional(),
   }).optional(),
   /**
-   * Clay refused this draft while another publish of it could still go live (ORCHID-770): a request nobody decided, or a
-   * call without an answer. Once that is settled Publish goes on from here, and doesn't publish again to hear it twice.
+   * Clay refused this draft and the play couldn't leave Publish yet (ORCHID-770): another publish of it could still go
+   * live, or a read or the restore of golive.md's tested values failed. Publish goes on from here, and doesn't publish
+   * again to hear it twice; after a refusal about access it does, and this only keeps Clay's reasons for a reopening.
    */
   refusalWaits: z.object({
     snapshotId: z.string(),
     /** The Gate B approval it was published under. */
     approvedAt: z.string(),
     failure: z.string(),
-    about: z.enum(["draft", "unnamed", "argument"]),
+    about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),

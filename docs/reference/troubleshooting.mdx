@@ -1192,15 +1192,20 @@ Clay refused the publish as invalid, but its answer names no step of the draft a
 - If it is about the draft: `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`.
 - If it isn't: fix that in Clay, then `gw retry <client>/<play>` publishes the same draft again.
 
-### "This is about the Clay plan, billing, an account or a permission, not the draft"
+### "This looks like the Clay plan, billing, an account, a permission or Clay itself, not the draft"
 
-Clay's reason names your plan or package, a seat, billing, an account that is disconnected or expired, or a right somebody lacks. No change of the draft helps. Fix it in Clay, then `gw retry <client>/<play>` publishes the same draft. Greenware goes by Clay's words, so read them: if it is the draft after all, the message ends with the `gw reopen … --gate B` command.
+Clay's reason names your plan or package, a seat, billing, credits, an account that is disconnected or expired, a right somebody lacks, or that Clay is unavailable for now. Fix it in Clay, then `gw retry <client>/<play>` publishes the same draft.
+
+Greenware goes by Clay's words, so read them. "Tool node … has no connected account selected" can be the step's own setting. When it is the draft after all, the message ends with the `gw reopen … --gate B` command. If an earlier publish of the draft may still go live, the message says first what to deny or record in Clay, for example "Deny aar_… in Clay". Do that, then reopen: Greenware checks Clay itself, and Build gets Clay's reason with your comment.
 
 ### "never got a clear answer from Clay, so it may still go live"
 
+Also "was recorded as happened, but Clay shows no version of it live, so it may still go live".
+
 A publish of this draft timed out or failed without an answer, or somebody approved a request that shows no result, and Clay has refused the draft since. If the open one lands, it publishes the draft as it is then, so Build doesn't get it, however long ago the publish was sent. Look at the workflow in Clay:
 
-- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. Build gets the draft with Clay's reason. With more than one open publish, the message has a command for each.
+- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. Build gets the draft with Clay's reason. With more than one open publish, the message has a command for each. An answer covers the one call it names: a later publish without an answer asks again, also when Clay held both on the same request.
+- You recorded `happened` and Clay shows nothing live: look again. The same command takes that answer back, once.
 - A version is live: `gw retry <client>/<play>` finds it and records it.
 
 ### "A version of this workflow is live in Clay, although Clay had refused to publish it"
@@ -1225,10 +1230,11 @@ Clay didn't answer the validation, which says nothing about the draft. `gw retry
 Clay didn't publish, for a reason other than the draft, or gw couldn't tell. The message ends with what Clay shows:
 
 - "Clay shows no published version": fix what the message names (the network, the login, the plan's limit, another edit that holds the draft) and `gw retry`. It reads the workflow before it publishes and records a version that is live already. Publishing the same draft again keeps the version Clay has.
-- "A version may be live": the workflow couldn't be read. `gw retry` reads it first, and records it when it is live.
+- "A version may be live": the workflow couldn't be read. `gw retry` reads it first, and records it when it is live. If Clay had refused the draft, the retry goes on from that refusal and publishes nothing.
+- "putting the tested values back failed": `golive.md`'s go-live values are still in the draft, and Build doesn't get it like that. `gw retry` tries again. You can also set them back in Clay yourself first.
 - "live at another snapshot": something else is published on this workflow. Look at it in Clay and unpublish it if it shouldn't run, then `gw retry`.
 - "Clay approval … is undecided": your workspace holds publishes for approval, and approving that request would still publish the refused draft. Deny it in Clay, then `gw retry`: the play goes back to Build with the refusal it has, and nothing is published again.
-- "Clay holds this publish on approval …, which is already denied": Clay answered with a request that runs nothing any more. `gw retry` asks again. If it ends here again, publish the workflow in Clay yourself, as it is; the next `gw retry` sees that and records it.
+- "Clay holds this publish on approval …, which is already denied" (or approved): Clay answered with a request that runs nothing any more, and does so again for the same draft. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`: Build makes another draft, and your approval of that one sends a new request. If the request was approved, the message first has the command that records that nothing went live.
 - "Clay approval … was denied, so nothing was converted" (a function or routine play): `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`. A new approval sends a new request.
 - "putting the tested values back failed": Clay shows nothing live, but the draft still holds `golive.md`'s values. The play stays here so that no test runs on a live draft; `gw retry` puts them back.
 
@@ -1846,7 +1852,11 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
 
-"may already be published" means Publish was sent to Clay and `gw` has no record that it went through. `gw retry <client>/<play>` checks Clay first and never publishes twice. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+
+### "can't be reopened yet: golive.md's go-live values are still in the draft"
+
+Publish had put `golive.md`'s values into the draft, and `gw reopen` puts the tested ones back before Build or Plan gets it. Clay didn't take that change or couldn't be read, so nothing moved. Run the same `gw reopen` again, or set the values back in Clay yourself first.
 
 ### "That row is gone" or "was answered meanwhile" (the board)
 

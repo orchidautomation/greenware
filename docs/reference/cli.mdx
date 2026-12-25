@@ -503,7 +503,7 @@ gw client resolve-call <id> <call-id> happened|did-not-happen [--note "<text>"] 
 
 Records what a Clay call that never answered did, once you have checked Clay. A call that can change Clay or spend credits writes a `started` line before it runs; if `gw` is killed mid-call that line has no answer, and `gw show` and `gw doctor` report it as interrupted, with the call's id and this command. `resolve-call` appends one `{"phase":"resolved", callId, ts, outcome, by, note?}` line to `clients/<id>/ledger.jsonl`: the earlier lines are never rewritten, `by` is your OS user, and `ts` is now. After it, `gw show` (and `interruptedClayCalls` in `--json`) and `gw doctor` stop listing the call. A test call with no answer, and no run of it in Clay, counts as one assumed cost against the play's credit limit; `did-not-happen` takes that cost away, unless a run of the call turns up later, and `happened` keeps it. If Clay already lists a run that may be the call's, `did-not-happen` is refused and names it. The call never becomes a call record, so it is not Verify evidence or a Build read-back.
 
-It also takes a call that timed out or failed without a clear answer, and a publish that Clay held or took and never showed live: [Publish](/guides/running-plays#a-publish-without-an-answer) prints the command for one that may still go live. When Greenware later reads that version live itself, it records `happened` as `greenware`, and you have nothing to answer.
+It also takes a call that timed out or failed without a clear answer, and a publish that Clay held or took and never showed live: [Publish](/guides/running-plays#a-publish-without-an-answer) prints the command for one that may still go live. When Greenware later reads that version live itself, it records `happened` as `greenware`, and you have nothing to answer. If you recorded `happened` for a publish and Clay still shows nothing live, Publish asks again, and `did-not-happen` takes your answer back, once.
 
 It acts only on a call without a known answer, and only once. It refuses (exit `1`) an id the ledger never started, a call Clay answered or refused, a call still running (wait for it or its deadline), and a call already resolved (the message names the first answer, who gave it and when). It exits `2` for an outcome other than `happened` or `did-not-happen`, a `--note` over 500 characters or with a newline, and when `GW_STAGE` or `GW_STAGE_PROOF` is set: a person answers, never a stage agent. It takes no `--branch`: the ledger is not versioned.
 
@@ -803,6 +803,8 @@ gw reopen <client>/<play> --gate A|B --comment "..." [--approve [--as-is]] [--no
 
 Voids a passed gate from a `blocked`, `manual` or stopped play (`gw stop` a running one first): back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope, retry limits and `--as-is` as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`. `--json` has the same `answers` as `gw reject`.
 
+From Publish it looks in Clay first. While a version is live, or an earlier publish may still go live, it is refused with what to do about it ("may already be published"). Otherwise it puts `golive.md`'s tested values back into the draft, and Build gets the reason Clay gave for refusing it with your comment.
+
 ### gw retry
 
 ```bash
@@ -837,7 +839,7 @@ Has a signal you deleted in Clay created again, paused, from the plan you approv
 gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
 ```
 
-The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. The comment is also written to `feedback/stop-<timestamp>.md`, so the next stage to run after `gw retry` reads why the play was stopped: the play's status message is replaced by that retry, and the event log alone would not reach its agent. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.
+The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. The comment is also written to `feedback/stop-<timestamp>.md`, so the next stage to run after `gw retry` reads why the play was stopped: the play's status message is replaced by that retry, and the event log alone would not reach its agent. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`. When a version of the workflow is live in Clay, or an earlier publish may still go live, the play's message says so and what to do in Clay.
 
 ### gw wait
 

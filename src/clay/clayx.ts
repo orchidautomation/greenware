@@ -120,6 +120,8 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
+  /** With engineGoLive: `gw reopen` puts the tested values back while Publish is stopped, before Gate B's approval ends (ORCHID-770). */
+  restoresTested?: true;
   /**
    * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
    * `signals create` with exactly the arguments the Gate A-approved prereqs.json gives for this to-do key, for a
@@ -2584,7 +2586,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
 function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
   if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
   const play = loadPlay(o.factory, o.play);
-  if (play.deliverable !== "workflow" || play.stage !== "publish" || play.status !== "running" || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
+  if (play.deliverable !== "workflow" || play.stage !== "publish" || !(play.status === "running" || (o.restoresTested && ["blocked", "manual", "stopped"].includes(play.status))) || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
   if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
   const snap = snapshotOf(o.factory, o.play);
   if (!snap) return "snapshot.json is missing or was not written by the engine";

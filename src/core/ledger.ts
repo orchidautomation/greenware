@@ -116,6 +116,8 @@ export interface LedgerResolution {
   outcome: ResolutionOutcome;
   by: string;
   note?: string;
+  /** Greenware read the version live that this publish was sent for, so it isn't a person's word. */
+  seenLive?: true;
 }
 
 export interface ResolvedCall extends LedgerStart {
@@ -145,6 +147,7 @@ const resolutionSchema = z.object({
   outcome: z.enum(["happened", "did-not-happen"]),
   by: z.string().min(1),
   note: z.string().optional(),
+  seenLive: z.literal(true).optional(),
 });
 
 export interface Ledger {
@@ -165,7 +168,7 @@ export const ledgerPath = (f: Factory, clientId: string): string => join(clientD
  * line). A started line without a call record is in flight until its deadline when the very process that wrote it
  * still runs here (same boot and start time, so a recycled pid doesn't count), or when another machine sharing the
  * factory wrote it (its process can't be seen from here); otherwise it is interrupted, unless a person resolved it:
- * the first valid resolution line for a call wins, and a resolution never hides a call that is still running. A
+ * the first valid resolution line for a call wins, but for a publish a person corrected (`corrects`), and a resolution never hides a call that is still running. A
  * malformed resolution line is skipped like a torn one. `now` is for tests.
  */
 export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledger {
@@ -174,6 +177,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
+  const corrections = new Map<string, LedgerResolution>();
   for (const line of existsSync(path) ? readFileSync(path, "utf8").split("\n") : []) {
     if (!line.trim()) continue;
     let entry: unknown;
@@ -191,7 +195,10 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
     if (e.phase === ("metered" as unknown)) continue;
     if (e.phase === ("resolved" as unknown)) {
       const r = resolutionSchema.safeParse(entry);
-      if (r.success && !resolutions.has(r.data.callId)) resolutions.set(r.data.callId, r.data);
+      if (!r.success) continue;
+      const first = resolutions.get(r.data.callId);
+      if (!first) resolutions.set(r.data.callId, r.data);
+      else if (corrects(first, r.data.outcome) && !corrections.has(r.data.callId)) corrections.set(r.data.callId, r.data);
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
@@ -206,24 +213,27 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
     if (answered.has(id)) continue;
     const live = s.host !== host || (typeof s.pid === "number" && (s.start !== undefined ? sameProcess(s) : pidAlive(s.pid)));
     const running = live && Date.parse(s.deadline) > now;
-    const resolution = resolutions.get(id);
+    const resolution = (isPublishCall(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
     if (running) inFlight.push(s);
     else if (resolution) resolved.push({ ...s, resolution });
     else interrupted.push(s);
   }
   for (const c of calls) {
-    const resolution = c.callId ? resolutions.get(c.callId) : undefined;
+    const resolution = c.callId ? ((isPublishCall(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
     if (resolution && resolvable(c)) c.resolution = resolution;
   }
   return { calls, interrupted, inFlight, resolved };
 }
+
+/** A person said a publish happened and Clay shows nothing live: the one answer that can be taken back, once, and only for a publish (ORCHID-770). */
+const corrects = (first: LedgerResolution, outcome: ResolutionOutcome): boolean => first.outcome === "happened" && !first.seenLive && outcome === "did-not-happen";
 
 /** A publish Clay held has an answer, but whether the request went through once somebody approved it can be as open. */
 const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && c.heldPublish);
 
 /**
  * Appends the answer to a call that has none: whether Clay did it. Only a call that was interrupted, or that Clay never
- * clearly answered, can be answered, and only once; the earlier lines are never touched. Throws a FactoryError naming
+ * clearly answered, can be answered, and only once (`corrects` is the exception); the earlier lines are never touched. Throws a FactoryError naming
  * why when it can't.
  */
 export function resolveInterruptedCall(
@@ -231,24 +241,25 @@ export function resolveInterruptedCall(
   clientId: string,
   callId: string,
   outcome: ResolutionOutcome,
-  o: { by: string; note?: string; now?: number },
+  o: { by: string; note?: string; now?: number; seenLive?: true },
 ): (LedgerStart | LedgerCall) & { resolution: LedgerResolution } {
   const now = o.now ?? Date.now();
   const ledger = readLedger(f, clientId, now);
   const answered = ledger.calls.find((c) => c.callId === callId);
-  const r = ledger.resolved.find((c) => c.callId === callId)?.resolution ?? answered?.resolution;
-  if (r) {
+  const settled = ledger.resolved.find((c) => c.callId === callId);
+  const r = settled?.resolution ?? answered?.resolution;
+  if (r && !(corrects(r, outcome) && isPublishCall((settled ?? answered)!))) {
     throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
   }
   if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);
   if (answered && !resolvable(answered)) throw new FactoryError(`Call ${callId} has an answer from Clay, so there is nothing to resolve.`);
-  const call = answered ?? ledger.interrupted.find((c) => c.callId === callId);
+  const call = answered ?? settled ?? ledger.interrupted.find((c) => c.callId === callId);
   if (!call) throw new FactoryError(`No call ${callId} in ${clientId}'s ledger. gw show <client>/<play> lists the calls that never answered.`);
   const ref = call.play ? parseRef(call.play) : null;
   const seen = outcome === "did-not-happen" && ref && existsSync(playDir(f, ref)) ? [...readMeter(f, ref, call.mode).runs.values()].filter((r) => r.found === callId).map((r) => r.runId) : [];
   if (seen.length) throw new FactoryError(`Clay lists ${seen.length} run${seen.length === 1 ? "" : "s"} that call ${callId} may have started (${seen.slice(0, 5).join(", ")}${seen.length > 5 ? ", …" : ""}), so it can't be recorded as did-not-happen. If they are someone else's, raise maxCreditsPerPlay by what they cost; then record the call as happened.`);
   const note = o.note?.trim();
-  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}) };
+  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}), ...(o.seenLive ? { seenLive: true } : {}) };
   appendJsonl(ledgerPath(f, clientId), resolution);
   return { ...call, resolution };
 }

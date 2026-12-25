@@ -50,6 +50,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: the user undoes the edit \(restores the values that were changed\), then retries;/, ": undo the edit (restore the values that were changed), then retry;"],
   [/\. Only the user can unpublish it, in Clay: once they have, retry goes on/, ". Only you can unpublish it, in Clay: once you have, retry goes on"],
   [/\. Only the user records that nothing went live, once they have looked; then gw retry goes on/, ". Record that nothing went live once you have looked; then gw retry goes on"],
+  [/\. Only the user records that nothing went live, once they have looked; then they reopen Gate B/, ". Record that nothing went live once you have looked; then reopen Gate B"],
   [/\. Only the user can decide it, in Clay: once they have, retry goes on/, ". Only you can decide it, in Clay: once you have, retry goes on"],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
