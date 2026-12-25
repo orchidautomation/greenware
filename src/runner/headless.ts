@@ -351,10 +351,12 @@ export function sweepStageSettings(f: Pick<Factory, "root">): number {
 
 /**
  * Write the `--settings` file one agent loads: the user's sign-in settings, no user hooks, then `rest`. Owner-only,
- * since it may hold an API key; a file, never inline JSON, so no key shows on a command line.
+ * since it may hold an API key; a file, never inline JSON, so no key shows on a command line. Its `env` empties the Slack
+ * address for everything the agent runs, whatever the shell that started it had.
  */
 export function writeAgentSettings(path: string, rest: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): string {
-  writeAtomic(path, `${JSON.stringify({ ...userAuthSettings(env), ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
+  const auth = userAuthSettings(env);
+  writeAtomic(path, `${JSON.stringify({ ...auth, env: { ...(auth.env as Record<string, string> | undefined), [SLACK_ENV]: "" }, ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
   return path;
 }
 

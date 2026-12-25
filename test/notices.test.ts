@@ -1,20 +1,24 @@
 /** ORCHID-750: one clear notice when a play waits for a person or stops. No test here sends a real one. */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { stageEnv } from "../src/core/engine.ts";
-import { loadFactory } from "../src/core/factory.ts";
+import { advance, interruptCurrentRun, stageEnv } from "../src/core/engine.ts";
+import { loadFactory, shimExportCommand } from "../src/core/factory.ts";
 import { appendJsonl, writeJson } from "../src/core/fsutil.ts";
 import { listInbox, playItems } from "../src/core/inbox.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
+import { acquireLease, type Lease, leasePath, pidAlive } from "../src/core/lease.ts";
 import { desktopCommand, destinations, type Machine, type Notice, SLACK_ENV, slackBody, thisMachine } from "../src/core/notice-channels.ts";
 import { notifyWaiting, tellAboutWait } from "../src/core/notices.ts";
 import { appendEvent, createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { inboxItemLines } from "../src/cli/inbox-view.ts";
 import { waitingHookOutput } from "../src/cli/notify-view.ts";
+import { Herdr } from "../src/herdr/cli.ts";
+import { ensureMaestro } from "../src/herdr/maestro.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { runClaude } from "../src/runner/headless.ts";
+import { HerdrRunner } from "../src/runner/herdr.ts";
 import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -98,10 +102,10 @@ function slack(answer: (n: number) => Response | Promise<Response> = () => new R
 }
 
 /** gw with notices to `url` only: these tests may run on a person's own desktop. */
-async function gw(args: string[], url?: string, env: Record<string, string> = {}) {
+async function gw(args: string[], url?: string, env: Record<string, string> = {}, under: string[] = []) {
   writeFileSync(join(t.f.root, "factory.yaml"), `schema: greenware.factory/v1\nrunner: scripted\nclay: twin\nnotices: { desktop: false, slack: true }\n`);
   const { GW_NO_NOTICES: _, ...rest } = process.env;
-  const p = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+  const p = Bun.spawn([...under, process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
     stdin: "ignore", stdout: "pipe", stderr: "pipe",
     env: { ...rest, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", ...(url ? { [SLACK_ENV]: url } : {}), ...env } as Record<string, string>,
   });
@@ -327,13 +331,69 @@ describe("one wait, one notice", () => {
     const dir = join(t.f.root, ".greenware", "notices", "acme", "p");
     await notifyWaiting(t.f, { machine: m.machine });
     const [mine] = readdirSync(dir);
-    writeFileSync(join(dir, "0000.first.desktop"), "");
-    writeFileSync(join(dir, "1111.first.desktop"), "");
+    const [gone, recent] = [`${"0".repeat(16)}.first.desktop`, `${"1".repeat(16)}.24h.slack`];
+    for (const n of [gone, recent]) writeFileSync(join(dir, n), "");
     const old = new Date(Date.now() - 48 * HOUR);
-    for (const n of [mine!, "0000.first.desktop"]) utimesSync(join(dir, n), old, old);
+    for (const n of [mine!, gone]) utimesSync(join(dir, n), old, old);
     await tellAboutWait(t.f, ref, { machine: m.machine });
-    expect(readdirSync(dir).sort()).toEqual([mine!, "1111.first.desktop"].sort());
+    expect(readdirSync(dir).sort()).toEqual([mine!, recent].sort());
     expect(m.shown).toHaveLength(1);
+  });
+
+  test("clearing them deletes nothing through a link, and nothing that isn't certainly a claim", async () => {
+    factory();
+    const m = fakeMachine();
+    const old = new Date(Date.now() - 48 * HOUR);
+    const claim = `${"0".repeat(16)}.first.desktop`;
+    const aged = (path: string, text = "") => (writeFileSync(path, text), utimesSync(path, old, old));
+    const notices = join(t.f.root, ".greenware", "notices", "acme");
+    // The play's folder is a link to a folder of the person's.
+    const theirs = join(t.f.root, "theirs");
+    mkdirSync(theirs);
+    aged(join(theirs, claim));
+    mkdirSync(notices, { recursive: true });
+    symlinkSync(theirs, join(notices, "linked"));
+    put("linked", "gate_a", "gate");
+    // In a folder of its own: other files, a claim's name with words in it, a folder and a link by such a name.
+    const dir = join(notices, "own");
+    mkdirSync(dir);
+    put("own", "gate_a", "gate");
+    const words = `${"2".repeat(16)}.first.desktop`;
+    aged(join(dir, words), "words");
+    for (const n of ["notes.txt", "0000.first.desktop"]) aged(join(dir, n));
+    const [folder, link] = [`${"3".repeat(16)}.4h.slack`, `${"4".repeat(16)}.4h.slack`];
+    mkdirSync(join(dir, folder));
+    utimesSync(join(dir, folder), old, old);
+    symlinkSync(join(theirs, claim), join(dir, link));
+    lutimesSync(join(dir, link), old, old);
+    const pipe = `${"5".repeat(16)}.4h.slack`; // empty, and not a file
+    Bun.spawnSync(["mkfifo", join(dir, pipe)]);
+    utimesSync(join(dir, pipe), old, old);
+    aged(join(dir, claim));
+    expect((await notifyWaiting(t.f, { machine: m.machine })).sent).toHaveLength(2);
+    expect(readdirSync(theirs)).toContain(claim);
+    expect(readdirSync(dir)).toEqual(expect.arrayContaining([words, "notes.txt", "0000.first.desktop", folder, link, pipe]));
+    expect(readdirSync(dir)).not.toContain(claim);
+  });
+
+  test("a full disk doesn't use the notice up", async () => {
+    factory();
+    put("p", "gate_a", "gate");
+    const s = slack();
+    // No file can grow, as on a full disk, though an empty one can still be made.
+    const full = await gw(["inbox", "--notify"], s.url, {}, ["bash", "-c", 'trap "" XFSZ; ulimit -f 0; exec "$@"', "full"]);
+    const after = await gw(["inbox", "--notify"], s.url);
+    expect([full.code, after.code, s.texts.length]).toEqual([0, 0, 1]);
+  });
+
+  test("only the user can read the records", async () => {
+    factory();
+    put("p", "gate_a", "gate");
+    await notifyWaiting(t.f, { machine: fakeMachine({ run: async () => 1 }).machine });
+    const root = join(t.f.root, ".greenware", "notices");
+    const all = ["", ...readdirSync(root, { recursive: true, encoding: "utf8" })].map((n) => lstatSync(join(root, n)));
+    expect(all.filter((s) => s.isFile()).map((s) => s.mode & 0o777)).toEqual([0o600, 0o600]);
+    expect(all.filter((s) => s.isDirectory()).map((s) => s.mode & 0o777)).toEqual([0o700, 0o700, 0o700]);
   });
 });
 
@@ -357,17 +417,18 @@ describe("a notifier that fails or hangs", () => {
     expect(contents(join(t.f.root, "plays"))).toEqual(before);
   }, 15_000);
 
-  test("a program that hangs is killed", async () => {
+  test("a program that hangs is killed, and what it started with it", async () => {
     factory();
-    const pid = join(t.f.root, "pid");
+    const [pid, child] = [join(t.f.root, "pid"), join(t.f.root, "child")];
     const bin = join(t.f.root, "notify-send");
-    writeFileSync(bin, `#!/bin/sh\necho $$ > "${pid}"\ntrap '' TERM\nexec sleep 30\n`);
+    writeFileSync(bin, `#!/bin/sh\necho $$ > "${pid}"\ntrap '' TERM\nsleep 30 &\necho $! > "${child}"\nwait\n`);
     chmodSync(bin, 0o755);
     const machine = { ...thisMachine(), platform: "linux" as const, env: { PATH: process.env.PATH, DISPLAY: ":0", DBUS_SESSION_BUS_ADDRESS: "x" }, which: () => bin };
     await tellAboutWait(t.f, put("p", "gate_a", "gate"), { machine, timeoutMs: 1500 });
     await Bun.sleep(200);
     expect(failures()).toHaveLength(1);
-    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow();
+    const alive = (file: string) => pidAlive(Number(readFileSync(file, "utf8")));
+    expect([alive(pid), alive(child)]).toEqual([false, false]);
   });
 
   test("the plays after it are left for the next pass, which tells about them once it works", async () => {
@@ -392,6 +453,57 @@ describe("a notifier that fails or hangs", () => {
     const later = fakeMachine();
     expect((await notifyWaiting(t.f, { machine: later.machine })).sent.map((x) => x.play)).toEqual(["acme/b"]);
     expect(failures()).toEqual([]);
+  });
+
+  test("what changed during a pass is not told as it was: approved, being approved, running again", async () => {
+    factory();
+    const ids = ["a", "approved", "approving", "died", "z"];
+    const ref = (id: string) => ({ client: "acme", id });
+    for (const id of ids) put(id, id === "died" ? "build" : "gate_a", id === "died" ? "running" : "gate");
+    const held: Lease[] = [];
+    let first = true;
+    const m = fakeMachine({
+      run: async (argv) => {
+        m.shown.push({ body: argv.at(-3)!, title: argv.at(-1)! });
+        if (!first) return 0;
+        first = false;
+        again(ref("approved"), "ready", "Gate A approved");
+        for (const id of ["approving", "died"]) held.push(acquireLease(t.f, ref(id), `run-${id}`) as Lease);
+        return 0;
+      },
+    });
+    again(ref("a"), "blocked"); // a stop is told about before the gates
+    age(ref("a"), HOUR);
+    const pass = async () => (await notifyWaiting(t.f, { machine: m.machine })).sent.map((x) => x.play);
+    expect(await pass()).toEqual(["acme/a", "acme/z"]);
+    for (const l of held) l.release();
+    expect(await pass()).toEqual(["acme/died", "acme/approving"]);
+  });
+
+  test("a damaged play put right during a pass is told about as it is in the next one", async () => {
+    factory();
+    const questions = (id: string) => join(playDir(t.f, { client: "acme", id }), "questions.json");
+    for (const id of ["a", "b"]) {
+      put(id, "gate_a", "gate");
+      writeFileSync(questions(id), "{ half a fi");
+    }
+    const m = fakeMachine({ run: async (argv) => (rmSync(questions("b"), { force: true }), m.shown.push({ body: argv.at(-3)!, title: argv.at(-1)! }), 0) });
+    await notifyWaiting(t.f, { machine: m.machine });
+    expect(m.shown.splice(0)).toEqual([{ title: "acme/a stopped", body: "One of its files can't be read. Run: gw doctor" }]);
+    await notifyWaiting(t.f, { machine: m.machine });
+    expect(m.shown.map((x) => x.title)).toEqual(["acme/b needs you"]);
+  });
+
+  test("a play whose record can't be written is named, each one, and the plays after it are still told about", async () => {
+    factory();
+    for (const id of ["a", "b", "c", "d"]) put(id, "gate_a", "gate");
+    mkdirSync(join(t.f.root, ".greenware", "notices", "acme"), { recursive: true });
+    for (const id of ["a", "c"]) writeFileSync(join(t.f.root, ".greenware", "notices", "acme", id), "a file in the way");
+    const r = await notifyWaiting(t.f, { machine: fakeMachine().machine });
+    expect(r.sent.map((x) => x.play)).toEqual(["acme/b", "acme/d"]);
+    const error = "nothing was sent: .greenware/notices could not be written";
+    expect(r.failed).toEqual(["acme/a", "acme/c"].map((play) => ({ play, channel: "desktop", error })));
+    expect(failures().map((x) => x.play)).toEqual(["acme/a", "acme/c"]);
   });
 
   test("a folder that takes no record: nothing is sent, nothing throws", async () => {
@@ -430,8 +542,8 @@ describe("who sends it", () => {
     process.env[SLACK_ENV] = s.url;
     t.f.config.notices = { desktop: false, slack: true };
     try {
-      const advance = async () => setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a" }), "gate", "m");
-      const watch = (drive: boolean) => runWatch(t.f, ref, { drive, advance: advance as never, intervalMs: 50, maxTicks: 6, render: () => {} });
+      const toGate = async () => setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a" }), "gate", "m");
+      const watch = (drive: boolean) => runWatch(t.f, ref, { drive, advance: toGate as never, intervalMs: 50, maxTicks: 6, render: () => {} });
       await watch(true);
       await watch(false);
       await watch(true);
@@ -449,6 +561,11 @@ describe("who sends it", () => {
     const s = slack();
     await gw(["idea", "acme", "lookalikes of Globex customers", "--id", "p"], s.url);
     expect(s.texts).toEqual(["Greenware: acme/p needs you. Its idea may be for another client: say which one it is for.\nRun: `gw show acme/p`"]);
+    // From a pane without the address, the maestro's: the next pass that has it still sends it.
+    await gw(["idea", "acme", "winback for Globex customers", "--id", "q"]);
+    expect(s.texts).toHaveLength(1);
+    await gw(["inbox", "--notify"], s.url);
+    expect(s.texts.slice(1)).toEqual([expect.stringContaining("acme/q needs you")]);
   });
 
   test("gw inbox --notify finds a run whose process died, and says what it sent", async () => {
@@ -463,7 +580,169 @@ describe("who sends it", () => {
   });
 });
 
+describe("a play whose run was cut short", () => {
+  const found = () => listInbox(t.f).map((x) => [x.play, x.kind, x.title, x.next]);
+  /** The lease a run leaves when its process is killed. */
+  const deadLease = (ref: PlayRef, runId: string) => {
+    const lease = acquireLease(t.f, ref, runId) as Lease;
+    const info = { ...lease.info, pid: Bun.spawnSync(["true"]).pid };
+    lease.release();
+    writeFileSync(leasePath(t.f, ref), JSON.stringify(info));
+  };
+  const said = async () => {
+    const m = fakeMachine();
+    await notifyWaiting(t.f, { machine: m.machine });
+    return m.shown.map((x) => `${x.title} | ${x.body}`);
+  };
+
+  test("is in the inbox and told about: stopped mid-stage, between two stages, or killed there", async () => {
+    factory();
+    const mid = put("mid", "build", "running", "Build");
+    expect(acquireLease(t.f, mid, "run-1")).toHaveProperty("info");
+    interruptCurrentRun(t.f, mid, "gw received SIGTERM");
+    const between = put("between", "verify", "ready");
+    acquireLease(t.f, between, "run-2");
+    interruptCurrentRun(t.f, between, "gw received SIGHUP");
+    const killed = put("killed", "audit", "ready");
+    deadLease(killed, "run-3");
+    expect(found()).toEqual([
+      ["acme/mid", "stopped", "Build was interrupted, and nothing is running it", "gw run acme/mid --detach"],
+      ["acme/between", "stopped", "Verify was interrupted, and nothing is running it", "gw run acme/between --detach"],
+      ["acme/killed", "stopped", "Audit was interrupted, and nothing is running it", "gw run acme/killed --detach"],
+    ]);
+    expect(await said()).toEqual([
+      "acme/mid stopped | Build was interrupted, and nothing is running it. Run: gw run acme/mid",
+      "acme/between stopped | Verify was interrupted, and nothing is running it. Run: gw run acme/between",
+      "acme/killed stopped | Audit was interrupted, and nothing is running it. Run: gw run acme/killed",
+    ]);
+    expect(await said()).toEqual([]);
+    deadLease(killed, "run-4"); // another run, killed at the same place
+    expect(await said()).toEqual(["acme/killed stopped | Audit was interrupted, and nothing is running it. Run: gw run acme/killed"]);
+    // With Herdr, the play's tab is what runs it.
+    t.f.config.runner = "herdr";
+    expect(found()[0]![3]).toBe("gw herdr open acme/mid");
+    deadLease(killed, "run-5");
+    expect(await said()).toEqual(["acme/killed stopped | Audit was interrupted, and nothing is running it. Run: gw herdr open acme/killed"]);
+  });
+
+  test("a play waiting its turn, or running, is in neither", async () => {
+    factory();
+    createPlay(t.f, "acme", "lookalikes", { id: "new" });
+    put("approved", "build", "ready", "Gate A approved");
+    const live = put("live", "build", "ready", "Interrupted: gw received SIGTERM; gw run resumes");
+    const lease = acquireLease(t.f, live, "run-1") as Lease;
+    expect([found(), await said()]).toEqual([[], []]);
+    lease.release();
+    expect(found()).toHaveLength(1);
+  });
+});
+
+describe("no agent gets the Slack address", () => {
+  const shells = (["bash", "zsh", "fish"] as const).flatMap((name) => Bun.which(name) ?? []);
+
+  /** A Herdr pane: an interactive login shell on a terminal, whose startup file exports the address and puts another gw first. */
+  test.each(shells)("in a Herdr pane, before the agent's line can run: %s", async (shell) => {
+    factory();
+    const home = join(t.f.root, "home");
+    mkdirSync(join(home, ".config", "fish"), { recursive: true });
+    mkdirSync(join(home, "other"));
+    writeFileSync(join(home, "other", "gw"), "#!/bin/sh\n", { mode: 0o755 });
+    // Slow, so both lines are typed long before the shell reads the first.
+    const rc = `sleep 0.5\nexport ${SLACK_ENV}=${ADDRESS}\nexport PATH="${join(home, "other")}:$PATH"\n`;
+    for (const n of [".bash_profile", ".bashrc", ".zshrc", ".config/fish/config.fish"]) writeFileSync(join(home, n), rc);
+    const [agent, seen] = [join(home, "agent"), join(home, "seen")];
+    writeFileSync(agent, `#!/bin/sh\nprintf '[%s] %s' "$${SLACK_ENV}" "$(command -v gw)" > "${seen}.part"\nmv "${seen}.part" "${seen}"\n`, { mode: 0o755 });
+    const child = Bun.spawn([shell, "-il"], {
+      cwd: home,
+      env: { HOME: home, ZDOTDIR: home, XDG_CONFIG_HOME: join(home, ".config"), PATH: "/usr/bin:/bin", TERM: "xterm-256color", [SLACK_ENV]: ADDRESS },
+      terminal: { cols: 200, rows: 40, data: () => {} },
+    } as Parameters<typeof Bun.spawn>[1]);
+    const { terminal } = child as unknown as { terminal: { write(s: string): void; close(): void } };
+    try {
+      terminal.write(`${shimExportCommand(t.f)}\r`);
+      terminal.write(`${agent}\r`);
+      for (let i = 0; i < 500 && !existsSync(seen); i++) await Bun.sleep(20);
+      expect(readFileSync(seen, "utf8")).toBe(`[] ${join(t.f.root, ".greenware", "bin", "gw")}`);
+    } finally {
+      child.kill("SIGKILL");
+      terminal.close();
+    }
+  });
+
+  test("the maestro's pane and a stage's: empty when it opens, emptied again before the agent starts, and in the agent's settings", async () => {
+    factory();
+    t.f.config.herdr.maestro = true;
+    const play = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p" });
+    const log = join(t.f.root, "herdr.log");
+    writeFileSync(log, "");
+    const settings: Record<string, unknown>[] = [];
+    const saved = Object.fromEntries(["FAKE_HERDR_LOG", "FAKE_HERDR_SCRIPT", "FAKE_HERDR_CWD"].map((k) => [k, process.env[k]]));
+    Object.assign(process.env, { FAKE_HERDR_LOG: log, FAKE_HERDR_SCRIPT: "{}", FAKE_HERDR_CWD: playDir(t.f, play), [SLACK_ENV]: ADDRESS });
+    try {
+      const herdr = new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") });
+      const start = herdr.agentStart.bind(herdr);
+      herdr.agentStart = (name, kind, pane, args, ms) => {
+        settings.push(JSON.parse(readFileSync(args[args.indexOf("--settings") + 1]!, "utf8")));
+        return start(name, kind, pane, args, ms);
+      };
+      await ensureMaestro(t.f, herdr, play, "w1:p1");
+      await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+    } finally {
+      delete process.env[SLACK_ENV];
+      for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    }
+    const calls = readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l) as string[]);
+    const starts = calls.filter((c) => c[0] === "agent" && c[1] === "start");
+    expect(starts).toHaveLength(2);
+    expect(settings.map((s) => (s.env as Record<string, string>)[SLACK_ENV])).toEqual(["", ""]);
+    const splits = calls.filter((c) => c[0] === "pane" && c[1] === "split");
+    expect(splits.map((c) => c.includes(`${SLACK_ENV}=`))).toEqual([true, true]);
+    for (const s of starts) {
+      const pane = s[s.indexOf("--pane") + 1]!;
+      const line = calls.findIndex((c) => c[0] === "pane" && c[1] === "run" && c[2] === pane && c[3] === shimExportCommand(t.f));
+      expect(line).toBeGreaterThan(-1);
+      expect(line).toBeLessThan(calls.indexOf(s));
+    }
+    expect(JSON.stringify(calls)).not.toContain(ADDRESS);
+  });
+
+  test("the cron examples keep it off a job's line and under gw's own name, and the digest uses that one", async () => {
+    factory();
+    const repo = join(import.meta.dir, "..");
+    for (const file of ["examples/automation/crontab.txt", "docs/cookbook/09-headless-cron-and-ci.md"]) {
+      const lines = readFileSync(join(repo, file), "utf8").split("\n").filter((l) => l.includes("SLACK_WEBHOOK_URL=") || l.includes("hooks.slack.com"));
+      expect(lines).toEqual([`${SLACK_ENV}=https://hooks.slack.com/services/XXX/YYY/ZZZ`]);
+    }
+    const bin = join(t.f.root, "home", ".local", "bin");
+    mkdirSync(bin, { recursive: true });
+    const argv = join(t.f.root, "curl-argv");
+    writeFileSync(join(bin, "gw"), "#!/bin/sh\necho '[]'\n", { mode: 0o755 });
+    writeFileSync(join(bin, "curl"), `#!/bin/sh\necho "$*" >> "${argv}"\nexec ${Bun.which("curl")} "$@"\n`, { mode: 0o755 });
+    const [ours, other] = [slack(), slack()];
+    const digest = (env: Record<string, string>) => Bun.spawn(["bash", join(repo, "examples/automation/inbox-digest.sh")], { env: { HOME: join(t.f.root, "home"), PATH: process.env.PATH!, ...env }, stdout: "ignore", stderr: "ignore" }).exited;
+    expect(await digest({})).toBe(0);
+    expect(await digest({ [SLACK_ENV]: ours.url })).toBe(0);
+    expect(ours.texts).toEqual(["Greenware: nothing is waiting on you."]);
+    expect(await digest({ [SLACK_ENV]: ours.url, SLACK_WEBHOOK_URL: other.url })).toBe(0);
+    expect([ours.texts.length, other.texts.length]).toEqual([1, 1]);
+    expect(readFileSync(argv, "utf8")).not.toContain("s3cr3t"); // ps shows a program's arguments
+  });
+});
+
 describe("the inbox", () => {
+  test("--hook hides nothing by looking as if it had: it goes alone", async () => {
+    factory();
+    put("p", "gate_a", "gate");
+    for (const args of [["ack", "waiting:acme/p", "--reason", "looking at it on Monday"], ["snooze", "waiting:acme/p", "--reason", "later this week"], ["--all"]]) {
+      const r = await gw(["inbox", ...args, "--hook"]);
+      expect([r.code, r.out]).toEqual([2, ""]);
+      expect(r.err).toContain("it goes alone");
+    }
+    expect((await gw(["inbox", "ack", "waiting:acme/p", "--reason", "looking at it on Monday", "--notify"])).code).toBe(2);
+    expect(listInbox(t.f)).toHaveLength(1);
+    expect((await gw(["inbox", "--hook"])).out).toContain("1 play is waiting for you");
+  });
+
   test("says how long each play has waited, oldest first in its kind, and keeps the shape scripts read", () => {
     factory();
     const refs = { young: put("young", "gate_a", "gate"), old: put("old", "gate_a", "gate"), stop: put("stop", "build", "blocked") };

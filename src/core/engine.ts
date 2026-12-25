@@ -464,6 +464,8 @@ export function interruptCurrentRun(f: Factory, ref: PlayRef, reason: string): P
   if (!lease) return null;
   try {
     const play = loadPlay(f, ref);
+    // Between two stages: nothing to close, but without a word it would look like a play waiting its turn.
+    if (play.status === "ready") return setStatus(f, play, "ready", `Interrupted: ${reason}; gw run resumes`);
     if (play.status !== "running") return play;
     const open = openAttempt(play);
     if (open?.runId && open.runId !== lease.info.runId) return play;

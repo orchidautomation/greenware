@@ -3,7 +3,7 @@
 # The machine must hold the factory folder itself (its .greenware/secret signs play state), the client
 # Clay logins, and a signed-in Claude Code (headless stages run `claude -p` as this user).
 
-# Your Slack incoming webhook, for Greenware's notices. Keep it on a line of its own: cron writes a job's
+# Your Slack incoming webhook, for Greenware's notices and the digest. Keep it on a line of its own: cron writes a job's
 # whole line to the system log.
 GW_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ
 
@@ -21,4 +21,4 @@ GW_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ
 */15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw inbox --notify > /dev/null
 
 # Weekdays 09:00: what's waiting on a human, posted to your own Slack incoming webhook.
-0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh
+0 9 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/inbox-digest.sh

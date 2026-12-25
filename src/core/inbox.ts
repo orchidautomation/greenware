@@ -14,7 +14,7 @@ import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { inspectRun } from "./lease.ts";
+import { cutShort, inspectRun } from "./lease.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
@@ -111,6 +111,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       const run = inspectRun(f, play);
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
+    case "ready":
+      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
     default:
       return [];
   }

@@ -5,6 +5,7 @@ import { parse as parseYaml, parseDocument } from "yaml";
 import { z } from "zod";
 import { isThere } from "./disk.ts";
 import { closest, FactoryError, readYaml, UsageError, writeAtomic, writeYaml, zodIssues } from "./fsutil.ts";
+import { SLACK_ENV } from "./notice-channels.ts";
 import { printable, shellArg } from "./printable.ts";
 import { refuseSecrets, shownBack } from "./secrets.ts";
 import { ClientConfig, DEFAULT_EFFORT, DEFAULT_MODELS, FactoryConfig } from "./schemas.ts";
@@ -727,11 +728,13 @@ export function shimPath(f: Factory, basePath = process.env.PATH ?? ""): string 
 }
 
 /**
- * POSIX shell command that puts `<factory>/.greenware/bin` back ahead of `~/.local/bin` inside an
- * interactive login shell after `~/.zshrc` or `~/.bashrc` has run.
+ * The line gw types into an agent's Herdr pane before its agent starts, for what `~/.zshrc` or `~/.bashrc` may have set:
+ * it empties the Slack address, which no agent gets, and puts `<factory>/.greenware/bin` back ahead of `~/.local/bin`.
+ * An empty value and not `unset`, which fish doesn't have. The shell runs it before it reads the agent's own line. A
+ * startup file that asks something can swallow part of it, so the agent's settings empty the address too (headless.ts).
  */
 export function shimExportCommand(f: Factory): string {
   const bin = ensureShim(f);
-  return `export PATH='${bin.replaceAll("'", "'\\''")}':"$PATH"`;
+  return `export ${SLACK_ENV}=; export PATH='${bin.replaceAll("'", "'\\''")}':"$PATH"`;
 }
 

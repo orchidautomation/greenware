@@ -588,15 +588,15 @@ Everything that needs a person, across every client, worst first and oldest firs
 | `drift` | edited and republished in Clay since Gate B: the published snapshot isn't the one in `published.json` | `gw check` |
 | `spend` | recent runs average 1.5× or more of what the tests measured | `gw check` |
 | `quiet` | a scheduled trigger hasn't run for two of its periods | `gw check` |
-| `stopped` | a play is manual or blocked, its run died partway, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
+| `stopped` | a play is manual or blocked, its run died partway or was interrupted and nothing is running it, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
 | `waiting` | questions, a gate, a suppression list or which client the idea is for wait on you | the play |
 | `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
 
 `gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
 
-`--notify` sends the [notices](/guides/running-plays#notices-when-a-play-needs-you) that are due and lists nothing: run it from cron. Each play that waits or stopped gets one notice on this machine's desktop and one in Slack (when `GW_SLACK_WEBHOOK_URL` is set), then a reminder after 4 and after 24 hours. `gw run` and a play's Herdr tab send the first one themselves, and nothing is sent twice, however many `gw` processes run. Items you acknowledged or snoozed stay quiet. It covers plays only (`stopped` and `waiting`), not what `gw check` finds. With neither a desktop nor a Slack address it says so and exits `0`. It exits `1` when a notice didn't arrive, with the reason on stderr. `--json`: `{command, ok, channels, sent: [{play, channel}], failed: [{play, channel, error}]}`. It goes without `--all` and `--line`.
+`--notify` sends the [notices](/guides/running-plays#notices-when-a-play-needs-you) that are due and lists nothing: run it from cron. Each play that waits or stopped gets one notice on this machine's desktop and one in Slack (when `GW_SLACK_WEBHOOK_URL` is set), then a reminder after 4 and after 24 hours. `gw run` and a play's Herdr tab send the first one themselves, and nothing is sent twice, however many `gw` processes run. Items you acknowledged or snoozed stay quiet, and so does a play that is running or whose approval is being applied. It covers plays only (`stopped` and `waiting`), not what `gw check` finds. With neither a desktop nor a Slack address it says so and exits `0`. It exits `1` when a notice didn't arrive, with the reason on stderr. `--json`: `{command, ok, channels, sent: [{play, channel}], failed: [{play, channel, error}]}`. It goes without `--all` and `--line`.
 
-`gw inbox --hook` is the Claude Code plugin's [line at session start](/guides/claude-code#plays-that-wait-for-you): hook JSON when plays wait, nothing otherwise, always exit `0`.
+`gw inbox --hook` is the Claude Code plugin's [line at session start](/guides/claude-code#plays-that-wait-for-you): hook JSON when plays wait, nothing otherwise, always exit `0`. It goes alone: with anything else (`gw inbox ack … --hook`) it is refused, and nothing is hidden.
 
 ### gw inbox ack, gw inbox snooze
 

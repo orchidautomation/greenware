@@ -9,13 +9,14 @@
  * send it twice. A notice that fails is not sent again: the next reminder is the next try. Nothing here writes to the
  * play, and nothing here throws.
  */
-import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { appendJsonl, nowIso, sha256 } from "./fsutil.ts";
 import { gateReplan } from "./gate-replan.ts";
 import { isHeld } from "./hold.ts";
-import { type InboxItem, listInbox } from "./inbox.ts";
+import { type InboxItem, listInbox, playDamage } from "./inbox.ts";
+import { leaseExpiry, readLease } from "./lease.ts";
 import { nextStep } from "./next.ts";
 import { type Channel, type Destination, destinations, type Machine, type Notice, thisMachine } from "./notice-channels.ts";
 import { stageDef } from "./pipeline.ts";
@@ -48,14 +49,17 @@ interface Waiting {
   ref: PlayRef;
   id: string;
   since?: string;
-  say(): Pick<Notice, "need" | "command"> & { stopped: boolean };
+  /** What to say, read from the play's files as they are now. Null when the play no longer waits for this. */
+  say(): Said | null;
 }
+
+type Said = Pick<Notice, "need" | "command"> & { stopped: boolean };
 
 /**
  * What a play needs and the one command for it, in gw's own words only. A status message, a question, an idea or a
  * command with a list's name in it can hold what a person typed or a contact's details, so none of them is used.
  */
-function needOf(f: Factory, play: PlayState): Pick<Notice, "need" | "command"> & { stopped: boolean } {
+function needOf(f: Factory, play: PlayState): Said {
   const ref = refString(play);
   const { title, gate } = stageDef(play.stage);
   const show = `gw show ${ref}`;
@@ -76,6 +80,10 @@ function needOf(f: Factory, play: PlayState): Pick<Notice, "need" | "command"> &
     }
     case "running":
       return stops(`${title} stopped partway: the gw process that ran it is gone.`, `gw retry ${ref}`);
+    case "ready": {
+      const step = nextStep(f, play);
+      return stops(`${title} was interrupted, and nothing is running it.`, step.action === "run" ? `gw run ${ref}` : ((step.action === "open_tab" || step.action === "login") && step.command) || show);
+    }
     default:
       return nextStep(f, play).action === "accept_or_reopen" ? stops(`${title} stopped: it needs your ruling.`) : stops(`${title} stopped and can't go on by itself.`);
   }
@@ -83,43 +91,84 @@ function needOf(f: Factory, play: PlayState): Pick<Notice, "need" | "command"> &
 
 const needsPerson = (x: InboxItem) => x.kind === "waiting" || x.kind === "stopped";
 
+/**
+ * What to say about a play right before it is said: a pass can take minutes, and a person may have approved or answered
+ * meanwhile. Null while a process holds the play (it runs, or its approval is being applied), and when the play has left
+ * this wait: the next pass sees where it landed. The lease is read first, so an approval that ends in between shows.
+ */
+function sayNow(f: Factory, ref: PlayRef, id: string, damaged: boolean): Said | null {
+  const lease = readLease(f, ref);
+  if (lease && !leaseExpiry(lease)) return null;
+  if (!damaged) {
+    const play = loadPlay(f, ref);
+    return waitOf(f, play).id === id ? needOf(f, play) : null;
+  }
+  const unread: Said = { need: "One of its files can't be read.", command: "gw doctor", stopped: true };
+  try {
+    return playDamage(f, loadPlay(f, ref)) ? unread : null;
+  } catch {
+    return unread;
+  }
+}
+
 /** Every play the inbox lists as waiting or stopped. One a person hid stays quiet, unless it started to wait again since. */
 function waitingPlays(f: Factory, client?: string): Waiting[] {
   return listInbox(f, { client, includeHidden: true }).filter(needsPerson).flatMap((item): Waiting[] => {
     try {
       const ref = parseRef(item.play!); // a damaged play's name is its folder's, which can be anything
-      if (item.damaged) return [{ ref, id: `damaged:${item.title}`, say: () => ({ need: "One of its files can't be read.", command: "gw doctor", stopped: true }) }];
-      const play = loadPlay(f, ref);
-      const wait = waitOf(f, play);
-      return item.ack && item.ack.at >= wait.since ? [] : [{ ref, ...wait, say: () => needOf(f, play) }];
+      const damaged = `damaged:${item.title}`;
+      if (item.damaged) return [{ ref, id: damaged, say: () => sayNow(f, ref, damaged, true) }];
+      const wait = waitOf(f, loadPlay(f, ref));
+      return item.ack && item.ack.at >= wait.since ? [] : [{ ref, ...wait, say: () => sayNow(f, ref, wait.id, false) }];
     } catch {
       return []; // not a play this factory could run
     }
   });
 }
 
-/** The play's claims, dropping those of waits that ended over a day ago. */
-function claimsFor(f: Factory, w: Waiting, now: Date): { dir: string; key: string } {
-  const dir = join(f.root, ".greenware", "notices", w.ref.client, w.ref.id);
-  const key = sha256([w.id]).slice(0, 16);
-  mkdirSync(dir, { recursive: true });
-  for (const name of readdirSync(dir)) {
-    if (name.startsWith(key)) continue;
-    const old = statSync(join(dir, name), { throwIfNoEntry: false });
-    if (old && now.getTime() - old.mtimeMs > 24 * HOUR) rmSync(join(dir, name), { force: true });
+/** A file this code made, by its name: which wait (a hash), which level, which channel. It is always empty. */
+const CLAIM = /^[0-9a-f]{16}\.(?:first|4h|24h)\.(?:desktop|slack)$/;
+
+/** Deletes the claims of waits that ended over a day ago: only this code's own files, and never through a link. */
+function clearOldClaims(root: string, inside: readonly string[], key: string, now: Date): void {
+  try {
+    const dir = join(root, ...inside);
+    if (realpathSync(dir) !== join(realpathSync(root), ...inside)) return;
+    for (const name of readdirSync(dir)) {
+      if (!CLAIM.test(name) || name.startsWith(`${key}.`)) continue;
+      const old = lstatSync(join(dir, name));
+      if (old.isFile() && old.size === 0 && now.getTime() - old.mtimeMs > 24 * HOUR) unlinkSync(join(dir, name));
+    }
+  } catch {
+    /* an old claim left behind changes nothing */
   }
-  return { dir, key };
 }
 
-/** True for the one process that gets to send this. The disk decides: only one can create the file. */
-function claim(path: string, at: string): boolean {
+/**
+ * True for the one process that gets to send this. The disk decides: only one can create the file. The file stays empty,
+ * so a full disk can't leave a claim behind for a notice that was never sent.
+ */
+function claim(f: Factory, w: Waiting, level: string, channel: Channel, now: Date): boolean {
+  const inside = [".greenware", "notices", w.ref.client, w.ref.id];
+  const key = sha256([w.id]).slice(0, 16);
+  mkdirSync(join(f.root, ...inside), { recursive: true, mode: 0o700 });
+  clearOldClaims(f.root, inside, key, now);
   try {
-    writeFileSync(path, `${at}\n`, { flag: "wx" });
+    closeSync(openSync(join(f.root, ...inside, `${key}.${level}.${channel}`), "wx", 0o600));
     return true;
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return false;
     throw e;
   }
+}
+
+/** One line in `.greenware/notices/failed.jsonl`, which only the user can read. */
+function logFailure(f: Factory, failure: NoticeReport["failed"][number]): void {
+  const dir = join(f.root, ".greenware", "notices");
+  const path = join(dir, "failed.jsonl");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  closeSync(openSync(path, "a", 0o600));
+  appendJsonl(path, { ts: nowIso(), ...failure });
 }
 
 async function deliver(d: Destination, n: Notice, ms: number): Promise<string | null> {
@@ -145,7 +194,7 @@ async function send(f: Factory, waiting: Waiting[], to: Destination[], opts: Not
   const failed = (play: string, channel: Channel, error: string) => {
     report.failed.push({ play, channel, error });
     try {
-      appendJsonl(join(f.root, ".greenware", "notices", "failed.jsonl"), { ts: nowIso(), play, channel, error });
+      logFailure(f, { play, channel, error });
     } catch {
       /* a disk that takes no log takes no claim either, and the report says so */
     }
@@ -153,24 +202,24 @@ async function send(f: Factory, waiting: Waiting[], to: Destination[], opts: Not
   await Promise.all(to.map(async (d) => {
     for (const w of waiting) {
       const play = refString(w.ref);
-      let error: string | null;
+      const now = opts.now?.() ?? new Date();
+      const age = w.since ? now.getTime() - Date.parse(w.since) : 0;
+      const level = DUE.find(([, after]) => age >= after)?.[0] ?? "first";
+      let said: Said | null;
       try {
-        const now = opts.now?.() ?? new Date();
-        const age = w.since ? now.getTime() - Date.parse(w.since) : 0;
-        const level = DUE.find(([, after]) => age >= after)?.[0] ?? "first";
-        const { dir, key } = claimsFor(f, w, now);
-        let said: ReturnType<Waiting["say"]>;
-        try {
-          said = w.say();
-        } catch {
-          continue; // a file of this play changed under us: the next pass sees it whole, or as damaged
-        }
-        if (!claim(join(dir, `${key}.${level}.${d.channel}`), now.toISOString())) continue;
-        const waited = w.since && age >= HOUR ? ` Waiting for ${waitedFor(w.since, now)}.` : "";
-        error = await deliver(d, { title: `${play} ${said.stopped ? "stopped" : "needs you"}`, need: `${said.need}${waited}`, command: said.command }, opts.timeoutMs ?? NOTICE_TIMEOUT_MS);
+        said = w.say();
       } catch {
-        error = "nothing was sent: .greenware/notices could not be written";
+        continue; // a file of this play changed under us: the next pass sees it whole, or as damaged
       }
+      if (!said) continue;
+      try {
+        if (!claim(f, w, level, d.channel, now)) continue;
+      } catch {
+        failed(play, d.channel, "nothing was sent: .greenware/notices could not be written");
+        continue; // this play's record only: the next one may still work
+      }
+      const waited = w.since && age >= HOUR ? ` Waiting for ${waitedFor(w.since, now)}.` : "";
+      const error = await deliver(d, { title: `${play} ${said.stopped ? "stopped" : "needs you"}`, need: `${said.need}${waited}`, command: said.command }, opts.timeoutMs ?? NOTICE_TIMEOUT_MS);
       if (error === null) report.sent.push({ play, channel: d.channel });
       else {
         failed(play, d.channel, error);

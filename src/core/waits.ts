@@ -49,13 +49,15 @@ export interface Wait {
   since: string;
 }
 
-/** The wait a play is in now: at a question, a gate or a stop, or `running` with the process that ran it gone. */
+/** The wait a play is in now: at a question, a gate or a stop, or `running` or `ready` with the process that ran it gone. */
 export function waitOf(f: Factory, play: PlayState): Wait {
   const entered = enteredAt(f, play);
-  const id = `${play.status}:${play.stage}:${entered ?? `attempt ${play.attemptSeq}`}`;
-  if (play.status !== "running") return { id, since: entered ?? waitingSince(f, play) ?? play.updatedAt };
-  const last = Date.parse(inspectRun(f, play).lease?.heartbeatAt ?? "");
-  return { id, since: Number.isNaN(last) ? play.updatedAt : new Date(last).toISOString() };
+  const lease = play.status === "running" || play.status === "ready" ? inspectRun(f, play).lease : undefined;
+  // A ready play may have waited its turn for days before the run that died, so that run's lease tells its waits apart.
+  const id = `${play.status}:${play.stage}:${(play.status === "ready" && lease?.runId) || (entered ?? `attempt ${play.attemptSeq}`)}`;
+  const last = Date.parse(lease?.heartbeatAt ?? "");
+  if (!Number.isNaN(last)) return { id, since: new Date(last).toISOString() };
+  return { id, since: (play.status === "running" ? undefined : (entered ?? waitingSince(f, play))) ?? play.updatedAt };
 }
 
 const MIN = 60_000;

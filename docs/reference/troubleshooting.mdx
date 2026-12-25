@@ -1223,6 +1223,10 @@ Plan stopped on an engine error: …/contract.json doesn't match its schema (ass
 
 Greenware itself hit an error while running a stage or moving the play to the next one: a file a gate reads that doesn't match its schema, an answer from Clay it didn't expect, or a bug. The play stops `blocked` at the stage it had reached, with the first line of the error; `gw logs <client>/<play>` has the whole error and its stack (a `note` event). Fix what the line names (for a bad file, the stage that wrote it usually needs a re-run: `gw retry <client>/<play> --from <stage>`), then `gw retry <client>/<play>`. If the cause isn't yours to fix, report the `gw logs` entry.
 
+### `gw inbox` says a play "was interrupted, and nothing is running it"
+
+Its run was stopped (Ctrl-C, a closed terminal, a killed process) and the play is `ready`, so it goes on only when something runs it. Run the command under the line: `gw run <client>/<play> --detach`, or with Herdr `gw herdr open <client>/<play>`. The stage that was cut short runs again; finished stages don't. A play that is `ready` because you approved with `--no-run`, or that hasn't started yet, is waiting its turn and isn't listed.
+
 ### A play says `ready · Interrupted: …` and `gw retry` refused it
 
 An older Greenware left plays here after a crash between two stages: the last stage had finished, so there was no interrupted attempt for `gw retry` to resume. `gw retry <client>/<play>` now runs it on from where it stopped.
@@ -1581,9 +1585,9 @@ That is the expected line for a play that creates a signal, not an error: see [G
 - `Slack answered 403` or `404`: the webhook was revoked or its channel is gone. Make a new one.
 - `Slack could not be reached` or `no answer in 5 seconds`: the network, or Slack itself.
 - `osascript exited 1` or `notify-send exited 1`: the system refused it. On a Mac, allow notifications for Script Editor in System Settings. On Linux, no notification service is running; `notices.desktop: false` in `factory.yaml` turns desktop notices off.
-- `nothing was sent: .greenware/notices could not be written`: that folder of your factory is read-only or full.
+- `nothing was sent: .greenware/notices could not be written`: that play's folder in there is read-only, or something else is in its place. Every play it happened to is named, and the others got their notices.
 
-The same notice isn't sent again: the next reminder (4 or 24 hours into the wait) tries again. `gw run` says nothing when its notice fails. Every failure is one line in `.greenware/notices/failed.jsonl`.
+The same notice isn't sent again: the next reminder (4 or 24 hours into the wait) tries again. `gw run` says nothing when its notice fails. A play whose record couldn't be written is tried again on every run. Every failure is one line in `.greenware/notices/failed.jsonl`.
 
 No notice and no error? The machine has no desktop that `gw` can see (cron on Linux never has one), the factory is `runner: scripted`, or the play already had its notice.
 

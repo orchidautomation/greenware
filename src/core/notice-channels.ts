@@ -10,7 +10,11 @@ import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { FactoryConfig } from "./schemas.ts";
 
-/** The variable that holds the Slack address. Agents start without it: engine.ts (stageEnv) and runner/headless.ts. */
+/**
+ * The variable that holds the Slack address. No agent gets it: headless ones start with it empty (engine.ts, stageEnv,
+ * and runClaude), Herdr's panes empty it before the agent starts (factory.ts, shimExportCommand), and every agent's
+ * settings file empties it for what the agent runs (headless.ts, writeAgentSettings).
+ */
 export const SLACK_ENV = "GW_SLACK_WEBHOOK_URL";
 
 export type Channel = "desktop" | "slack";
@@ -46,7 +50,19 @@ export interface Machine {
 export const thisMachine = (): Machine => ({
   env: process.env,
   platform: process.platform,
-  run: (argv, env, signal) => Bun.spawn(argv, { stdin: "ignore", stdout: "ignore", stderr: "ignore", cwd: "/", env, signal, killSignal: "SIGKILL" }).exited,
+  run(argv, env, signal) {
+    // A process group of its own, so a notifier that hangs ends with everything it started.
+    const p = Bun.spawn(argv, { stdin: "ignore", stdout: "ignore", stderr: "ignore", cwd: "/", env, detached: true });
+    const end = () => {
+      try {
+        process.kill(-p.pid, "SIGKILL");
+      } catch {
+        p.kill("SIGKILL");
+      }
+    };
+    signal.addEventListener("abort", end, { once: true });
+    return p.exited.finally(() => signal.removeEventListener("abort", end));
+  },
   async post(url, body, signal) {
     const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body, redirect: "manual", signal });
     await res.body?.cancel();

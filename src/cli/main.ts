@@ -1020,6 +1020,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "skills") return (await import("./skills.ts")).skillsCommand(p, io);
 
   if (cmd === "inbox" && p.bool("hook")) {
+    if (rest.length > 1) throw new UsageError("--hook is what the Claude Code plugin runs, and it goes alone: gw inbox --hook. Leave it out here");
     const out = (await import("./notify-view.ts")).waitingHookOutput();
     if (out) console.log(out);
     return 0;
@@ -1119,6 +1120,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const action = p.positional[0];
       if (action !== undefined) {
         if (action !== "ack" && action !== "snooze") throw new UsageError(`gw inbox takes ack or snooze, not "${action}": gw inbox ack <key> --reason "<why>"`);
+        if (p.bool("notify")) throw new UsageError(`--notify sends notices and hides nothing, so it goes without ${action}`);
         const key = need(p.positional[1], "item key (from gw inbox --json)");
         const reason = p.str("reason");
         if (!reason?.trim()) throw new UsageError(`--reason is required: gw inbox ${action} ${key} --reason "<why this doesn't need anyone>"`);
