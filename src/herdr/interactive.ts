@@ -357,7 +357,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         }
         if (pending.needsRuling) {
           say("The planner needs your ruling", bold, 0);
-          say(plainText(pending.needsRuling).split("\n").slice(0, 24).join("\n"), undefined, 0);
+          say(plainText(pending.needsRuling), undefined, 0);
         }
         if (pending.blocked.length) {
           say("Blocked requirements (only you can answer)", bold, 0);

@@ -61,7 +61,7 @@ import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from 
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
-import { leftOut, moveToDecisions, openPlanErrors, PLANNER_FILE, PLANNER_WROTE, rawPrereqs, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
+import { asidePrompt, openPlanErrors, PLANNER_FILE, PLANNER_WROTE, putAside, rawPrereqs, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { casesCoverSignal, guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
@@ -626,7 +626,7 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const { accepted, earlier, neither } = failedRulings(f, play, coverage.failedIds);
   const failed = [
     accepted.length && ` · ${accepted.length} failed (accepted): ${accepted.join(", ")}`,
-    earlier.length && ` · ${earlier.length} failed (you accepted ${earlier.length === 1 ? "it" : "them"} on an earlier draft, in other words): ${earlier.join(", ")}`,
+    earlier.length && ` · ${earlier.length} failed (you accepted ${earlier.length === 1 ? "it" : "them"} before, when Verify put it in other words): ${earlier.join(", ")}`,
     neither.length && ` · ${neither.length} failed: ${neither.join(", ")}`,
   ].filter(Boolean).join("");
   const std = play.deliverable === "workflow" ? gateBStandards(f, play) : null;
@@ -1008,11 +1008,17 @@ function repeatsLastFailure(play: PlayState, errors: string[]): number | null {
   return key(previous.errors) === key(errors) ? previous.attempt : null;
 }
 
-/** Write needs-ruling.md for the plan as it is now, and keep what the planner asked there itself. */
-function settleRulingFile(f: Factory, play: PlayState): { play: PlayState; found: { id: string; question: string; recommendation: string | null }[] } {
-  const { kept, found } = renderDecisions(playDir(f, play), play.planAsks);
-  if (found.length) appendEvent(f, play, "note", { message: `The planner wrote ${found.length === 1 ? "a question" : `${found.length} questions`} in needs-ruling.md itself; all it wrote is in ${PLANNER_FILE}` }, play.stage);
-  return { play: savePlay(f, { ...loadPlay(f, play), planAsks: kept }), found };
+/** Write needs-ruling.md for the plan as it is now, and keep all the planner wrote there itself: in the signed state first, so no crash loses it. */
+function settleRulingFile(f: Factory, play: PlayState): { play: PlayState; found: boolean } {
+  const dir = playDir(f, play);
+  const aside = putAside(dir, play.planAsks);
+  const found = aside !== play.planAsks?.aside;
+  const save = (planAsks: PlayState["planAsks"]) => savePlay(f, { ...loadPlay(f, play), planAsks });
+  if (found) {
+    save({ wrote: play.planAsks?.wrote ?? [], aside });
+    appendEvent(f, play, "note", { message: `The planner wrote needs-ruling.md itself; its text is in ${PLANNER_FILE}, and Gate A shows it` }, play.stage);
+  }
+  return { play: save(renderDecisions(dir, { wrote: [], aside })), found };
 }
 
 export interface RunStageOptions {
@@ -1070,6 +1076,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
     const owed = owedTodos(f, play);
     return keptSignalsPrompt(f, play) + (owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "");
   }
+  if (play.stage === "plan") return asidePrompt(play.planAsks?.aside);
   if (play.stage !== "build" || play.deliverable !== "workflow") return "";
   const settings = playSettings(f, play);
   const parts: string[] = [];
@@ -1226,8 +1233,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     // An older gw told the planner to delete the file, which it can't.
     previousErrors = previousErrors.filter((e) => !/^needs-ruling\.md is(?:n't what| written by)/.test(e));
     play = settleRulingFile(f, play).play;
-    const left = leftOut(rawPrereqs(playDir(f, play)), play.planAsks?.asked ?? []);
-    if (left.length && !previousErrors.some((e) => e.startsWith(PLANNER_WROTE))) previousErrors = [...previousErrors, moveToDecisions(left)];
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
@@ -1348,14 +1353,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows)];
-  let plannerAsked: string | null = null;
+  let plannerWrote = false;
   if (play.stage === "plan" && result.ok) {
-    const told = (play.planAsks?.asked.length ?? 0) > 0;
+    const told = Boolean(play.planAsks?.aside);
     const { play: settled, found } = settleRulingFile(f, play);
     play = settled;
-    // Said once, while an attempt is left to act on it. After that the person is asked as the planner put it.
+    // Said once, while an attempt is left to act on it. Either way the person is shown the text.
     const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
-    if (found.length && !told && !lastTry) plannerAsked = moveToDecisions(found);
+    plannerWrote = found && !told && !lastTry;
   }
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
@@ -1423,7 +1428,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...testCaseErrors(ctx.dir)];
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it.
-    if (plannerAsked) errors = [...errors, plannerAsked];
+    if (plannerWrote) errors = [...errors, PLANNER_WROTE];
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();

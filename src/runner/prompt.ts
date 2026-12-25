@@ -5,7 +5,7 @@ import { PACKAGE_BLUEPRINTS_DIR, resolveBlueprints } from "../core/blueprints.ts
 import { clientDir, PACKAGE_ROOT } from "../core/factory.ts";
 import { signalEventRowIds } from "../core/ledger.ts";
 import type { Factory } from "../core/factory.ts";
-import { personsWords } from "../core/open-decisions.ts";
+import { personsWords, withoutPlanners } from "../core/open-decisions.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
@@ -178,7 +178,8 @@ export function renderStagePrompt(
   const entries = feedback.flatMap((name) => {
     // The planner's questions explain a number to whoever plans or builds. To a stage that judges, only the person rules.
     const raw = readFileSync(join(feedbackDir, name), "utf8");
-    const text = flattenFeedback(stage === "verify" || stage === "audit" ? personsWords(raw) : raw);
+    const theirs = withoutPlanners(raw);
+    const text = flattenFeedback(stage === "verify" || stage === "audit" ? personsWords(raw) : theirs) + (theirs === raw || stage === "verify" || stage === "audit" ? "" : ` (What the planner wrote itself, which this may answer, is quoted at the end of feedback/${name}.)`);
     return text ? [{ label: name, text }] : [];
   });
   // A stop reason explains a pause; `gw retry` is the person's decision to carry on, so it is context, not a ruling.

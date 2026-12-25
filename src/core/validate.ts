@@ -462,8 +462,9 @@ const NEGATED = /\b(?:not|never|cannot|can't|won't|don't|doesn't|isn't|no|withou
  */
 function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | null): void {
   const reviewed = new Set((prereqs?.audiences ?? []).map((a) => a.id));
+  // Not the quoted text: the planner can't take back what it wrote there, and the plan doesn't promise it.
   const texts: Array<[string, string]> = ["plan.md", "needs-ruling.md"].flatMap((file): Array<[string, string]> =>
-    existsSync(join(dir, file)) ? [[file === "plan.md" ? file : 'prereqs.json "decisions"', readFileSync(join(dir, file), "utf8")]] : []);
+    existsSync(join(dir, file)) ? [file === "plan.md" ? [file, readFileSync(join(dir, file), "utf8")] : ['prereqs.json "decisions"', readFileSync(join(dir, file), "utf8").replace(/^ *>.*$/gm, "")]] : []);
   for (const todo of prereqs?.external ?? []) texts.push([`prereqs.json to-do "${todo.key}"`, todo.what]);
   for (const [where, text] of texts) {
     for (const line of text.split("\n")) {

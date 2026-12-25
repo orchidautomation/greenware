@@ -103,8 +103,9 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
     expect(errors('- node "Mode" a: {"b":1} → {"b":2}\n- node "Mode" a.b: 1 → 2\n')).toMatch(/lines 1 and 2 edit the same value/);
     expect(errors("# Go-live\n\nNothing to change.\n")).toMatch(/names no edit/);
     // The planner can't delete the file, so it can say there is nothing.
-    for (const none of ["", "none\n", "# Go-live\n\nNone.\n"]) expect(parseGoLive(none)).toEqual({ edits: [], errors: [] });
-    expect(errors("none of the triggers change\n")).toMatch(/names no edit/);
+    for (const none of ["none\n", "None", "# Go-live\n\nNone.\n"]) expect(parseGoLive(none)).toEqual({ edits: [], errors: [] });
+    // Only in so many words: what gw can't read is never taken for nothing to change.
+    for (const text of ["", "# Go-live\n", "none of the triggers change\n", "- 実行 → 本番\n", "実行を本番に\n", '### node "Gate" a.b: "test" → "live"\n', '### node "Gate" a.b: "test" → "live"\nnone\n', "# Switch the model to live\n\nNone\n"]) expect(errors(text)).not.toBe("");
   });
 
   test("a trigger edit can name one of two triggers of the same type, and the engine checks the name (ORCHID-431)", () => {
