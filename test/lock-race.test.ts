@@ -369,7 +369,7 @@ test("a process killed at any step of taking a lock leaves it to exactly one oth
       }
       stops.at = null;
       const h = new Holders();
-      const all = interleave(b, () => void h.take(b, "run-b", 200), [[j, () => void h.take(c, "run-c", 200)]]);
+      const all = interleave(b, () => void h.take(b, "run-b", 200), [[j, () => void h.take(c, "run-c", 5)]]);
       if (!all) break;
       tried++;
       expect(h.most === 1 && h.got[0]!.held(), `killed at ${k}, taken at ${j}: ${h.most} holders`).toBe(true);
