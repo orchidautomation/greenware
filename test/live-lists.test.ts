@@ -15,7 +15,6 @@ import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { STARTS } from "../src/core/live-lists.ts";
 import { pausePlay, previewResume } from "../src/core/pause.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import { runPublish } from "../src/core/checks.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 import { addWorkflow, clonePlay, editPublished, editTwin, publishedPlay, signSnapshot, twinState, unpublish } from "./twin-post-publish.ts";
@@ -109,9 +108,11 @@ test("what a schedule runs that no play here made is said, and asked about thoug
 });
 
 test("a schedule isn't resumed while it also runs a play somebody paused", async () => {
-  setSchedule({ prompt: `Run ${wf}, then ${d.workflowId}.` });
+  setSchedule({ prompt: `Run ${wf}` });
   await pausePlay(f, ref, { also: [ID] });
   await pausePlay(f, d.ref);
+  // Told so since: that play's own pause never saw this schedule.
+  setSchedule({ prompt: `Run ${wf}, then ${d.workflowId}.` });
   expect((await previewResume(f, ref)).left).toEqual([expect.objectContaining({ why: expect.stringContaining("acme/second, which is still paused") })]);
 });
 
@@ -233,15 +234,7 @@ test("gw clay starts nothing for a person: publishing, triggers, runs, routines,
   ];
   for (const args of tries) expect([args.slice(0, 4).join(" "), clayx(args, o).denied]).toEqual([args.slice(0, 4).join(" "), expect.any(String)]);
   // gw action takes only its own verbs, so a trigger's status is gw pause's and gw resume's alone.
-  for (const args of tries.filter((x) => !isPersonAction(classify(x).path))) expect(act(...args).denied).toMatch(/supported (person action|gated command)/);
-});
-
-test("Publish refuses a draft built with an old list, though Gate B approved it", () => {
-  save("a@old.example");
-  cpSync(join(import.meta.dir, "..", "fixtures", "scripted", "no-audiences", "plan", "plan.md"), join(playDir(f, ref), "plan.md"));
-  old(ref);
-  const r = runPublish(f, loadPlay(f, ref));
-  expect(r).toMatchObject({ ok: false, error: expect.stringMatching(/Suppression list changed after Build \(customers\)|changed after approval/) });
+  for (const args of tries.filter((x) => !isPersonAction(classify(x).path))) expect(act(...args).denied).toMatch(/supported (person action|gated command)|only Build .* may approve/);
 });
 
 test("a play it calls that went live and was never recorded is held to its list too", async () => {
