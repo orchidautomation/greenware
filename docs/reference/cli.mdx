@@ -471,7 +471,7 @@ A wrong declaration could let a test send something real. Before you declare one
 
 The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them.
 
-It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent.
+It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent. It also refuses while [Clay gives no answer](/reference/troubleshooting#clay-gave-no-answer-about-t_) about it, because nobody can then say what it is now. `--revoke` works without Clay.
 
 ```text
 $ gw client read-only acme t_suppress --play job-change --note "looks up our partner list"

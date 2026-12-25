@@ -20,6 +20,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
+import { readLedger } from "../src/core/ledger.ts";
 import { declareReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -49,6 +50,8 @@ const functions = (byId: Record<string, { graph: unknown; published?: string }>)
   return args[1] === "graph" ? fn.graph : args[1] === "snapshots" ? { data: [{ id: "s2" }] } : { publishedSnapshotId: fn.published ?? "s2" };
 };
 const none = () => undefined;
+/** Clay names a table function and shows none of its columns. */
+const hidden = (args: string[]) => (args[0] === "functions" ? { id: args[2] } : undefined);
 const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, read).seen })), client: "acme", play: "p" });
 const rule = (graph: unknown, switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none) => eventRule(graph, ["trg_1", "tn"], factsOf(switches, read));
 
@@ -96,8 +99,8 @@ describe("what a signal event may be made from", () => {
   test("a table function counts as a write until a person says it only reads", () => {
     const table = draft({ table: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
     expect(rule(table)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_1 --play p' });
-    expect(eventRule(table, ["trg_1", "tn"], factsOf([], none, ["t_1"]))).toEqual({ use: "records" });
-    expect(eventRule(table, ["trg_1", "tn"], factsOf([], none, ["t_12"])).use).toBe("none");
+    expect(eventRule(table, ["trg_1", "tn"], factsOf([], hidden, ["t_1"]))).toEqual({ use: "records" });
+    expect(eventRule(table, ["trg_1", "tn"], factsOf([], hidden, ["t_12"])).use).toBe("none");
   });
 
   test("a function sees the values its caller fixes, so a gate inside it holds", () => {
@@ -302,7 +305,7 @@ describe("what Build must hold off", () => {
       "Mode gate": { from: "Emit result", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned("run_mode"), rulesConditionalConfig: when("live", "run_mode", "live") },
       "Write status": { from: { sourceNode: "Mode gate", ruleId: "live" }, ...UPSERT },
     });
-    const declared = factsOf([], none, ["t_suppress"]);
+    const declared = factsOf([], hidden, ["t_suppress"]);
     expect(errors(champion(), true)).toEqual([]);
     expect(rule(champion()).why).toContain("gw client read-only acme t_suppress");
     expect(eventRule(champion(), ["trg_1", "tn"], declared)).toMatchObject({ use: "none", why: expect.stringContaining("gw client read-only acme c_label") });
@@ -345,12 +348,12 @@ describe("what Build must hold off", () => {
       expect(unjudged(behindGate(ask, "kill_switch", "on"), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
       // A known write behind the gate is what the gate is for.
       expect(unjudged(behindGate(TASK), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
-      const lines = draftStepLines({ unjudged: [], gated: [{ id: "Step", name: "Step", why: "may write" }], off: [], unknownRuns: 0 }).map((l) => l.text);
+      const lines = draftStepLines({ unjudged: [], gated: [{ id: "Step", name: "Step", why: "may write" }], off: [], before: [], maybe: [], unknownRuns: 0 }).map((l) => l.text);
       expect(lines).toEqual(["Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:", '  "Step" may write']);
     });
 
     test("Gate B never calls a draft tested that it couldn't read, or a run harmless that it couldn't see", () => {
-      const text = (d: Partial<DraftSteps>) => draftStepLines({ unjudged: [], gated: [], off: [], unknownRuns: 0, ...d }).map((l) => l.text).join("\n");
+      const text = (d: Partial<DraftSteps>) => draftStepLines({ unjudged: [], gated: [], off: [], before: [], maybe: [], unknownRuns: 0, ...d }).map((l) => l.text).join("\n");
       expect(text({ unjudged: [{ name: "the draft", why: "can't be read" }] })).toContain("couldn't read all of the draft in Clay, so it can't say which steps went untested");
       expect(text({ unjudged: [{ id: "n1", name: "Ask", why: "may write" }], unknownRuns: 2 })).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
       expect(text({})).toBe("");
@@ -499,6 +502,34 @@ describe("on simulated Clay", () => {
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, ids[0]!, "--source-run", run]).exitCode).toBe(0);
     expect(shown()).toEqual(expect.arrayContaining([said(tested.size)[0]!.replace("test rows.", "test rows and 1 test without a row."), said(tested.size)[1]!]));
     expect(notes()).toBe(2);
+
+    // What ran stays said when it is no longer in the draft: a step that sends, and one Greenware couldn't judge.
+    const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(ids[0]!)]).nodeId;
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, task, "--source-run", run]).exitCode).toBe(0);
+    for (const id of [task, ids[1]!]) twin(["workflows", "nodes", "delete", wf, id]);
+    const forget = () => writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
+    forget();
+    const gone = "It isn't in the draft any more";
+    expect(shown()).toEqual(expect.arrayContaining([
+      "Already ran in tests: 4 steps that send or write outside Clay, or that Greenware can't judge. A test runs a step for real, so whatever they sent has already gone out. Check before you approve:",
+      `  "Create AE task" ran for 1 test without a row. As it was then, it creates a rep task. ${gone}`,
+      `  "${NAME}" (${ids[1]}) ran for ${tested.size} test rows. As it was then, it may write or send: Greenware can't prove it only reads. ${gone}`,
+    ]));
+
+    // Clay no longer shows that one run: Gate B still names the step.
+    const state = join(t.f.root, ".greenware", "twin", "state.json");
+    const calls = () => readLedger(t.f, "acme").calls;
+    const lost = calls().find((c) => c.leaves?.some((x) => x.id === task))!;
+    expect(lost.leaves).toEqual([{ id: task, name: "Create AE task", why: "creates a rep task", sends: true }]);
+    writeFileSync(state, readFileSync(state, "utf8").replaceAll(lost.started![0]!, "wfr_gone"));
+    forget();
+    expect(shown().join("\n")).toContain(`Greenware can't see all of 1 test run (not finished, or Clay didn't show it), so these steps may have run there too:\n  "Create AE task" may have run. As it was then, it creates a rep task. ${gone}`);
+
+    // Tests of a gw that kept no such list: only that a step ran and is gone.
+    const ledger = join(t.f.root, "clients", "acme", "ledger.jsonl");
+    writeFileSync(ledger, readFileSync(ledger, "utf8").split("\n").filter((l) => !l.includes('"wfr_gone"') && !l.includes(lost.started![0]!)).map((l) => (l.includes('"leaves"') ? JSON.stringify({ ...JSON.parse(l), leaves: undefined }) : l)).join("\n"));
+    forget();
+    expect(shown()).toEqual(expect.arrayContaining([`  "${NAME}" (${ids[1]}) ran for ${tested.size} test rows. ${gone}, and Greenware kept no record of what it did`]));
   });
 
   test("a function nobody can read: no event is sent, the play goes on, and one command from a person gets it tested", async () => {

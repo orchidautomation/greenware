@@ -679,6 +679,14 @@ The step sits behind the gate that keeps tests from sending, and no `golive.md` 
 
 The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), with what Clay showed of each, and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
 
+### "Clay gave no answer about t_…"
+
+```txt
+Clay gave no answer about t_suppress, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login
+```
+
+[`gw client read-only`](/reference/cli#gw-client-read-only) records what a function or an agent is on the day you vouch for it. While Clay can't be read there is nothing to vouch for, so nothing is recorded, and a declaration made earlier doesn't count for a test either. When Clay answers but shows none of the columns, you can still say so for one play, with `--play`.
+
 ### Document fails: "must say the workflow was …"
 
 ```txt

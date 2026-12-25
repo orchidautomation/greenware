@@ -52,13 +52,15 @@ test("declared of a table Clay shows in full, it holds for every play of that cl
 test("declared of one Clay doesn't show in full, it holds for the play it names, and another play asks again", () => {
   t = tempFactory();
   catalog();
-  expect(() => declareReadOnly(t.f, "acme", "t_suppress", { read: () => undefined })).toThrow("gw client read-only acme t_suppress --play <play>");
-  expect(declareReadOnly(t.f, "acme", "t_suppress", { read: () => undefined, play: "one" })).toMatchObject({ play: "one", changed: true });
+  // Clay names the function and shows none of its columns.
+  const hidden = (args: string[]) => (args[0] === "functions" ? { id: "t_suppress", name: "Suppression check" } : undefined);
+  expect(() => declareReadOnly(t.f, "acme", "t_suppress", { read: hidden })).toThrow("gw client read-only acme t_suppress --play <play>");
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { read: hidden, play: "one" })).toMatchObject({ play: "one", changed: true });
   const mine = createPlay(t.f, "acme", "lookalikes", { id: "one" });
   const next = createPlay(t.f, "acme", "lookalikes", { id: "two" });
   for (const p of [mine, next]) plan(p, "| suppression | t_suppress |");
   expect([openDeclarations(t.f, mine).length, openDeclarations(t.f, next).length]).toEqual([0, 1]);
-  declareReadOnly(t.f, "acme", "t_suppress", { read: () => undefined, play: "two" });
+  declareReadOnly(t.f, "acme", "t_suppress", { read: hidden, play: "two" });
   expect([openDeclarations(t.f, mine).length, openDeclarations(t.f, next).length]).toEqual([0, 0]);
   // Taking it back takes back every word about it.
   declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read });
@@ -84,6 +86,20 @@ test("only a person can say it, only of a function that is there, and an edited 
   writeFileSync(file(), readFileSync(file(), "utf8").replace("t_suppress", "t_other"));
   expect(ids()).toEqual([]);
   expect(() => declareReadOnly(t.f, "acme", "t_other", { read })).toThrow("edited by hand");
+});
+
+test("while Clay can't be read nothing is declared, and nothing declared before counts", () => {
+  t = tempFactory();
+  catalog();
+  const down = () => undefined;
+  for (const id of ["t_suppress", "c_abc123"]) for (const play of [undefined, "one"]) expect(() => declareReadOnly(t.f, "acme", id, { read: down, ...(play ? { play } : {}) })).toThrow(`Clay gave no answer about ${id}`);
+  expect(existsSync(file())).toBe(false);
+  // An answer an older gw took while Clay was down fits nothing, not even the next time Clay is down.
+  const seen = whatClayShows("t_suppress", down).seen;
+  expect(covers([{ id: "t_suppress", by: "pat", at: "2026-01-01T00:00:00Z", seen, play: "one" }], "t_suppress", whatClayShows("t_suppress", down), "one")).toBe(false);
+  // Taking one back needs nothing from Clay.
+  declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") });
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read: down }).changed).toBe(true);
 });
 
 test("a saved Claygent is declared by its own id, which no catalog holds", () => {

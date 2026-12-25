@@ -6,9 +6,11 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { signalEventRowIds } from "../src/core/ledger.ts";
 import { addMadeEvents, buildEvents } from "../src/core/made-events.ts";
@@ -17,6 +19,7 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBReport, gateReviewLines } from "../src/core/review.ts";
+import { loadSetup } from "../src/core/setup.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -238,6 +241,80 @@ describe("a job-change play", () => {
     expect(draftRows(ref)).toHaveLength(9 + 6);
     save(dir, MADE_EVENTS_FILE, { ...json(dir, MADE_EVENTS_FILE), source: "sample" });
     expect(loadMadeEvents(t.f, loadPlay(t.f, ref))).toBeNull();
+  });
+
+  const twin = (args: string[]) => {
+    const r = new ClayTwin(t.f.root, { workspaceName: "Acme (twin)", configHome: join(t.f.root, "clients/acme/.clay") }).exec(args, t.f.root, "human")!;
+    expect(r.stderr).toBe("");
+  };
+  /** Narrow the watched audience in Clay to one of its three people. */
+  const narrow = (ref: PlayRef) => {
+    const id = Object.entries(loadSetup(t.f, ref)!.audiences).find(([k]) => k.includes("watchlist"))![1];
+    twin(["audiences", "update", id, "--filter", JSON.stringify(watch("ada@northwind.example").audiences[0]!.filter)]);
+  };
+  const people = (ref: PlayRef) => [...new Set(loadMadeEvents(t.f, loadPlay(t.f, ref))!.events.map((e) => e.recordId))];
+
+  test("events for people the signal no longer watches support nothing: a narrower audience or another golden record gets its own", async () => {
+    const { ref, go } = await approved("narrower", { prereqs: watch(null) });
+    await advance(t.f, ref, { runner: go });
+    expect(people(ref)).toEqual([101, 102, 103]);
+    const old = loadMadeEvents(t.f, loadPlay(t.f, ref))!.events.map((e) => e.rowId);
+    narrow(ref);
+    decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "the audience is smaller now" });
+    // The scripted Verify runs the oldest rows, which are about all three: they prove nothing now.
+    const stale = await advance(t.f, ref, { runner: go });
+    expect([stale.stage, stale.status]).toEqual(["verify", "manual"]);
+    expect(stale.statusMessage).toContain("A3 cites 0 distinct verified real rows");
+    expect(people(ref)).toEqual([101]);
+    // On the new ones, about the one person left, it passes.
+    twin(["workflows", "test-data", "delete", snapshotOf(t.f, stale)!.workflowId, "--rows", old.join(",")]);
+    resetForRetry(t.f, ref);
+    expect((await advance(t.f, ref, { runner: go })).stage).toBe("gate_b");
+    expect(people(ref)).toEqual([101]);
+
+    const standards = join(playDir(t.f, ref), ".greenware", "context", "client", "standards.json");
+    const golden = { key: "contact.vip", rule: "Always contact", version: 1, by: "pat", at: "2026-01-01T00:00:00Z", golden: [{ entityType: "people", recordId: 103, expect: "contacted" }] };
+    const file = existsSync(standards) ? JSON.parse(readFileSync(standards, "utf8")) : { standards: [] };
+    writeFileSync(standards, JSON.stringify({ ...file, standards: [...file.standards, golden] }));
+    expect(addMadeEvents(t.f, loadPlay(t.f, ref))).toBeNull();
+    expect(people(ref)).toEqual([103, 101]);
+  });
+
+  test("a signal the person kept is the one the events are for: its audience, not the plan's", async () => {
+    const { ref, go } = await approved("kept", { prereqs: watch(null) });
+    await advance(t.f, ref, { runner: go });
+    const file = join(playDir(t.f, ref), "setup.json");
+    const { mac: _mac, ...setup } = JSON.parse(readFileSync(file, "utf8")) as { mac: string; external: { key: string; asks?: { signal?: object } }[] };
+    const keep = (kept: object) => writeSignedRecord(t.f, file, "setup.json", { ...setup, external: setup.external.map((x) => (x.key === "signal.moves" ? { ...x, status: "done", value: "sig_theirs", kept } : x)) });
+    keep({ config: setup.external.find((x) => x.key === "signal.moves")!.asks!.signal, watches: ["audseg_closedwon45d"] });
+    expect(addMadeEvents(t.f, loadPlay(t.f, ref))).toBeNull();
+    const events = loadMadeEvents(t.f, loadPlay(t.f, ref))!;
+    expect(events.source).toBe("records");
+    // Its audience holds companies, the plan's people.
+    const now = draftRows(ref).filter((r) => events.events.some((e) => e.rowId === r.id));
+    expect(now.length).toBeGreaterThan(0);
+    expect(now.filter((r) => "first_name" in r.inputs.fields)).toEqual([]);
+    // Nothing on file says who it watches: no real person is guessed.
+    keep({});
+    expect(addMadeEvents(t.f, loadPlay(t.f, ref))).toBeNull();
+    expect(loadMadeEvents(t.f, loadPlay(t.f, ref))).toMatchObject({ source: "sample", why: "Greenware has no record of who the signal you kept watches" });
+  });
+
+  test("a full dataset keeps the older events only while they are about the people watched now", async () => {
+    const { ref, go } = await approved("full", { prereqs: watch(null) });
+    await advance(t.f, ref, { runner: go });
+    const play = loadPlay(t.f, ref);
+    const wf = snapshotOf(t.f, play)!.workflowId;
+    // Rows that a stage typed fill it up.
+    const filler = Array.from({ length: 41 }, (_, i) => ({ inputs: { fields: {}, signal: { type: "JobChange" } }, label: `filler ${i}` }));
+    expect(clayx(["workflows", "test-data", "add", wf, "--rows", JSON.stringify(filler)], { factory: t.f, client: loadClient(t.f, "acme"), play: ref, stage: "verify", mode: "twin" }).exitCode).toBe(0);
+    const dir = playDir(t.f, ref);
+    save(dir, "prereqs.json", { ...json(dir, "prereqs.json"), testCases: [{ id: "low", asserts: ["A3"], expect: "ends held", inputs: { signal: { type: "JobChange", confidence: 10 } } }] });
+    expect(addMadeEvents(t.f, loadPlay(t.f, ref))).toBeNull();
+    expect(people(ref)).toEqual([101, 102, 103]);
+    narrow(ref);
+    expect(addMadeEvents(t.f, loadPlay(t.f, ref))).toBeNull();
+    expect(loadMadeEvents(t.f, loadPlay(t.f, ref))).toMatchObject({ source: "none", why: "The draft's test data is full (50 rows)", events: [] });
   });
 });
 

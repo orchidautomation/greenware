@@ -339,6 +339,8 @@ Nothing waits for you. Making the events starts and spends nothing: they go only
   and spends nothing.
 ```
 
+The events are for the people the signal watches now. When its audience, that audience's filter or the client's golden records change, Greenware makes new ones, and the earlier ones no longer pass anything. When you kept another signal than the plan describes, they are for that signal's audience.
+
 These events are made, not observed. They can pass an assertion, but they never count as real records, and Gate B and the play's `README.md` say so in the same words:
 
 ```txt
@@ -395,6 +397,13 @@ A test on a real record does run it, and a test runs a step for real. Gate B the
 ```txt
 Already ran in tests: 1 step Greenware can't judge. A test runs a step for real, so if it sends or changes anything, that has already happened. Check before you approve:
   "DM the account's contact" ran for 3 test rows. It may write or send: Greenware can't prove it only reads
+```
+
+That holds after Build takes the step out, changes it or holds it off: what it sent is still sent. Greenware notes which steps a test could run that may leave Clay before each test starts, so Gate B can still say what the step did then:
+
+```txt
+Already ran in tests: 1 step that sends or writes outside Clay. A test runs a step for real, so whatever it sent has already gone out. Check before you approve:
+  "Create AE task" ran for 3 test rows. As it was then, it creates a rep task. It isn't in the draft any more
 ```
 
 A step that golive.md turns on is listed under `Goes live untested`. Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list the first time you open it.

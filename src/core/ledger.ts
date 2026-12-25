@@ -21,6 +21,16 @@ import { parseRef, playDir } from "./play.ts";
  * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
 
+/** A step a test could run that sends or writes outside Clay, or may: as the draft was when the test started (ORCHID-739). */
+export interface LeavingStep {
+  id: string;
+  name: string;
+  /** After the step's name: `sends a message`. */
+  why: string;
+  /** It is known to send. Without it, Greenware can't tell. */
+  sends?: true;
+}
+
 export interface LedgerCall {
   ts: string;
   play: string | null;
@@ -44,6 +54,8 @@ export interface LedgerCall {
   changedRows?: boolean;
   /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
   started?: string[] | null;
+  /** On a test: the steps it could run that may leave Clay, as the draft was then. Absent when the draft couldn't be read, and from an older gw. */
+  leaves?: LeavingStep[];
 }
 
 export interface LedgerStart {
@@ -62,6 +74,7 @@ export interface LedgerStart {
   start?: string | null;
   /** After this the call can no longer be running: clayx's own time limit plus a margin. */
   deadline: string;
+  starts?: { leaves?: LeavingStep[] };
 }
 
 export type ResolutionOutcome = "happened" | "did-not-happen";

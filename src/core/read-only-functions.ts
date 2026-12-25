@@ -59,6 +59,8 @@ export function loadReadOnly(f: Factory, clientId: string): { functions: ReadOnl
 
 /** What Clay shows of a table function or a Claygent now. */
 export interface Shown {
+  /** Clay answered nothing about it, so nobody can say what it is now: it can't be declared, and no earlier answer covers it. */
+  unread: boolean;
   /** Its fingerprint: another one means it isn't what was declared. */
   seen: string;
   /** Clay shows everything that decides what it does, so a change can't go unseen. */
@@ -88,7 +90,7 @@ function showsItself(column: Raw): boolean {
   return inputs && typeof settings.actionKey === "string" && !/subroutine|claygent|agent|routine|mcp|(?:^|[^A-Za-z0-9])(?:t|c|wf)_[A-Za-z0-9]{3}/i.test(JSON.stringify(settings));
 }
 
-/** Read what Clay shows of it. A read that fails is part of the fingerprint, so an answer given then never fits a later, fuller one. */
+/** Read what Clay shows of it. A part that can't be read is in the fingerprint, so an answer given then never fits a later, fuller one. */
 export function whatClayShows(id: string, read: (args: string[]) => unknown): Shown {
   if (id.startsWith("c_")) {
     const agent = read(["claygents", "get", id]);
@@ -97,7 +99,7 @@ export function whatClayShows(id: string, read: (args: string[]) => unknown): Sh
     const whole = a.id === id && typeof version.id === "string" && typeof version.number === "number" && Array.isArray(a.tools) && typeof a.prompt === "string" && a.prompt.trim() !== "";
     const has = Array.isArray(a.tools) ? (a.tools.length ? `the ${a.tools.length} tool${a.tools.length === 1 ? "" : "s"} it has now` : "no tools now") : "tools Clay doesn't show";
     return {
-      seen: sha256([canonical(without(agent ?? null, COUNTS))]), whole,
+      unread: !isRecord(agent), seen: sha256([canonical(without(agent ?? null, COUNTS))]), whole,
       vouch: `this agent sends nothing and changes nothing, with ${has}${typeof version.number === "number" ? `, at version ${version.number}${version.number > 1 ? " and at the older ones a step may still use" : ""}` : ""}`,
     };
   }
@@ -106,9 +108,11 @@ export function whatClayShows(id: string, read: (args: string[]) => unknown): Sh
   const whole = !!data && data.every(showsItself);
   const does = (data ?? []).filter((c) => c.type !== "basic" && c.type !== "source");
   const names = does.slice(0, 5).map((c) => `"${plain(c.name) || plain(c.id)}"${isRecord(c.settings) && plain(c.settings.actionKey) ? ` (${plain(c.settings.actionKey)})` : ""}`);
+  // Shown in full, only what decides counts. Otherwise everything Clay shows does, and when it was last edited.
+  const itself = whole ? undefined : read(["functions", "get", id]);
   return {
-    // Shown in full, only what decides counts. Otherwise everything Clay shows does, and when it was last edited.
-    seen: whole ? sha256([canonical(without(data, new Set([...COUNTS, "updatedAt"])))]) : sha256([canonical(without([columns ?? null, read(["functions", "get", id]) ?? null], COUNTS))]),
+    unread: !isRecord(columns) && !isRecord(itself),
+    seen: whole ? sha256([canonical(without(data, new Set([...COUNTS, "updatedAt"])))]) : sha256([canonical(without([columns ?? null, itself ?? null], COUNTS))]),
     whole,
     vouch: names.length
       ? `${names.join(", ")}${does.length > names.length ? ` and ${does.length - names.length} more` : ""} ${does.length === 1 ? "sends nothing and changes nothing, as that column is" : "send nothing and change nothing, as those columns are"} set up now`
@@ -117,8 +121,8 @@ export function whatClayShows(id: string, read: (args: string[]) => unknown): Sh
 }
 
 /** Whether a person declared this, as Clay shows it now, for every play or for this one. */
-export const covers = (functions: readonly ReadOnlyFunction[], id: string, shown: Pick<Shown, "seen" | "whole">, play: string): boolean =>
-  functions.some((x) => x.id === id && x.seen === shown.seen && (x.play === undefined ? shown.whole : x.play === play));
+export const covers = (functions: readonly ReadOnlyFunction[], id: string, shown: Pick<Shown, "seen" | "whole" | "unread">, play: string): boolean =>
+  !shown.unread && functions.some((x) => x.id === id && x.seen === shown.seen && (x.play === undefined ? shown.whole : x.play === play));
 
 /** The client's function catalog as id → name, or null when there is none to check against. */
 export function namesOf(f: Factory, clientId: string): Map<string, string> | null {
@@ -161,6 +165,7 @@ export function declareReadOnly(f: Factory, clientId: string, given: string, o: 
   }
   if (catalog && name === undefined) throw new FactoryError(`${id} isn't in ${clientId}'s function catalog. If it is new in Clay: gw client functions ${clientId}`);
   const shown = whatClayShows(id, o.read);
+  if (shown.unread) throw new FactoryError(`Clay gave no answer about ${id}, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login`);
   if (!shown.whole && !o.play) throw new FactoryError(`Clay doesn't show everything ${id} does, so a change to it could go unseen and your word holds for one play. Say which: ${readOnlyCommand(clientId, id, "<play>")}`);
   const play = shown.whole ? undefined : o.play;
   const said = { id, ...(name ? { name } : {}), ...(play ? { play } : {}), vouch: shown.vouch };
