@@ -11,7 +11,7 @@ import type { PlayRef } from "../src/core/play.ts";
  * A `kill -9` at a chosen write, in this process, so a sweep over every write stays fast. Once the counted write is
  * reached, it and every later write of Greenware's own, and every later call to simulated Clay, throws: nothing a dead
  * process could not have done reaches the disk. Then the play is left as a dead process leaves it, its lease included.
- * Simulated Clay's own store isn't counted: it stands for Clay, which outlives gw.
+ * Simulated Clay's own store isn't counted: it stands for Clay, which outlives gw. Log-only lines aren't either.
  */
 export class Killed extends Error {}
 
@@ -21,31 +21,46 @@ let seen = 0;
 let inClay = 0;
 let trail: string[] = [];
 
+/** Lines of a log that nothing reads back to decide anything: a kill at one leaves the play as a kill at the next write does. */
+const LOG_ONLY = /\/events\.jsonl (?:clay\.call|agent\.)|\/ledger\.jsonl read /;
+
 /** Counts one write, and throws in place of it once the process is dead. */
 function alive(what: string): void {
   if (at === null || inClay) return;
-  seen++;
+  if (!LOG_ONLY.test(what)) seen++;
   if (seen >= at) throw new Killed(`killed at write ${at}`);
   trail.push(what);
 }
 
-const file = (path: string) => path.split("/").slice(-2).join("/");
+/** `<folder>/<file>`, and what the write says where that tells two writes of one file apart. */
+function label(path: string, value: unknown): string {
+  const name = path.split("/").slice(-2).join("/");
+  const v = (typeof value !== "string" ? value : name.endsWith("/state.json") ? JSON.parse(value) : {}) as Record<string, any>;
+  if (name.endsWith("/state.json") && v.attempts) return `${name} ${v.stage}·${v.status} ${v.attempts.at(-1)?.outcome ?? ""}`;
+  if (name.endsWith("/events.jsonl")) return `${name} ${v.type}`;
+  if (name.endsWith("/ledger.jsonl")) return `${name} ${v.phase ?? v.class ?? ""} ${(v.args ?? []).slice(0, 3).join(" ")}`;
+  return name;
+}
 mock.module("../src/core/fsutil.ts", () => ({
   ...fsutil,
   writeAtomic: (path: string, content: string, mode?: number) => {
-    alive(file(path));
+    alive(label(path, content));
     real.writeAtomic(path, content, mode);
   },
   appendJsonl: (path: string, value: unknown) => {
-    alive(file(path));
+    alive(label(path, value));
     real.appendJsonl(path, value);
   },
 }));
+
+/** Every command simulated Clay was sent by this process, kills or not. */
+export const sentToClay: string[] = [];
 
 const exec = ClayTwin.prototype.exec;
 ClayTwin.prototype.exec = function (this: ClayTwin, ...args: Parameters<typeof exec>) {
   if (at !== null && seen >= at) throw new Killed("killed before this call");
   inClay++;
+  sentToClay.push(args[0].join(" "));
   try {
     return exec.apply(this, args);
   } finally {
