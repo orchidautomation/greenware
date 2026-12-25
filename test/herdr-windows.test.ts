@@ -36,6 +36,7 @@ beforeEach(() => {
   log = join(t.f.root, "herdr-calls.log");
   writeFileSync(log, "");
   process.env.FAKE_HERDR_LOG = log;
+  delete process.env.FAKE_HERDR_CWD; // another file's play folder, gone by now
   script({});
 });
 afterEach(() => {

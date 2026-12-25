@@ -163,6 +163,6 @@ test("the Herdr gates popup shows the refusal of a bare reason and leaves the pl
   } finally {
     console.log = log;
   }
-  expect(logged.join("\n")).toContain("--accept-unverified needs more than an acknowledgement");
+  expect(logged.join("\n")).toContain("Your reason needs more than an acknowledgement");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
 });
