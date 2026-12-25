@@ -154,10 +154,12 @@ The machine that runs cron must hold the factory folder itself, not a clone of i
 
 ```text
 $ gw show acme/lookalikes-01        # in a fresh clone of the factory repo
-gw: acme/lookalikes-01: can't verify state.json: the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git
+gw: acme/lookalikes-01: can't verify state.json: the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git. From this factory's folder, with the other computer and its factory folder filled in:
+  mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
+Don't paste it into a chat or an email, and don't commit it: whoever has it can forge an approval.
 ```
 
-This is deliberate: stage agents can write files in their play folder, so the engine refuses any record it can't check. To move a factory to a new machine, copy `.greenware/secret` across yourself before you run anything there ([Your factory in git](/guides/factory-in-git#a-teammate-joins)). If someone already started a play in the clone, `gw` made a new secret for it; replace that one with the original.
+This is deliberate: stage agents can write files in their play folder, so the engine refuses any record it can't check. To move a factory to a new machine, copy `.greenware/secret` across yourself before you run anything there ([Your factory in git](/guides/factory-in-git#a-teammate-joins)). Starting a play in the clone is refused the same way. An older gw made a new secret there instead; if that happened, replace that one with the original.
 
 The machine also needs each client's Clay login (`clients/<id>/.clay/`, gitignored) and a signed-in Claude Code for the user cron runs as.
 

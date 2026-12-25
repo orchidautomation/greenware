@@ -27,7 +27,7 @@ export const BUN_RUN_FLAGS = [`--config=${join(PACKAGE_ROOT, "src", "runtime.bun
 export const BUN_PATH_CONFIGS = ["tsconfig.json", "jsconfig.json"] as const;
 
 /** What marks the folder holding a state.json as a play, and not another tool's state file. */
-const PLAY_STATE_MARK = "greenware.play/";
+export const PLAY_STATE_MARK = "greenware.play/";
 
 /** The refusal's error code, in the envelope `gw clay` prints. */
 export const PLAY_CONFIG_CODE = "play_folder_config";

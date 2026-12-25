@@ -183,7 +183,12 @@ const hideProc = () =>
     return realRead(path, ...rest);
   }) as typeof fs.readFileSync);
 
-test("a window that drives still notices a run whose pid another process has now, without /proc", async () => {
+const RECORDED_BY = [
+  ["this gw", { pidStart: "utc Thu Jan  1 00:00:00 1970" }],
+  // Its stamp may be the same process seen from another time zone, so it goes only once nothing has refreshed it for 2 minutes.
+  ["gw v0.20.1 on a Mac", { pidStart: "Thu Jan  1 00:00:00 1970", bootId: `boot-${Math.floor(Date.now() / 1000) - 86_400}`, heartbeatAt: new Date(Date.now() - 180_000).toISOString() }],
+] as const;
+for (const [who, recorded] of RECORDED_BY) test(`a window that drives still notices a run whose pid another process has now, without /proc: recorded by ${who}`, async () => {
   t = await factoryAtGateA();
   hideProc();
   let die = async () => {};
@@ -192,7 +197,7 @@ test("a window that drives still notices a run whose pid another process has now
     const start = () => {
       die = runElsewhere();
       const lock = join(t.f.root, ".greenware", "locks", "acme--p-01.lock");
-      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), pidStart: "Thu Jan  1 00:00:00 1970" }));
+      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), ...recorded }));
       expect(inspectRun(t.f, loadPlay(t.f, P), { ps: false }).state).toBe("live");
     };
     await watch(12, { 4: start }, { drive: true, advance: (async () => {}) as never });

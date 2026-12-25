@@ -115,7 +115,7 @@ Holdouts (`clients/<id>/gold/`) are labeled real records Verify scores the build
 
 ## Signed records
 
-Stage agents can write files in their own play folder, so the engine signs what it owns (`state.json`, approvals, `snapshot.json`, `setup.json`) with a per-factory secret in `.greenware/secret` (mode `0600`, denied to agents). A record without a valid signature was written by something other than the engine and is refused. Publish, for example, ignores an unsigned or edited `snapshot.json`. Only a write the engine signs may create the secret: a factory that lost it (a clone through git) reports it missing, and no read mints a new key that would make every existing record look forged.
+Stage agents can write files in their own play folder, so the engine signs what it owns (`state.json`, approvals, `snapshot.json`, `setup.json`) with a per-factory secret in `.greenware/secret` (mode `0600`, denied to agents). A record without a valid signature was written by something other than the engine and is refused. Publish, for example, ignores an unsigned or edited `snapshot.json`. gw creates the secret once, with the first play of a factory that has none, and two gw processes starting together end up with the same one. A factory that holds plays and lost it (a clone through git) reports it missing and refuses to sign anything: a new key would make every existing record look forged. An empty or cut-short secret is refused too, never signed with or written over.
 
 ## Gates
 

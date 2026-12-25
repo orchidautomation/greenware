@@ -1,6 +1,9 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { isThere } from "./disk.ts";
+import { FactoryError } from "./fsutil.ts";
+import { signedFile } from "./signed-files.ts";
 
 /**
  * Integrity for engine-owned records that live inside a play folder (state.json, approvals, snapshot.json).
@@ -11,52 +14,154 @@ import { dirname, join } from "node:path";
 
 const cache = new Map<string, Buffer>();
 
+export const secretPath = (root: string) => join(root, ".greenware", "secret");
+
+/** What is at the key's path. A folder counts as nothing gw wrote; a refusal (no permission, a disk error) throws. */
+export function keyText(root: string): string | null {
+  try {
+    return readFileSync(secretPath(root), "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    if (["ENOENT", "ENOTDIR"].includes(code)) return null;
+    if (code === "EISDIR") return "";
+    throw e;
+  }
+}
+
+/** What gw writes: 32 random bytes as hex. Anything else (empty, cut short) would sign with a key anyone could guess. */
+const WHOLE_KEY = /^[0-9a-f]{64}$/i;
+export const isWholeKey = (text: string) => WHOLE_KEY.test(text.trim());
+
 /**
- * The factory's signing key, if it has one on disk. Asking never creates one: a read of a factory cloned without its
- * gitignored secret must report the secret missing, not quietly mint a new key that makes every existing record look
- * forged. Only `signRecord` — a write the engine is making anyway — may create it.
+ * The factory's signing key, if it has a whole one on disk. Asking never creates one: a read of a factory cloned
+ * without its gitignored secret must report the secret missing, not quietly mint a new key that makes every existing
+ * record look forged. Only `ensureSigningKey`, before a write the engine is making anyway, may create it.
  */
 export function readFactorySecret(root: string): Buffer | null {
   const hit = cache.get(root);
   if (hit) return hit;
-  const path = join(root, ".greenware", "secret");
-  if (!existsSync(path)) return null;
+  let text: string | null;
   try {
-    chmodSync(path, 0o600);
+    text = keyText(root);
+  } catch {
+    return null; // secretHint says what refused
+  }
+  if (text === null || !isWholeKey(text)) return null;
+  try {
+    chmodSync(secretPath(root), 0o600);
   } catch {
     /* not ours to tighten: reading it still works */
   }
-  const key = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
+  const key = Buffer.from(text.trim(), "hex");
   cache.set(root, key);
   return key;
 }
 
-/** Whether this factory has its signing secret yet; unlike signing, asking never makes one. */
+/** Whether this factory has its signing secret, whole; unlike signing, asking never makes one. */
 export function hasFactorySecret(root: string): boolean {
   return readFactorySecret(root) !== null;
 }
 
+export const COPY_ORIGINAL = "copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
 export const MISSING_SECRET_HINT =
-  "the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
+  `the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: ${COPY_ORIGINAL}`;
+
+/** Why the factory's signing secret can't be used, and what brings it back. Never shows anything of its contents. */
+export function secretHint(root: string): string {
+  let text: string | null;
+  try {
+    text = keyText(root);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "unknown error";
+    return `the factory's signing secret (.greenware/secret) can't be read (${code}), so gw can't say whether it is whole. A person gives this user back the permission to open .greenware and read the file in it, then runs the command again`;
+  }
+  if (text === null) return MISSING_SECRET_HINT;
+  const folder = statSync(secretPath(root), { throwIfNoEntry: false })?.isDirectory();
+  const damaged = `the factory's signing secret (.greenware/secret) is damaged: ${folder ? "a folder has its name, and gw wrote a file" : "it is empty, cut short or not what gw wrote"}`;
+  return holdsPlays(root) ? `${damaged}. ${COPY_ORIGINAL[0]!.toUpperCase()}${COPY_ORIGINAL.slice(1)}` : `${damaged}. This factory has no plays. gw doctor --fix, which a person runs from their own shell, makes a new one if nothing here was signed with it`;
+}
+
+/**
+ * The hint, with the command that brings the secret over from the computer that has it. The command is for a person: a
+ * stage's agent, which reads what gw prints inside its stage, never sees it, and neither does one whose key only can't be read.
+ */
+export function secretHelp(root: string, signed: string | null = null): string {
+  const hint = `${secretHint(root)}${signed ? `. ${signed} was signed with it` : ""}`;
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF || !hint.includes(COPY_ORIGINAL.slice(1)) || !(signed || holdsPlays(root))) return hint;
+  return `${hint}. A person runs this in their own terminal, from this factory's folder, with the other computer and its factory folder filled in:
+  mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
+Don't paste it into a chat or an email, and don't commit it: whoever has it can forge an approval.`;
+}
 
 /**
  * What to say about an engine-signed record that doesn't verify. A factory with no secret at all is a different,
  * recoverable state from a hand edit, and a caller must not report it as one.
  */
 export function unverifiedRecordProblem(root: string, file: string): string {
-  return hasFactorySecret(root) ? `${file} failed signature verification (edited by hand?)` : `${file} can't be verified: ${MISSING_SECRET_HINT}`;
+  return hasFactorySecret(root) ? `${file} failed signature verification (edited by hand?)` : `${file} can't be verified: ${secretHint(root)}`;
 }
 
-/** The signing key, minting it if the factory has none. Reached only from `signRecord`: a read never mints one. */
-function factorySecret(root: string): Buffer {
+/** Whether any play is here, readable or not. A folder that can't be listed throws: "no plays" is never a guess. */
+function holdsPlays(root: string): boolean {
+  const folders = (dir: string): string[] => {
+    try {
+      return readdirSync(dir).filter((x) => !x.startsWith("."));
+    } catch (e) {
+      if (["ENOENT", "ENOTDIR"].includes((e as NodeJS.ErrnoException).code ?? "")) return [];
+      throw e;
+    }
+  };
+  const plays = join(root, "plays");
+  return folders(plays).some((client) => folders(join(plays, client)).some((id) => isThere(join(plays, client, id, "state.json"))));
+}
+
+/**
+ * The signing key, made here only in a factory that holds no plays. With plays and no key, a new one would make every
+ * record look forged and hide that the real one is on another computer, so it refuses. `undone` says what the caller
+ * didn't do. Call it before the first write of anything that will be signed.
+ */
+export function ensureSigningKey(root: string, undone?: string): Buffer {
   const have = readFactorySecret(root);
   if (have) return have;
-  const path = join(root, ".greenware", "secret");
+  const path = secretPath(root);
+  const before = readFactorySecret(root);
+  if (before) return before;
+  const no = undone ? `${undone}: ` : "";
+  const plays = holdsPlays(root);
+  let signed: string | null = null;
+  if (!plays && !isThere(path)) {
+    try {
+      signed = signedFile(root);
+    } catch (e) {
+      throw new FactoryError(`${no}the factory's signing secret (.greenware/secret) is missing, and gw couldn't check whether anything here was signed with it (${(e as Error).message}), so it made no new one. Make that readable, then run the command again`);
+    }
+  }
+  // Another gw may have made the key, and its first play, since the last read: look for the file, then read it again, in
+  // that order, so a key that lands in between is used and never called damaged.
+  const there = isThere(path);
+  const since = readFactorySecret(root);
+  if (since) return since;
+  if (plays || signed || there) throw new FactoryError(`${no}${secretHelp(root, signed)}`);
   mkdirSync(dirname(path), { recursive: true });
-  writeFileSync(path, randomBytes(32).toString("hex"), { mode: 0o600 });
-  chmodSync(path, 0o600);
-  const key = Buffer.from(readFileSync(path, "utf8").trim(), "hex");
-  cache.set(root, key);
+  // Written whole beside it, then linked into place: the link fails when another process got there first, and nobody
+  // can read half a key. Both processes then sign with the one that is there.
+  const tmp = `${path}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
+  const fd = openSync(tmp, "wx", 0o600);
+  try {
+    writeSync(fd, randomBytes(32).toString("hex"));
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  try {
+    linkSync(tmp, path);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+  } finally {
+    rmSync(tmp, { force: true });
+  }
+  const key = readFactorySecret(root);
+  if (!key) throw new FactoryError(secretHelp(root));
   return key;
 }
 
@@ -76,7 +181,7 @@ export function canonical(value: unknown): string {
 
 export function signRecord<T extends Record<string, unknown>>(root: string, record: T): T & { mac: string } {
   const { mac: _old, ...body } = record as T & { mac?: string };
-  const mac = createHmac("sha256", factorySecret(root)).update(canonical(body)).digest("hex");
+  const mac = createHmac("sha256", ensureSigningKey(root)).update(canonical(body)).digest("hex");
   return { ...(body as T), mac };
 }
 
