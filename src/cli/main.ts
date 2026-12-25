@@ -295,6 +295,11 @@ Clients
   gw client standards <id> [--accept [--branch]]
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
+  gw client icp <id> [--refresh] [--accept [--set <key>=<value>...]]
+        [--json]
+      the client's ideal customer profile
+      beside the companies it won and lost (free Clay reads);
+      --accept approves it, --set corrects a part first
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
         [--not-a-secret]
       record a client decision
@@ -2379,6 +2384,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
     return 0;
   }
+  if (sub === "icp") return (await import("./client-icp.ts")).icpCommand(f, cid, p, io);
   throw unknownSubcommand("client", sub);
 }
 

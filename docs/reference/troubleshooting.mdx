@@ -1570,6 +1570,18 @@ The published workflow, the plan, or the client's standards or decisions changed
 
 The sample play reuses a saved closed-won audience that only the seeded twin has. At Gate A (`plan.md reuses audseg_closedwon45d, which Clay doesn't have in this workspace`): `export GW_TWIN_WORKSPACE=seeded` and approve again. At Plan, with the play in `manual` (`plan.md "## Audiences" names audseg_closedwon45d, which isn't in the workspace (workspace.json)`), the client's workspace facts were read from the empty twin: `export GW_TWIN_WORKSPACE=seeded`, `gw client refresh <client>`, then `gw retry <client>/<play>`.
 
+### `gw client icp`: "Not saved: a play couldn't run this profile"
+
+The message says why.
+
+- `Clay counts … companies for its filter and … for the same rule as a query`: Clay read the two forms differently, usually because a size field holds text such as `51-200`. gw won't give plays a filter it can't trust. If the client has a number field for size, map it with `gw client decide <id> fields.company_size "<field name>"`, then `gw client icp <id> --refresh`.
+- `it sets no size, country or industry limit`: give one, for example `--set rule="50-1,000 employees in the United States"`.
+- `no company in Clay has …`: use a value the message lists.
+
+### `gw client icp`: "wins couldn't be read" or "Couldn't be read"
+
+With nothing read, there is no profile to show and the exit code is 1. The line under it gives Clay's reason. If Audiences isn't on the client's Clay plan, state the profile yourself with `gw client standard <id> icp.company.default --rule "…"`. A list headed `Couldn't be read` under a profile is what these counts miss, for example a country field under another name; the line gives the command that maps it. A failed `--refresh` keeps the last reading.
+
 ### "has no standards.proposed.json"
 
 `gw client standards <client> --accept` has no proposal to adopt. Run `gw client research <client>` first (on the scripted twin too, where it proposes the five core standards). Accepting removes the proposal, so a second `--accept` says this as well: `gw client standards <client>` lists what is already in force. If research ran and still left no proposal, its `standards.json` was invalid: research printed `standards.json from the research agent was not valid and was skipped`. Run research again, or set each standard with `gw client standard`.

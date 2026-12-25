@@ -32,6 +32,7 @@ One company you build for. **One client, one Clay login, one workspace.** The cl
 | `research/brief.md` | positioning, ICP critique, buying signals, competitors, 3–5 recommended plays, kickoff questions |
 | `functions.md` | which of the workspace's Clay functions to reuse for which job, and which to avoid |
 | `standards.json` | always-on rules every plan must map (`customer.definition`, `reach.company.exclude`, …), versioned, with golden records |
+| `icp.json` | the approved [customer profile](#customer-profile): the rule, its filter, count and date. The last reading waits in `icp.proposed.json` |
 | `decisions.md` | decisions in force (`outreach.sequencer = instantly`); history in `decisions.jsonl` |
 | `workspace.json` | saved audiences, record counts, field ids and types (or `audiencesAvailable: false`), and what the plan allows (`findLeadsEnabled`, `workflowsCanWriteTableRows`, `planTier`; unknown is `null`, never guessed). gw is the only writer; it is typed, so a hand-written one is collected again |
 | `audience-recipes.json`, `audiences.md` | audience recipes: the source and suppression cuts earlier plays ran on, recorded when a person approved their Gate B (the saved audience, its filter AST and DSL, its count, the standards and justification behind it). Engine-signed; `audiences.md` is the copy every stage reads. Never shared with another client. `gw client audience list`, `gw client audience forget` |
@@ -159,10 +160,41 @@ Research's structured requirements reach the stages that must honour them: Plan,
 ## Standards, decisions and holdouts
 
 - **Standards** are always-on client rules: who counts as a customer, who never to reach, the default persona and ICP. Every plan must map each one in its `## Standards` section, and the contract needs a deterministic or holdout assertion whose statement starts with `std:<key>` and names each of that standard's golden records. "n/a" counts only at the start of the row's implementation cell, with a reason. A one-off search has no contract, so its Standards row quotes the part of the query that applies the standard. A standard can also carry **constraints** that Plan checks deterministically: a required input value for a function (`--requires-input`, "pass `Persona buckets: A, B, C` to the person-verification function") and a node order (`--precedes`, "a free check runs before the paid enrichment"). A plan that breaks one fails Plan, naming the standard, and its `## Standards` row must quote the value or node that satisfies it, so you see it at Gate A. A **write switch** (`--write-switch`, or a `- Write switch:` line on the function's entry in `functions.md`) marks a function that writes to the client's system of record: every play calls it in dry run with real booleans, Verify proves the dry run wrote nothing, and writes go on only through `golive.md`. `gw client standard`, `gw client standards`.
+- **Customer profile (ICP)** is the `icp.company.default` standard, once a person approved it beside the client's own wins. [More below](#customer-profile). `gw client icp`.
 - **Decisions** are settled choices (`outreach.sequencer = instantly`). The latest per key wins and every stage reads `decisions.md`. A rule that must bind a plan can be recorded under a `constraint.<slug>` key with the same `requiresInput`, `precedes` or `writeSwitch` shapes a standard uses: Plan refuses a plan that breaks it, and Gate A compares it live against the plan's snapshot (and binds it into the gate hash). Every other decision is context for agents, and `decisions.md` says so rather than claiming to override other files. `gw client decide`.
 - **Field map**: which of the client's own fields holds each concept (ICP score, tier, owner, lifecycle stage, customer flag, do-not-contact), decided once by a person with `gw client decide <id> fields.<concept>` and kept in `clients/<id>/fields.yaml`. Stages use the mapped field. Plan refuses a `[GREENWARE]` duplicate of one unless you approve it at Gate A, Gate A binds the map as it binds standards, and the built draft may write a mapped field only when it's marked writable and only behind an approval branch. With a map, no other client field is written.
 - **Audience recipes** are the cuts a client's approved plays ran on. Approving Gate B turns each `source` and `suppression` row of the plan into a recipe under its key (`audience.source.closed-won-45d`). The next plan reuses it by citing `recipe closed-won-45d`, and Gate A then reviews the saved audience against the recipe's filter and DSL, so nobody re-types the AST. A refresh that finds the saved filter changed, or the audience gone, marks the recipe `superseded`, and no plan may reuse it. A count that moved more than 20% is reused only when the plan writes both counts. [Gate B records the cuts as recipes](/guides/running-plays#gate-b-records-the-cuts-as-recipes).
 - **Holdouts** ("gold") are labeled records in `clients/<id>/gold/*.jsonl`, exported from a saved audience or a CRM CSV. Only Verify can read them, so the builder can't fit to the test. Spec sees a gold index (`gold-index.json`: names, entity types and record counts, never rows), and a `gold/<name>.csv` reference is met by the `.jsonl` that `gw client gold` wrote. `gw client gold`.
+
+### Customer profile
+
+`gw client icp` compares the profile a client states with the companies it won and lost, and a person approves the one every play follows. Code does the counting, with free, read-only Clay calls; no model is involved.
+
+**What is counted.** Companies, not deals, over the last 12 months, by size, country, industry and deal type. New business is kept apart from renewals and expansions; when the deal types don't say which is which, the result says the two are mixed. A blank field, a duplicate record or a deal with no company is a gap: it is left out, with its number, and never counts for or against the profile.
+
+**When it proposes a change.** The limits are in one place, `ICP_LIMITS` in `src/core/icp.ts`:
+
+| Limit | Value | Why |
+| --- | --- | --- |
+| Period | 365 days | Holds a full sales cycle and every season, and is still who the client sells to now |
+| Small sample | under 30 companies | At 30, a share can be off by 18 points either way. A smaller sample is labelled and never leads to a proposal |
+| Profile holds the wins | 80% | Below it, more than one win in five is a company every play would skip. It has to be clearly below: the top of the 95% range of the share is under 80% |
+| Adding a country or industry | 5% of the wins | A one-off win never widens the profile |
+| Keep the narrow profile | outside companies win less than half as often | They were won, but at a cost. The recommendation is then to keep the stated profile. When it's the companies inside that win so rarely, the question says so |
+| Companies read | 5,000 | A win rate is within about 1.5 points. With more, gw reads a random 5,000 and says so |
+| Deals read for a missing company | 1,000 | Within about 3 points |
+
+A proposal only widens the stated profile, by as little as holds 80% of the wins. It never narrows it, and never adds something the client excludes.
+
+**What is saved.** The rule in a sentence, and as a filter a play can run, with its count and date. Clay counts it twice, as a filter and as a query, and gw proposes it only when both agree. `clients/<id>/icp.proposed.json` holds the last reading and no stage sees it; `icp.json` holds the approved profile. Both hold counts, never a company or a person. The approval lasts until someone changes the `icp.company.default` standard another way.
+
+**What plays do with it.** Every stage reads it with the client's other standards, and every plan already has to map each standard. A play that aims at other sizes or countries, or that marks the profile as not applying, shows one line at Gate A:
+
+```text
+This play departs from acme's approved customer profile (51–2,000 employees; United States): it aims at 10–1,000 employees
+```
+
+It is a line to read, not a refusal. Industries aren't compared there, because plays name them in too many ways to match.
 
 ## Inbox
 
