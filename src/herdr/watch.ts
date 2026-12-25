@@ -411,7 +411,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let shown: PlayState | null = null; // as last read
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
-  const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown).state : "");
+  const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
   // The pane's size too: the view is fitted to it.
   const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()}`);
   let socket: string | undefined;
@@ -503,11 +503,13 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
     // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
     const mayAdvance = n > 0 || !wantMaestro;
-    if (changes.due() || again || pendingMaestro) {
+    const read = changes.due() || again || pendingMaestro !== null;
+    if (read) {
       again = false;
       await tick(mayAdvance, n);
     } else chrome?.idle(n);
-    if (mayAdvance && driving && run() === "stale") recoverIfStale(f, ref);
+    // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
+    if (mayAdvance && driving && !advancing && (read || run() === "stale")) recoverIfStale(f, ref);
     if (driverError || terminalGone()) break;
     const waited = waitsOn();
     if (n > 0 && reloadIfUpdated()) return;

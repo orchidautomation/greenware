@@ -1,6 +1,6 @@
 import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
@@ -16,9 +16,9 @@ import { playUrl } from "../herdr/chrome.ts";
 import { Changes, seeBoard } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines, detailLines, reviewNow } from "./panel.ts";
+import { clientLines, detailLines, readBoard, readInbox, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -163,28 +163,29 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
+  /** Why some play's row may be out of date, or "". */
+  let unread = "";
   const refresh = () => {
-    setModel((was) => keepModel(was, loadBoard(f, Date.now(), props.client)));
+    const read = readBoard(f, props.client, model());
+    setModel((was) => keepModel(was, read.model));
     setTick((n) => n + 1);
     startCursors();
+    // Named once, where it stays until the next key; `a` names it again.
+    if (read.unread === unread) return;
+    if (notice() === unread) setNotice("");
+    unread = read.unread;
+    if (!notice()) setNotice(unread);
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
   // The client panel names runs whose process died, which moves no file.
-  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play).state : "")).join();
+  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
   const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => (view() === "client" ? runs() : inPanel() ? shownRef() : ""));
   const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const inbox = createMemo((was: InboxItem[] | undefined) => {
-    tick();
-    try {
-      return keepItems(was, inboxItems(f, props.client));
-    } catch {
-      return was ?? []; // refresh() names the file: loadBoard reads the same ones. A throw here would freeze the panel.
-    }
-  });
+  const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, readInbox(f, props.client))));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -219,31 +220,35 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     setFlash(msg);
     setTimeout(() => setFlash(""), 4000);
   };
-  /**
-   * Before the approve prompt opens: read everything again, and put the play's review on screen as it is on disk. False,
-   * with the reason, when that can't be done. Another play's unreadable file is said and doesn't stop this one.
-   */
+  /** The version of the review `a` is opening, until its prompt has been checked. */
+  let opening = "";
+  /** `a`: read everything again, with the play's review in the panel. False, with the reason, when that can't be read. */
   const readAgain = (): boolean => {
-    let unread = "";
-    try {
-      refresh();
-    } catch (e) {
-      unread = `✗ Not everything could be read: ${(e as Error).message.split("\n")[0]}`;
-      setTick((n) => n + 1); // the panel, which refresh() didn't reach
-    }
-    if (unread) say(unread);
+    refresh();
+    setNotice(unread);
     if (shown()?.status !== "gate") return true;
     if (view() === "client") setView("board");
     setTab("Review");
-    const play = shown();
-    try {
-      if (!play || JSON.stringify([loadPlay(f, play), reviewNow(f, play, detailWidth())]) !== JSON.stringify([play, detailKept()])) throw new Error(`${shownRef()} changed and the board can't show it`);
-      return true;
-    } catch (e) {
-      say(`✗ Not opened: ${(e as Error).message.split("\n")[0]}`);
-      return false;
-    }
+    const { version, problem } = reviewOnDisk(f, shown()!);
+    opening = version;
+    if (problem) setNotice(`Not opened. ${problem}`);
+    return !problem;
   };
+  // `opening` was taken before the prompt's summary and its hash, which binds the approval. Everything is drawn again
+  // after them, and the files must still be that version: so all three are the same one, whenever a file is rewritten.
+  createEffect(
+    on(mode, (m) => {
+      const was = opening;
+      opening = "";
+      if (m.kind !== "approve" || !was) return;
+      refresh();
+      const [client, id] = m.ref.split("/") as [string, string];
+      const { version, problem } = reviewOnDisk(f, { client, id });
+      if (m.hash && version === was) return;
+      setMode({ kind: "normal" });
+      setNotice(`Not opened. ${problem || `${m.ref} changed just now: press a again.`}`);
+    }),
+  );
   /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
   const act = (fn: (report: (line: string) => void) => void, ok: string) => {
     const lines: string[] = [];

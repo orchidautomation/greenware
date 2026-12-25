@@ -8,7 +8,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { Changes, type See, seeBoard, seePlay, seePlays } from "../src/core/changes.ts";
-import { acquireLease } from "../src/core/lease.ts";
+import { acquireLease, inspectRun } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { paneFocused } from "../src/herdr/socket.ts";
@@ -21,10 +21,12 @@ setDefaultTimeout(60_000);
 
 let t: TempFactory;
 let setup: Awaited<ReturnType<typeof testRender>> | undefined;
+const realRead = fs.readFileSync;
 const reads = spyOn(fs, "readFileSync");
 afterEach(() => {
   setup?.renderer.destroy();
   setup = undefined;
+  reads.mockImplementation(realRead);
   t?.cleanup();
 });
 
@@ -172,6 +174,56 @@ test("a window that only watches says when the process running the play died, th
   expect(screens[1]).toContain("gw retry");
 });
 
+/** No /proc to see when a process started, as on a Mac: only ps says. */
+const hideProc = () =>
+  reads.mockImplementation(((path: string, ...rest: []) => {
+    if (/^\/proc\/\d+\/stat$/.test(String(path))) throw new Error("ENOENT");
+    return realRead(path, ...rest);
+  }) as typeof fs.readFileSync);
+
+test("a window that drives still notices a run whose pid another process has now, without /proc", async () => {
+  t = await factoryAtGateA();
+  hideProc();
+  let die = async () => {};
+  try {
+    // After the window started, which looks once itself.
+    const start = () => {
+      die = runElsewhere();
+      const lock = join(t.f.root, ".greenware", "locks", "acme--p-01.lock");
+      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), pidStart: "Thu Jan  1 00:00:00 1970" }));
+      expect(inspectRun(t.f, loadPlay(t.f, P), { ps: false }).state).toBe("live");
+    };
+    await watch(12, { 4: start }, { drive: true, advance: (async () => {}) as never });
+    expect(loadPlay(t.f, P)).toMatchObject({ stage: "gate_a" });
+    expect(loadPlay(t.f, P).status).not.toBe("running");
+  } finally {
+    await die();
+  }
+});
+
+test("a look every second starts no ps where there is no /proc, as on a Mac; a full read still does", async () => {
+  t = await factoryAtGateA();
+  hideProc();
+  if (!("info" in acquireLease(t.f, P, "run-1"))) throw new Error("expected the lease");
+  savePlay(t.f, { ...loadPlay(t.f, P), status: "running" });
+  const spawns = spyOn(Bun, "spawnSync"); // what node:child_process calls
+  const ps = async (during: () => Promise<unknown>) => {
+    spawns.mockClear();
+    await during();
+    return spawns.mock.calls.filter((c) => JSON.stringify(c).includes("lstart=")).length;
+  };
+  try {
+    const start = await ps(() => watch(4));
+    expect(start).toBeGreaterThan(0);
+    expect(await ps(() => watch(20))).toBe(start);
+    await board(20, "acme");
+    expect(await ps(() => Bun.sleep(300))).toBe(0);
+    for (const o of [{}, { ps: false }]) expect(inspectRun(t.f, loadPlay(t.f, P), o).state).toBe("live");
+  } finally {
+    spawns.mockRestore();
+  }
+});
+
 test("so does the board's client panel", async () => {
   t = await factoryAtGateA();
   const die = runElsewhere();
@@ -188,11 +240,11 @@ test("so does the board's client panel", async () => {
 });
 
 /** The board on p-01 at Gate A, looked at once; `change` happens on disk, then the person presses a. A folder in a file's place can't be read, by root either. */
-async function pressA(change: () => void, before: () => void = () => {}): Promise<string> {
+async function pressA(change: () => void, before: () => void = () => {}, width = 180): Promise<string> {
   t = await factoryAtGateA();
   createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
   before();
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width, height: 44 }));
   await s.renderOnce();
   for (let i = 0; i < 5; i++) s.mockInput.pressKey("l"); // to the Review tab, so what it showed before is there to go stale
   await Bun.sleep(50);
@@ -200,9 +252,12 @@ async function pressA(change: () => void, before: () => void = () => {}): Promis
   expect(s.captureCharFrame()).toContain("what you are approving");
   change();
   s.mockInput.pressKey("a");
-  await Bun.sleep(100);
-  for (let i = 0; i < 3; i++) await s.renderOnce();
-  return s.captureCharFrame();
+  return frameNow();
+}
+async function frameNow(): Promise<string> {
+  await Bun.sleep(60);
+  for (let i = 0; i < 3; i++) await setup!.renderOnce();
+  return setup!.captureCharFrame();
 }
 const file = (id: string, name: string) => join(playDir(t.f, { client: "acme", id }), name);
 const unreadable = (path: string) => (fs.rmSync(path, { force: true }), fs.mkdirSync(path));
@@ -210,7 +265,7 @@ const newPlan = () => fs.writeFileSync(file("p-01", "plan.md"), fs.readFileSync(
 
 test("a says so when another play has an unreadable file, and still opens on this play's review as it is on disk", async () => {
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), newPlan()));
-  expect(frame).toContain("Not everything could be read");
+  expect(frame).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
   expect(frame).toContain("cost: ~777/run");
 });
@@ -220,20 +275,106 @@ test("the same when the unreadable file is another play's questions, which the b
     () => (unreadable(file("p-02", "questions.json")), newPlan()),
     () => void savePlay(t.f, { ...loadPlay(t.f, { client: "acme", id: "p-02" }), stage: "clarify", status: "waiting_human" }),
   );
-  expect(frame).toContain("Not everything could be read");
+  expect(frame).toContain("Can't read plays/acme/p-02/questions.json. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
   expect(frame).toContain("cost: ~777/run");
 });
 
-test("a opens nothing, and says so, when this play changed and the board can't show it", async () => {
+test("another play's unreadable file hides no change of this one: its new state shows, and a stopped play asks for no approval", async () => {
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" })));
-  expect(frame).toContain("Not opened: acme/p-01 changed");
+  expect(frame).toContain("Stopped elsewhere");
+  expect(frame).toContain("✗ 1 stopped");
   expect(frame).not.toContain("Type approve to confirm");
+});
+
+test("nor does it block approving this play after its record was saved again", async () => {
+  const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), statusMessage: "Saved again" })), undefined, 80);
+  expect(frame).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor"); // whole, at 80 columns
+  expect(frame).toContain("Type approve to confirm");
+  await setup!.mockInput.typeText("approve");
+  setup!.mockInput.pressEnter();
+  await frameNow();
+  expect(loadPlay(t.f, P).stage).not.toBe("gate_a");
+});
+
+test("while another play has an unreadable file, the board goes on showing changes, and says which file until it reads again", async () => {
+  t = await factoryAtGateA();
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
+  const s = await board(20);
+  for (let i = 0; i < 5; i++) s.mockInput.pressKey("l"); // to the Review tab
+  expect(await frameNow()).toContain("what you are approving");
+  unreadable(file("p-02", "plan.md"));
+  expect(await frameNow()).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor");
+  newPlan();
+  expect(await frameNow()).toContain("cost: ~777/run");
+  savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" });
+  const frame = await frameNow();
+  expect(frame).toContain("Stopped elsewhere");
+  expect(frame).toContain("✗ 1 stopped");
+  fs.rmdirSync(file("p-02", "plan.md"));
+  expect(await frameNow()).not.toContain("Can't read");
+});
+
+test("whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen", async () => {
+  for (const damaged of [false, true]) {
+    t = await factoryAtGateA();
+    createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
+    const kept = `${t.f.root}-kept`;
+    fs.cpSync(t.f.root, kept, { recursive: true });
+    const seen = { opened: 0, again: 0 };
+    let rewritten = true;
+    try {
+      // The rewrite comes just before the nth time the key reads the plan, for every n there is.
+      for (let nth = 1; rewritten; nth++) {
+        fs.rmSync(t.f.root, { recursive: true });
+        fs.cpSync(kept, t.f.root, { recursive: true });
+        const plan = file("p-01", "plan.md");
+        const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+        for (let i = 0; i < 5; i++) s.mockInput.pressKey("l");
+        expect(await frameNow()).toContain("what you are approving");
+        if (damaged) unreadable(file("p-02", "plan.md"));
+        let n = 0;
+        rewritten = false;
+        reads.mockImplementation(((path: string, ...rest: []) => {
+          if (path === plan && ++n === nth) {
+            rewritten = true;
+            fs.writeFileSync(plan, (realRead(plan, "utf8") as string).replace(/^Estimate: \d+/m, "Estimate: 777"));
+          }
+          return realRead(path, ...rest);
+        }) as typeof fs.readFileSync);
+        s.mockInput.pressKey("a");
+        await Bun.sleep(30);
+        reads.mockImplementation(realRead);
+        const frame = await frameNow();
+        const opened = frame.includes("Type approve to confirm");
+        if (opened) {
+          seen.opened++;
+          await s.mockInput.typeText("approve");
+          s.mockInput.pressEnter();
+          await frameNow();
+          const approved = loadPlay(t.f, P).stage !== "gate_a";
+          // The review and the prompt's own summary both name the cost on disk, or nothing was approved.
+          if (approved) expect([nth, damaged, frame.includes("777"), /~(?!777)\d+\/run/.test(frame)]).toEqual([nth, damaged, rewritten, !rewritten]);
+          if (!rewritten) expect(approved).toBe(true);
+        } else {
+          seen.again++;
+          expect(frame).toContain("Not opened. acme/p-01 changed just now: press a again.");
+        }
+        s.renderer.destroy();
+        setup = undefined;
+      }
+    } finally {
+      fs.rmSync(kept, { recursive: true, force: true });
+      t.cleanup();
+    }
+    expect(seen.opened).toBeGreaterThan(1);
+    expect(seen.again).toBeGreaterThan(0);
+  }
 });
 
 test("a file of this play that can't be read never leads to an approval; once it reads again, a shows it as it is now", async () => {
   const frame = await pressA(() => unreadable(file("p-01", "plan.md")));
-  expect(frame).toContain("Not opened: ");
+  expect(frame).toContain("Not opened. Can't read plays/acme/p-01/plan.md. next: gw doctor");
   expect(frame).not.toContain("Type approve to confirm");
   const s = setup!;
   const plan = fs.readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
