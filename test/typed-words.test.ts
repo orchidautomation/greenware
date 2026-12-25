@@ -18,7 +18,7 @@ import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -37,11 +37,9 @@ async function atClarify(id = "p-01"): Promise<PlayRef> {
 }
 
 async function atGateA(gold = true): Promise<PlayRef> {
-  t = tempFactory({ gold });
-  const ref = await atClarify();
-  acceptAllDefaults(t.f, ref);
-  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_a");
-  return ref;
+  t = await factoryAtGateA(gold);
+  expect(loadPlay(t.f, REF).stage).toBe("gate_a");
+  return REF;
 }
 
 /**
@@ -370,7 +368,7 @@ test("rulings: 'as recommended' needs a recommendation that an approval can foll
   expect(said).toContain("1. Which AE field routes the lead? (no recommendation); 2. ");
   expect(said).toContain('--comment "3 as recommended; 1: <your ruling>; 2: <your ruling>"');
   expect(refusal(() => sayA("1 as recommended; 2: everyone; 3: no"))).toContain('"1 as recommended" takes a recommendation the planner didn\'t give, so question 1 still');
-  expect(refusal(() => sayA("1: owner; 2 as recommended; 3: no"))).toContain('"2 as recommended" takes a recommendation not to approve, so question 2 still');
+  expect(refusal(() => sayA("1: owner; 2 as recommended; 3: no"))).toContain('"2 as recommended" takes a recommendation that says no, waits or sets a condition, so question 2 still');
   sayA("1: owner; 2: everyone; rest as recommended");
   expect(loadPlay(t.f, REF).stage).toBe("build");
 });

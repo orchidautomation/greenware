@@ -17,7 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { askedIn, type Decision, openInSpec } from "./open-decisions.ts";
+import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, QUESTIONS_HEADING } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
@@ -404,7 +404,7 @@ export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
 }
 
 /** Something Gate A left open, with what a ruling on it starts with. */
-export interface OpenDecision extends Pick<Decision, "name" | "question" | "recommendation"> {
+export interface OpenDecision extends Pick<Decision, "name" | "question" | "recommendation" | "quoted" | "follow" | "numberedBy"> {
   /** False for one that another answers: a blocked requirement the planner's question is titled with. */
   asked: boolean;
   /** The other name the same decision goes by, when there is exactly one. */
@@ -420,10 +420,10 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
   const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
   const blocked = pending.blocked.map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
   const keys = [
-    ...blocked.map(({ r, by }) => ({ name: r.key, question: oneLine(r.need), recommendation: oneLine(r.recommendation) || null, asked: !by, alsoBy: by?.name })),
-    ...(pending.unreadable ? [{ name: UNREADABLE, question: `can't be read (${oneLine(pending.unreadable)}), so blocked requirements may be hidden`, recommendation: null, asked: true }] : []),
-    ...keysLeftBlockedWithoutRuling(f, ref).map((name) => ({ name, question: "was blocked after Research and is no longer, and no ruling of yours names it", recommendation: null, asked: true })),
-    ...(pending.emptyCuts ?? []).map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, asked: true })),
+    ...blocked.map(({ r, by }) => ({ name: r.key, question: oneLine(r.need), recommendation: oneLine(r.recommendation) || null, quoted: /\brecommend/i.test(r.recommendation), follow: Boolean(oneLine(r.recommendation)) && followable(oneLine(r.recommendation), /\brecommend/i.test(r.recommendation)), asked: !by, alsoBy: by?.name })),
+    ...(pending.unreadable ? [{ name: UNREADABLE, question: `can't be read (${oneLine(pending.unreadable)}), so blocked requirements may be hidden`, recommendation: null, follow: false, asked: true }] : []),
+    ...keysLeftBlockedWithoutRuling(f, ref).map((name) => ({ name, question: "was blocked after Research and is no longer, and no ruling of yours names it", recommendation: null, follow: false, asked: true })),
+    ...(pending.emptyCuts ?? []).map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, follow: false, asked: true })),
   ];
   const play = loadPlay(f, ref);
   const spec = join(playDir(f, ref), "spec.md");
@@ -431,7 +431,7 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
   return [
     ...[...questions, ...inSpec].map((q) => {
       const titled = blocked.filter((b) => b.by === q);
-      return { name: q.name, question: q.question, recommendation: q.recommendation, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
     }),
     ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
   ];
@@ -439,14 +439,17 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
 
 /** What a ruling on a requirements.json nobody can read starts with. */
 const UNREADABLE = "requirements.json";
-/** A recommendation an approval can't follow. */
-const notToApprove = (d: OpenDecision) => /\b(?:do not|don\W?t) approve\b|^reject\b/i.test(d.recommendation ?? "");
-const canFollow = (d: OpenDecision) => d.recommendation !== null && !notToApprove(d);
-
-const isNumber = (name: string) => /^[QU]?\d+$/.test(name);
 /** `2. Keep the EU rows?`, `consent.eu: Legal basis for EU`. */
-const decisionText = (d: OpenDecision) => (isNumber(d.name) ? `${d.name}. ${d.question}` : d.question.startsWith("was ") || d.question.startsWith("can't ") ? `${d.name} ${d.question}` : `${d.name}: ${d.question}`);
-export const decisionLine = (d: OpenDecision) => `${decisionText(d)} (${d.recommendation === null ? "no recommendation" : `recommended: ${d.recommendation}`})`;
+const decisionText = (d: OpenDecision) => (isNumberName(d.name) ? `${d.name}. ${d.question}` : d.question.startsWith("was ") || d.question.startsWith("can't ") ? `${d.name} ${d.question}` : `${d.name}: ${d.question}`);
+export const decisionLine = (d: OpenDecision) => `${decisionText(d)} (${d.recommendation === null ? "no recommendation" : d.quoted ? `the planner wrote: "${d.recommendation}"` : `recommended: ${d.recommendation}`})`;
+
+/** The questions gw numbered itself, for Gate A to show beside the file: null when the file's own numbers name each one. */
+export function ownNumbers(open: OpenDecision[]): { why: string; lines: string[] } | null {
+  const by = open.find((d) => d.numberedBy)?.numberedBy;
+  if (!by) return null;
+  const why = by === "repeated" ? "The file uses a number more than once, so gw numbered its questions. Rule on them by these numbers" : "The file doesn't number every question, so gw did. Rule on them by these numbers";
+  return { why, lines: open.filter((d) => isNumberName(d.name)).map(decisionLine) };
+}
 
 export function hasPendingRulings(r: PendingRulings): boolean {
   return Boolean(r.needsRuling) || r.blocked.length > 0 || Boolean(r.unreadable) || Boolean(r.emptyCuts?.length);
@@ -458,10 +461,10 @@ function describePending(r: PendingRulings, open: OpenDecision[] = []): string {
   if (r.unreadable) parts.push(`requirements.json, which can't be read (${r.unreadable}) and can hide blocked requirements`);
   if (r.blocked.length) parts.push(`${r.blocked.length} blocked requirement${r.blocked.length === 1 ? "" : "s"} (${r.blocked.map((x) => x.key).join(", ")})`);
   if (r.emptyCuts?.length) parts.push(`${r.emptyCuts.length} audience cut${r.emptyCuts.length === 1 ? "" : "s"} with no records (${r.emptyCuts.map(cutLine).join("; ")})`);
-  const inSpec = r.needsRuling ? [] : open.filter((d) => isNumber(d.name));
+  const inSpec = r.needsRuling ? [] : open.filter((d) => isNumberName(d.name));
   if (inSpec.length) parts.push(`the spec's open decisions (${inSpec.map((d) => d.name).join(", ")})`);
   const named = [...r.blocked.map((x) => x.key), ...(r.emptyCuts ?? []).map((c) => c.name), UNREADABLE];
-  const left = open.filter((d) => !isNumber(d.name) && !named.includes(d.name));
+  const left = open.filter((d) => !isNumberName(d.name) && !named.includes(d.name));
   if (left.length) parts.push(`${left.map((d) => d.name).join(", ")}, blocked after Research and no longer`);
   return parts.join(" and ");
 }
@@ -674,45 +677,69 @@ interface SortedWords {
   refused: string[];
   /** Rulings that name something open and leave it open ("1: ?", "consent.eu: tbd"). */
   unsettled: Unsettled[];
+  /** Lines written as a ruling on a number gw doesn't know. `--as-is` sends them to Build, answering nothing. */
+  unplaced: string[];
 }
 interface Unsettled {
   line: string;
   /** The number or key the line starts with. */
   name: string;
-  why: "open" | "script" | "stop" | "clock" | "joined" | "none" | "against";
+  /** The open decisions that is. */
+  names: string[];
+  why: "open" | "script" | "stop" | "clock" | "joined" | "twice" | "none" | "against";
 }
 
 /** What follows the number or key in a ruling: `: <answer>`, `= <answer>` or `as recommended`. */
 const ANSWER = String.raw`\s*(?:[:=]\s*(.*)|(as recommended\.?))$`;
-const IDS = String.raw`[qu]?\d+(?:\s*[-–,&]\s*[qu]?\d+)*`;
-/** `1: …`, `Q2 = …`, `1-4 as recommended`; and `1. …` and `1) …`, as the file itself numbers them. */
-const NUMBERED = new RegExp(String.raw`^(${IDS})${ANSWER}`, "i");
-const LISTED = /^(\d+)[.)]\s+(.*)$/;
+/** A question's number as a person types it: `1`, `01`, `Q2`, `D-1`, `1.2`, `b`, on its own or as `(1)`, `[1]`, `#1`, `Question 1`. */
+const ID = String.raw`(?:[a-z]{0,3}-?\d+(?:\.\d+)*[a-z]?|[ivx]{1,4}|[a-z])`;
+const ONE_ID = String.raw`(?:(?:question|decision|ruling)s?\s+)?(?:\(\s*${ID}\s*\)|\[\s*${ID}\s*\]|#?${ID})`;
+/** `1: …`, `Q2 = …`, `1-4 as recommended`; and `1. …`, `1) …`, `(1) …`, `#1 …`, as a file itself numbers them. */
+const NUMBERED = new RegExp(String.raw`^(${ONE_ID}(?:\s*(?:[-–,&]|\band\b|\bto\b)\s*${ONE_ID})*)${ANSWER}`, "i");
+const LISTED = new RegExp(String.raw`^(?:(?:question|decision|ruling)\s+)?(?:\(\s*(${ID})\s*\)|\[\s*(${ID})\s*\]|#(${ID})[.)]?|(${ID})[.)]|(\d+(?:\.\d+)+))\s+(.*)$`, "i");
+const IDS = new RegExp(ID, "gi");
 /** `consent.eu: …`, `audseg_x: …`. */
 const KEYED = new RegExp(String.raw`^([a-z][\w-]*(?:[._][\w-]+)+)${ANSWER}`, "i");
 const NAMED = new RegExp(`^${ANSWER}`, "i");
 /** `all as recommended`, `rest as recommended`: every open decision with no ruling of its own. */
-const THE_REST = /^(?:and )?(?:the )?(?:all|rest|others|(?:all )?the rest|everything(?: else)?)?(?: is| are|:)? ?as recommended\.?$/i;
+const THE_REST = /^(?:yes,? )?(?:and )?(?:the )?(?:(?:all|rest|others|(?:all )?the rest|everything(?: else)?)(?: is| are|:)? (?:as )?recommended|as recommended)\.?$/i;
+/** Takes every recommendation only where each one is a yes; otherwise it could mean either. */
+const YES_TO_ALL = /^yes,? to (?:all|everything|all of (?:them|it))[.!]?$/i;
 /** `10:00 Monday`, `1:25`: a time, or an answer typed without its space. gw doesn't guess which. */
 const CLOCK = /^\d{1,2}:[0-5]\d(?!\d)/;
+/** A word before a number that points at it ("see 2", "same as 1"), so the number doesn't start an answer. */
+const POINTS = /\b(?:see|as|like|than|to|at|of|for|per|from|under|with|in|question|decision|ruling)\s+$/i;
+
+/** The number a typed line starts with, and what it says about it. */
+function numberedAs(text: string): { ids: string; answer: string } | null {
+  const m = NUMBERED.exec(text);
+  if (m) return { ids: m[1]!, answer: m[2] ?? m[3]! };
+  const l = LISTED.exec(text);
+  return l && { ids: (l[1] ?? l[2] ?? l[3] ?? l[4] ?? l[5])!, answer: l[6]! };
+}
+const idsIn = (text: string) => (text.replace(/\b(?:question|decision|ruling|and|to)s?\b/gi, " ").match(IDS) ?? []).map(numberName);
 
 /**
  * One typed line as its separate answers: "1: ?, 2: yes" is two, so each is judged alone. A line is only split where the
- * next answer clearly starts: at an open decision's number or key, or after a comma or full stop at any number.
+ * next answer clearly starts: at an open decision's number or key, or after a comma or full stop at any number. Never at
+ * a number inside brackets, or one a word points at ("no (see 2)", "same as 2"): that is part of the ruling.
  */
 function answersIn(line: string, open: OpenDecision[]): string[] {
-  const names = open.map((d) => d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).sort((a, b) => b.length - a.length);
+  const typed = (d: OpenDecision) => (isNumberName(d.name) ? d.name.replace(/\d+/g, "0*$&").replace(/\./g, "\\.").replace(/^([A-Z]+)(?=0)/, "$1-?") : d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  const names = open.map(typed).sort((a, b) => b.length - a.length);
   const name = names.length ? `(?:${names.join("|")})` : "(?!)";
   const next = new RegExp(
-    String.raw`(?<=[\s,])(?:${name}(?:\s*[-–&]\s*${name})*\s*(?:[:=](?!\d\d)|as recommended\b)|(?<=\s)${name}\)\s|(?<=[,.?!)]\s*)(?:[qu]?\d+\s*(?:[:=](?!\d)|as recommended\b)|\d+[.)]\s)|(?<=,\s*)(?:and )?(?:the )?(?:rest|others) as recommended\b)`,
+    String.raw`(?<=[\s,])(?:(?:(?:question|decision|ruling)\s+)?#?${name}(?:\s*[-–&]\s*${name})*\s*(?:[:=](?!\d\d)|as recommended\b)|(?<=\s)${name}\)\s|(?<=[,.?!)]\s*)(?:${name}[.)]\s|[qu]?\d+\s*(?:[:=](?!\d)|as recommended\b))|[(\[]${name}[)\]]\s*:?\s|(?<=,\s*)(?:and )?(?:the )?(?:rest|others) (?:as )?recommended\b)`,
     "gi",
   );
-  const startsAnswer = (text: string) => THE_REST.test(text) || NUMBERED.test(text) || LISTED.test(text) || KEYED.test(text) || open.some((d) => !isNumber(d.name) && text.startsWith(d.name));
+  const startsAnswer = (text: string) => THE_REST.test(text) || numberedAs(text) !== null || KEYED.test(text) || open.some((d) => !isNumberName(d.name) && text.startsWith(d.name));
   const parts: string[] = [];
   let from = 0;
   for (const m of line.matchAll(next)) {
-    const before = line.slice(from, m.index).trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
-    if (!startsAnswer(before)) continue;
+    const said = line.slice(from, m.index);
+    const before = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
+    const inside = said.replace(/^\s*[(\[][^)\]]*[)\]]/, "").replace(/[^()[\]]/g, "").replace(/\(\)|\[\]/g, "");
+    if (!startsAnswer(before) || /[(\[]/.test(inside) || POINTS.test(said)) continue;
     parts.push(before);
     from = m.index;
   }
@@ -729,33 +756,56 @@ function answersIn(line: string, open: OpenDecision[]): string[] {
 function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false): SortedWords {
   const byName = new Map(open.map((d) => [d.name, d]));
   const asked = pending.needsRuling ?? "";
+  /** The open decision a typed number is: `1` is also D1's, when nothing else has it. */
+  const place = (id: string): string | null => {
+    if (byName.has(id) || !/^\d+$/.test(id)) return byName.has(id) ? id : null;
+    const same = open.filter((d) => /^[A-Z]{1,3}\d+$/.test(d.name) && !/^[QU]\d/.test(d.name) && d.name.replace(/^[A-Z]+/, "") === id);
+    return same.length === 1 ? same[0]!.name : null;
+  };
   /** The open decisions a list of numbers names, or null when it names one that isn't open. */
   const numbersIn = (ids: string): string[] | null => {
-    const names = ids.toUpperCase().match(/[QU]?\d+/g)!.map((id) => id.replace(/^0+(?=\d)/, ""));
+    const typed = idsIn(ids);
+    const names = typed.map(place);
     // A function's or routine's spec is prose: a number gw didn't find there still goes to Build, and answers nothing it did find.
-    if (!buildsFunction(state.deliverable) && !names.every((id) => byName.has(id) || (/^Q/.test(id) && namesQuestion(asked, id)))) return null;
-    for (const [, a, b] of ids.matchAll(/(\d+)\s*[-–]\s*(\d+)/g)) for (const d of open) if (/^\d+$/.test(d.name) && +d.name > +a! && +d.name < +b!) names.push(d.name);
-    return names.filter((id) => byName.has(id));
+    const known = names.every((n, i) => n || (/^Q\d/.test(typed[i]!) && namesQuestion(asked, typed[i]!)));
+    if (!known && !(buildsFunction(state.deliverable) && typed.every((id) => /\d/.test(id)))) return null;
+    const spans = typed.length === 2 && /\s*(?:[-–]|\bto\b)\s*/i.test(ids.replace(/\b[a-z]{1,3}-(?=\d)/gi, "")) ? [[0, 1]] : [...ids.matchAll(/(\d+)\s*[-–]\s*(\d+)/g)].map(([, a, b]) => [typed.indexOf(numberName(a!)), typed.indexOf(numberName(b!))]);
+    for (const [a, b] of spans) {
+      const [from, to] = [names[a!], names[b!]];
+      if (!from || !to) continue;
+      const numbers = [from, to].every((n) => /^\d+$/.test(n));
+      const at = (n: string) => open.findIndex((d) => d.name === n);
+      for (const [i, d] of open.entries()) if (isNumberName(d.name) && (numbers ? /^\d+$/.test(d.name) && +d.name > +from && +d.name < +to : i > at(from) && i < at(to))) names.push(d.name);
+    }
+    return [...new Set(names.filter((n) => n !== null))];
   };
   /** What the words name that is open, and what they say about it; null when they name nothing open. */
   const read = (text: string): { label: string; names: string[]; answer: string } | null => {
-    if (open.length && THE_REST.test(text)) return { label: "", names: [], answer: text };
+    if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || /^yes\b/i.test(d.recommendation ?? ""))))) return { label: "", names: [], answer: text };
     for (const d of open) {
-      const said = !isNumber(d.name) && text.startsWith(d.name) ? NAMED.exec(text.slice(d.name.length)) : null;
+      const said = !isNumberName(d.name) && text.startsWith(d.name) ? NAMED.exec(text.slice(d.name.length)) : null;
       if (said) return { label: d.name, names: [d.name], answer: said[1] ?? said[2]! };
     }
-    const numbered = NUMBERED.exec(text) ?? LISTED.exec(text);
+    const numbered = numberedAs(text);
     if (numbered) {
-      const names = numbersIn(numbered[1]!);
-      return names && { label: numbered[1]!, names, answer: numbered[2] ?? numbered[3]! };
+      const names = numbersIn(numbered.ids);
+      return names && { label: numbered.ids.replace(/^(?:question|decision|ruling)\s+|[()[\]#]/gi, ""), names, answer: numbered.answer };
     }
     // A key the planner's text names, or any key when requirements.json can't be read, goes to Build too.
     const keyed = KEYED.exec(text);
     return keyed && (asked.includes(keyed[1]!) || pending.unreadable) ? { label: keyed[1]!, names: pending.unreadable ? [UNREADABLE] : [], answer: keyed[2] ?? keyed[3]! } : null;
   };
 
+  const starts = new Set(linesOf(words).flatMap((line) => answersIn(line, open)).flatMap((text) => read(text)?.names ?? []));
+  /** The other open numbers a ruling may answer too: "1. yes 2. no", or "1: opted in 2: no" when nothing else answers 2. */
+  const joined = (text: string, answer: string): string[] =>
+    open.filter((d) => {
+      const name = d.name.replace(/\W/g, "\\$&");
+      return (/^[\w.]+\.\s/.test(text) && new RegExp(`\\s${name}\\.\\s`).test(answer)) || (!starts.has(d.name) && isNumberName(d.name) && new RegExp(`\\s${name}\\s*[:=]\\s`).test(answer.replace(/\([^)]*\)/g, "")));
+    }).map((d) => d.name);
+
   const given: { text: string; names: string[]; answer: string; rest: boolean }[] = [];
-  const sorted: SortedWords = { rulings: [], answers: new Map(), rest: [], refused: [], unsettled: [] };
+  const sorted: SortedWords = { rulings: [], answers: new Map(), rest: [], refused: [], unsettled: [], unplaced: [] };
   const holder = new Map<string, number>();
   for (const line of linesOf(words)) {
     const stands = letStand(asIs, line);
@@ -766,12 +816,14 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
       const why = !said || rest ? null
         : CLOCK.test(text) ? "clock"
         // "1. yes 2. no" and "1. cap at 2. Then weekly" look the same.
-        : /^\d+\.\s/.test(text) && open.some((d) => new RegExp(`\\s${d.name.replace(/\W/g, "\\$&")}\\.\\s`).test(said.answer)) ? "joined"
+        : joined(text, said.answer).length ? "joined"
+        // The file has two of each number: "1: yes; 2: no; 1: 25" can be both sections' answers, or a change of mind.
+        : said.names.some((n) => byName.get(n)!.numberedBy === "repeated" && holder.has(n) && given[holder.get(n)!]?.answer !== said.answer) ? "twice"
         : !takes || !/[\p{L}]/u.test(said.answer) ? unsettled(said.answer)
         : said.names.some((n) => byName.get(n)!.recommendation === null) ? "none"
-        : said.names.some((n) => notToApprove(byName.get(n)!)) ? "against" : null;
+        : said.names.some((n) => !byName.get(n)!.follow) ? "against" : null;
       if (said && why) {
-        sorted.unsettled.push({ line: text, name: said.label, why });
+        sorted.unsettled.push({ line: text, name: said.label, names: why === "joined" ? [...said.names, ...joined(text, said.answer)] : said.names, why });
         // It takes back an earlier answer.
         for (const n of said.names) holder.set(n, -1);
       } else if (said && (stands || !asksToWait(text))) {
@@ -779,19 +831,29 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
         given.push({ text, names: said.names, answer: said.answer, rest });
         continue;
       }
+      // A ruling on a number gw doesn't know is never dropped: once the person lets it stand, Build reads it too.
+      const stray = said ? null : numberedAs(text);
+      if (stray && open.some((d) => d.asked) && /\d|^\W*[a-z]\W*$/i.test(stray.ids) && !CLOCK.test(text) && unsettled(stray.answer) === null) {
+        sorted.unplaced.push(text);
+        if (stands) {
+          given.push({ text, names: [], answer: stray.answer, rest: false });
+          continue;
+        }
+      }
       sorted.rest.push(text);
       if (!stands) sorted.refused.push(text);
     }
   }
   // "rest as recommended" is for what has no ruling of its own, wherever it stands.
   const restAt = given.findIndex((g) => g.rest);
-  if (restAt >= 0) for (const d of open) if (!holder.has(d.name) && canFollow(d) && d.asked) (holder.set(d.name, restAt), given[restAt]!.names.push(d.name));
+  if (restAt >= 0) for (const d of open) if (!holder.has(d.name) && d.follow && d.asked) (holder.set(d.name, restAt), given[restAt]!.names.push(d.name));
   const some = given.some((g) => !g.rest && g.names.length);
   given.forEach((g, i) => {
     const held = g.names.filter((n) => holder.get(n) === i);
     for (const n of held) sorted.answers.set(n, g.rest ? "as recommended" : g.answer);
     // Written out when it no longer covers all it says, or reads as if it covered what was ruled on alone.
-    const whole = g.rest ? open.every((d) => !d.asked || holder.get(d.name)! >= 0) && !(some && /\ball\b|everything(?! else)|^as\b/i.test(g.text)) : held.length === g.names.length;
+    const other = g.names.some((n) => !idsIn(numberedAs(g.text)?.ids ?? n).includes(n)) && idsIn(numberedAs(g.text)?.ids ?? "").length === 1;
+    const whole = other ? false : g.rest ? open.every((d) => !d.asked || holder.get(d.name)! >= 0) && !(some && /\ball\b|everything(?! else)|^as\b/i.test(g.text)) : held.length === g.names.length;
     if (whole) return void (g.rest && i !== restAt ? 0 : sorted.rulings.push(g.text));
     for (const n of held) sorted.rulings.push(g.rest || /^as recommended/i.test(g.answer) ? `${n} as recommended` : `${n}: ${g.answer}`);
   });
@@ -839,7 +901,7 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
   // Any audience cut may turn out to be empty; nothing else that can be ruled on depends on Clay.
   const recorded: PendingRulings = gate === "A" ? pendingRulings(f, state) : { needsRuling: null, blocked: [] };
   const others = gate === "A" ? loadCutCounts(playDir(f, state)).filter((c) => !recorded.emptyCuts?.some((e) => e.name === c.name)) : [];
-  sort(recorded, others.map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, asked: false })));
+  sort(recorded, others.map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, follow: false, asked: false })));
   const live = liveCuts(f, state, gate);
   if (live.justEmptied.length && words) {
     // Shown first: words typed before the person could see it can't be their ruling on it. The new counts stay recorded, so the next approval has seen them.
@@ -869,8 +931,9 @@ const UNSETTLED: Record<Unsettled["why"], string> = {
   stop: "says no to the whole play",
   clock: "reads as a clock time",
   joined: "runs several numbers together (put ; between them)",
+  twice: "is a second answer to a number the file uses more than once",
   none: "takes a recommendation the planner didn't give",
-  against: "takes a recommendation not to approve",
+  against: "takes a recommendation that says no, waits or sets a condition",
 };
 
 /** The refusal of words that aren't a yes or a ruling, or of rulings that leave something open: what gw read, what still needs an answer, and the commands to choose from. */
@@ -881,14 +944,15 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const still = missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.` : "";
   const settled = { settled: sorted.rulings, open: missing.map((d) => d.name) };
   // What the person ruled on stays as typed; what they left out takes the recommendation, or waits for their words.
-  const leftOpen = new Set(sorted.unsettled.flatMap((u) => (/^\d+$/.test(u.name) || !/[-–,&]/.test(u.name) ? [u.name.toUpperCase()] : u.name.match(/\d+/g)!)));
-  const asks = missing.filter((d) => !canFollow(d) || leftOpen.has(d.name.toUpperCase()));
-  const unasked = sorted.unsettled.map((u) => u.name).filter((n) => !/^[qu]?\d/i.test(n) && !missing.some((d) => d.name === n));
+  // Next to a ruling gw can't place, a recommendation filled in could contradict it: each open one waits for their words.
+  const leftOpen = new Set(sorted.unsettled.flatMap((u) => u.names));
+  const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length);
+  const unasked = sorted.unsettled.filter((u) => !numberedAs(`${u.name}: x`)).map((u) => u.name).filter((n) => !missing.some((d) => d.name === n));
   const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
 
   if (sorted.unsettled.length) {
     const what = sorted.unsettled.map((u) => `"${u.line}" ${UNSETTLED[u.why]}`).join(", ");
-    const names = [...new Set(sorted.unsettled.map((u) => (/^[qu]?\d/i.test(u.name) ? `question ${u.name}` : u.name)))];
+    const names = [...new Set(sorted.unsettled.map((u) => (numberedAs(`${u.name}: x`) ? `question ${u.name}` : u.name)))];
     const others = sorted.rest.filter((l) => !sorted.unsettled.some((u) => u.line === l));
     return new WordsRefused(
       `Nothing was approved: ${what}, so ${names.join(" and ")} still need${names.length === 1 ? "s" : ""} your decision, and approving ${approvingDoes(state, gate)}.${still}`,
@@ -910,7 +974,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
       { ...settled, left: sorted.rest },
     );
   }
-  const isnt = withAsIs.rest.length ? `isn't a plain yes${open.some((d) => d.asked) ? " or a ruling that starts with the number or key of an open decision" : ""}` : "asks for a wait, which an approval can't keep";
+  const isnt = withAsIs.rest.length || sorted.unplaced.length ? `isn't a plain yes${open.some((d) => d.asked) ? " or a ruling that starts with the number or key of an open decision" : ""}` : "asks for a wait, which an approval can't keep";
   const why = `Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
   const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
   const what = canStand
@@ -956,8 +1020,14 @@ export interface ApprovalComment {
 function ruledOn({ open, answers }: { open: OpenDecision[]; answers: Map<string, string> }): ApprovalComment["rulings"] {
   return open.filter((d) => answers.has(d.name)).map((d) => {
     const said = answers.get(d.name)!;
-    return { name: d.name, question: decisionText(d), ruling: classifyReply(said) === "default" && d.recommendation ? `as recommended: ${d.recommendation}` : said };
+    return { name: d.name, question: decisionText(d), ruling: classifyReply(said) === "default" && d.recommendation ? `as recommended: ${d.quoted ? `"${d.recommendation}"` : d.recommendation}` : said };
   });
+}
+
+/** For Build, which question each number is, when the numbers are gw's and not the file's. The planner's words, so readers of the person's own cut them off (personsWords). */
+function questionsByNumber(open: OpenDecision[]): string {
+  const own = ownNumbers(open);
+  return own ? `\n${QUESTIONS_HEADING}\n\ngw numbered the questions itself, because the file's own numbers don't name each one. The numbers in the rulings above are these. The text is the planner's, not a ruling.\n\n${open.filter((d) => isNumberName(d.name)).map((d) => `- ${decisionText(d)}${d.recommendation === null ? "" : ` (${d.quoted ? "the planner wrote" : "recommended"}: ${d.recommendation})`}`).join("\n")}\n` : "";
 }
 
 /** What became of an approval's words: null when there were none, or only a yes. */
@@ -1389,7 +1459,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const answering = answers.length ? `which answer ${answers.join(" and ")}` : "which answer the open decisions in the spec";
     writeAtomic(
       join(playDir(f, ref), "feedback", `gate-A-rulings-${Date.now()}.md`),
-      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec.\n\n${rulings.join("\n")}\n`,
+      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec.\n\n${rulings.join("\n")}\n${questionsByNumber(read?.open ?? [])}`,
     );
   }
 

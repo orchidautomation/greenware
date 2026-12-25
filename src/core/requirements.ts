@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
+import { personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
 import { type Question, QuestionsFile } from "./schemas.ts";
@@ -116,7 +117,7 @@ function hasRulingCitation(dir: string, citation: string): boolean {
     if (!/^(?:gate-|accepted-).+\.md$/.test(name)) return false;
     try {
       const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`\\b${escaped}\\b`).test(readFileSync(join(feedback, name), "utf8"));
+      return new RegExp(`\\b${escaped}\\b`).test(personsWords(readFileSync(join(feedback, name), "utf8")));
     } catch {
       return false;
     }
@@ -185,7 +186,7 @@ export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment =
   if (!file) return was;
   const blocked = new Set(file.requirements.filter((r) => r.status === "blocked").map((r) => r.key));
   const feedback = join(dir, "feedback");
-  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).map((n) => readFileSync(join(feedback, n), "utf8")) : [])].join("\n");
+  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).map((n) => personsWords(readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
   return was.filter((k) => !blocked.has(k) && !said.includes(k));
 }
 
