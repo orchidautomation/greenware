@@ -6,6 +6,7 @@ import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, reconcile
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
+import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
@@ -438,6 +439,8 @@ interface AudienceChange {
   entityType: "people" | "companies";
   saved: unknown;
   reviewed: unknown;
+  /** The saved filter is the same short filter as an older gw wrote it, with text for a value of another type. */
+  textForm?: boolean;
 }
 
 /** Other plays of the client that run on an audience: changing its filter changes theirs too. */
@@ -451,11 +454,20 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
   return [...new Set([...(made ? [made] : []), ...using])].filter((p) => p !== refString(ref)).sort();
 }
 
+/** Gate A stops before it changes a saved audience the person didn't name. `command` approves again with every one of them named. */
+export class AudienceConsentError extends FactoryError {
+  constructor(message: string, readonly command: string | undefined) {
+    super(message);
+  }
+}
+
 export interface AudienceConsent {
   /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
   report?: (line: string) => void;
+  /** The approval as it was typed, with these saved audiences named instead. */
+  approveWith?: (updateAudiences: string[]) => string;
 }
 
 export interface Setup {
@@ -508,19 +520,19 @@ export function applySetup(
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
   const shared = sharedFilterErrors(planned, refString(ref));
   if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
-  const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
-    if (typeof a.filter !== "string") return null;
-    const [, field, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;
-    return { field: field!, value: value! };
-  };
-  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string): unknown => {
+  const mistyped = fieldFilterErrors(planned);
+  if (mistyped.length) throw new FactoryError(`${mistyped.join(" ")} Reject and replan. No prerequisites were created.`);
+  const symbolicFilter = (a: Prereqs["audiences"][number]) => fieldFilter(a.filter);
+  /** The filter Clay gets. `asText` is how a short filter was written before ORCHID-747, whatever the field's type. */
+  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string, asText = false): unknown => {
     const symbolic = symbolicFilter(a);
     if (!symbolic) return a.filter;
     const dp = DATA_PATH[a.entityType];
+    const type = asText ? "text" : wanted.get(fieldKey(a.entityType, symbolic.field))!.dataType;
     return {
       type: "GroupOp",
       combinationMode: "And",
-      items: [{ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], operator: "Equal", value: symbolic.value, entityType: dp.entity }],
+      items: fieldConditions(type, symbolic.value)!.map((c) => ({ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], ...c, entityType: dp.entity })),
     };
   };
 
@@ -530,10 +542,10 @@ export function applySetup(
   const saved = new Map<string, string>();
   const symbolicReuse: Array<{ a: Prereqs["audiences"][number]; id: string }> = [];
   const reused: AudienceChange[] = [];
-  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown) => {
+  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown, textForm = false) => {
     if (!live || typeof live !== "object") throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: Clay returned no filter for audience ${id}. No prerequisites were created.`);
     if (reused.some((r) => r.id === id && !sameFilter(r.reviewed, reviewed))) throw new FactoryError(`prereqs.json: two entries give audience ${id} different filters; it has one. No prerequisites were created.`);
-    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed });
+    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed, textForm });
     saved.set(a.entityType + ":" + a.name, id);
   };
   for (const entityType of ["people", "companies"] as const) {
@@ -614,7 +626,8 @@ export function applySetup(
     const fieldId = ids.get(fieldKey(a.entityType, symbolic.field));
     // No field id means no filter to compare or update to.
     if (!fieldId) throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: it already exists, but this play hasn't created the field "${symbolic.field}" it filters on. Choose a new audience name in Plan. No prerequisites were created.`);
-    reuse(a, id, (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter, filterFor(a, fieldId));
+    const live = (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter;
+    reuse(a, id, live, filterFor(a, fieldId), sameFilter(live, filterFor(a, fieldId, true)));
   }
 
   // A saved audience changes only when the person names it: show what would be replaced, and both sizes, first.
@@ -632,18 +645,22 @@ export function applySetup(
       if (typeof n !== "number") throw new FactoryError(`Gate A can't count audience ${c.id} (${c.name}), so it can't show what the change does. No prerequisites were created.`);
       return n;
     };
-    const savedCount = size(["--audience-id", c.id]);
+    // Clay may not count text against a field of another type. The change only corrects that, so the count isn't needed to judge it.
+    const uncounted = c.textForm && clayx(["audiences", "records", "search-count", "--entity-type", c.entityType, "--audience-id", c.id], o).exitCode !== 0;
+    const savedCount = uncounted ? null : size(["--audience-id", c.id]);
     const reviewedCount = size(["--filter", JSON.stringify(c.reviewed)]);
     const others = otherPlaysUsing(f, ref, c.id);
     const lines = [
-      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount === null ? "(can't be counted)" : savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      ...(c.textForm ? ["  the same cut, which an older Greenware saved with its value as text: the reviewed filter gives it in the field's own type"] : []),
       ...filterDiff(c.saved, c.reviewed),
       ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
     ];
     return { ...c, savedCount, reviewedCount, lines };
   });
   if (changes.some((c) => !consented.has(c.id))) {
-    throw new FactoryError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`);
+    const ids = [...new Set(changes.map((c) => c.id))];
+    throw new AudienceConsentError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${ids.map((id) => `--update-audience ${id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`, consent.approveWith?.(ids));
   }
 
   // Existing tables.
