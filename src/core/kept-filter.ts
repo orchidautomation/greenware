@@ -8,10 +8,9 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { FactoryError } from "./fsutil.ts";
-import { writeAtomic } from "./fsutil.ts";
+import { FactoryError, writeAtomic } from "./fsutil.ts";
 import { canonical, keyedHash, MISSING_SECRET_HINT } from "./integrity.ts";
-import { eachString, hideClay, hidePeople, holdsMarker, marker } from "./private-data.ts";
+import { hideClay, hidePeople, holdsMarker, marker } from "./private-data.ts";
 
 /** A target list this long is a list of accounts, not a rule. */
 const A_LIST = 5;
@@ -148,6 +147,3 @@ export function rawFacts<T extends { collectedAt: string; audiences: Lists }>(pa
   const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => (holdsMarker(JSON.stringify(a.filter ?? null)) ? { ...a, filter: filters[a.id] ?? null } : a))]));
   return { ...facts, audiences };
 }
-
-/** A text's emails and phone numbers hidden too, for a record that is committed. */
-export const hidePeopleIn = <T>(value: T): T => eachString(value, hidePeople) as T;

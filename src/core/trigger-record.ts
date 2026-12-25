@@ -9,7 +9,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { FactoryError } from "./fsutil.ts";
 import { canonical, keyedHash, MISSING_SECRET_HINT } from "./integrity.ts";
-import { hideFilter, hidePeopleIn } from "./kept-filter.ts";
+import { hideFilter } from "./kept-filter.ts";
 import { hideClay } from "./private-data.ts";
 
 type Settings = Record<string, unknown>;
@@ -22,7 +22,7 @@ export interface TriggerRecord {
 }
 
 /** Settings a person may read, with nothing private in them. */
-export const shownSettings = (raw: Settings, root: string): Settings => hidePeopleIn(hideFilter(hideClay(raw), root));
+export const shownSettings = (raw: Settings, root: string): Settings => hideFilter(hideClay(raw), root);
 
 /** Every path under `raw` whose value `shown` changed, as deep as both still have the same shape. */
 function hiddenPaths(raw: unknown, shown: unknown, path: string[] = []): Array<[path: string, value: unknown]> {
