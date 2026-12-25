@@ -244,7 +244,7 @@ const ASKED = "# Needs a ruling\n\n1. Keep the 25 cap per seed? Recommended: yes
 const UNDECIDED = [
   "?", "??", "-", "...", "…", "!", "🛑", "❌", "👎", "x", "X", "ask the client", "I'll ask the client first", "not sure", "not sure, maybe EMEA", "25, ask the client", "idk", "tbd", "TBC", "tbd: tbd", "maybe", "undecided", "pending", "not yet", "noch nicht", "ask Sam",
   "I haven't decided", "I haven’t decided yet", "still thinking", "I'm still thinking about it", "come back to me", "I'll come back to you", "Sam decides", "the client will decide", "depends on the client", "it depends", "tbd by legal", "[your ruling]", "not approved", "cancel this play",
-  "<your ruling>", "<your ruling>.", "keep it?", "EMEA only?", "",
+  "<your ruling>", "<your ruling>.", "?, keep it", "keep it?", "EMEA only?", "",
 ];
 /** In a script gw's word lists can't read. */
 const UNREAD = ["まだ", "нет", "아니요", "لا", "EMEA まだ"];
@@ -400,6 +400,8 @@ test("rulings: a blocked requirement and an empty audience cut each need their o
   const said = refusal(() => sayA("1-2 as recommended"));
   expect(said).toContain("Still open: geo.other: Need geo.other (recommended: rec geo.other)");
   expect(said).not.toContain("Need consent.eu");
+  // Asked once, not again under its key.
+  expect(refusal(() => sayA())).not.toContain("Need consent.eu");
   // The other way round too, when the key is the only one in the title.
   expect(refusal(() => sayA("consent.eu: no; geo.other: US"))).toContain("Still open: 2. ");
   liveCount(0);
@@ -447,6 +449,12 @@ test("rulings: the popup keeps what is settled and asks only for the rest", asyn
   ask(THREE);
   await popup(gatesPopup, ["approve", "1: no", "rest as recommended"]);
   expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
+  t.cleanup();
+  // Approving past words that aren't rulings sets only those aside.
+  await atGateA();
+  ask(THREE);
+  await popup(gatesPopup, ["1: no; 2: yes; 3: weekly; check with Sam", "approve", "approve"]);
+  expect(feedback()).toEndWith("\n\n1: no\n2: yes\n3: weekly\n");
 });
 
 test("as-is: the popup and the board refuse a ruling that decides nothing, and don't offer to approve with it", async () => {
