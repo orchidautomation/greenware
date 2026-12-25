@@ -2,10 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision } from "./gates.ts";
+import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { type PlayRef, playDir, readEvents } from "./play.ts";
+import { oneLine, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
@@ -35,6 +36,25 @@ export interface ReviewLine {
 }
 
 const MAX_EVIDENCE = 160;
+
+/**
+ * A line of the review as the person may see it. Agents, Clay and client files name the steps, tables, fields and
+ * findings in it: a line break in one would forge a line of its own ("Audit (audit.json): pass"), an escape code
+ * would repaint the terminal, and a bidi control would reorder the words. Applied to whole lines, where they are put together.
+ */
+function plainLine(text: string): string {
+  const flat = visible(text);
+  // Long padding would push the words after it onto a screen line of their own. The review indents by 6 at most.
+  const indent = /^ {0,6}/.exec(flat)![0];
+  return indent + flat.slice(indent.length).trimStart().replace(/ {4,}/g, " ");
+}
+
+/** An agent's file or message printed whole, such as spec.md in the gates popup: its own lines and spacing stay, escape codes and controls go. */
+export function plainText(text: string): string {
+  return text.split(/\r\n|\n/).map((l) => visible(l.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))).join("\n");
+}
+
+const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
 
 function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -243,10 +263,10 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return [target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])];
+    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [target, ...cost, ...gateBLines(report)];
+  return [...plainLines([target, ...cost]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -261,7 +281,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     } catch {
       parts.push("prereqs.json is unreadable");
     }
-    return parts.join(" · ");
+    return plainLine(parts.join(" · "));
   }
   const r = gateBReport(f, play);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
@@ -272,7 +292,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
   if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
   if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
-  return parts.join(" · ");
+  return plainLine(parts.join(" · "));
 }
 
 export interface GateBAssertion {
@@ -286,6 +306,36 @@ export interface GateBAssertion {
   rowIds: string[];
   fix?: string;
   needsHuman: boolean;
+}
+
+export interface GateAComment {
+  decision: "approved" | "rejected" | "reopened";
+  at: string;
+  text: string;
+  /** Approved with `--as-is`: words that aren't a ruling changed nothing. */
+  asIs?: boolean;
+  /** Assertions that test an answer (`Q1: …`) the comment gives. */
+  testedBy: string[];
+}
+
+/**
+ * Every comment a person made at Gate A, whole: approving, rejecting or reopening. The event log holds them all; the
+ * signed approval is read too, so the comment Gate A was approved with is shown whatever happened to the log.
+ */
+function gateAComments(f: Factory, ref: PlayRef, contract: Contract | null): GateAComment[] {
+  const said: Omit<GateAComment, "testedBy">[] = [];
+  for (const e of readEvents(f, ref)) {
+    const d = e.data as { gate?: unknown; decision?: unknown; comment?: unknown; asIs?: unknown };
+    if (d.gate !== "A" || typeof d.comment !== "string" || !d.comment.trim()) continue;
+    if (e.type === "gate.reopened") said.push({ decision: "reopened", at: e.ts, text: oneLine(d.comment) });
+    else if (e.type === "gate.decided") said.push({ decision: d.decision === "rejected" ? "rejected" : "approved", at: e.ts, text: oneLine(d.comment), asIs: d.asIs === true || undefined });
+  }
+  const signed = loadApproval(f, ref, "A");
+  if (signed?.decision === "approved" && signed.comment?.trim() && !said.some((x) => x.text === oneLine(signed.comment!))) said.push({ decision: "approved", at: signed.at, text: oneLine(signed.comment) });
+  return said.map((x) => {
+    const ids = rulingAnswers(x.text).answers.map((a) => a.id);
+    return { ...x, testedBy: (contract?.assertions ?? []).filter((a) => a.answers?.some((id) => ids.includes(id))).map((a) => a.id) };
+  });
 }
 
 export interface GateBReport {
@@ -303,6 +353,10 @@ export interface GateBReport {
   accepted: { finding: string | null; text: string }[];
   sentToBuild: { finding: string | null; text: string }[];
   fixed: { finding: string | null; text: string }[];
+  /** Everything the person typed at Gate A, oldest first, with the assertions that test the answers in it. No assertion tests the rest of a comment. */
+  gateAComments: GateAComment[];
+  /** What was built, to read those comments against: the draft's steps by name, from the signed snapshot. Empty when it doesn't record them. */
+  builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
   coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
@@ -398,6 +452,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
+    gateAComments: gateAComments(f, ref, contract.value),
+    builtSteps: Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.name).map(([, n]) => n.name),
     otherRulings: rulings.other,
     coverage,
     mismatches: [
@@ -450,6 +506,14 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
     }
   }
+  if (r.gateAComments.length) {
+    lines.push({ text: "What you said at Gate A, word for word (check the draft does it):", tone: "heading" });
+    for (const c of r.gateAComments) {
+      lines.push({ text: `  ${c.decision}${c.asIs ? " as is" : ""} ${c.at.slice(0, 10)}: "${c.text}"` });
+      lines.push(c.testedBy.length ? { text: `     ${c.testedBy.join(", ")} test${c.testedBy.length === 1 ? "s" : ""} your answers in it; no assertion tests anything else in it`, tone: "dim" } : { text: "     no assertion tests it", tone: "warn" });
+    }
+    if (r.builtSteps.length) lines.push({ text: `  What was built, to compare: ${r.builtSteps.join(" · ")}` });
+  }
   if (r.audit) {
     lines.push({ text: `Audit (audit.json): ${r.audit.verdict === "pass" ? "pass" : "changes requested"}${r.audit.findings.length ? `, ${r.audit.findings.length} finding${r.audit.findings.length === 1 ? "" : "s"}` : ""}`, tone: "heading" });
     for (const x of r.audit.findings) lines.push({ text: `  ${x.severity === "blocker" ? "✗" : x.severity === "needs_human" ? "?" : "·"} ${x.id} ${x.severity} [${x.area}] ${cut(x.finding)}${x.fix ? ` → ${cut(x.fix, 100)}` : ""}`, tone: x.severity === "blocker" ? "bad" : x.severity === "needs_human" ? "warn" : "dim" });
@@ -467,5 +531,5 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
     if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
   }
-  return lines;
+  return plainLines(lines);
 }

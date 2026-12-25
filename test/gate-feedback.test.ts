@@ -40,8 +40,8 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "A")).toBeNull();
-  await popup("approve", "Labels arrive next month");
-  expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Labels arrive next month");
+  await popup("approve", "Pilot has no holdout labels");
+  expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Pilot has no holdout labels");
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
   expect(b.statusMessage).toContain("--accept-unverified");
@@ -60,7 +60,7 @@ test("Gate A requests the named holdout before setup; the two waivers are separa
 
 test("reopening Gate A carries its gold waiver reason into the next gate and an empty waiver reuses it", async () => {
   const ref = await gateA(false);
-  const reason = "Labels arrive after the first pilot cohort";
+  const reason = "Pilot cohort, no labels in the CRM";
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: reason });
   setStatus(t.f, loadPlay(t.f, ref), "blocked", "test stop");
   reopenGate(t.f, ref, { gate: "A", comment: "Plan the same audience with the pilot date" });

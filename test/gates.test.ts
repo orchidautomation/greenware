@@ -54,7 +54,7 @@ test("reopening Gate A from a stopped play voids the approval and replans with t
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   // Not stopped yet: refuse.
-  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked or manual/);
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "x" })).toThrow(/blocked, manual or stopped plays\. To change it, stop it first: gw stop .*gw reopen acme\/lookalikes-01 --gate A/);
   setStatus(t.f, loadPlay(t.f, ref), "manual", "Needs a human: A2");
   expect(() => reopenGate(t.f, ref, { gate: "A", comment: " " })).toThrow(/needs a comment/);
   reopenGate(t.f, ref, { gate: "A", comment: "Batch 25. No read-back nodes." });
@@ -179,7 +179,7 @@ esac
   t.f.config.clay = "live";
   process.env.GW_CLAY_BIN = bin;
   try {
-    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "Approve regardless" })).toThrow(error);
+    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "yes" })).toThrow(error);
   } finally {
     if (previous === undefined) delete process.env.GW_CLAY_BIN;
     else process.env.GW_CLAY_BIN = previous;
@@ -288,13 +288,15 @@ test("Gate A approved with rulings: the ruling is on the approval and in feedbac
 
 test("gw reject --approve at Gate A: replans with the ruling and approves the replan", async () => {
   const { ref, runner } = await atGateAWithRuling();
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: don't waive; hold customers\nPlan limit: cap 25 -> 10", approveReplan: true });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: "1: keep the never-contact-customers rule\nPlan limit: cap 25 -> 10", approveReplan: true });
   expect(existsSync(join(playDir(t.f, ref), "needs-ruling.md"))).toBe(false); // answered by the feedback
   const p = await advance(t.f, ref, { runner: limitPlanner(runner), maxSteps: 1 }); // Plan reruns without raising anything new
   expect(p.stage).toBe("build");
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
-  const ev = readEvents(t.f, ref).filter((e) => e.type === "gate.decided").at(-1)!;
-  expect(String(ev.data.comment)).toContain("1: don't waive; hold customers");
+  // The ruling goes on the rejection the planner reads; the standing approval covers the limit line and names only that.
+  const [sent, approved] = readEvents(t.f, ref).filter((e) => e.type === "gate.decided").slice(-2);
+  expect(String(sent!.data.comment)).toContain("1: keep the never-contact-customers rule");
+  expect(String(approved!.data.comment)).toEndWith("): Plan limit: cap 25 -> 10");
 });
 
 test("--approve on an approval or at Gate B is refused", async () => {

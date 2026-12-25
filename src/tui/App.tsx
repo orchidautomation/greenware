@@ -4,12 +4,13 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { decideGate } from "../core/gates.ts";
+import { approvalWords, decideGate, joinWords, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
-import { createPlay } from "../core/play.ts";
-import { answerQuestion } from "../core/questions.ts";
+import { createPlay, loadPlay } from "../core/play.ts";
+import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
+import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -60,8 +61,47 @@ function fit(s: string, w: number): string {
   return s.length > w ? `${s.slice(0, w - 1)}…` : s.padEnd(w);
 }
 
+/**
+ * A list's cursor, kept on the row the person chose and not on a row number: the list is read again every second, and
+ * another process can take a row out from under it. When the chosen row is gone nothing is chosen, so no key acts on
+ * whatever slid into its place, until the person moves.
+ */
+function createCursor(keys: () => string[]) {
+  const [key, setKey] = createSignal<string | null>(null);
+  let last = 0;
+  const index = () => {
+    const i = key() === null ? -1 : keys().indexOf(key()!);
+    if (i >= 0) last = i;
+    return i;
+  };
+  const pick = (i: number) => {
+    const k = keys()[i];
+    if (k !== undefined) setKey(k);
+  };
+  return {
+    key,
+    index,
+    pick,
+    move(by: 1 | -1) {
+      const i = index();
+      // From a row that is gone, down goes to the row now in its place and up to the one before.
+      const to = i >= 0 ? i + by : by > 0 ? last : last - 1;
+      pick(Math.max(0, Math.min(to, keys().length - 1)));
+    },
+    /** After the person's own decision took their row off the list, the row after it. */
+    advance(before: string[], was: string) {
+      if (index() >= 0) return;
+      const i = before.indexOf(was);
+      const next = [...before.slice(i + 1), ...before.slice(0, i).reverse()].find((k) => keys().includes(k));
+      if (next !== undefined) setKey(next);
+    },
+  };
+}
+
+const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
+
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean; open: string[] } } | { kind: "idea"; client: string };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -74,13 +114,12 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const [model, setModel] = createSignal<BoardModel>(loadBoard(f, Date.now(), props.client));
   const [tick, setTick] = createSignal(0);
   const [view, setView] = createSignal<View>(props.client ? "client" : "board");
-  // The cursor starts on the play that matters now, not the first row (ORCHID-303).
-  const [sel, setSel] = createSignal(initialSelection(model().rows));
-  const [inboxSel, setInboxSel] = createSignal(0);
   const [tab, setTab] = createSignal<DetailTab>("Now");
   const [mode, setMode] = createSignal<Mode>({ kind: "normal" });
   const [draft, setDraft] = createSignal("");
   const [flash, setFlash] = createSignal("");
+  /** What a person must read in full (a refusal and its command, which answers changed): it stays until the next key. */
+  const [notice, setNotice] = createSignal("");
   const dims = useTerminalDimensions();
   const renderer = useRenderer();
   /** How the document tabs draw markdown: accents and weights only, so any terminal theme stays readable. */
@@ -123,44 +162,96 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const refresh = () => {
     setModel(loadBoard(f, Date.now(), props.client));
     setTick((n) => n + 1);
+    startCursors();
   };
   const timer = setInterval(refresh, props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const current = () => rows()[Math.min(sel(), Math.max(0, rows().length - 1))];
   const inbox = createMemo(() => (tick(), inboxItems(f, props.client)));
   const gates = () => rows().filter((r) => r.play.status === "gate");
+  const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
+  const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
+  const questions = createCursor(() => inbox().map(questionKey));
+  /** Put a cursor that was never placed on its first row: the play that matters now (ORCHID-303), the first question. */
+  function startCursors() {
+    if (plays.key() === null && rows().length) plays.pick(view() === "gates" ? 0 : initialSelection(rows()));
+    if (questions.key() === null && inbox().length) questions.pick(0);
+  }
+  startCursors();
+  const current = () => rows().find((r) => r.ref === plays.key());
   /** The play the detail panel shows: the selected question's in the inbox, else the selected play. */
   const shown = () => {
-    if (view() === "inbox") return inbox()[inboxSel()]?.play ?? null;
-    const r = view() === "gates" ? gates()[Math.min(sel(), Math.max(0, gates().length - 1))] : current();
+    if (view() === "inbox") return inbox()[questions.index()]?.play ?? null;
+    const r = view() === "gates" ? gates()[plays.index()] : current();
     return r?.play ?? null;
   };
   const detail = createMemo((): DetailLine[] => {
     tick();
     if (view() === "client" && props.client) return clientLines(f, props.client);
     const play = shown();
-    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: "No plays yet. Press n to drop in a raw idea.", tone: "dim" as const }];
+    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: !rows().length ? "No plays yet. Press n to drop in a raw idea." : (view() === "inbox" ? inbox() : view() === "gates" ? gates() : rows()).length ? GONE : "Nothing here needs you.", tone: "dim" as const }];
   });
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;
   let questionList: ScrollBoxRenderable | undefined;
-  createEffect(() => playList?.scrollChildIntoView(`play-${sel()}`, { align: "nearest" }));
-  createEffect(() => questionList?.scrollChildIntoView(`question-${inboxSel()}`, { align: "nearest" }));
+  createEffect(() => playList?.scrollChildIntoView(`play-${plays.index()}`, { align: "nearest" }));
+  createEffect(() => questionList?.scrollChildIntoView(`question-${questions.index()}`, { align: "nearest" }));
 
   const say = (msg: string) => {
     setFlash(msg);
     setTimeout(() => setFlash(""), 4000);
   };
-  const act = (fn: () => void, ok: string) => {
+  /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
+  const act = (fn: (report: (line: string) => void) => void, ok: string) => {
+    const lines: string[] = [];
     try {
-      fn();
+      fn((line) => lines.push(line));
       say(ok);
+      setNotice(lines.join("\n"));
     } catch (e) {
-      say(`✗ ${(e as Error).message}`);
+      const message = (e as Error).message;
+      say(`✗ ${message}`);
+      setNotice(message);
     }
     refresh();
+  };
+
+  /** Answer a question the person is looking at, unless someone else answered it since the list was read: never replace their answer. */
+  const answer = (ref: string, qid: string, text: string | null, ok: string) => {
+    const [client, id] = ref.split("/") as [string, string];
+    const before = inbox().map(questionKey);
+    let recorded = false;
+    act((report) => {
+      const now = loadQuestions(f, { client, id })?.questions.find((x) => x.id === qid);
+      if (now && now.status !== "open") throw new Error(`${qid} was answered meanwhile (${now.answer ?? now.status}); left as it is.`);
+      answerQuestion(f, { client, id }, qid, text, { report });
+      recorded = true;
+      props.actions.kick({ client, id });
+    }, ok);
+    if (recorded) questions.advance(before, `${ref} ${qid}`);
+  };
+
+  const reject = (ref: string, gate: "A" | "B", comment: string) => {
+    const [client, id] = ref.split("/") as [string, string];
+    act((report) => {
+      decideGate(f, { client, id }, { gate, decision: "rejected", comment, report });
+      props.actions.kick({ client, id });
+    }, `Rejected at Gate ${gate}`);
+  };
+
+  /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
+  const holdWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused) => {
+    // The rulings that hold are kept as rulings, so none of them is set aside with the words that don't.
+    const { settled, left, open } = e.parts;
+    const words = [...new Set([...linesOf(m.refused?.words ?? ""), ...left])].join("; ");
+    setMode({ ...m, comment: joinWords(...settled) || undefined, refused: { words, canStand: e.canStand, open } });
+    setNotice([
+      e.why,
+      settled.length ? `Your rulings so far: "${settled.join("; ")}"` : "",
+      words ? `Your words: "${oneLine(words)}"` : "",
+      `${e.canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
+    ].filter(Boolean).join("\n"));
   };
 
   const submit = (value: string) => {
@@ -169,27 +260,49 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     setMode({ kind: "normal" });
     setDraft("");
     if (m.kind === "answer") {
-      const [client, id] = m.ref.split("/") as [string, string];
-      act(() => {
-        answerQuestion(f, { client, id }, m.qid, text ? text : null);
-        props.actions.kick({ client, id });
-      }, text ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
+      answer(m.ref, m.qid, text ? text : null, text && !takesDefault(text) ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
     }
     if (m.kind === "approve") {
-      if (text.toLowerCase() !== "approve") return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       const [client, id] = m.ref.split("/") as [string, string];
-      act(() => {
-        decideGate(f, { client, id }, { gate: m.gate, decision: "approved" });
+      const typed = text.toLowerCase();
+      const held = m.refused;
+      if (held && ["r", "reject"].includes(typed)) return joinWords(m.comment, held.words) ? reject(m.ref, m.gate, joinWords(m.comment, held.words)) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
+      if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
+      // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
+      if (held && !held.canStand && !held.open.length && typed === "approve") {
+        setMode(m);
+        return say("Not approved: your words leave a decision open. Type your ruling, or reject or cancel.");
+      }
+      const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
+      if (!stands && typed !== "approve") {
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, m.comment);
+        // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
+        if (words && "refused" in words) return holdWords(m, words.refused);
+        setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
+        // Rulings typed in several goes add up. Words before them that aren't rulings stay on record as set aside.
+        if (words && "comment" in words) return void setMode({ ...m, comment: words.comment, refused: held?.words || words.open.length ? { words: held?.words ?? "", canStand: !words.open.length, open: words.open } : undefined });
+        if (held) setMode(m);
+        return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
+      }
+      // Bound to the review shown when the confirm step opened, as the popup's approval is.
+      const kept = held?.words ? (stands ? held.words : setAside(held.words)) : undefined;
+      const comment = joinWords(m.comment, kept) || undefined;
+      let refused: WordsRefused | undefined;
+      act((report) => {
+        if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
+        try {
+          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs: kept ? [kept] : undefined, expectedArtifactHash: m.hash, report });
+        } catch (e) {
+          if (e instanceof WordsRefused) refused = e;
+          throw e;
+        }
         props.actions.kick({ client, id });
       }, `Approved Gate ${m.gate} for ${m.ref}`);
+      if (refused) holdWords(m, refused);
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
-      const [client, id] = m.ref.split("/") as [string, string];
-      act(() => {
-        decideGate(f, { client, id }, { gate: m.gate, decision: "rejected", comment: text });
-        props.actions.kick({ client, id });
-      }, `Rejected at Gate ${m.gate}`);
+      reject(m.ref, m.gate, text);
     }
     if (m.kind === "idea" && text) {
       act(() => {
@@ -200,6 +313,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   useKeyboard((key) => {
+    if (mode().kind === "normal") setNotice("");
     // The approve confirm reads keys itself: an input element would also receive the "a" that opened it.
     if (mode().kind === "approve") {
       if (key.name === "escape") {
@@ -207,7 +321,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         setDraft("");
       } else if (key.name === "return" || key.name === "enter") submit(draft());
       else if (key.name === "backspace") setDraft((d) => d.slice(0, -1));
-      else if (!key.ctrl && !key.meta && key.sequence.length === 1) setDraft((d) => d + key.sequence);
+      else if (!key.ctrl && !key.meta && /^[^\p{Cc}]+$/u.test(key.sequence)) setDraft((d) => d + key.sequence);
       return;
     }
     if (mode().kind !== "normal") {
@@ -221,40 +335,35 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "q" || (key.ctrl && k === "c")) return props.actions.quit();
     if (k === "1") return setView("board");
     if (k === "2") return setView("inbox");
-    if (k === "3") return (setView("gates"), setSel(0));
+    if (k === "3") return (setView("gates"), plays.pick(0));
     if (k === "4" && props.client) return setView("client");
     // On the client panel, enter opens the selected play's Now panel.
     if (view() === "client" && (k === "return" || k === "enter")) return (setView("board"), setTab("Now"));
-    const list = view() === "inbox" ? inbox().length : view() === "gates" ? gates().length : rows().length;
-    if (k === "j" || k === "down") return view() === "inbox" ? setInboxSel((i) => Math.min(i + 1, Math.max(0, list - 1))) : setSel((i) => Math.min(i + 1, Math.max(0, list - 1)));
-    if (k === "k" || k === "up") return view() === "inbox" ? setInboxSel((i) => Math.max(0, i - 1)) : setSel((i) => Math.max(0, i - 1));
+    const cursor = view() === "inbox" ? questions : plays;
+    if (k === "j" || k === "down") return cursor.move(1);
+    if (k === "k" || k === "up") return cursor.move(-1);
     if (k === "l" || k === "right" || k === "tab") return setTab((t) => DETAIL_TABS[(DETAIL_TABS.indexOf(t) + 1) % DETAIL_TABS.length]!);
     if (k === "h" || k === "left") return setTab((t) => DETAIL_TABS[(DETAIL_TABS.indexOf(t) + DETAIL_TABS.length - 1) % DETAIL_TABS.length]!);
     if (k === "n") {
-      const client = props.client ?? current()?.play.client ?? listClients(f)[0];
+      const client = props.client ?? plays.key()?.split("/")[0] ?? listClients(f)[0];
       if (!client) return say("No clients yet: gw client add <id>");
       return setMode({ kind: "idea", client });
     }
     if (view() === "inbox") {
-      const item = inbox()[inboxSel()];
-      if (!item) return;
-      if (k === "return" || k === "enter") return setMode({ kind: "answer", ref: item.ref, qid: item.question.id });
-      if (k === "d") {
-        const [client, id] = item.ref.split("/") as [string, string];
-        return act(() => {
-          answerQuestion(f, { client, id }, item.question.id, null);
-          props.actions.kick({ client, id });
-        }, `Accepted the default for ${item.question.id}`);
-      }
+      const acts = k === "return" || k === "enter" || k === "d";
+      const item = inbox()[questions.index()];
+      if (!item) return acts && inbox().length ? say(GONE) : undefined;
+      if (k === "d") return answer(item.ref, item.question.id, null, `Accepted the default for ${item.question.id}`);
+      if (acts) return setMode({ kind: "answer", ref: item.ref, qid: item.question.id });
       return;
     }
-    const row = view() === "gates" ? gates()[sel()] : current();
-    if (!row) return;
+    const row = view() === "gates" ? gates()[plays.index()] : current();
+    if (!row) return ["a", "x", "r"].includes(k) && (view() === "gates" ? gates() : rows()).length ? say(GONE) : undefined;
     const gate = gateOf(row.play);
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
-      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate) });
+      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate), hash: recordGatePreview(f, row.play, gate) });
     }
     if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
@@ -301,7 +410,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
-    if (m.kind === "approve") return `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? `${m.refused.words ? "as is · " : ""}approve · ` : m.refused.open.length ? `your ruling on ${m.refused.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     return "";
   };
@@ -356,7 +465,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
               <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (questionList = r)}>
                 <For each={inbox()}>
                   {(item, i) => {
-                    const on = () => i() === inboxSel();
+                    const on = () => i() === questions.index();
                     const first = () => i() === 0 || inbox()[i() - 1]!.ref !== item.ref;
                     const count = () => inbox().filter((x) => x.ref === item.ref).length;
                     return (
@@ -407,7 +516,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
             <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (playList = r)}>
               <For each={view() === "gates" ? gates() : rows()}>
                 {(r, i) => {
-                  const on = () => i() === sel();
+                  const on = () => i() === plays.index();
                   const ref = () => fit(r.ref, leftWidth() - 5);
                   return (
                     <box id={`play-${i()}`} flexDirection="column" paddingTop={1}>
@@ -448,6 +557,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         </Show>
       </box>
 
+      <Show when={notice()}>
+        <text fg={C.warn} wrapMode="word" flexShrink={0}>{notice()}</text>
+      </Show>
       <Show when={mode().kind === "approve"}>
         <text fg={C.warn} wrapMode="word">{` ${(mode() as Extract<Mode, { kind: "approve" }>).summary}`}</text>
       </Show>

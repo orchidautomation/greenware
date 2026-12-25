@@ -328,7 +328,7 @@ test("a second play reuses the first play's shared ledger ids, and a replan cann
   expect(loadSetup(t.f, two)?.fields).toEqual(Object.fromEntries(shared.map((s) => [s.name, loadSetup(t.f, one)!.fields[s.name]!])));
   expect(new Set(Object.values(loadSetup(t.f, two)!.fields)).size).toBe(5);
   setStatus(t.f, loadPlay(t.f, one), "manual", "replan");
-  reopenGate(t.f, one, { gate: "A", comment: "Add a sixth routing key.\nPlan limit: cap 25 -> 10", approve: true });
+  reopenGate(t.f, one, { gate: "A", comment: "Add a sixth routing key.\nPlan limit: cap 25 -> 10", approve: true, asIs: true });
   const dir = playDir(t.f, one);
   const rerun = { name: "replan", async runStage() {
     write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });

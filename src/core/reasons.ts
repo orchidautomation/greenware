@@ -1,17 +1,300 @@
 import { FactoryError } from "./factory.ts";
 
-const ACKNOWLEDGEMENTS = new Set([
-  "ok", "okay", "k", "kk", "yes", "y", "yep", "yeah", "yup", "sure", "fine", "good", "great", "right", "correct", "approve", "approved", "agree", "agreed", "accept", "accepted",
-  "lgtm", "ack", "acknowledged", "noted", "proceed", "go", "ahead", "ship", "it", "looks", "sounds", "all", "as", "is", "done", "na", "none", "nothing", "skip", "waive", "waived", "please", "pls", "thanks", "thx",
-]);
+/**
+ * What a person typed, read by code and never by a model: the one place that decides whether a reply is a yes, takes
+ * the default, leaves a question open or says something else. The CLI, the Herdr popup and the board all go through it,
+ * so the same words do the same thing everywhere.
+ */
 
-/** True for text that says nothing a stage could act on: "ok", "yes", "fine", "looks good", "n/a", a stray character. A ruling, waiver or acceptance reason must be more. */
-export function isBareAcknowledgement(text: string): boolean {
-  const words = text.toLowerCase().replace(/n\/a/g, "na").split(/[^a-z0-9]+/).filter(Boolean);
-  return words.join("").length < 3 || words.every((w) => ACKNOWLEDGEMENTS.has(w));
+/**
+ * Every reply that approves, whole. gw never infers a yes (ORCHID-756): two rounds of rules that looked for agreeing
+ * and refusing words inside a sentence were each beaten by the next sentence. A reply that isn't here, whatever its
+ * language, emoji or spelling, is not a yes; approving past it takes `--as-is`. Add a reply only if nobody could mean
+ * anything else by it.
+ */
+const YESES = new Set(
+  `yes|y|yep|yeah|yup|yes...|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
+approve|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
+lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|looks good to go|ok looks good|sounds good|sounds good to me|all good|great work|works for me|fine by me|+1
+go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|ship it|ship it now|publish|please publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
+👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅
+sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|einverstanden|genehmigt|sì|sim|да|はい|是|好|네`.split(/[|\n]/),
+);
+
+/** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
+const isOneYes = (text: string) => {
+  const t = text.trim().toLowerCase();
+  return YESES.has(t) || YESES.has(t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, ""));
+};
+
+/**
+ * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
+ * exclamation mark between them ("looks good, publish it"). Every part must be on the list, so nothing else gets in.
+ */
+export function isYes(text: string): boolean {
+  if (isOneYes(text)) return true;
+  // Thanks, or one 🚀 or 🎉, after a yes adds nothing; on its own it is no yes.
+  const parts = text.trim().replace(/ ?(?:🚀|🎉)$/u, "").replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
+  return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every(isOneYes);
 }
 
-/** Refuses a person's justification that is only an acknowledgement. `what` names the flag or field for the message. */
+/** Lower case, apostrophes dropped ("that's" is one word), then every run of letters and numbers in any script. */
+function wordsOf(text: string): string[] {
+  return text.normalize("NFC").toLowerCase().replace(/n\/a/g, "na").replace(/['’`]/g, "").match(/[\p{L}\p{N}\p{M}]+/gu) ?? [];
+}
+
+const phrase = (text: string) => wordsOf(text).join(" ");
+
+/** Says nothing, and isn't a yes either: politeness, "none", a stray letter. */
+const EMPTY_WORDS = /^(|a|na|none|nothing|nothing (to (add|change)|else)|noted|done|skip|(ok |many )?(thanks|thank you|thx)|please|pls)$/;
+
+/** True for text that says nothing a stage could act on: "ok", "yes, fine", "n/a", "👍", no words at all. A ruling, waiver or acceptance reason must be more; how short it is, or its script, doesn't matter. Only ever a reason to refuse: what approves is isYes. */
+export function isBareAcknowledgement(text: string): boolean {
+  return isYes(text) || text.split(/[.,;:!?\n—–]+| - /).every((clause) => isYes(clause) || EMPTY_WORDS.test(phrase(clause)));
+}
+
+/** Text that is one `<…>` placeholder and nothing else: gw's own printed command, pasted without filling it in. */
+export function isPlaceholder(text: string): boolean {
+  return /^\s*<[^<>]*>\s*$/.test(text);
+}
+
+/** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message. */
+export function rejectPlaceholder(text: string | undefined, what: string): void {
+  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${text.trim()} with your reason.`);
+}
+
+/** Refuses a person's justification that is only an acknowledgement or an unfilled placeholder. `what` names the flag or field for the message. */
 export function requireSubstance(text: string, what: string): void {
+  rejectPlaceholder(text, what);
   if (isBareAcknowledgement(text)) throw new FactoryError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
+}
+
+/**
+ * - `confirm`: only an acknowledgement ("yes", "looks right", "👍"). It confirms a reading, where nothing runs; what approves a gate is isYes.
+ * - `default`: the person leaves it to the default ("-", "you decide", "whatever you think").
+ * - `open`: no answer yet ("idk", "ask the client", "?").
+ * - `earlier`: what was said before ("same as last time").
+ * - `vague`: says something is wrong and not what ("not quite right").
+ * - `change`: everything else, taken as they typed it.
+ */
+export type ReplyKind = "confirm" | "default" | "open" | "earlier" | "vague" | "change";
+
+const DEFAULTS = [
+  /^((take|use|go with|accept|keep) )?(the |your |its )?(defaults?|recommendations?|recommended( one)?)$/,
+  /^skip$/,
+  /^as (you )?recommend(ed)?$/,
+  /^whatever( you (think|want|like|prefer|recommend|suggest|say))?( is| works)?( best| right| fine)?$/,
+  /^(whichever|what) you (think|prefer|recommend|suggest)( is)?( best| right)?$/,
+  /^(you|u) (decide|choose|pick)$/,
+  /^(its |thats )?(your (call|choice|pick)|up to you)$/,
+  /^(i have |ive )?no preference$/,
+  /^(i )?(dont|do not) (care|mind)$/,
+  /^(it )?(doesnt|does not) matter$/,
+  /^either( one)?( is| works)?( fine| ok| okay)?$/,
+];
+
+const OPENS = [
+  /^(idk|dunno|tbd|unsure|unknown yet|no (idea|clue))$/,
+  /^(i )?(really |honestly )?(dont|do not) know( yet)?$/,
+  /^(im |i am )?not (really |entirely |100 )?(sure|certain)( yet| about (this|that)( one)?)?$/,
+  /^(ill |i will |lets |we should |you should |need to |i need to |i have to |have to |let me |please )?(ask|check|check with|confirm with|ask with)( the| my| our)? (client|customer|them|team)( first| about (it|this|that))?$/,
+  /^(ill |i will |let me |need to |i need to )(ask|check|find out|get back to you|confirm)( first| later)?$/,
+  /^(the )?client (knows|needs to (say|decide|confirm))$/,
+];
+
+const EARLIERS = [/^(the |do the )?(same|like|as|same thing)( as| like)? (last time|before|previously|the last (one|time|play)|last play|the previous (one|play)|always|usual)$/, /^the usual$/];
+
+const VAGUES = [
+  /^(no|nope|nah|wrong|incorrect|bad|off|not good|not great|hmm+)$/,
+  /^(this |that |it |its |thats |the (plan|reading|idea) )?(is |are |looks |look |feels |feel |seems |seem |sounds )?(still )?(a bit |a little |slightly |somewhat |all |completely |totally )?(wrong|off|incorrect|bad)$/,
+  /^(this |that |it |its |thats |the (plan|reading|idea) )?(is |are |looks |look |feels |feel |seems |seem |sounds )?(still )?(not|isnt|doesnt (look|feel|seem|sound)|dont (look|feel|seem|sound))( quite| really| entirely| exactly| totally| yet)?( all)? (right|correct|good|it|there|great|what i (want|wanted|meant|mean|asked for|had in mind))$/,
+  /^i (dont|do not) (like|love) (it|this|that|the plan)$/,
+  /^(?!(nothing|none)$)(nothing|none)( here| of (it|this|that|them|these|those))?( (looks?|is|are|seems?|sounds?|feels?|works?))?( (right|correct|good|ok|okay|fine|great|working))?( (here|about (it|this|that)))?$/,
+  /^(something|somethings)( is|s)? (wrong|off|not right|missing)$/,
+  /^(it )?needs (more )?work$/,
+];
+
+const matches = (rules: RegExp[], p: string) => rules.some((r) => r.test(p));
+
+/** "ok, you decide" and "yeah idk" mean what follows the first words. */
+const LEAD_IN = /^((ok|okay|yes|yeah|well|um|uh|hmm|just|honestly|sorry|please|no) )+(?=\S)/;
+/** Politeness after the point: "you decide, thanks". */
+const LEAD_OUT = /( (please|pls|thanks|thx|thank you|sorry))+$/;
+
+export function classifyReply(text: string): ReplyKind {
+  const t = text.trim();
+  if (t === "-") return "default";
+  if (/^[?？¿\s]+$/.test(t) && t) return "open";
+  const kinds = t
+    .split(/[.,;!?\n—–]+| - /)
+    .filter((clause) => phrase(clause))
+    .map((clause): ReplyKind => {
+      const p = phrase(clause);
+      for (const c of [p, p.replace(LEAD_IN, "").replace(LEAD_OUT, "")]) {
+        if (matches(DEFAULTS, c)) return "default";
+        if (matches(OPENS, c)) return "open";
+        if (matches(EARLIERS, c)) return "earlier";
+        if (matches(VAGUES, c)) return "vague";
+      }
+      return isBareAcknowledgement(clause) || isYes(clause.trim().toLowerCase().replace(LEAD_IN, "")) ? "confirm" : "change";
+    });
+  // One clause with content makes the whole reply content: "not sure, maybe EMEA" is recorded as typed.
+  if (kinds.includes("change")) return "change";
+  for (const k of ["default", "earlier", "open", "vague"] as const) if (kinds.includes(k)) return k;
+  return "confirm";
+}
+
+/** Decides nothing as a ruling, though it can answer a question ("Is it live?" "not yet"). */
+const UNDECIDED = [
+  /^(x+|tbc|tbd .+|to ?do|to be (decided|determined|confirmed)|maybe|perhaps|undecided|pending|not (yet|decided|decided yet)|no decision( yet)?|later|(ask|check with) \S+|noch nicht|pas encore|(todavía|aún) no)$/,
+  /^((i|we) )?((have not|havent) decided|(still|im still|we are still|were still|i am still) (thinking|deciding))( yet| about (it|this|that))?$/,
+  /^(ill |i will |lets |please |well |we will )?(come|get) back to (me|you|us|it|this|that)( .*)?$/,
+  /^(?!(you|u) )(\S+ ){1,3}(decides|will decide|to decide|has to decide)$/,
+  /^((it|this|that) )?depends( on .+)?$/,
+];
+/** A no to the whole play, typed as the ruling on one question. */
+const STOPS = /^(not approved|(cancel|stop|kill|scrap|drop|abandon) (this|the|the whole|this whole) (play|plan|workflow))$/;
+
+/**
+ * Why a ruling's text settles nothing, or null when it does. `open`: a placeholder, no words or numbers, a question, or
+ * any part that says it isn't decided ("tbd", "25, ask the client"). `script`: letters gw's word lists can't read, which
+ * could say any of that. `stop`: a no to the whole play. gw never guesses which, so none of them is a ruling.
+ */
+export function unsettled(ruling: string): "open" | "script" | "stop" | null {
+  const text = ruling.replaceAll("\u02bc", "'"); // an apostrophe some keyboards type, in no script of its own
+  if (isYes(text)) return null;
+  if (OTHER_SCRIPT.test(text)) return "script";
+  if (isPlaceholder(text) || /[<[]your [^<>[\]]*[>\]]/i.test(text) || !/[\p{L}\p{N}]/u.test(text) || /\?\W*$/.test(text)) return "open";
+  const parts = text.split(/[.,:=;!?\n—–]+| - /);
+  if (parts.some((part) => STOPS.test(phrase(part)))) return "stop";
+  // "?, 7: yes" starts with no answer.
+  if (!/[\p{L}\p{N}]/u.test(text.split(",")[0]!)) return "open";
+  return parts.some((part) => classifyReply(part) === "open" || matches(UNDECIDED, phrase(part))) ? "open" : null;
+}
+
+/** What a vague "it's wrong" is answered with, once: the four things a play can have wrong. */
+export const WHAT_IS_WRONG = "What is wrong: who it targets, what starts it, where results go, or what it costs?";
+
+/** Refuses a change request that doesn't say what to change, instead of spending a run on it. */
+export function requireSpecific(text: string, retry: string): void {
+  if (classifyReply(text) === "vague") throw new FactoryError(`"${oneLine(text)}" doesn't say what to change, so nothing was recorded. ${WHAT_IS_WRONG} Say it in the same command: ${retry}`);
+}
+
+const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)|\x1b[ -/]*[0-~]/g;
+/** Characters that move the cursor, reorder the line or can't be seen. The joiners emoji and some scripts need (U+200C, U+200D) stay. */
+const UNSEEN = /[\p{Cc}\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+
+/** Text as one line a terminal can be given: without escape codes, control characters or bidi controls; a line break or tab in it is a space. */
+export const visible = (line: string): string => line.replace(ESCAPES, "").replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, " ").replace(UNSEEN, "").replace(/[^\S ]/g, " ");
+
+/** Text on one line, for a sentence or a command a person copies. It may be an agent's (a question, a default), so it is `visible` too. */
+export function oneLine(text: string): string {
+  return visible(text).replace(/\s+/g, " ").trim();
+}
+
+/** The lines of what a person typed, each on its own and clean. `;` ends one too, so words printed in a one-line command read the same way when it is run. */
+export function linesOf(text: string): string[] {
+  return text.split(/[\n;]/).map(oneLine).filter(Boolean);
+}
+
+/** A person's words as one shell argument: in double quotes when that is safe, else in single quotes. */
+export function quoteArg(text: string): string {
+  return /["$`\\!]/.test(text) ? `'${text.replaceAll("'", "'\\''")}'` : `"${text}"`;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// A reason given to approve past a gap (--accept-unverified, --waive-gold): free text, so it can't be on a closed list
+
+/** Letters outside the Latin script: gw's word lists can't read them. */
+const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u;
+
+/** Asks for a wait. Also looked for in a ruling, which may set a limit but can't hold the approval it comes with. */
+const HOLDS =
+  /\b(wait(s|ing)?|hold(s|ing)?|stop(s|ped|ping)?|paus(e|ed|ing)|halt|delay(ed)?|postponed?|until|untill|till?|once|pending|yet)\b|\b(do not|never|don\W?t) (\w+ )?(build|start|run|go|publish|ship|launch|approve|proceed)\b/;
+/** Short month names count only beside a day: "may" and "mar" are words too. */
+const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
+/** Sets a time, a condition or a limit, says who decides or where else to publish, or says no. */
+const LIMITS = new RegExp(
+  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
+);
+/** Says something is lacking, which a bare "no" doesn't: "no deals" could mean "leave the deals out". */
+const LACKS = String.raw`do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|not enough`;
+const AMOUNT = "any|a|enough|real|usable|clean|good";
+const ABOUT = `${AMOUNT}|existing|client|customer|crm|deal|sample`;
+/** Marks data as test data. */
+const MARKS = "past|previous|historical|known|closed[- ]won|closed[- ]lost|won|labell?ed|test|gold|golden|holdout|backtest|outcome";
+const FOR_THIS = "(?: for this (?:play|pilot|client|demo))?";
+const LABELS = "(?:holdouts?|labels?|examples?|backtests?|gold|ground truth|history)";
+const GENERAL = "(?:data|samples?|records?|deals|domains)(?: set)?";
+const TAIL = `(?: exists?| available)?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`;
+/**
+ * Which test data is missing ("no closed-won data yet", "we don't have labelled examples"): what these flags are for, so
+ * it isn't a wait or a no. A word for test labels is enough. A general one ("deals", "records") also needs to be said as
+ * lacking: by LACKS in front, by one of MARKS, or by "yet", "to test on", "exist" or "available" after it. "without" never
+ * does that ("publish without customer data"), so it goes only with test labels, and not with whose they are. Every word in
+ * between is on a list, and the sentence or its clause must end there ("no records to EMEA", "no labels in the CRM - EMEA"
+ * are limits); the rest of the reason is still read.
+ */
+const NO_TEST_DATA = new RegExp(
+  `\\b(?:${[
+    `without(?: (?:${AMOUNT}|${MARKS}))* ${LABELS}(?: (?:rows?|labels?|data|set))?${FOR_THIS}`,
+    `(?:${LACKS}|no)(?: (?:${ABOUT}|${MARKS}))* ${LABELS}(?: (?:rows?|labels?|data|set))?(?: exists?| available)?(?: in (?:the|this|our|your|their) (?:crm|fixture|export|sample|workspace))?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`,
+    `(?:${LACKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
+    `no(?: (?:${ABOUT}))* (?:${MARKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
+    `no(?: (?:${ABOUT}))* ${GENERAL} (?:exists?|available)${FOR_THIS}(?: yet)?`,
+    `no(?: (?:${AMOUNT}))* ${GENERAL}(?= to test (?:on|with|against)\\b|${FOR_THIS} yet\\b)${TAIL}`,
+  ].join("|")})(?= *(?:$|[.,;)]))`,
+  "gm",
+);
+/** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
+const PLAIN_REASON = /^[A-Za-z\u00c0-\u024f0-9\s.,;:!'"’‘“”()&%+/#@_$€£·–—-]*$/;
+
+/** Whether a ruling's words ask to hold the approval off. */
+export const asksToWait = (text: string): boolean => HOLDS.test(text.normalize("NFKC").toLowerCase());
+
+/**
+ * Whether a reason to approve could mean anything but "go ahead". It leans towards yes: a false alarm costs one
+ * `--as-is`, and a miss would publish on "once Sam is back".
+ */
+export function reasonInDoubt(text: string): boolean {
+  const t = text.normalize("NFKC").toLowerCase().replace(NO_TEST_DATA, "data");
+  return !PLAIN_REASON.test(t) || MARKET.test(text) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
+}
+
+/** Region codes, matched as typed: "US" is a market, "tell us" isn't. */
+const MARKET = /\b(US|USA|UK|EU|EEA|EMEA|APAC|LATAM|DACH|ANZ|NAMER|AMER|MEA|GCC)\b/;
+const WHO =
+  /\b(who|geo|geos|geography|region|regions|country|countries|europe|america|canada|germany|france|asia|companies|accounts|customers|contacts|people|leads|prospects|personas?|titles?|vps?|c[a-z]os?|directors?|managers?|industry|industries|segments?|audiences?|icp|employees|headcount|smbs?|mid market|enterprise|enterprises|startups?|competitors?|agencies|partners|saas)\b/;
+const RESTRICTS = /\b(only|just|except|excluding|exclude|unless|without|limit to|not|no|solo|sólo|seulement|sauf|nur|excepto)\b/;
+const HOW = /\b(slack|email|emails|sequences?|sequencer|salesforce|hubspot|crm|tasks?|webhook|http|credits?|costs?|budget|cheaper|spend|hourly|daily|weekly|monthly|schedule|triggers?|runs?|per day|batch|steps?|nodes?|branch|fields?|columns?|owners?|routing|route|scor(e|es|ing)|prompt|waterfall|enrich|enrichment|caps?|per seed)\b/;
+
+/** Whether a change is about who the play targets, which Research settles, rather than how the plan does it. Text gw can't read counts: Research is the earliest stage that could need it. */
+export function changesWho(text: string): boolean {
+  if (rulingAnswers(text).answers.length || OTHER_SCRIPT.test(text)) return true;
+  const p = phrase(text);
+  return MARKET.test(text) || WHO.test(p) || (RESTRICTS.test(p) && !HOW.test(p));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Answers inside a comment: "Q1: EMEA only; Q2: yes add competitors"
+
+export interface RulingAnswers {
+  /** Each `Qn: …`, in the order typed. The last one wins when a question is named twice. */
+  answers: { id: string; text: string }[];
+  /** Questions named with no `Qn: …` of their own. */
+  mentioned: string[];
+}
+
+/** Every `Qn: …` or `Qn = …` in a comment, wherever it stands on the line. An answer ends at the next one, or at the line's end. */
+export function rulingAnswers(comment: string): RulingAnswers {
+  const found = new Map<string, string>();
+  for (const line of comment.split("\n")) {
+    const heads = [...line.matchAll(/(?<![\p{L}\p{N}_])Q(\d+)\s*[:=]\s*/giu)];
+    heads.forEach((h, i) => {
+      const text = line.slice(h.index + h[0].length, heads[i + 1]?.index).replace(/([\s;,]+(and|&))?[\s;,]*$/i, "").trim();
+      if (text) found.set(`Q${Number(h[1])}`, text);
+    });
+  }
+  const named = [...comment.matchAll(/(?<![\p{L}\p{N}_])Q(\d+)(?![\p{L}\p{N}_])/giu)].map((m) => `Q${Number(m[1])}`);
+  return { answers: [...found].map(([id, text]) => ({ id, text })), mentioned: [...new Set(named)].filter((id) => !found.has(id)) };
 }

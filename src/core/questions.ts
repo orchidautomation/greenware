@@ -3,10 +3,12 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { pipelineFor } from "./pipeline.ts";
+import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
-import { withPlayLease } from "./lease.ts";
+import { PlayBusyError, withPlayLease } from "./lease.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
@@ -73,9 +75,111 @@ export function assumedLine(x: Question): string {
   return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${x.answeredBy === "agent" ? "agent" : "default"})`;
 }
 
-/** The words that take a question's default, like `-`: a person who types "default" or "skip" means it. */
+/** The words that take a question's default, like `-`: "default", "skip", "you decide", "whatever you think". */
 export function takesDefault(text: string): boolean {
-  return ["-", "default", "skip"].includes(text.trim().toLowerCase());
+  return classifyReply(text) === "default";
+}
+
+/** Thrown when a reply isn't an answer ("idk", "ask the client"): nothing was recorded and the question stays as it was. */
+export class AnswerLeftOpen extends FactoryError {}
+
+/** The question on one line, for the person to forward to their client as it is. */
+function forwardLine(q: Question): string {
+  return `To ask the client, forward this: ${oneLine(q.question)} (if they have no preference: ${oneLine(q.default)})`;
+}
+
+/**
+ * What the client answered to this same question in its other plays, once per distinct answer. Only the person's own
+ * words count, and only a question worded the same: a near match could be about something else.
+ */
+function earlierAnswers(f: Factory, ref: PlayRef, q: Question): { play: string; answer: string }[] {
+  const same = (s: string) => oneLine(s).toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const out = new Map<string, { play: string; answer: string }>();
+  for (const play of listPlays(f, ref.client)) {
+    if (play.id === ref.id) continue;
+    let theirs: Question[];
+    try {
+      theirs = personAnswers(loadQuestions(f, play));
+    } catch {
+      continue; // another play's unreadable questions.json is that play's problem
+    }
+    for (const x of theirs) {
+      if (same(x.question) !== same(q.question) || !x.answer?.trim() || ["default", "open", "earlier"].includes(classifyReply(x.answer))) continue;
+      if (!out.has(same(x.answer))) out.set(same(x.answer), { play: refString(play), answer: x.answer.trim() });
+    }
+  }
+  return [...out.values()];
+}
+
+/**
+ * A typed reply as the answer to record: their words, the default (`null`), or the client's one earlier answer to the
+ * same question. Throws AnswerLeftOpen for a reply that answers nothing, before anything is written.
+ */
+function readAnswer(f: Factory, ref: PlayRef, q: Question, typed: string): { answer: string | null; note?: string } {
+  const text = typed.trim();
+  rejectPlaceholder(text, `${q.id}'s answer`);
+  const kind = classifyReply(text);
+  if (kind === "default") return { answer: null };
+  const stays = q.status === "open" ? `${q.id} stays open` : `${q.id} keeps its answer (${oneLine(q.answer ?? "")})`;
+  if (kind === "open") throw new AnswerLeftOpen(`${stays}: "${oneLine(text)}" isn't an answer, so nothing was recorded. ${forwardLine(q)}`);
+  if (kind === "earlier") {
+    const found = earlierAnswers(f, ref, q);
+    if (found.length === 1) return { answer: found[0]!.answer, note: `${q.id} takes the client's earlier answer, from ${found[0]!.play}: "${oneLine(found[0]!.answer)}"` };
+    const why = found.length ? `the client gave ${found.length} different answers to this question (${found.map((x) => `"${oneLine(x.answer)}" in ${x.play}`).join("; ")})` : "no other play of this client has an answer to this question";
+    throw new AnswerLeftOpen(`${stays}: "${oneLine(text)}" can't be followed, because ${why}. ${found.length ? "Answer with the one you mean." : forwardLine(q)}`);
+  }
+  return { answer: text };
+}
+
+/**
+ * The command that lets a person change this play now, wherever it is, ending every refusal that would otherwise only
+ * say no. `words` is what they typed, put in the command so nothing has to be typed twice; `answers` says the words
+ * are `Qn: …` lines, which only Research and earlier read.
+ */
+export function changeCommand(play: PlayState, words = "<what to change>", opts: { answers?: boolean; running?: boolean } = {}): string {
+  const ref = refString(play);
+  const comment = `--comment ${quoteArg(oneLine(words))}`;
+  if (play.status === "done") return `This play is finished; to change it, start a new one: gw idea ${play.client} ${quoteArg(`change ${ref}: ${oneLine(words)}`)}`;
+  const order = pipelineFor(play.deliverable).map((s) => s.id);
+  const gateA = order.indexOf("gate_a");
+  const past = gateA >= 0 && order.indexOf(play.stage) > gateA;
+  const stop = `gw stop ${ref}${play.status === "running" || opts.running ? " --force" : ""} --comment "changing the plan"`;
+  if (past) {
+    const reopen = `gw reopen ${ref} --gate A ${comment}`;
+    if (!opts.running && ["stopped", "blocked", "manual"].includes(play.status)) return `To change it: ${reopen}`;
+    if (!opts.running && play.status === "gate" && !opts.answers) return `To change it: gw reject ${ref} --gate B${play.deliverable === "workflow" ? " --to plan" : ""} ${comment}`;
+    return `${play.status === "running" || opts.running ? "Stop it first" : "To change it, stop it first"}: ${stop} && ${reopen}`;
+  }
+  const reject = `gw reject ${ref} --gate A${opts.answers && order.includes("research") ? " --to research" : ""} ${comment}`;
+  if (play.stage === "gate_a" && play.status === "gate") return `To change it: ${reject}`;
+  if (play.stage === "gate_a" && play.status === "stopped") return `Put it back at the gate first: gw retry ${ref} && ${reject}`;
+  // Before Gate A the person's answers are what a new Research reads; anything else they type is Gate A's to take.
+  // One command per answer, and -- before the text: "--defaults" is an answer here, not a flag.
+  const answers = opts.answers ? rulingAnswers(words).answers.map((a) => `gw answer ${ref} ${a.id} -- ${quoteArg(oneLine(a.text))} && `) : [];
+  const again = answers.length ? `${answers.join("")}gw retry ${ref} --from research` : null;
+  if (play.stage === "clarify" && play.status === "waiting_human" && !opts.running) return `Answer its questions first (gw questions ${ref}), then at Gate A: ${reject}`;
+  if (play.status === "running" || opts.running) return again ? `Stop it first: ${stop} && ${again}` : `Stop it first: ${stop} && gw retry ${ref}, then at Gate A: ${reject}`;
+  if (again) return `To change it: ${play.status === "stopped" ? again : `${stop} && ${again}`}`;
+  return `Get it to Gate A first: gw ${play.status === "ready" ? "run" : "retry"} ${ref}, then: ${reject}`;
+}
+
+/**
+ * Refuses a decision that is only a person's when it comes from inside a stage session, as gw accept does: the engine sets
+ * these for a stage's agent alone, so the agent can't approve its own plan. The agent's shell allowlist is not the only guard.
+ */
+export function refuseInStage(what: string): void {
+  if (!process.env.GW_STAGE && !process.env.GW_PLAY && !process.env.GW_STAGE_PROOF) return;
+  throw new FactoryError(`${what} is a person's to decide, so nothing was changed: it requires a person at the terminal, outside a play stage. Run it from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.`);
+}
+
+/** `fn` under the play's lease; when another process runs the play, the refusal says to stop it first, and what to run then. */
+export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean }, fn: () => T): T {
+  try {
+    return withPlayLease(f, ref, fn);
+  } catch (e) {
+    if (!(e instanceof PlayBusyError)) throw e;
+    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${changeCommand(loadPlay(f, ref), words, { ...opts, running: true })}`);
+  }
 }
 
 /**
@@ -87,13 +191,6 @@ export function takesDefault(text: string): boolean {
 function answerWindow(play: PlayState): "clarify" | "later" | null {
   if (play.stage === "clarify") return play.status === "waiting_human" || play.status === "stopped" ? "clarify" : null;
   return play.status === "stopped" && ["research", "spec", "plan", "gate_a"].includes(play.stage) ? "later" : null;
-}
-
-function refuseOutsideWindow(play: PlayState, what: string): never {
-  const ref = refString(play);
-  throw new FactoryError(
-    `${ref} is at ${play.stage} · ${play.status}; ${what} while Clarify waits for answers, or after gw stop and before Gate A is approved (gw stop ${ref} --comment "…", answer, then gw retry ${ref} --from research).`,
-  );
 }
 
 /** How the person changes an assumed answer where the play is now, or null once it no longer can. */
@@ -164,29 +261,32 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
 }
 
 /**
- * Record a person's answer, or take the question's default (`answer` null, `-`, "default" or "skip").
+ * Record a person's answer, or take the question's default (`answer` null, or words that say so: see takesDefault).
+ * A reply that answers nothing ("idk") throws AnswerLeftOpen and records nothing; "same as last time" records the
+ * client's one earlier answer and quotes it through `report`.
  * Answers can be given and changed while Clarify waits for them or is stopped, and after `gw stop` before
  * Gate A is approved (see answerWindow); a replaced answer stays in the question's history. Marking an answer
  * `standing` says it holds for every later play of the client: Gate B records it as precedent. Runs under the
  * play's lease, so it can't race a stage that rewrites questions.json. When no open questions remain, a
  * waiting play becomes ready to continue.
  */
-export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean } = {}): QuestionsFile {
-  return withPlayLease(f, ref, () => {
+export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; report?: (line: string) => void } = {}): QuestionsFile {
+  refuseInStage("An answer");
+  const words = answer?.trim() ? `${id}: ${answer.trim()}` : `${id}: <your answer>`;
+  return withLeaseToChange(f, ref, words, { answers: true }, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
     if (!q) throw new FactoryError("This play has no questions.");
     const item = q.questions.find((x) => x.id === id);
     if (!item) throw new FactoryError(`No question ${id}`);
-    const window = answerWindow(play);
-    if (!window) {
-      if (item.status === "open") refuseOutsideWindow(play, "questions are answered");
-      const hint = item.answeredBy === "human" ? null : changeAssumed(play, id);
-      throw new FactoryError(`${id} is already ${item.status}${hint ? `; change it with ${hint}` : ""}`);
+    if (!answerWindow(play)) {
+      const state = item.status === "open" ? `${id} wasn't answered: answers are taken while Clarify waits for them, and ${refString(play)} is at ${play.stage} · ${play.status}` : `${id} is already ${item.status}`;
+      throw new FactoryError(`${state}. ${changeCommand(play, words, { answers: true })}`);
     }
-    const typed = answer !== null && !takesDefault(answer) ? answer.trim() : null;
     if (answer !== null && !answer.trim()) throw new FactoryError("Answer is empty");
+    const read = answer === null ? { answer: null } : readAnswer(f, ref, item, answer);
+    const typed = read.answer;
     if (opts.standing && !typed) throw new FactoryError("A standing answer is the person's own words; the default can't be marked standing.");
     if (item.status !== "open") {
       item.history = [...(item.history ?? []), { status: item.status, answer: item.answer ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
@@ -204,11 +304,14 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     save(f, ref, q);
     appendEvent(f, ref, "question.answered", { id, by: item.answeredBy, standing: item.standing, replaced: item.history?.at(-1)?.answer }, "clarify");
     resumeIfAnswered(f, ref, q);
+    // With --json, console.log is stderr, so stdout stays one JSON object.
+    if ("note" in read && read.note) (opts.report ?? console.log)(read.note);
     return q;
   });
 }
 
 export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
+  refuseInStage("Taking the defaults");
   return withPlayLease(f, ref, () => {
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
@@ -273,31 +376,66 @@ export function addReadingQuestion(f: Factory, ref: PlayRef, correction: string)
   appendEvent(f, ref, "question.answered", { id: `Q${next}`, by: "human", reading: true }, "clarify");
 }
 
+/** What a rejection or reopening did with one answer (`Q1: …`) in its comment. `message` is the line a person reads. */
+export interface AnswerRuling {
+  id: string;
+  /** Whether questions.json holds the person's answer now. */
+  applied: boolean;
+  message: string;
+}
+
 /**
- * A Gate A rejection back at Decompose, Research or Spec may carry answers as lines like `Q3: EMEA only`. Each one
- * replaces the answer it changes, as the person's own answer: an assumed default, the agent's answer, or what the
- * person said earlier (people change their minds after a call; their latest words bind, the old ones stay in
- * history). Only a person rejects a gate, so these are always their words. Returns the ids it replaced.
+ * A Gate A rejection (or reopening) back at Decompose, Research or Spec may carry answers: `Q1: EMEA only; Q3: yes`.
+ * Each one replaces the answer it changes, as the person's own: an assumed default, the agent's answer, or what the
+ * person said earlier (people change their minds after a call; their latest words bind, the old ones stay in history).
+ * Only a person rejects a gate, so these are always their words. Returns one entry per question the comment names,
+ * saying what it is now or why it didn't change, so nothing they typed is dropped without a word.
  */
-export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by: string): string[] {
+export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by: string): AnswerRuling[] {
+  const { answers, mentioned } = rulingAnswers(comment);
   const q = loadQuestions(f, ref);
-  if (!q) return [];
-  const replaced: string[] = [];
-  for (const line of comment.split("\n")) {
-    const m = /^\s*(Q\d+)\s*[:=]\s*(\S.*)$/i.exec(line);
-    const item = m && q.questions.find((x) => x.id === m[1]!.toUpperCase());
-    if (!m || !item || item.status === "open") continue;
-    if (item.answeredBy === "human" && item.answer?.trim() === m[2]!.trim()) continue;
-    item.history = [...(item.history ?? []), { status: item.status, answer: item.answer ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
-    item.status = "answered";
-    item.answer = m[2]!.trim();
-    item.answeredBy = "human";
+  const rulings: AnswerRuling[] = [];
+  const say = (id: string, applied: boolean, message: string) => void rulings.push({ id, applied, message });
+  let changed = false;
+  for (const a of answers) {
+    const item = q?.questions.find((x) => x.id === a.id);
+    if (!q || !item) {
+      say(a.id, false, `${a.id} not applied: this play has no such question. It stays in your comment as feedback.`);
+      continue;
+    }
+    let read: ReturnType<typeof readAnswer>;
+    try {
+      read = readAnswer(f, ref, item, a.text);
+    } catch (e) {
+      if (!(e instanceof FactoryError)) throw e;
+      say(a.id, false, `${a.id} not applied. ${e.message}`);
+      continue;
+    }
+    const was = item.answer;
+    const next = read.answer ?? item.default;
+    const author = read.answer === null ? ("default" as const) : ("human" as const);
+    if (item.status !== "open" && item.answeredBy === author && was?.trim() === next) {
+      say(a.id, true, `${a.id} already says that: ${oneLine(next)}`);
+      continue;
+    }
+    if (item.status !== "open") item.history = [...(item.history ?? []), { status: item.status, answer: was ?? "", answeredBy: item.answeredBy ?? "default", standing: item.standing || undefined, replacedAt: nowIso() }];
+    item.status = author === "human" ? "answered" : "assumed";
+    item.answer = next;
+    item.answeredBy = author;
     item.standing = undefined;
-    replaced.push(item.id);
-    appendEvent(f, ref, "question.answered", { id: item.id, by: "human", ruling: by }, "clarify");
+    changed = true;
+    say(a.id, true, `${read.note ? `${read.note}\n` : ""}${a.id} now: ${oneLine(next)}${author === "default" ? " (its default)" : ""}${was ? ` (was: ${oneLine(was)})` : ""}`);
+    appendEvent(f, ref, "question.answered", { id: item.id, by: author, ruling: by }, "clarify");
   }
-  if (replaced.length) save(f, ref, q);
-  return replaced;
+  for (const id of mentioned) say(id, false, `${id} not changed: you name it without an answer. To change it, write ${id}: <your answer>`);
+  if (q && changed) save(f, ref, q);
+  return rulings;
+}
+
+/** Refuses a comment holding gw's own `Qn: <your answer>` unfilled, before anything is written. */
+export function rejectPlaceholderAnswers(comment: string): void {
+  const empty = rulingAnswers(comment).answers.find((a) => isPlaceholder(a.text));
+  if (empty) throw new FactoryError(`${empty.id}'s answer must be real text, so nothing was recorded. Replace ${empty.text} with your answer.`);
 }
 
 /**

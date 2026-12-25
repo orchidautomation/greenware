@@ -139,7 +139,7 @@ gw questions acme/champions-01
 gw answer acme/champions-01 Q1 "Contact roles on closed-won opps in the last 24 months plus NPS 9-10; 2 signals minimum; LinkedIn URL required"
 gw answer acme/champions-01 --defaults
 gw show acme/champions-01                        # Gate A: graph, prereqs.json, golive.md, cost
-gw approve acme/champions-01 --gate A --comment "Batch of 6 a week; budget stays at 600/month"
+gw approve acme/champions-01 --gate A
 gw show acme/champions-01                        # Gate B: verification.md, accepted findings
 gw approve acme/champions-01 --gate B
 ```
@@ -149,7 +149,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/champions-01 --gate A --comment "Batch of 6 a week; budget stays at 600/month" --waive-gold "practice run"
+gw approve acme/champions-01 --gate A --waive-gold "practice run"
 gw approve acme/champions-01 --gate B --accept-unverified "practice run"
 ```
 

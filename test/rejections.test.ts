@@ -237,7 +237,7 @@ test("a reading correction while Clarify waits re-runs Decompose too; an approve
   expect(p).toMatchObject({ deliverable: "segment", stage: "gate_a", status: "gate" });
   correctReading(t.f, ref, "No: a workflow after all");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "decompose", status: "ready" });
-  expect(() => correctReading(t.f, ref, "again")).toThrow("gw reopen");
+  expect(() => correctReading(t.f, ref, "again")).toThrow('gw run acme/rd, then: gw reject acme/rd --gate A --comment "again"');
 }, 30_000);
 
 test("the reading shows the deliverable kind and the blueprint", async () => {
@@ -422,18 +422,18 @@ test("a person who changes their own answer at Gate A gets the new one bound, an
   await advance(t.f, ref, { runner: scripted });
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   const q1 = () => loadQuestions(t.f, ref)!.questions.find((q) => q.id === "Q1")!;
-  // Back to Plan (the default) never changes answers: the person hears so instead of believing it did.
-  const toPlan = gw("reject", "acme/rej", "--gate", "A", "--comment", "Q1: US only, 200-2000 employees", "--no-run");
+  // Back to Plan, on purpose, never changes answers: the person hears so instead of believing it did.
+  const toPlan = gw("reject", "acme/rej", "--gate", "A", "--to", "plan", "--comment", "Q1: US only, 200-2000 employees", "--no-run");
   expect(toPlan.code).toBe(0);
-  expect(toPlan.out).toContain("Q1: unchanged; answers change only on a rejection back to Research, Spec or Decompose");
+  expect(toPlan.out).toContain("Q1 not applied to your answers: Plan doesn't read them again");
   expect(q1().answer).toBe("US + UK, 100-500 employees");
   expect(gw("run", "acme/rej").code).toBe(0);
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
-  // Back to Research: their latest words replace their earlier ones, which stay in history.
-  const toResearch = gw("reject", "acme/rej", "--gate", "A", "--to", "research", "--comment", "Q1: US only, 200-2000 employees\nQ9: n/a", "--no-run");
+  // Back to Research (where answers send it when no stage is named): their latest words replace their earlier ones, which stay in history.
+  const toResearch = gw("reject", "acme/rej", "--gate", "A", "--comment", "Q1: US only, 200-2000 employees\nQ9: n/a", "--no-run");
   expect(toResearch.code).toBe(0);
   expect(toResearch.out).toContain("Q1 now: US only, 200-2000 employees (was: US + UK, 100-500 employees)");
-  expect(toResearch.out).toContain("Q9: no such question in this play");
+  expect(toResearch.out).toContain("Q9 not applied");
   expect(q1()).toMatchObject({ answer: "US only, 200-2000 employees", answeredBy: "human" });
   expect(q1().history?.at(-1)).toMatchObject({ answer: "US + UK, 100-500 employees", answeredBy: "human" });
   // The re-run stages take the new answer as the person's own: none of them is flagged for changing it.

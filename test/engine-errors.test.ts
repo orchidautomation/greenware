@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -37,15 +37,15 @@ async function answeredPlay(runner: Runner) {
   return ref;
 }
 
-test("a throw while leaving Plan for Gate A (an approval record Gate A can't read) blocks the play with retry as the next step", async () => {
-  // Plan ends with an unreadable approvals/A.json, so moveOn's loadApproval throws on the way to Gate A. (A contract
+test("a throw while leaving Plan for Gate A (a setup record Gate A can't read) blocks the play with retry as the next step", async () => {
+  // Plan ends with an unreadable setup.json, so moveOn's loadSetup throws on the way to Gate A. (A contract
   // Gate A can't read no longer gets this far: Plan's own check (ORCHID 564) and the shared-artifact check (ORCHID 568)
-  // refuse it as a flawed attempt. Approvals are engine records outside that check, read as Gate A opens.)
+  // refuse it as a flawed attempt. An unreadable approval counts as not approved (ORCHID-756, typed-words.test.ts).
+  // setup.json is an engine record outside that check, read as Gate A opens.)
   const runner = new FaultyRunner(async (ctx, ran) => {
     const r = await ran();
     if (ctx.stage === "plan") {
-      mkdirSync(join(ctx.dir, "approvals"), { recursive: true });
-      writeFileSync(join(ctx.dir, "approvals", "A.json"), "{ not json");
+      writeFileSync(join(ctx.dir, "setup.json"), "{ not json");
     }
     return r;
   });
@@ -61,7 +61,7 @@ test("a throw while leaving Plan for Gate A (an approval record Gate A can't rea
   // The stack is kept for gw logs, not shown in the status.
   expect(readEvents(t.f, ref).some((e) => e.type === "note" && typeof e.data.stack === "string")).toBe(true);
   // A person removes the bad record; retry takes the blocked play on.
-  rmSync(join(playDir(t.f, ref), "approvals", "A.json"), { force: true });
+  rmSync(join(playDir(t.f, ref), "setup.json"), { force: true });
   expect(resetForRetry(t.f, ref).status).not.toBe("blocked");
 });
 

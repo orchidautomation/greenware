@@ -51,7 +51,7 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   expect(view).toContain("10 assumed answers (");
   expect(view).toContain('change one: gw reject acme/many-01 --gate A --to research --comment "Qn: <your answer>"');
   expect(view).not.toContain("Q9 [P2] Should company names");
-  expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed; change it with gw reject acme/many-01 --gate A --to research --comment "Q9: <your answer>"');
+  expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed. To change it: gw reject acme/many-01 --gate A --to research --comment "Q9: Keep the CRM name"');
 });
 
 test("the gates popup shows the assumed answers at Gate A", async () => {
