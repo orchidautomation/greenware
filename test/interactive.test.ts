@@ -33,3 +33,35 @@ test("the onboarding popup adds a client from a domain, signs in when needed, an
     t.cleanup();
   }
 });
+
+test("the onboarding popup: a proposed standard that holds a password isn't accepted or shown, and the client stays set up (ORCHID-757)", async () => {
+  const { clientPopup } = await import("../src/herdr/interactive.ts");
+  const { tempFactory } = await import("./helpers.ts");
+  const { clientDir, loadClient } = await import("../src/core/factory.ts");
+  const { loadStandards } = await import("../src/core/standards.ts");
+  const { writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const t = tempFactory();
+  const secret = ["hunter", "22abc"].join("");
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (...a) => void said.push(a.join(" "));
+  try {
+    const answers = ["https://www.globex.example/", "", "Globex"];
+    let asked = 0;
+    const question = async (q: string) => {
+      if (!q.startsWith("Accept them?")) return answers.shift() ?? null;
+      asked++;
+      writeFileSync(join(clientDir(t.f, "globex"), "standards.proposed.json"), JSON.stringify({ standards: [{ key: "customer.definition", rule: `Log in with password: ${secret}` }] }));
+      return "y";
+    };
+    expect(await clientPopup(t.f, { asker: { question, close: () => {} }, login: () => true })).toBe(0);
+    expect(asked).toBe(1);
+    expect(said.join("\n")).toContain("Not accepted: The proposed customer.definition");
+    expect(said.join("\n")).not.toContain(secret);
+    expect([loadClient(t.f, "globex").name, loadStandards(t.f, "globex")]).toEqual(["Globex", []]);
+  } finally {
+    console.log = log;
+    t.cleanup();
+  }
+});

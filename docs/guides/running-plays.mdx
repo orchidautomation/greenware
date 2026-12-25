@@ -1052,7 +1052,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
   - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.
   - **Graph** draws the workflow in box characters when the drawing fits the pane, top to bottom with wrapped labels if left to right is too wide. A graph that doesn't fit either way (or has many branches joining) shows as an outline: each step, then where it goes, with each branch's label. No label is cut off.
 - **The cursor stays on the play or question you chose** when the list changes under it. If that row was decided somewhere else, keys do nothing until you move with `j` or `k`. Approving is bound to the review you opened: if a file changed meanwhile, nothing is approved and the board names the file.
-- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea, `q` quits.
+- **Other keys:** `j`/`k` move, `r` retries a blocked or manual play, `n` drops in a new idea (one that names another of your clients asks which client it is for first; `esc` starts nothing), `q` quits.
 
 **Now** is the tab the board opens on. It changes with the play's state and ends with the action, as a key and as the command:
 

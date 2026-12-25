@@ -486,7 +486,7 @@ export function loadClient(f: Factory, id: string): ClientConfig {
   // Checking the id first keeps one like ../acme from reading a client.yaml outside clients/.
   if (!ClientConfig.shape.id.safeParse(id).success) throw unknownClient(f, id);
   const path = join(clientDir(f, id), "client.yaml");
-  if (!isThere(path)) throw unknownClient(f, id);
+  if (!isThere(path)) throw lostClients(f).includes(id) ? new FactoryError(`${path} is missing, though the rest of the client is there. Restore it from git.`) : unknownClient(f, id);
   const client = readYaml(path, ClientConfig, "Fix it by hand, or restore it from git.");
   // A folder that arrived any other way than `gw client add` (a copy, a restore, a template) can carry the
   // original's id, and every Clay call, login, standard, holdout and ledger write follows the id, not the folder.
@@ -511,10 +511,23 @@ export function clientIdMismatch(f: Factory, folder: string): string | null {
   }
 }
 
+/** Whether a word is the exact id of a client here, without reading the others. */
+export const isClient = (f: Factory, id: string): boolean => ClientConfig.shape.id.safeParse(id).success && isThere(join(clientDir(f, id), "client.yaml"));
+
 export function listClients(f: Factory): string[] {
   const dir = join(f.root, "clients");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((d) => isThere(join(dir, d, "client.yaml"))).sort();
+}
+
+/** Client folders without the client.yaml that made them one: other files of the client, or its plays, are still there. Damaged, not gone. */
+export function lostClients(f: Factory): string[] {
+  const dir = join(f.root, "clients");
+  const isLost = (id: string) => {
+    if (!ClientConfig.shape.id.safeParse(id).success || isClient(f, id) || !statSync(join(dir, id), { throwIfNoEntry: false })?.isDirectory()) return false;
+    return existsSync(join(f.root, "plays", id)) || readdirSync(join(dir, id)).some((x) => x === "client.yaml" || LEFTOVERS.some(([name]) => name.test(x)));
+  };
+  return existsSync(dir) ? readdirSync(dir).filter(isLost).sort() : [];
 }
 
 export function clayConfigHome(f: Factory, client: ClientConfig): string {

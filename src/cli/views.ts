@@ -2,7 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
-import { type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
+import { damageFrom, type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
@@ -13,7 +13,7 @@ import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
-import { isHeld, movingFrom } from "../core/hold.ts";
+import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
 import { type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
@@ -114,6 +114,14 @@ export function damagedStatusItem(d: PlayDamage, play?: PlayState) {
 export function statusItem(f: Factory, play: PlayState) {
   const damage = playDamage(f, play);
   if (damage) return damagedStatusItem(damage, play);
+  try {
+    return soundItem(f, play);
+  } catch (e) {
+    return damagedStatusItem(damageFrom(f, play, e), play); // a file only this item needs, such as the client's ledger
+  }
+}
+
+function soundItem(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const since = waitingSince(f, play);
   return {
@@ -377,7 +385,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
   if (!n.command) return null;
   const ref = refString(play);
   // Never the bare gw run: a person says which client first, and gw show has both commands.
-  if (isHeld(play)) return { command: `gw show ${ref}`, hint: movingFrom(play) ? "its move was cut short" : "say which client it is for" };
+  if (isHeld(play)) return { command: `gw show ${ref}`, hint: n.command.startsWith("gw run ") ? "say which client it is for" : "its move was cut short" };
   const gate = stageDef(play.stage).gate;
   if (view === "board" && DECIDE.has(n.action)) return { command: `gw show ${ref}`, hint: n.replan ? `Gate ${gate} needs a replan: see why, then reject` : gate && play.status === "gate" ? `review Gate ${gate}, then approve or reject` : "read what it needs you to rule on" };
   // None for a command that decides or keeps a person's words: a # there is theirs (src/core/comments.ts).
