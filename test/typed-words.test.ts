@@ -418,12 +418,10 @@ test("rulings: a function's or routine's open decisions are answered too; one th
     t = tempFactory({ gold: true });
     const fn = new ScriptedRunner(kind);
     const ref = createPlay(t.f, "acme", `Normalize incoming domains as a reusable ${kind}`, { id: "p-01" });
-    const asking = { name: "asking", runStage: async (ctx: Parameters<typeof fn.runStage>[0]) => {
-      const r = await fn.runStage(ctx);
-      if (ctx.stage === "spec") writeFileSync(join(ctx.dir, "spec.md"), readFileSync(join(ctx.dir, "spec.md"), "utf8").replace("## Acceptance criteria", "## Open decisions\n1. What to return when nothing matches? Recommendation: null.\n2. Cap the test at 5 credits? Recommendation: yes.\n## Acceptance criteria"));
-      return r;
-    } };
-    expect(await advance(t.f, ref, { runner: asking })).toMatchObject({ stage: "gate_a", status: "gate" });
+    expect(await advance(t.f, ref, { runner: fn })).toMatchObject({ stage: "gate_a", status: "gate" });
+    // A spec written before a new one had to put its decisions in contract.json.
+    const at = join(playDir(t.f, ref), "spec.md");
+    writeFileSync(at, readFileSync(at, "utf8").replace("## Acceptance criteria", "## Open decisions\n1. What to return when nothing matches? Recommendation: null.\n2. Cap the test at 5 credits? Recommendation: yes.\n## Acceptance criteria"));
     expect(refusal(() => sayA())).toContain("Gate A has decisions only you can make: the spec's open decisions (1, 2)");
     expect(refusal(() => sayA("1: an empty string"))).toContain('--comment "1: an empty string; rest as recommended"');
     sayA("all as recommended");

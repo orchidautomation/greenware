@@ -452,7 +452,7 @@ Build retries on its own. After changing the map, run `gw reopen <client>/<play>
 
 A question the person answered at Clarify is a binding input, and `plan.md` doesn't name it. Plan retries once with the error: the planner cites the question where the plan applies the answer, or, if the plan doesn't follow it, lists it under `## Deviations from your answers` and asks for a ruling in `prereqs.json` `decisions`. If Plan lands in `manual`, `gw retry <client>/<play>`; if the answer itself is what should change, `gw reject <client>/<play> --gate A --to research --comment "Q1: <the new answer>"` once the play reaches Gate A, or answer again before replanning.
 
-### Plan fails: "plan.md lists Q1 under Deviations from your answers, so needs-ruling.md must ask for the person's ruling"
+### Plan fails: "plan.md lists Q1 under Deviations from your answers, so a prereqs.json decision must ask for the person's ruling"
 
 The plan says it doesn't follow the person's answer but doesn't ask them to rule. Every deviation is a question in `prereqs.json` `decisions` that names it (`Q1: …`); Greenware writes `needs-ruling.md` from those, so Gate A stops for the person. A deviation is settled once a Gate A ruling of the person's (an approve or reject `--comment`) names the question; after that a replan may keep it without asking again.
 
@@ -733,6 +733,12 @@ A plan names each node's data paths after `inputs:` and `outputs:`, for example 
 
 `neededBy` is one of `gate_a`, `build`, `verify`, `gate_b`, `launch` or `after_launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `after_launch` is for what can only be done once the workflow is live, like resuming its signal, and is the only one that doesn't hold the publish. `build` needs a `reason`, below.
 
+```txt
+prereqs.json: to-do slack.connect says neededBy "after_launch", but the workflow uses the slack connection, so it is due before go-live. Set neededBy "launch", or "required": false when the workflow does its job without it
+```
+
+This is refused when the plan's own fields say the workflow needs it to run: a required `setting`, a `connection` or a `reason`. Greenware never judges the to-do's words. Gate A and Gate B show every one of these as `after go-live`, so you can see one that belongs earlier and send the plan back.
+
 ### Plan fails: "says neededBy \"build\", but …"
 
 ```txt
@@ -743,7 +749,17 @@ Build stops for a person only when Clay has no connection for an app the workflo
 
 ### Plan fails: "decision … recommends …, whose action is replan"
 
-Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`. `needs-ruling.md is written by Greenware` means the planner wrote that file by hand: Greenware writes it from `decisions`.
+Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`.
+
+- `… but its text reads as a no, a wait or a condition`: the option is marked as fine to approve, and its words say the opposite ("Don't build this", "Only once legal signs"). The words must say what this version does once it's approved.
+- `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
+- `… is blocked in requirements.json and no decision settles it`: a blocked requirement needs one decision with `"settles": "<its key>"`.
+
+A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `needs-ruling.md is written by Greenware` means the planner wrote that file by hand: Greenware writes it from `decisions`.
+
+### "decisions were changed by this stage and have been put back"
+
+You ruled on the plan's decisions at Gate A, and a later stage's agent changed or dropped one in `prereqs.json` or `contract.json`. Greenware puts them back and runs the stage once more. If it lands in `manual`, `gw retry <client>/<play>`. A change made outside a stage stops the play with `the approved spec, contract or plan changed since`: undo it, or review and approve Gate A again.
 
 ### Plan fails on `testCases`
 
@@ -1274,7 +1290,7 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
+The planner has questions for you (the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
 
 `Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
@@ -1283,7 +1299,7 @@ gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
 gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
 
-If the planner listed its questions without numbers, or used a number twice, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
+If an older plan listed its questions without numbers, or used a number twice, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
 
 ### "Nothing was approved: … isn't a plain yes"
 
@@ -1304,6 +1320,7 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
 - `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
+- `… picks an option this version of the plan can't give`: the option needs a new plan, or something done first. Pick another, or reject with your words.
 - `… is a second answer to a number the file uses more than once`: the file's sections each start at 1, so `gw` can't tell which question you mean. Use the numbers after `Still open:`.
 - `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).

@@ -20,15 +20,19 @@ This page covers the five moves, from the lightest to the heaviest. To practice 
 
 ## 1. Rulings at Gate A
 
-When the planner hits a decision that's yours, it writes `needs-ruling.md` instead of guessing. Requirements Research couldn't resolve show as **blocked** in `gw show`. Either way, the gate tells you:
+When the planner hits a decision that's yours, it asks instead of guessing. Requirements Research couldn't resolve show as **blocked** in `gw show`. Either way, the gate tells you:
 
 ```text
 $ gw show acme/rule-01
 …
 the planner needs your ruling (needs-ruling.md):
-  # Needs your ruling
+  # Decisions at Gate A
 
-  1. The seed AE or the candidate territory owner approves? Recommended: seed AE.
+  Answer each by its number, with an option's name or your own words, like `1: seed-ae`. The questions and options are the planner's words.
+
+  1. Who approves a candidate? (`approver`)
+     - Recommended: `seed-ae` The AE of the seed account
+     - Or, in this version: `territory-owner` The owner of the candidate's territory
 …
 next: gw approve acme/rule-01 --gate A --comment "<your rulings>"
 ```
@@ -37,14 +41,14 @@ A plain approval is refused, because approving past an open question would drop 
 
 ```text
 $ gw approve acme/rule-01 --gate A
-gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. The seed AE or the candidate territory owner approves? (recommended: seed AE). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
+gw: Gate A has decisions only you can make: the planner's questions in needs-ruling.md. Nothing was approved. Still open: 1. Who approves a candidate? (recommended: The AE of the seed account). To approve, taking the recommendation where you gave no ruling: gw approve acme/rule-01 --gate A --comment "all as recommended". Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject acme/rule-01 --gate A --comment "<what to change>".
 ```
 
 Every question needs an answer. With several, rule on the ones you'd change and end with `rest as recommended`. Two ways forward:
 
 ```bash
 # The plan is right once your rulings are applied: approve with them. Build follows the rulings where they differ from plan.md.
-gw approve acme/rule-01 --gate A --comment "1: seed AE approves, as recommended"
+gw approve acme/rule-01 --gate A --comment "1: territory-owner"
 
 # The rulings change the plan: replan, and review the new plan at Gate A.
 gw reject acme/rule-01 --gate A --comment "Seed AE approves; fit threshold 65"

@@ -91,9 +91,9 @@ test("a question or an option that says recommend or suggest reaches Verify and 
     const ref = await approved("all as recommended");
     const told = settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id === "decision.tool")!.what;
     expect(told).toBe("Which model do you recommend for scoring, as Clay suggests one?: as recommended: The small one, which Clay's guide recommends for lists under 1,000");
-    // needs-ruling.md no longer matches the plan's decisions one for one: no text is passed on as a ruling on one.
+    // needs-ruling.md is a copy for a person to read: what it says changes nothing that was decided.
     writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Which? Recommended: a\n2. What? Recommended: b\n");
-    expect(settledItems(t.f, loadPlay(t.f, ref)).map((x) => x.id)).toEqual(["gold-waived", "gate-a"]);
+    expect(settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id === "decision.tool")!.what).toBe(told);
   } finally {
     decision = was;
   }

@@ -251,7 +251,7 @@ test("--approve never applies to Gate B", async () => {
 /** What a planner writes to ask for a ruling: a prereqs.json decision, which the engine renders as needs-ruling.md. */
 function askDecision(dir: string, question: string, what: string): void {
   const file = join(dir, "prereqs.json");
-  const decision = { id: "ruling", question, recommended: "yes", options: [{ id: "yes", action: "approve", what }] };
+  const decision = { id: "ruling", question, recommended: "as-asked", options: [{ id: "as-asked", action: "approve", what }] };
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions: [decision] }));
 }
 
