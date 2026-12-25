@@ -8,6 +8,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { overlapLines } from "./overlap.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
@@ -349,10 +350,10 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([...replannedLines(f, play), target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([...replannedLines(f, play), target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...overlapLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];
+  return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost, ...overlapLines(f, play)]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

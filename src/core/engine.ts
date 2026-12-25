@@ -54,6 +54,8 @@ export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
+import { overlapNote, publishInTurn } from "./overlap.ts";
+import { answered as clarifyAnswered, pickUp, voidApproval } from "./pick-up.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, replanByItself } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -396,13 +398,13 @@ function ownedPlay(f: Factory, ref: PlayRef, run: Run, k: AttemptKey): PlayState
   return play;
 }
 
-function finishAttempt(f: Factory, ref: PlayRef, run: Run, k: AttemptKey, outcome: Outcome, errors: string[], sessionId?: string): PlayState {
+function finishAttempt(f: Factory, ref: PlayRef, run: Run, k: AttemptKey, outcome: Outcome, errors: string[], sessionId?: string, also: Partial<PlayState> = {}): PlayState {
   const play = ownedPlay(f, ref, run, k);
   const attempts = [...play.attempts];
   const i = findAttempt(play, k);
   attempts[i] = { ...attempts[i]!, endedAt: nowIso(), outcome, errors, sessionId: sessionId ?? attempts[i]!.sessionId };
   appendEvent(f, ref, "stage.ended", { outcome, errors }, play.stage);
-  return savePlay(f, { ...play, attempts, autoApprove: outcome === "flawed" && k.stage === "plan" ? undefined : play.autoApprove });
+  return savePlay(f, { ...play, ...also, attempts, autoApprove: outcome === "flawed" && k.stage === "plan" ? undefined : play.autoApprove });
 }
 
 /**
@@ -537,8 +539,18 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     noteMadeInOps(f, play);
     return setStatus(f, play, "done", owedSummary(f, play) || undefined);
   }
-  const moved = savePlay(f, { ...play, stage: next });
   const def = stageDef(next);
+  const moved: PlayState = { ...play, stage: next };
+  // The stage and its status in one write. A gate is `ready` until its summary is worked out, so a run killed in between works it out again.
+  if (def.gate) return openGate(f, savePlay(f, { ...moved, status: "ready", statusMessage: `Getting ${def.title} ready` }));
+  if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
+  return setStatus(f, moved, "ready");
+}
+
+/** Put the gate the play is at to the person: what they decide on, worked out from the play's files and Clay as they are now. */
+function openGate(f: Factory, moved: PlayState): PlayState {
+  const play = moved;
+  const def = stageDef(moved.stage, moved.deliverable);
   if (def.gate === "A") {
     const keptReason = keptWaiver(f, moved);
     const lastWaiver = keptReason ? undefined : loadApproval(f, moved, "A")?.waiveGold;
@@ -610,6 +622,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       later.length && `${later.length} to-do${later.length === 1 ? "" : "s"} this plan put before Build ${later.length === 1 ? "is" : "are"} read as due before go-live, so nothing waits for ${later.length === 1 ? "it" : "them"} now: ${later.map((x) => x.key).join(", ")}`,
       declare.length && `to test through ${declare.map((x) => x.name).join(", ")}, say that ${declare.length === 1 ? "it only reads" : "each only reads"} (gw show has the command; nothing waits for it)`,
       lastWaiver && `last reason: ${lastWaiver}`,
+      overlapNote(f, moved),
     ].filter(Boolean);
     setStatus(f, moved, "gate", notes.join(" · "));
     applyAutoApprove(f, moved);
@@ -639,10 +652,10 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       values.length && `gw todo done ${ref} ${values.length === 1 ? values[0]!.key : "<key>"} --value "<value>" && gw reject ${ref} --gate B --to build --comment "use the values I supplied"`,
       free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${free.map((x) => `gw todo done ${ref} ${x.key}`).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
     ].filter(Boolean).join("; ")}` : "";
-    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${warning ? ` · ${warning}` : ""}`);
+    const overlap = overlapNote(f, moved);
+    return setStatus(f, moved, "gate", `${gateBMessage(f, moved)}${tested ? ` · ${tested}` : ""}${waits}${audience}${under ? ` · ${under} finding${plural(under)} under your earlier rulings (gw show)` : ""}${accepted}${fixed}${live}${overlap ? ` · ${overlap}` : ""}${warning ? ` · ${warning}` : ""}`);
   }
-  if (!def.implemented) return setStatus(f, moved, "blocked", `${def.title} is not implemented yet`);
-  return setStatus(f, moved, "ready");
+  throw new Error(`${def.title} is no gate`);
 }
 
 /** The audience each trigger will run on, read from Clay as a person's read, beside the plan's (live-audience.ts). */
@@ -697,8 +710,7 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
   const checkpoint = { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
-  const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
-  return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
+  return setStatus(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint }, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
 
 /**
@@ -732,6 +744,14 @@ function openFindings(f: Factory, play: PlayState, raised: HumanFinding[]): Huma
   return raised.filter((x) => !covered.includes(x));
 }
 
+/** Clarify has asked: the play waits for the person's answers. */
+function waitForAnswers(f: Factory, play: PlayState): PlayState {
+  const open = openQuestions(loadQuestions(f, play)).length;
+  const max = f.config.maxClarifyRounds;
+  const last = play.clarifyRounds >= max ? ", the last: Research starts once they're answered" : "";
+  return setStatus(f, play, "waiting_human", `${open} question${open === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`);
+}
+
 /** Stage-specific consequences of a valid stage result. */
 function afterSuccess(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
@@ -743,13 +763,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "clarify") {
     syncQuestionsMd(f, play);
-    play = savePlay(f, { ...play, clarifyRounds: play.clarifyRounds + 1 });
-    const open = openQuestions(loadQuestions(f, play));
-    if (open.length > 0) {
-      const max = f.config.maxClarifyRounds;
-      const last = play.clarifyRounds >= max ? ", the last: Research starts once they're answered" : "";
-      return setStatus(f, play, "waiting_human", `${open.length} question${open.length === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`);
-    }
+    if (openQuestions(loadQuestions(f, play)).length > 0) return waitForAnswers(f, play);
   }
   if (play.stage === "research") {
     renderRequirementsFiles(dir);
@@ -1005,6 +1019,13 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. Nothing was published`);
     play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
+    if (!r.ok && r.backToGateB) {
+      // The gate first and the approval after it: killed in between, the approval is checked again there, and refused.
+      const back = savePlay(f, { ...play, stage: "gate_b", status: "ready", statusMessage: r.error });
+      voidApproval(f, play, "B", r.error);
+      const opened = openGate(f, back);
+      return setStatus(f, opened, "gate", `${r.error} · ${opened.statusMessage}`);
+    }
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);
     refreshOwedDocs(f, ref);
     noteMadeInOps(f, loadPlay(f, ref));
@@ -1222,7 +1243,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);
-  if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
+  if (def.gate) return openGate(f, play);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
   const order = pipelineFor(play.deliverable).map((p) => p.id);
@@ -1257,8 +1278,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
   }
   if (def.system) {
-    run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
-    return runSystemStage(f, ref);
+    const system = () => {
+      run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
+      return runSystemStage(f, ref);
+    };
+    return play.deliverable === "workflow" ? publishInTurn(f, play, { signal: run.signal, held: () => run.lease.held() }, system) : system();
   }
 
   const recheck = takeRecheck(f, play);
@@ -1589,7 +1613,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
-  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId);
+  // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
+  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
   return afterSuccess(f, play);
 }
 
@@ -1656,8 +1681,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   let stage = play.stage;
   if (from === "verify" && stuckOnRetest(f, play)) {
     // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
-    const moved = savePlay(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: keptOnRetry(play, "verify"), buildLoops: 0 });
-    return setStatus(f, moved, "ready", "Retrying Verify: Build had nothing to change");
+    return setStatus(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: keptOnRetry(play, "verify"), buildLoops: 0 }, "ready", "Retrying Verify: Build had nothing to change");
   }
   if (from) {
     const route = pipelineFor(play.deliverable);
@@ -1692,11 +1716,15 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
  */
 function resumeAnsweredClarify(f: Factory, play: PlayState): PlayState | null {
   if (play.stage !== "clarify") return null;
-  if (lastAttempt(play)?.outcome !== "needs_clarification") return null;
+  const last = lastAttempt(play);
+  // Killed once the round was recorded and before the play moved: nothing ran since, and a round a person starts over has a count of 0.
+  const justAsked = play.clarifyRounds > 0 && last !== undefined && last === play.attempts.filter((a) => a.outcome !== "interrupted").at(-1);
+  if (justAsked && last.outcome === "success") return afterSuccess(f, play);
+  if (last?.outcome !== "needs_clarification") return null;
   const q = loadQuestions(f, play);
-  if (openQuestions(q).length) return null;
   const dir = playDir(f, play);
   if (lastRound(dir)?.round === play.clarifyRounds) return null; // the follow-up round already started
+  if (openQuestions(q).length) return justAsked ? waitForAnswers(f, play) : null;
   if (play.clarifyRounds >= f.config.maxClarifyRounds || !newPersonAnswers(dir, q).length) return moveOn(f, play);
   startFollowUpRound(f, play);
   return null;
@@ -1715,7 +1743,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
   const run = startRun(f, ref, opts.signal);
   try {
     let play = recoverIfRunning(f, loadPlay(f, ref), inspected);
-    if (play.status === "waiting_human" && clarifyAnswered(f, play)) play = setStatus(f, play, "ready", "All questions answered");
+    play = pickUp(f, play);
     if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
       // A standing --approve that Clay's unavailability left unapplied.
       applyAutoApprove(f, play);
@@ -1884,12 +1912,6 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
 /** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
 function stuckOnRetest(f: Factory, play: PlayState): boolean {
   return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && snapshotOf(f, play) !== null;
-}
-
-/** Clarify has asked its questions and none is open any more. */
-function clarifyAnswered(f: Factory, play: PlayState): boolean {
-  const q = loadQuestions(f, play);
-  return play.stage === "clarify" && q !== null && openQuestions(q).length === 0;
 }
 
 /** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
