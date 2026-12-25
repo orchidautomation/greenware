@@ -13,6 +13,8 @@ import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
+/** "yes to all" means "all as recommended" (ORCHID-775), which `main` refused. These are the questions where it could also mean something else, so it still settles nothing. */
+const YES_COULD_BE_EITHER = ["recommends in the question", "a yes, after another recommendation", "a no", "two, both name it"];
 const REF: PlayRef = { client: "acme", id: "p-01" };
 let t: TempFactory;
 const kept = () => join(t.f.root, "at-gate-a");
@@ -100,7 +102,7 @@ const approves = (q: string, r: string, w: string, settles?: string): boolean =>
   return refused === null || (refused.includes("Build would be told exactly this, in your words") && decide(q, r, w, settles, true) === null);
 };
 
-test("whatever main refuses, this refuses", () => {
+test("whatever main refuses, this refuses, but for a yes to all where main takes all as recommended", () => {
   const looser: string[] = [];
   const stricter: string[] = [];
   for (const q of Object.keys(QUESTIONS)) for (const r of Object.keys(RECOMMENDED)) for (const [i, w] of WORDS.entries()) {
@@ -109,13 +111,15 @@ test("whatever main refuses, this refuses", () => {
     if (approved && !onMain) looser.push([q, r, w].join(" | "));
     if (onMain && !approves(q, r, w)) stricter.push([q, r, w].join(" | "));
   }
-  expect(looser).toEqual([]);
+  const all = Object.keys(QUESTIONS).filter((q) => !YES_COULD_BE_EITHER.includes(q)).flatMap((q) => Object.keys(RECOMMENDED).filter((r) => MAIN_APPROVES[q]?.[r]?.includes(2) && !MAIN_APPROVES[q]![r]!.includes(3)).map((r) => [q, r, "yes to all"].join(" | ")));
+  // A question that names the requirement in passing doesn't answer it any more, so its own recommendation counts too: a no or a wait is refused.
+  expect(looser).toEqual(all.filter((x) => !stricter.includes(x.replace("yes to all", "all as recommended"))));
   // main took a requirement's key in a question's title as its answer. The plan now says so itself, in `settles`.
   expect([...new Set(stricter.map((x) => x.split(" | ")[0]))]).toEqual(["named first", "named in brackets", "two, both name it"]);
 });
 
-test("a question that settles the requirement answers it, on the same words as main", () => {
+test("a question that settles the requirement answers it, on the same words as main and on a yes to all", () => {
   for (const r of Object.keys(RECOMMENDED).filter((x) => MAIN_APPROVES["named first"]![x])) {
-    expect([r, WORDS.flatMap((w, i) => (approves("named first", r, w, "consent.eu") ? [i] : []))]).toEqual([r, MAIN_APPROVES["named first"]![r]!]);
+    expect([r, WORDS.flatMap((w, i) => (approves("named first", r, w, "consent.eu") ? [i] : []))]).toEqual([r, [...MAIN_APPROVES["named first"]![r]!, 3].sort()]);
   }
 });
