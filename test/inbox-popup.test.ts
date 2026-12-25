@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test";
 import { advance } from "../src/core/engine.ts";
+import { correctReading } from "../src/core/gates.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { inboxPopup } from "../src/herdr/interactive.ts";
@@ -60,4 +61,30 @@ test("a play that moved on while the popup was open is reported, not a crash", a
   });
   expect(loadPlay(t.f, ref).stage).not.toBe("clarify");
   expect(out).toContain("Q1 was answered meanwhile");
+}, 30_000);
+
+test("a correction of a reading that was corrected elsewhere meanwhile is not recorded over it, and stays on screen", async () => {
+  const ref = await waiting();
+  const said: string[] = [];
+  const log = console.log;
+  console.log = (...a: unknown[]) => void said.push(a.join(" "));
+  try {
+    const keys = ["It is a report, not a workflow"];
+    const question = async () => {
+      if (keys.length) {
+        correctReading(t.f, ref, "Only for EMEA");
+        await advance(t.f, ref, { runner: scripted });
+        expect(loadPlay(t.f, ref).status).toBe("waiting_human");
+      }
+      return keys.shift() ?? null;
+    };
+    await inboxPopup(t.f, { asker: { question, close() {} } });
+  } finally {
+    console.log = log;
+  }
+  const out = said.join(" ").replace(/\s+/g, " ");
+  expect(out).toContain("changed while this popup was open");
+  expect(out).toContain('"It is a report, not a workflow"');
+  expect([loadPlay(t.f, ref).stage, loadPlay(t.f, ref).status]).toEqual(["clarify", "waiting_human"]);
+  expect(JSON.stringify(loadQuestions(t.f, ref))).not.toContain("It is a report");
 }, 30_000);

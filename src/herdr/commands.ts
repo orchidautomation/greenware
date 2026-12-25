@@ -405,6 +405,7 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
     case "idea":
       return ideaPopup(f, (play) => {
         if (usingHerdr(f)) openPlay(f, play);
+        return usingHerdr(f);
       }, { client: scopeClient(popupScope(f, arg)) });
     case "client":
       return clientPopup(f);
