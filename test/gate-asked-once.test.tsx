@@ -74,7 +74,7 @@ async function toGateA(plan: Raw, answers: Record<string, string> = { Q1: WHO, Q
     runStage: async (ctx) => {
       const r = await sample.runStage(ctx);
       const edit = (name: string, change: (x: Raw) => Raw) => writeFileSync(join(ctx.dir, name), JSON.stringify(change(JSON.parse(readFileSync(join(ctx.dir, name), "utf8")))));
-      if (ctx.stage === "clarify") edit("questions.json", (q) => ({ ...q, questions: q.questions.map((x: Raw) => ({ ...x, ...QUESTIONS.find((y) => y.id === x.id) })) }));
+      if (ctx.stage === "clarify") edit("questions.json", (q) => ({ ...q, questions: q.questions.map((x: Raw) => ({ ...x, ...(q.round === 1 && x.status === "open" ? QUESTIONS.find((y) => y.id === x.id) : {}) })) }));
       if (ctx.stage === "plan") edit("prereqs.json", (p) => ({ ...p, ...plan }));
       return r;
     },
