@@ -1,4 +1,5 @@
 import type { Factory } from "./factory.ts";
+import { sha256 } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
 
 /**
@@ -20,6 +21,16 @@ export interface SheetFact {
   state: FactState;
   /** When it was read (ISO). */
   asOf: string;
+  /**
+   * A `proposed` fact whose evidence is plain: every record agrees, or there was nothing to choose. The sheet shows it as
+   * known, without its evidence, and spends its room on the guesses. It still becomes `confirmed` only when a person approves.
+   */
+  settled?: boolean;
+  /**
+   * The breakdown behind another line (the sizes behind a profile). The page counts it and `--all` shows it. A gap or a
+   * question is on the page whatever this says, so nothing that could change the answer is out of sight.
+   */
+  detail?: boolean;
   /** The one question it needs, when the evidence disagrees with what was stated. */
   ask?: { question: string; options: string[]; recommended: string };
 }
@@ -40,4 +51,21 @@ export interface ClientPart {
   section(f: Factory, clientId: string): SheetSection | null;
   /** Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. */
   accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string): void;
+  /**
+   * Fact keys whose correction makes everything read so far out of date (which deals are new business). The sheet hands
+   * such a correction over alone, collects this part and those after it again, and shows the new page; nothing is
+   * approved on the old counts.
+   */
+  rereads?: readonly string[];
+  /** Standards this part writes itself (`icp.company.default`). While it has a section, the rules leave them to it. */
+  standards?: readonly string[];
+}
+
+/**
+ * The hash of a section's facts: what a person reads as true (`says`), a question, and whether it is known at all.
+ * Evidence, counts, dates, `settled` and `detail` are left out, and so is the step from `proposed` to `confirmed`: approving the sheet, or a
+ * count that moved, is no change to approve again.
+ */
+export function factsHash(facts: readonly SheetFact[]): string {
+  return sha256(facts.map((x) => JSON.stringify([x.key, x.says, x.state === "gap", x.ask ?? null])));
 }

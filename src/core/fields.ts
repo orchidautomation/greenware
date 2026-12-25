@@ -2,6 +2,7 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { clayText } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isSharedLedgerField } from "./field-budget.ts";
 import { nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
@@ -172,7 +173,7 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
   if (field.name.startsWith("[GREENWARE] ")) throw new FactoryError(`"${field.name}" is a field Greenware created; the map records the client's own fields.`);
   const other = mappedFields(map).find(([concept, e]) => concept !== d.concept && e.id === field.id && e.entityType === field.entityType);
   if (other) throw new FactoryError(`"${field.name}" is already mapped as fields.${other[0]}. Map it once, or set that entry to "none" first.`);
-  return save({ entityType: field.entityType, id: field.id, name: field.name, dataType: field.dataType, writable: Boolean(d.writable), ...stamp });
+  return save({ entityType: field.entityType, id: field.id, name: clayText(field.name) || field.id, dataType: field.dataType, writable: Boolean(d.writable), ...stamp });
 }
 
 /**
@@ -215,7 +216,7 @@ export function fieldMapStatus(f: Factory, clientId: string): FieldMapStatus {
       ? mapped.flatMap(([concept, m]) => {
           const now = facts.fields[m.entityType]?.find((x) => x.id === m.id);
           if (!now) return [{ concept, why: `"${m.name}" (${m.id}) is no longer in the workspace` }];
-          return now.name === m.name ? [] : [{ concept, why: `"${m.name}" is now named "${now.name}"` }];
+          return clayText(now.name) === clayText(m.name) ? [] : [{ concept, why: `"${m.name}" is now named "${now.name}"` }];
         })
       : [],
   };
@@ -264,7 +265,7 @@ export function proposeFieldMap(f: Factory, clientId: string, agentFile: string,
     const key = `${want.entityType}:${want.id}`;
     if (!FieldConcept.safeParse(concept).success || current[concept] || !field || field.name.startsWith("[GREENWARE] ") || taken.has(key)) continue;
     taken.add(key);
-    map[concept] = { entityType: want.entityType, id: field.id, name: field.name, dataType: field.dataType, writable: false, by: "onboarding", at: nowIso() };
+    map[concept] = { entityType: want.entityType, id: field.id, name: clayText(field.name) || field.id, dataType: field.dataType, writable: false, by: "onboarding", at: nowIso() };
   }
   if (!Object.keys(map).length) return [];
   writeAtomic(proposalPath(f, clientId), `# Onboarding's proposal. Review it, then: gw client research ${clientId} --accept-proposal\n${stringify({ fields: map })}`);

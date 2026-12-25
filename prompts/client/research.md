@@ -60,6 +60,8 @@ Stage agents read this every time, so make it dense, factual and actionable. Sta
 - `## Budget`: the monthly credit allowance if known (usually unknown **(confirm)**), and whether any Clay budgets are assignable.
 - `## Sources`: one line per source, as a URL or a Clay command, with the date. Mark facts you inferred rather than read as **(confirm)** where they appear.
 
+A fact has one home. The rules in Output 3 are what plays are held to, so in `## ICP`, `## Personas` and `## Suppression` give the evidence and detail behind them, and never a second wording of a rule that could come to disagree with it: name the rule instead (`rule: standards.md reach.company.exclude`). The same goes for which field holds what (Output 4).
+
 Use bullet facts, not prose. Write "unknown" rather than leaving anything blank; a line ending in a bare colon fails validation.
 
 ## Output 2: `{{workDir}}/brief.md` (the research brief, for the GTM engineer, not for agents)

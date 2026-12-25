@@ -140,6 +140,13 @@ export function checkRequiresInput(s: ConstraintOwner, c: RequiresInput, planTex
   return true;
 }
 
+/** A standard that names the function applying it: some node of the plan calls it. */
+function checkUses(s: ConstraintOwner, id: string, nodes: PlanNode[], names: Map<string, string>, errors: string[]): void {
+  if (nodes.some((x) => namesFunction(x.text, id, names))) return;
+  const name = names.get(id);
+  errors.push(`plan.md: ${label(s)} is applied by ${id}${name ? ` (${name})` : ""}, but no node under "## Primitives" calls it. Add the step that calls it, or write "n/a" and why in this standard's ## Standards row`);
+}
+
 interface Graph {
   nodes: Map<string, string>;
   edges: Array<{ from: string; to: string }>;
@@ -312,7 +319,7 @@ const quoted = (row: string) => [...row.matchAll(/`([^`\n]+)`/g)].map((m) => m[1
 
 /** Check the plan against every constrained standard. Empty when the client has none. */
 export function checkStandardConstraints(dir: string): string[] {
-  const standards = standardsIn(dir).filter((s) => s.requiresInput?.length || s.precedes?.length || s.writeSwitch?.length);
+  const standards = standardsIn(dir).filter((s) => s.uses?.length || s.requiresInput?.length || s.precedes?.length || s.writeSwitch?.length);
   const shortlistFile = join(dir, ...CONTEXT, "functions.md");
   const shortlist = existsSync(shortlistFile) ? shortlistWriteSwitches(readFileSync(shortlistFile, "utf8")) : { switches: [], errors: [] };
   const planFile = join(dir, "plan.md");
@@ -325,6 +332,8 @@ export function checkStandardConstraints(dir: string): string[] {
   const errors: string[] = [...shortlist.errors];
   for (const s of standards) {
     const m = standardMapping(planText, s.key);
+    // A play the rule doesn't apply to says so in its row; checkStandards wants the reason there.
+    if (m && !m.notApplicable) for (const id of s.uses ?? []) checkUses(s, id, nodes, names, errors);
     const triggered: string[] = [];
     const quotes: Array<{ ok: (q: string) => boolean; want: string }> = [];
     for (const c of s.requiresInput ?? []) {
