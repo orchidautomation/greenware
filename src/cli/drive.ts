@@ -7,11 +7,14 @@ import { spawn } from "node:child_process";
 import { closeSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { clayBinEnv } from "../clay/bin.ts";
-import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
+import { advance, interruptCurrentRun, PlayBusyError, type RunStageOptions } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { engineSkew } from "../core/engine-version.ts";
+import { withPlayLease } from "../core/lease.ts";
+import { type Clock, goOnAfterLogin, holdWait, loginWait, systemClock, waiterAlive, waitOf } from "../core/waits.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -85,12 +88,74 @@ export function landing(f: Factory, l: Landing): Result {
 
 const SIGNUM: Record<"SIGHUP" | "SIGINT" | "SIGTERM", number> = { SIGHUP: 1, SIGINT: 2, SIGTERM: 15 };
 
+export interface RunHereOptions {
+  /** What to do when the play waits by itself (waits.ts): sit it out and go on (default), or return the waiting play. */
+  onWait?: "sit" | "return";
+  /** The keeper of a play that waits for the Claude login: it sits that out too, trying again now and then. */
+  keep?: boolean;
+  runner?: RunStageOptions["runner"];
+  clock?: Clock;
+  /** Where the line that says it waits goes (default: stderr). */
+  say?: (line: string) => void;
+}
+
+/** Whether the play is still in the wait it was in: nobody stopped it, tried it or moved it on meanwhile. */
+const sameWait = (a: PlayState, b: PlayState): boolean => waitOf(b) !== undefined && b.wait?.until === a.wait?.until && b.wait?.tries === a.wait?.tries;
+
 /**
- * `advance` in this process. A SIGINT/SIGTERM/SIGHUP (a closed terminal, a caller's timeout) aborts the run,
- * records the attempt as interrupted (the play is `ready` again), kills the stage agent's process group,
+ * Run a play on, and sit out each wait for something that passes with time (waits.ts). No lease is held while waiting, so a
+ * person can stop the play or try at once; whoever does ends this wait. A Clay login is never waited for here: `gw
+ * client login` starts the play again.
+ */
+async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHereOptions): Promise<PlayState> {
+  const clock = o.clock ?? systemClock;
+  const opts: RunStageOptions = {
+    signal,
+    clock,
+    runner: o.runner,
+    onEvent: (type, data) => {
+      if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
+    },
+  };
+  let play = o.keep && waitOf(loadPlay(f, ref)) ? loadPlay(f, ref) : await advance(f, ref, opts);
+  for (;;) {
+    const wait = waitOf(play);
+    if (!wait || o.onWait === "return" || (wait.kind === "login" && (!o.keep || wait.source === "clay"))) return play;
+    try {
+      play = withPlayLease(f, ref, () => {
+        const now = loadPlay(f, ref);
+        return sameWait(play, now) ? holdWait(f, now) : now;
+      });
+    } catch (e) {
+      if (e instanceof PlayBusyError) return loadPlay(f, ref); // someone else is on it
+      throw e;
+    }
+    if (waitOf(play)?.until !== wait.until) return play;
+    (o.say ?? console.error)(`${refString(ref)}: ${play.statusMessage}`);
+    await clock.sleep(Date.parse(wait.until!), signal);
+    const now = loadPlay(f, ref);
+    if (signal.aborted || !sameWait(play, now)) return now;
+    // `gw update` ran meanwhile: this process has the old code, so a new one goes on.
+    if (engineSkew()) {
+      spawnRun(f, ref);
+      return now;
+    }
+    try {
+      if (loginWait(now)) withPlayLease(f, ref, () => goOnAfterLogin(f, loadPlay(f, ref)));
+      play = await advance(f, ref, opts);
+    } catch (e) {
+      if (e instanceof PlayBusyError) return loadPlay(f, ref);
+      throw e;
+    }
+  }
+}
+
+/**
+ * Run a play in this process until it needs a person. A SIGINT/SIGTERM/SIGHUP (a closed terminal, a caller's timeout)
+ * aborts the run, records the attempt as interrupted (the play is `ready` again), kills the stage agent's process group,
  * and exits 128+n, so the play never stays `running` with nobody behind it.
  */
-export async function runHere(f: Factory, ref: PlayRef): Promise<PlayState> {
+export async function runHere(f: Factory, ref: PlayRef, o: RunHereOptions = {}): Promise<PlayState> {
   const ac = new AbortController();
   const handlers = (Object.keys(SIGNUM) as (keyof typeof SIGNUM)[]).map((sig) => {
     const h = () => {
@@ -115,12 +180,7 @@ export async function runHere(f: Factory, ref: PlayRef): Promise<PlayState> {
     return [sig, h] as const;
   });
   try {
-    return await advance(f, ref, {
-      signal: ac.signal,
-      onEvent: (type, data) => {
-        if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
-      },
-    });
+    return await driveOn(f, ref, ac.signal, o);
   } finally {
     for (const [sig, h] of handlers) process.off(sig, h);
   }
@@ -155,22 +215,7 @@ export const gwProcess = (f: Factory, args: string[], ref?: PlayRef) => bunProce
  * play it left is returned with `started: false`.
  */
 export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{ pid: number; log: string; play: PlayState; started: boolean }> {
-  const { argv, cwd, env } = gwProcess(f, ["run", refString(ref)], ref);
-  const log = logPath(f, ref);
-  mkdirSync(join(f.root, ".greenware", "logs"), { recursive: true });
-  const fd = openSync(log, "a");
-  let child: ReturnType<typeof spawn>;
-  try {
-    writeSync(fd, `\n== ${new Date().toISOString()} gw run ${refString(ref)} (detached by pid ${process.pid})\n`);
-    child = spawn(argv[0]!, argv.slice(1), {
-      cwd,
-      detached: true,
-      stdio: ["ignore", fd, fd],
-      env: { ...env, GW_NO_UPDATE_CHECK: "1" },
-    });
-  } finally {
-    closeSync(fd);
-  }
+  const { child, log } = spawnRun(f, ref);
   let exited: number | null = null;
   child.on("exit", (code, sig) => {
     exited = code ?? (sig ? 128 + (SIGNUM[sig as keyof typeof SIGNUM] ?? 9) : 1);
@@ -178,7 +223,6 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
   child.on("error", () => {
     exited ??= 1;
   });
-  child.unref();
   const pid = child.pid ?? 0;
   const until = Date.now() + ms;
   for (;;) {
@@ -194,6 +238,44 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
     if (Date.now() > until) return { pid, log, play, started: true };
     await Bun.sleep(100);
   }
+}
+
+/** `gw run <ref>` in its own process group, its output appended to the play's log. With `keep` it sits the play's wait out first. */
+function spawnRun(f: Factory, ref: PlayRef, keep = false): { child: ReturnType<typeof spawn>; log: string } {
+  const { argv, cwd, env } = gwProcess(f, ["run", refString(ref)], ref);
+  const log = logPath(f, ref);
+  mkdirSync(join(f.root, ".greenware", "logs"), { recursive: true });
+  const fd = openSync(log, "a");
+  let child: ReturnType<typeof spawn>;
+  try {
+    writeSync(fd, `\n== ${new Date().toISOString()} gw run ${refString(ref)} (detached by pid ${process.pid})\n`);
+    child = spawn(argv[0]!, argv.slice(1), {
+      cwd,
+      detached: true,
+      stdio: ["ignore", fd, fd],
+      env: { ...env, GW_NO_UPDATE_CHECK: "1", ...(keep ? { [KEEP_WAITING]: "1" } : {}) },
+    });
+  } finally {
+    closeSync(fd);
+  }
+  child.unref();
+  return { child, log };
+}
+
+/** Set for the `gw run <play>` that a gw leaves behind to sit a wait out (leaveWaiting). */
+export const KEEP_WAITING = "GW_KEEP_WAITING";
+
+/**
+ * A play that waits for something that passes with time, with no process sitting it out, gets one in the background, so it
+ * goes on after this command ends. Not for a Clay login (`gw client login` starts the play), nor in Herdr, where the
+ * play's own tab does it. True when one was started.
+ */
+export function leaveWaiting(f: Factory, ref: PlayRef): boolean {
+  const play = loadPlay(f, ref);
+  const wait = waitOf(play);
+  if (!wait || usingHerdr(f) || (wait.kind === "login" && wait.source === "clay") || waiterAlive(wait) || inspectRun(f, play).state === "live") return false;
+  spawnRun(f, ref, true).child.on("error", () => {});
+  return true;
 }
 
 /**
@@ -228,6 +310,7 @@ export async function carryOn(
     return emit(io, landing(f, { ...l, play: d.play, detached: d.started ? { pid: d.pid, log: d.log } : undefined, extra: { ...l.extra, ...(d.started ? {} : { log: d.log }) } }));
   }
   play = await runHere(f, l.ref);
+  leaveWaiting(f, l.ref);
   return emit(io, landing(f, { ...l, play }));
 }
 
@@ -258,10 +341,12 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
     const play = loadPlay(f, ref);
     const run = inspectRun(f, play);
     const now = Date.now();
-    if (play.status === "ready" && run.state !== "live") {
+    // A wait someone sits out moves by itself, so gw wait stays with it.
+    const waits = waitOf(play);
+    if (play.status === "ready" && run.state !== "live" && !(waits && (waiterAlive(waits, now) || usingHerdr(f)))) {
       idleSince ??= now;
       if (now - idleSince >= idle) {
-        const interrupted = play.attempts.at(-1)?.outcome === "interrupted";
+        const interrupted = !waits && play.attempts.at(-1)?.outcome === "interrupted";
         const idle = landing(f, { command: "wait", ref, play, t0: startIso, extra: { idle: true, ...(interrupted ? { interrupted } : {}), waited: Math.round((now - t0) / 1000) } });
         return emit(io, interrupted ? { ...idle, code: 3 } : idle);
       }
@@ -279,7 +364,7 @@ function timedOut(f: Factory, play: PlayState, run: ReturnType<typeof inspectRun
   const open = openAttempt(play);
   const last = readEvents(f, play).at(-1);
   const elapsed = open ? duration(Date.now() - Date.parse(open.startedAt)) : duration(waitedMs);
-  const doing = play.status === "running" ? `still running ${stageDef(play.stage).title} (attempt ${open?.attempt ?? "?"}, ${elapsed}` : `still ${play.status} at ${stageDef(play.stage).title} (${elapsed}`;
+  const doing = play.status === "running" ? `still running ${stageDef(play.stage).title} (attempt ${open?.attempt ?? "?"}, ${elapsed}` : waitOf(play) ? `${play.statusMessage} (${elapsed}` : `still ${play.status} at ${stageDef(play.stage).title} (${elapsed}`;
   const message = `${doing}; last event ${last ? `${last.ts} ${last.type}` : "none"})`;
   const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "the run is still going; wait again" };
   return {

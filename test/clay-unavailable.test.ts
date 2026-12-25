@@ -83,7 +83,7 @@ test("a whoami that Clay could not answer is a retryable workspace_check_unavail
   expect(update().exitCode).toBe(0);
 });
 
-test("an expired login blocks Spec, and gw retry after signing in resumes the same attempt", async () => {
+test("an expired login stops Spec and asks for it, and gw retry after signing in runs only the checks again", async () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "Save a segment of existing companies", { id: "segment-auth" });
   const scripted = new ScriptedRunner("segment");
@@ -103,15 +103,14 @@ test("an expired login blocks Spec, and gw retry after signing in resumes the sa
   };
   let play = await advance(t.f, ref, { runner });
   expect(play).toMatchObject({ stage: "spec", status: "blocked" });
-  expect(play.attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["blocked"]);
-  expect(play.statusMessage).toContain("clay_session_expired");
+  expect(play.attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["interrupted"]);
+  expect(play.statusMessage).toContain("the Clay login is missing or has expired");
   expect(play.statusMessage).toContain("gw client login acme");
   expect(specRuns).toBe(1);
 
   const next = nextStep(t.f, play);
-  expect(next).toMatchObject({ action: "retry", command: "gw retry acme/segment-auth", needsHuman: true });
-  expect(next.reason).toContain("gw client login acme");
-  expect(next.reason).toContain("resumes the same attempt");
+  expect(next).toMatchObject({ action: "login", command: "gw client login acme", needsHuman: true });
+  expect(next.reason).toContain("goes on by itself once you have");
 
   expired = false;
   delete process.env.GW_CLAY_BIN;
@@ -140,7 +139,7 @@ test("a failed Clay read during the segment count throws instead of scoring the 
   expect(checkSegmentCount(t.f, ref).join(" ")).toContain("exit 2");
 });
 
-test("a transient Clay error in the segment count blocks Spec, and the retry re-runs only the count", async () => {
+test("a transient Clay error in the segment count makes Spec wait, and the next try re-runs only the count", async () => {
   t = tempFactory();
   const ref = createPlay(t.f, "acme", "Save a segment of existing companies", { id: "segment-01" });
   const scripted = new ScriptedRunner("segment");
@@ -159,20 +158,18 @@ test("a transient Clay error in the segment count blocks Spec, and the retry re-
     },
   };
   let play = await advance(t.f, ref, { runner });
-  expect(play).toMatchObject({ stage: "spec", status: "blocked" });
-  expect(play.attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["blocked"]);
-  expect(play.statusMessage).toContain("Clay unavailable");
-  expect(play.statusMessage).toContain("exit 5");
+  expect(play).toMatchObject({ stage: "spec", status: "ready", wait: { kind: "network", source: "clay" } });
+  expect(play.attempts.filter((a) => a.stage === "spec").map((a) => a.outcome)).toEqual(["interrupted"]);
+  expect(play.attempts.at(-1)!.errors[0]).toContain("Clay unavailable");
+  expect(play.attempts.at(-1)!.errors[0]).toContain("exit 5");
   expect(specRuns).toBe(1);
   const next = nextStep(t.f, play);
-  expect(next).toMatchObject({ action: "retry", command: "gw retry acme/segment-01", needsHuman: false });
-  expect(next.reason).toContain("Nothing in the output was judged wrong");
+  expect(next).toMatchObject({ action: "run", command: "gw run acme/segment-01 --detach", needsHuman: false });
+  expect(next.reason).toContain("no answer from Clay (network)");
 
   flaky = false;
   delete process.env.GW_CLAY_BIN;
   t.f.config.clay = "twin";
-  play = resetForRetry(t.f, ref);
-  expect(play.status).toBe("ready");
   play = await advance(t.f, ref, { runner });
   expect(specRuns).toBe(1);
   expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
@@ -180,7 +177,7 @@ test("a transient Clay error in the segment count blocks Spec, and the retry re-
   expect(existsSync(join(playDir(t.f, ref), ".clay-recheck.json"))).toBe(false);
 }, 30_000);
 
-test("an unreadable test dataset after Verify blocks it, and the retry re-checks the evidence without re-running the agent", async () => {
+test("an unreadable test dataset after Verify makes it wait, and the next try re-checks the evidence without re-running the agent", async () => {
   process.env.GW_SCENARIO = "lookalikes";
   t = tempFactory({ gold: true });
   const scripted = new ScriptedRunner("lookalikes");
@@ -205,20 +202,19 @@ test("an unreadable test dataset after Verify blocks it, and the retry re-checks
     },
   };
   let play = await advance(t.f, ref, { runner });
-  expect(play).toMatchObject({ stage: "verify", status: "blocked" });
-  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["blocked"]);
-  expect(play.statusMessage).toContain("Clay unavailable during the Verify checks");
+  expect(play).toMatchObject({ stage: "verify", status: "ready", wait: { kind: "network", source: "clay" } });
+  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["interrupted"]);
+  expect(play.attempts.at(-1)!.errors[0]).toContain("Clay unavailable during the Verify checks");
   expect(verifyRuns).toBe(1);
 
   flaky = false;
   delete process.env.GW_CLAY_BIN;
   t.f.config.clay = "twin";
-  resetForRetry(t.f, ref);
   play = await advance(t.f, ref, { runner });
   expect(verifyRuns).toBe(1);
   expect(play.stage).not.toBe("verify");
-  // The blocked attempt stays in the record; the recheck's success follows it.
-  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["blocked", "success"]);
+  // The attempt that waited stays in the record; the recheck's success follows it.
+  expect(play.attempts.filter((a) => a.stage === "verify").map((a) => a.outcome)).toEqual(["interrupted", "success"]);
   expect(play.attempts.length).toBe(play.attemptSeq);
 }, 40_000);
 
@@ -252,7 +248,7 @@ test("an unreadable cited run is a transport failure of the evidence check, not 
   expect((await verifyRunEvidence(t.f, play)).join(" ")).toContain("Could not read cited run");
 }, 40_000);
 
-test("a Build whose snapshot list cannot be read blocks, and the retry keeps the original start so read-backs still count", async () => {
+test("a Build whose snapshot list cannot be read waits, and the next try keeps the original start so read-backs still count", async () => {
   process.env.GW_SCENARIO = "lookalikes";
   t = tempFactory({ gold: true });
   const scripted = new ScriptedRunner("lookalikes");
@@ -279,15 +275,14 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
     },
   };
   let play = await advance(t.f, ref, { runner });
-  expect(play).toMatchObject({ stage: "build", status: "blocked" });
-  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["blocked"]);
+  expect(play).toMatchObject({ stage: "build", status: "ready", wait: { kind: "network", source: "clay" } });
+  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["interrupted"]);
   const startedAt = play.attempts.at(-1)!.startedAt;
   expect(JSON.parse(readFileSync(join(playDir(t.f, ref), ".clay-recheck.json"), "utf8"))).toMatchObject({ stage: "build", startedAt });
 
   flaky = false;
   delete process.env.GW_CLAY_BIN;
   t.f.config.clay = "twin";
-  resetForRetry(t.f, ref);
   // A re-check starts no agent, so settings that would refuse one (stage-sandbox.test.ts) don't stop it.
   const claudeConfig = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = join(t.f.root, "claude-config");
@@ -302,8 +297,8 @@ test("a Build whose snapshot list cannot be read blocks, and the retry keeps the
     else process.env.CLAUDE_CONFIG_DIR = claudeConfig;
   }
   expect(buildRuns).toBe(1);
-  // The blocked attempt stays in the record; the recheck's success follows it.
-  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["blocked", "success"]);
+  // The attempt that waited stays in the record; the recheck's success follows it.
+  expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["interrupted", "success"]);
   expect(play.attempts.length).toBe(play.attemptSeq);
 }, 40_000);
 

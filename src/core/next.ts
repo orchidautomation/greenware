@@ -12,6 +12,7 @@ import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
+import { gaveUp, loginCommand, waiterAlive, waitOf } from "./waits.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -138,6 +139,18 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
   };
 }
 
+/** The step of a play that waits by itself, or for a login (waits.ts). */
+function waitStep(f: Factory, play: PlayState): Next | null {
+  const w = waitOf(play);
+  const ref = refString(play);
+  if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
+  if (!w) return null;
+  const reason = play.statusMessage ?? "";
+  if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once the user has signed in" }] };
+  if (waiterAlive(w) || f.config.runner === "herdr") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
+  return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
+}
+
 function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   const ref = refString(play);
   const title = stageDef(play.stage).title;
@@ -166,6 +179,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     };
   }
 
+  const waiting = waitStep(f, play);
+  if (waiting) return waiting;
   switch (play.status) {
     case "ready": {
       const r = run ?? inspectRun(f, play);

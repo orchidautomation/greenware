@@ -11,6 +11,7 @@ import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { waitOf } from "../core/waits.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
@@ -87,7 +88,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
   const lines: DetailLine[] = [
-    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: `${title} is next. Nothing needed from you.`, tone: "work" },
+    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: waitOf(play) ? play.statusMessage! : `${title} is next. Nothing needed from you.`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });

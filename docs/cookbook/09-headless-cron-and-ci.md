@@ -83,23 +83,20 @@ What `advance-plays.sh` takes care of:
 - **`PATH`** (the folders the machine looks for commands in). Cron's is minimal, so a bare `gw` isn't found: the hourly line above gives its full path, and the script adds `~/.local/bin` and `~/.bun/bin`, where the installer puts `gw`, Bun and the Clay CLI. Make sure `claude` is on that `PATH` too.
 - **One run at a time.** A stage can take many minutes, and two drivers must never run the same play. `gw` enforces that itself: a run holds a per-play lease, and a second driver of the same play exits `4` instead of starting. The script's `flock` is belt-and-braces on top: it skips the slot if the last cron run is still going, so runs don't pile up. macOS has no `flock` by default (`brew install flock`); without it the script still runs and relies on the lease.
 - **Exit codes.** `gw run` exits `3` when a play lands `blocked` or `manual` ([exit codes](/reference/cli#exit-codes)). Under `set -e` that would end the script before it logs the waiting list, so it runs `gw run || echo …` and carries on. A play landing at questions or a gate is exit `0`.
-- **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and `gw retry <client>/<play>` recovers it. Its status still says `running`, so the digest doesn't list it, and `advance-plays.sh` doesn't retry it: `gw status --json` marks it `"run":{"state":"stale"}`. [Your own loop](#your-own-loop) below recovers it automatically.
+- **A killed run recovers.** If the machine reboots or the job is killed mid-stage, the play stays `running` with no process behind it. `gw show` reports it as interrupted, and the next `gw run` goes on with it. If it dies again in the same stage, it lands `blocked` and the digest lists it.
+- **A short outage waits.** When the network drops, Clay or Claude is overloaded, or the Claude usage limit is reached, the play [waits and tries again by itself](/guides/running-plays#when-a-play-waits-by-itself) in a background process, and the other plays go on. After a reboot, the next `gw run` starts it once its wait is over.
 - **Logs** go to `$GW_HOME/.greenware/logs/`, which the factory's `.gitignore` already covers.
 
 ## Your own loop
 
-`advance-plays.sh` covers the common case. When you want more (recover killed runs, act on exit codes, feed another tool), build on `--json` and the [exit codes](/reference/cli#exit-codes). This loop recovers interrupted runs, advances every ready play, and lists the steps only a person can take:
+`advance-plays.sh` covers the common case. When you want more (act on exit codes, feed another tool), build on `--json` and the [exit codes](/reference/cli#exit-codes). This loop advances every play that can move, killed runs included, and lists the steps only a person can take:
 
 ```bash
 #!/usr/bin/env bash
 # Drive every play one step, from cron or CI, using only --json and exit codes.
 set -uo pipefail
 : "${GW_HOME:?set GW_HOME}"
-# 1. Recover runs whose process died (a reboot, a killed job): status running, run.state stale.
-for ref in $(gw status --json | jq -r '.[] | select(.run.state == "stale") | .ref'); do
-  gw retry "$ref" --json >/dev/null 2>&1; echo "recovered $ref (exit $?)"
-done
-# 2. Advance every ready play to its next stop.
+# 1. Advance every ready play to its next stop. A run that was killed, or a wait that is over, goes on too.
 gw run --json 2>/dev/null | jq -r '.results[]? | "\(.ref)\t\(.to.stage)\t\(.to.status)"'
 case ${PIPESTATUS[0]} in
   0) ;;                                   # every play healthy: moving, at questions or a gate, done
@@ -107,12 +104,12 @@ case ${PIPESTATUS[0]} in
   4) echo "another process is running a play; next slot" ;;
   *) echo "gw run failed"; exit 1 ;;
 esac
-# 3. What needs a person: the next step only a person can take. Print it, never run it.
+# 2. What needs a person: the next step only a person can take. Print it, never run it.
 gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command)"'
 ```
 
 ```text
-recovered acme/tam-01 (exit 0)
+acme/tam-01	clarify	waiting_human
 acme/fresh-01	clarify	waiting_human
 acme/lookalikes-01	gate	gw approve acme/lookalikes-01 --gate B --accept-unverified "<the user's reason>" --ack-no-standards
 acme/champ-01	waiting_human	gw questions acme/champ-01
@@ -177,10 +174,11 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | Cron ran but nothing moved | No play was `ready`: everything was waiting on you | Check the digest; that's the expected state most of the time |
 | `No factory yet` in the cron log | `GW_HOME` unset or wrong | Set it in the crontab line |
 | `claude: command not found` in the log | Cron's `PATH` | Add Claude Code's folder to `PATH` in the script, or set `GW_CLAUDE_BIN` to its full path |
-| A play `blocked` at its first stage: `Not logged in · Please run /login` | Claude Code isn't signed in for the user cron runs as (or `HOME` points elsewhere) | Run `claude` as that user and `/login`, then `gw retry <client>/<play>` |
+| A play `blocked`: `… needs you to sign in` | The Clay or Claude login is missing or has expired, or `HOME` points elsewhere in cron | Run the command it names (`gw client login <client>` or `claude auth login`), as the user cron runs as. The play goes on by itself |
+| A play `ready`: `Waiting until …` | The network, Clay or Claude failed for now | Nothing: it [tries again by itself](/guides/running-plays#when-a-play-waits-by-itself) |
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
-| A play says `interrupted · … stopped partway` (`status: running`, `run.state: stale` in `--json`) | The run was killed (reboot, killed job) | `gw show <client>/<play>` says it was interrupted; `gw retry <client>/<play>` |
+| A play says `interrupted · … stopped partway` (`status: running`, `run.state: stale` in `--json`) | The run was killed (reboot, killed job) | Nothing: the next `gw run` goes on with it. `gw retry <client>/<play>` does it now |
 | `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
 | `the factory's signing secret (.greenware/secret) is missing` | A fresh clone of the factory repo | Copy the original secret in, or run from the factory's own machine |
 | `state.json was modified outside the engine (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |

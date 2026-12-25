@@ -5,6 +5,7 @@ import { clientDir, type Factory } from "./factory.ts";
 import { appendJsonl, FactoryError } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
 import { readMeter } from "./meter.ts";
+import type { Passing } from "./passing.ts";
 import { parseRef, playDir } from "./play.ts";
 
 /**
@@ -30,6 +31,9 @@ export interface LedgerCall {
   class: string;
   exitCode: number;
   denied?: string | null;
+  /** On a failed call: Clay's (or clayx's) error code, and what about it passes with time (passing.ts). */
+  code?: string;
+  passing?: Passing;
   callId?: string;
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];

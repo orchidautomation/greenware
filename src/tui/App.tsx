@@ -12,6 +12,7 @@ import { createPlay, loadPlay } from "../core/play.ts";
 import { holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
+import { goesOnByItself } from "../core/waits.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -160,10 +161,26 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
+  /** Each play state the board started again by itself, so it starts one only once. */
+  const carriedOn = new Set<string>();
+  /** Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died (waits.ts). */
+  const carryOn = () => {
+    for (const { ref, play } of model().rows) {
+      const key = `${ref} ${play.updatedAt}`;
+      if (carriedOn.has(key) || !goesOnByItself(f, play)) continue;
+      carriedOn.add(key);
+      try {
+        props.actions.kick(play);
+      } catch (e) {
+        say(`✗ ${(e as Error).message}`);
+      }
+    }
+  };
   const refresh = () => {
     setModel(loadBoard(f, Date.now(), props.client));
     setTick((n) => n + 1);
     startCursors();
+    carryOn();
   };
   const timer = setInterval(refresh, props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
