@@ -910,6 +910,8 @@ next: gw wait acme/lookalikes-01   # still running
 
 A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call.
 
+A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
+
 Greenware decides from exit codes and error fields, never from what an agent wrote. A bad or missing file is never treated as temporary: the stage gets its one retry, then the play stops for you.
 
 While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.

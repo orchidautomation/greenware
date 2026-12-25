@@ -990,8 +990,8 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
     const r = runPublish(f, play);
     if (!r.ok) {
       play = loadPlay(f, ref);
-      // A publish that may have reached Clay stops with the message that says how to settle it.
-      const passing = unknownWrite(f, play, since) ? null : clayTrouble(f, play, since);
+      // One that may have reached Clay, or that running again wouldn't continue, stops with the message that says what to do.
+      const passing = r.final || unknownWrite(f, play, since) ? null : clayTrouble(f, play, since);
       return passing ? waitOrStop(f, play, { passing, message: `Publish: ${r.error}`, now, since }) : setStatus(f, play, "blocked", `Publish: ${r.error}`);
     }
     refreshOwedDocs(f, ref);

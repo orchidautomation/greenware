@@ -338,6 +338,26 @@ describe("Clay's failures", () => {
     expect(play).toMatchObject({ status: "ready", stage: "build", wait: { kind: "lock", source: "clay" } });
   });
 
+  test("a stage that had paid for test runs starts over once by itself, then stops: another start may pay for them again", async () => {
+    const ref = await atBuild();
+    let agents = 0;
+    const runner: Runner = {
+      name: "headless",
+      async runStage() {
+        agents++;
+        const args = ["workflows", "runs", "test", "wf_1"];
+        appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: new Date().toISOString(), play: "acme/p-01", stage: "build", mode: "twin", args, class: "spend", exitCode: 0 })}\n`);
+        return { ok: false, error: "API Error: 529", passing: { kind: "server", source: "model" } };
+      },
+    };
+    const clock = fakeClock();
+    const play = await runHere(t.f, ref, { runner, clock, say: () => {} });
+    expect(agents).toBe(2);
+    expect(clock.waits).toEqual([MIN]);
+    expect(play).toMatchObject({ status: "blocked", stage: "build" });
+    expect(play.statusMessage).toContain("paying for test runs");
+  });
+
   test("a play at its credit limit never waits: the refusal isn't temporary, and it blocks", async () => {
     const ref = await atBuild();
     t.f.config.maxCreditsPerPlay = 0;
@@ -431,6 +451,17 @@ describe("Publish", () => {
     expect(play.status).toBe("done");
     expect(publishes()).toBe(1);
     expect(JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8")).recoveredAfterInterruption).toBe(true);
+  });
+
+  test("an approval Clay asks for and then doesn't take stops for a person: publishing again would ask for a second one", async () => {
+    const ref = await toGateB();
+    injectFault(t.f.root, { command: "workflows publish", kind: "approval_required", times: 1 });
+    injectFault(t.f.root, { command: "approvals approve", kind: "error", exitCode: 4, code: "rate_limited", times: 1 });
+    const play = await advance(t.f, ref, { runner: scripted() });
+    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play.statusMessage).toContain("publish needs Clay approval aar_");
+    expect(play.wait).toBeUndefined();
+    expect(publishes()).toBe(1);
   });
 
   test("a wait never carries a play past a gate a person took back", async () => {

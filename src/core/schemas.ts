@@ -103,6 +103,8 @@ export const PlayWait = z.object({
   waitedMs: z.number().nonnegative(),
   /** Usage limits waited out in this run of tries. */
   resets: z.number().int().nonnegative().default(0),
+  /** How often the stage starts over by itself after it had paid for test runs. */
+  paid: z.number().int().nonnegative().default(0),
   /** The process that sits the wait out. Without a live one, the next `gw run`, the board or cron picks the play up. */
   by: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().nullable().optional() }).optional(),
 });

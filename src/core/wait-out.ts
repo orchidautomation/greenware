@@ -32,6 +32,8 @@ const RESET_MARGIN_MS = MINUTE;
 const MAX_RESET_MS = 8 * 24 * HOUR;
 /** Usage limits waited out in a row, with nothing finished in between, before a person is asked. */
 export const MAX_RESETS = 5;
+/** How often a stage that already paid for test runs starts over by itself: it may pay for them again. */
+const MAX_PAID_RESTARTS = 1;
 
 /** The time, and waiting for it: a test passes its own, so no test really waits. */
 export interface Clock {
@@ -151,13 +153,14 @@ export function holdWait(f: Factory, play: PlayState): PlayState {
 type NextTry = { wait: PlayWait } | { stop: string };
 
 /** When to try again after `p`, or why not. */
-export function nextTry(play: PlayState, p: Passing, now: number): NextTry {
+export function nextTry(play: PlayState, p: Passing, now: number, paidTests = false): NextTry {
   const before = play.wait?.stage === play.stage ? play.wait : undefined;
   const tries = (before?.tries ?? 0) + 1;
   // A login keeps the time it was first asked for through the tries gw makes by itself, so it is one ask (and one notice).
   const same = before && (before.kind === "login") === (p.kind === "login") && !(p.kind === "login" && p.source === "clay");
-  const base = { kind: p.kind, source: p.source, stage: play.stage, since: same ? before.since : new Date(now).toISOString(), tries, waitedMs: before?.waitedMs ?? 0, resets: before?.resets ?? 0 };
+  const base = { kind: p.kind, source: p.source, stage: play.stage, since: same ? before.since : new Date(now).toISOString(), tries, waitedMs: before?.waitedMs ?? 0, resets: before?.resets ?? 0, paid: (before?.paid ?? 0) + (paidTests ? 1 : 0) };
   const at = (ms: number) => new Date(ms).toISOString();
+  if (paidTests && p.kind !== "login" && base.paid > MAX_PAID_RESTARTS) return { stop: "it had already started over once after paying for test runs. Starting over again may pay for them again" };
   const reset = p.kind === "usage_limit" ? Date.parse(p.resetsAt ?? "") : Number.NaN;
   if (reset > now) {
     if (reset - now > MAX_RESET_MS) return { stop: `it resets only at ${clockTime(reset, now)}` };
@@ -207,6 +210,13 @@ export function workStarted(f: Factory, play: PlayState): string {
   return [...readEvents(f, play)].reverse().find((e) => e.type === "status.changed" && e.data.to === "running")?.ts ?? play.updatedAt;
 }
 
+/** Whether the play's agent started test runs since `since`: an agent that starts over may run them again. */
+function paidTests(f: Factory, play: PlayState, since: string): boolean {
+  const ref = refString(play);
+  const from = Date.parse(since);
+  return readLedger(f, play.client).calls.some((c) => c.play === ref && c.class === "spend" && c.exitCode === 0 && (c.stage === "build" || c.stage === "verify") && Date.parse(c.ts) >= from);
+}
+
 /** What the play's last Clay call since `since` failed on, when that passes with time. A later call that worked means it has passed. */
 export function clayTrouble(f: Factory, play: PlayState, since: string): Passing | null {
   const ref = refString(play);
@@ -229,7 +239,7 @@ export interface PassingStop {
   since: string;
   /** Closes the attempt, when the stage has one. */
   finish?: (outcome: "interrupted" | "blocked") => PlayState;
-  /** Called with the closed attempts, to keep the agent's finished files for the next try. */
+  /** Called with the closed attempts, to keep the agent's finished files for the next try: that one runs only the checks, so it pays for no test. */
   kept?: (play: PlayState, waits: boolean) => void;
 }
 
@@ -237,7 +247,7 @@ export interface PassingStop {
 export function waitOrStop(f: Factory, play: PlayState, s: PassingStop): PlayState {
   const title = stageDef(play.stage, play.deliverable).title;
   const open = unsettled(f, play, s.since);
-  const next: NextTry = open ? { stop: open } : nextTry(play, s.passing, s.now);
+  const next: NextTry = open ? { stop: open } : nextTry(play, s.passing, s.now, !s.kept && paidTests(f, play, s.since));
   const waits = "wait" in next;
   const closed = s.finish?.(waits ? "interrupted" : "blocked") ?? play;
   s.kept?.(closed, waits);
