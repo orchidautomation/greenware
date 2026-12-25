@@ -32,7 +32,7 @@ function live(get: string) {
     esac;;
   "workflows get") echo '{"id":"wf_mine","publishedSnapshotId":null}';;
   "workflows triggers") echo '{"id":"trg_1","triggerType":"manual"}';;
-  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","triggers":[{"id":"trg_1"}],"edges":[]},"nodes":[{"id":"nd_1","nodeType":"tool"}]}';;
+  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","triggers":[{"id":"trg_1"}],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows test-data") cat "$(dirname "$0")/answer.json";;`);
   const listed: { runId: string; status: string; createdAt: string }[] = [];
   const list = () => writeFileSync(at("list.json"), JSON.stringify({ data: listed }));

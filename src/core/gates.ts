@@ -35,6 +35,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
+import { type DraftSteps, draftStepLines, lastReviewHash, openSteps, refusedSteps } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
@@ -175,6 +176,8 @@ export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = 
 interface GatePreview {
   hash: string;
   files: Record<string, string>;
+  /** The gate hash over those files and the client's settings, when `hash` covers more (Gate B's steps, as Clay shows them). */
+  bound?: string;
   at: string;
 }
 
@@ -199,15 +202,31 @@ function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
   }
 }
 
-/** Record the gate as it stands for the surface that shows it, and return the hash it printed (null when it can't be taken). */
-export function recordGatePreview(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
+function recordPreview(f: Factory, ref: PlayRef, gate: "A" | "B", hash: string, fp: { hash: string; files: Record<string, string> }): void {
+  const kept = previews(f, ref, gate).filter((x) => x.hash !== hash);
+  writeJson(previewPath(f, ref, gate), { previews: [{ hash, files: fp.files, bound: fp.hash, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });
+}
+
+/** What a person is shown when they open a review: its hash, and at Gate B the steps it covers, to show with it. */
+export interface GateReviewed { hash: string | null; steps?: DraftSteps }
+
+/**
+ * A person opens a gate's review: record it as it stands, and return the hash to print (null when it can't be taken).
+ * At Gate B this reads the draft's steps from Clay, and the hash covers that reading, so the surface shows `steps` and
+ * not another one. A pane that only watches never calls this, and neither does a stage: nobody reads what it prints.
+ */
+export function openGateReview(f: Factory, ref: PlayRef, gate: "A" | "B"): GateReviewed {
   try {
     const fp = gateFingerprint(f, ref, gate);
-    const kept = previews(f, ref, gate).filter((x) => x.hash !== fp.hash);
-    writeJson(previewPath(f, ref, gate), { previews: [{ hash: fp.hash, files: fp.files, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });
-    return fp.hash;
+    const play = loadPlay(f, ref);
+    const waits = gate === "B" && play.stage === "gate_b" && play.status === "gate";
+    if (waits && (process.env.GW_STAGE || process.env.GW_PLAY)) return { hash: null };
+    const opened = waits ? openSteps(f, play, fp.hash) : null;
+    const hash = opened?.hash ?? fp.hash;
+    recordPreview(f, ref, gate, hash, fp);
+    return { hash, ...(opened ? { steps: opened.list } : {}) };
   } catch {
-    return null;
+    return { hash: null };
   }
 }
 
@@ -215,14 +234,14 @@ export function recordGatePreview(f: Factory, ref: PlayRef, gate: "A" | "B"): st
  * What changed since the reviewer saw `expected`: the current hash, the bound files whose digest differs (or that
  * appeared/vanished), and whether a preview of that hash is on disk. No preview means the files can't be named.
  */
-export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean } {
+export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean; same: boolean } {
   const now = gateFingerprint(f, ref, gate);
   const preview = previews(f, ref, gate).find((x) => x.hash === expected);
   const files: string[] = [];
   if (preview) {
     for (const name of new Set([...Object.keys(preview.files), ...Object.keys(now.files)])) if (preview.files[name] !== now.files[name]) files.push(name);
   }
-  return { current: now.hash, files, previewFound: Boolean(preview) };
+  return { current: now.hash, files, previewFound: Boolean(preview), same: (preview?.bound ?? expected) === now.hash };
 }
 
 /** The approved meaning of a contract: assertion definitions without verdict fields, and the decisions put to the person. */
@@ -1400,7 +1419,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const filled = missing.length > asks.length;
     return new WordsRefused(
       `Nothing was approved: ${problem}, and approving ${approvingDoes(state, gate)}.${still}`,
-      `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""} To send it back with your words: ${rejectCommand(state, gate, typed)}.`,
+      `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""} To send it back with your words: ${rejectCommand(state, gate, typed, flags)}.`,
       typed,
       canStand,
       { ...settled, left: sorted.refused },
@@ -1457,8 +1476,9 @@ function exampleOf(d: OpenDecision | undefined): string | null {
 /** The approval's flags, bound to the gate as it is now unless the person named a hash: a plan that changes before they run the command is refused, not approved. */
 function asShown(f: Factory, state: PlayState, gate: "A" | "B", flags: ApprovalFlags): ApprovalFlags {
   if (flags.expectedArtifactHash) return flags;
-  recordGatePreview(f, state, gate);
-  return { ...flags, expectedArtifactHash: gateHash(f, state, gate) };
+  // Gate B's hash covers the steps a person was shown, so only the review they last opened has one. With none, the approval is about what the gate itself keeps (refusedSteps).
+  const hash = gate === "B" ? lastReviewHash(f, state) : openGateReview(f, state, gate).hash ?? gateHash(f, state, gate);
+  return hash ? { ...flags, expectedArtifactHash: hash } : flags;
 }
 
 /** The approval's flags with a yes to each consent Gate A still needs, and the sentence that says what those are: a refusal names all of it, and its command settles all of it. */
@@ -1896,15 +1916,17 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   const artifactHash = gateHash(f, ref, d.gate, d.decision === "rejected");
   // A decision is bound to the bytes the reviewer read: before anything is written or created, refuse if they moved.
-  if (d.expectedArtifactHash !== undefined && d.expectedArtifactHash !== artifactHash) {
-    const { current, files, previewFound } = gateChangesSince(f, ref, d.gate, d.expectedArtifactHash);
+  // At Gate B the hash also covers what Clay showed of the steps: that is read again below, once nothing else is in the way.
+  const coversSteps = d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable)) && !!snapshotOf(f, ref)?.workflowId;
+  const { current, files, previewFound, same } = d.expectedArtifactHash === undefined ? { current: artifactHash, files: [], previewFound: true, same: true } : gateChangesSince(f, ref, d.gate, d.expectedArtifactHash);
+  if (!same && !(coversSteps && !previewFound)) {
     const what = files.length
       ? `Changed: ${files.join(", ")}.`
       : previewFound
         ? "No bound file changed: the client's standards, checked decisions or field map changed."
         : "No preview of that hash is recorded, so the changed files can't be named.";
     throw new FactoryError(
-      `Gate ${d.gate} changed since you reviewed it: expected ${d.expectedArtifactHash}, now ${current}. ${what} Review it again with gw show ${refString(ref)}, then approve with the hash it prints.`,
+      `Gate ${d.gate} changed since you reviewed it${coversSteps ? "" : `: expected ${d.expectedArtifactHash}, now ${current}`}. ${what} Review it again with gw show ${refString(ref)}, then approve with the hash it prints.`,
     );
   }
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
@@ -1993,6 +2015,23 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (std.requiresAck && !d.ackNoStandards) {
       throw new FactoryError(
         `Gate B: no client standards apply (${std.total === 0 ? `${ref.client} has no standards in standards.json` : `none of ${ref.client}'s ${std.total} standards apply to this plan`}) — approve with --ack-no-standards to publish without them, or add standards with gw client standard ${ref.client}.`,
+      );
+    }
+  }
+  if (coversSteps) {
+    // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't
+    // shown. Last of all the checks, so a refusal for a missing flag never costs a second look.
+    const refused = refusedSteps(f, state, artifactHash, d.expectedArtifactHash);
+    if (refused) {
+      recordPreview(f, ref, "B", refused.hash, gateFingerprint(f, ref, "B"));
+      throw new FactoryError(
+        [
+          `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
+          ...refused.changed.map((x) => `- ${x}`),
+          "The review now:",
+          ...draftStepLines(refused.list).map((l) => l.text),
+          `If that is what you want live: ${approveCommand(state, "B", { ...d, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
+        ].join("\n"),
       );
     }
   }

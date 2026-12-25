@@ -442,7 +442,7 @@ export interface OutsideStep {
 }
 
 /** A function call whose every declared write switch input holds its dry-run value as a real boolean on this node, so it writes nothing. */
-function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
+export function isDryRun(body: Record<string, unknown>, tool: string, switches: readonly DoorSwitch[]): boolean {
   const declared = switches.filter((w) => isCallTo(tool, w.function));
   if (!declared.length) return false;
   // A table function's inputs are on its tool entry; a workflow function's are on the node.
@@ -458,41 +458,8 @@ function isDryRun(body: Record<string, unknown>, tool: string, switches: readonl
   }));
 }
 
-/**
- * The steps a run would execute that can reach outside Clay, in the order they run. Empty means every step it would
- * execute is proven to stay inside Clay; anything that can't be read is in the list, so an empty list is the only yes.
- *
- * `nodes` and `edges` are `workflows graph get --mode full`'s `nodes` and `summary.edges`, as Clay returns them;
- * wiring is read from both, in either key spelling. `start` is the first node that runs: it and every step after it
- * count. Without it the whole graph does. A call to a function with a declared write switch doesn't count while the
- * draft holds every switch input at its dry-run value; it does when one is missing, mapped or not a real boolean.
- * Pure: it makes no Clay call.
- */
-export function outsideSteps(nodes: unknown, edges: unknown, switches: readonly DoorSwitch[] = [], start?: string): OutsideStep[] {
-  const unread = (why: string): OutsideStep[] => [{ id: "", name: "the draft's graph", why }];
-  if (!Array.isArray(nodes) || !nodes.every(isRecord) || !Array.isArray(edges)) return unread("its steps and wiring can't be read, so Greenware can't tell what would run");
-  const steps = nodes.map((body) => ({ id: idOf(body), body }));
-  const { wires, complete } = wiringOf(nodes, edges);
-  // A lost edge hides the steps after it. It can't hide one from a run of the whole graph.
-  if (start !== undefined && !complete) return unread("it has a connection whose ends can't be read, so Greenware can't tell what runs after this step");
-  const runs = start === undefined ? null : reachedFrom(start, wires);
-  const present = new Set(steps.map((s) => s.id));
-  const missing = [...(runs ?? [])].filter((id) => !present.has(id)).map((id): OutsideStep => ({ id, name: id, why: "it is not in the draft's graph" }));
-  const outside = inRunOrder(steps.filter((s) => !runs || runs.has(s.id)), wires).flatMap(({ id, body }): OutsideStep[] => {
-    const { nodeType, tools = [] } = nodeFacts(body);
-    const name = str(body.name).trim() || id || "a step with no name or id";
-    if (!nodeType) return [{ id, name, why: "its type is unknown" }];
-    const live = tools.filter((x) => !isDryRun(body, x, switches));
-    // Every call it makes is a function held in dry run.
-    if (tools.length && !live.length && (nodeType === "tool" || nodeType === "subworkflow_call")) return [];
-    const reach = nodeReach(nodeType, live);
-    return reach.inside ? [] : [{ id, name, why: reach.why }];
-  });
-  return [...outside, ...missing];
-}
-
 /** Steps so that each comes after every step wired into it; a loop, and steps with nothing between them, keep the graph's order. */
-function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
+export function inRunOrder<T extends { id: string }>(steps: readonly T[], wired: readonly Wire[]): T[] {
   const left = [...steps];
   const out: T[] = [];
   while (left.length) {

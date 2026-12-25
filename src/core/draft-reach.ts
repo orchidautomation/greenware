@@ -1,12 +1,15 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
-import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
+import { SIGNAL_EVENT_TRIGGER, TRIGGER_TYPES } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
-import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
+import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
+import { nodeFingerprint } from "./graph-diff.ts";
+import { columnCall, httpCall } from "./http-step.ts";
 import { asksOtherwise, lookupAddress } from "./lookup-address.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
+import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { answered, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
+import { answered, contentOf, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 
 /**
@@ -14,7 +17,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
  * and what is inside the functions and agents it calls. It decides nothing. The two rules built on it do:
  *
  *   - made-guard.ts (ORCHID-739): nothing invented is saved or sent
- *   - the test guard (ORCHID-752): no test leaves Clay
+ *   - test-guard.ts (ORCHID-752): no test leaves Clay
  *
  * Two questions, because the answers differ:
  *
@@ -38,14 +41,15 @@ export type ReadJson = (args: string[]) => unknown;
 /**
  * What a step may do. Known: `sends` sends or writes outside Clay; `saves` can add a record to Audiences; `changes`
  * only updates one that exists. Not known: `unproven` is a function or an agent Clay doesn't show in full, or a GET to
- * one address, which a person may declare read-only; `unsure` is any other step Greenware can't judge; `unread` is the draft itself.
+ * one address, which a person may declare read-only; `spreads` is a write to Audiences that something live may start from; `unsure` is any
+ * other step Greenware can't judge; `unread` is the draft itself.
  */
-export type WriteKind = "sends" | "saves" | "changes" | "unproven" | "unsure" | "unread";
+export type WriteKind = "sends" | "saves" | "changes" | "spreads" | "unproven" | "unsure" | "unread";
 /** What a step is known to do. Only for telling a table's writing column from one a person may settle. */
 const KNOWN: ReadonlySet<WriteKind> = new Set(["sends", "saves", "changes"]);
 /** Whether a step is known to send or write, rather than one Greenware can't judge. */
 export const isKnown = (w: Pick<WriteStep, "kind">): boolean => KNOWN.has(w.kind);
-/** What is known to stay inside Clay. Any other finding may leave it. */
+/** Writes to Clay's own Audiences. In a test they count as such only while nothing live could start from them (`inATest`). Any other finding may leave Clay. */
 export const STAYS_IN_CLAY: ReadonlySet<WriteKind> = new Set(["saves", "changes"]);
 /** Whether what a step may do could leave Clay. What Greenware can't tell counts. The one policy for made events, typed rows and every test. */
 export const leavesClay = (w: Pick<WriteStep, "kind">): boolean => !STAYS_IN_CLAY.has(w.kind);
@@ -78,19 +82,24 @@ export interface DraftFacts {
 /** The facts for one judgment. Each answer from Clay is read once and kept, so make new facts to judge again. */
 export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFacts {
   const answers = new Map<string, unknown>();
-  const readOnly = loadReadOnly(f, play.client).functions;
+  // A function the client's own standards say writes is never also one that only reads.
+  const writers = new Set(declaredWriteSwitches(playDir(f, play)).map((w) => w.function));
+  const usable = (all: readonly ReadOnlyFunction[]) => all.filter((x) => !writers.has(x.id));
+  let declared = loadReadOnly(f, play.client).functions;
+  const readOnly = usable(declared);
   const once: ReadJson = (args) => {
     const key = args.join(" ");
     if (!answers.has(key)) {
       const answer = answered(args, read(args));
       answers.set(key, answer);
       // Whatever the rest of the draft decides, a word this answer contradicts is over.
-      const now = endDeclarations(f, play.client, readOnly, args, answer);
-      if (now !== readOnly) readOnly.splice(0, readOnly.length, ...now);
+      const now = endDeclarations(f, play.client, declared, args, answer);
+      if (now !== declared) readOnly.splice(0, readOnly.length, ...usable((declared = now)));
     }
     return answers.get(key);
   };
-  return { switches: declaredWriteSwitches(playDir(f, play)), readOnly, client: play.client, play: play.id, read: once };
+  const switches = declaredWriteSwitches(playDir(f, play));
+  return { switches, readOnly, client: play.client, play: play.id, read: once };
 }
 
 /** The value the caller of a function fixes on one of its inputs; undefined when it fixes none. */
@@ -107,17 +116,6 @@ const MAX_DEPTH = 5;
 /** The actions Clay's own list gives a label. One that isn't proven to stay inside Clay is known to reach outside it. */
 const LABELLED: ReadonlySet<string> = new Set((catalog.actions as { package: string; key: string; labels: string[] }[]).filter((a) => a.labels.length).map((a) => `${a.package}/${a.key}`));
 
-/** Whether every place a step holds this HTTP action fixes a method that only reads. */
-function onlyGets(v: unknown, action: string): boolean {
-  if (Array.isArray(v)) return v.every((x) => onlyGets(x, action));
-  if (!isRecord(v)) return true;
-  if (v.actionKey === action) {
-    const method = isRecord(v.inputMappingConfig) ? v.inputMappingConfig.method : undefined;
-    if (!isRecord(method) || method.type !== "static" || !/^(get|head)$/i.test(str(method.value).trim())) return false;
-  }
-  return Object.values(v).every((x) => onlyGets(x, action));
-}
-
 /** An input of an HTTP action that decides what the request is, whatever Clay calls the group it is in. */
 const REQUEST = /^(?:method|url|endpoint|headers?|body|params?|query.*)$/i;
 /** How it is sent, never what: only on, off and numbers. */
@@ -127,12 +125,13 @@ const nothing = (v: unknown) => v === null || v === undefined || (isRecord(v) &&
 /**
  * The one address a step only GETs, when the draft fixes all of it: method, address and headers, with only values of
  * query fields coming from a record. Undefined for anything else, a body or a setting it doesn't know included. The
- * address holds every query field, so it is all there is to vouch for.
+ * address holds every query field, so it is all there is to vouch for. With each of those values fixed, http-step.ts has
+ * to find a plain GET: whatever else it can't tell for sure, nobody is asked to vouch for.
  */
 function getsOnly(body: Raw): string | undefined {
   const { nodeType, tools = [] } = nodeFacts(body);
   const tool = list(body.tools)[0];
-  if (nodeType !== "tool" || tools.length !== 1 || !tool || !/(?:^|-)http(?:-|$)/.test(str(tool.actionKey)) || !onlyGets(body, str(tool.actionKey))) return undefined;
+  if (nodeType !== "tool" || tools.length !== 1 || !tool || !/(?:^|-)http(?:-|$)/.test(str(tool.actionKey))) return undefined;
   const group = (key: string) => key.split("|")[0]!;
   const { mapped, merged, pins, elsewhere } = placesOf(body, (k) => REQUEST.test(group(k)));
   const config = isRecord(tool.inputMappingConfig) ? tool.inputMappingConfig : {};
@@ -141,24 +140,29 @@ function getsOnly(body: Raw): string | undefined {
   const fixed = (v: unknown): string | undefined => (typeof v === "string" ? (isTemplate(v) ? undefined : v) : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
   let address: string | undefined;
   const query: [string, string | null][] = [];
+  const settled: Raw = {};
   for (const [key, set] of Object.entries(config)) {
     if (nothing(set)) continue;
     const name = key.split("|").slice(1).join("|");
     const value = literal(set);
     const fields = name ? [[name, value] as const] : isRecord(value) ? Object.entries(value) : null;
-    if (key === "method") continue; // onlyGets read it
+    if (key === "method") continue; // httpCall reads it
     if (/^(?:url|endpoint)$/i.test(key)) {
       if (address !== undefined || fixed(value) === undefined) return undefined;
       address = fixed(value);
     } else if (/^headers?$/i.test(group(key))) {
       if (!fields?.every(([k, v]) => fixed(v) !== undefined && !asksOtherwise(k))) return undefined;
     } else if (/^(?:params?|query.*)$/i.test(group(key))) {
-      if (name && isRecord(set) && set.type === "reference") query.push([name, null]);
+      if (name && isRecord(set) && set.type === "reference") {
+        query.push([name, null]);
+        settled[key] = { type: "static", value: "row" };
+      }
       else if (!fields?.every(([, v]) => fixed(v) !== undefined)) return undefined;
       else query.push(...fields.map(([k, v]): [string, string] => [k, fixed(v)!]));
     } else if (!SENDING.test(key) || (typeof value !== "boolean" && typeof value !== "number")) return undefined;
   }
-  return address === undefined ? undefined : (lookupAddress(address, query) ?? undefined);
+  const plain = { ...body, tools: [{ ...tool, inputMappingConfig: { ...config, ...settled } }] };
+  return address === undefined || httpCall(plain, str(tool.actionKey)).does !== "reads" ? undefined : (lookupAddress(address, query) ?? undefined);
 }
 
 type Finding = Omit<WriteStep, "name" | "id">;
@@ -170,7 +174,10 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
   if (writesAudiences(pkg, action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
-    return onlyGets(body, action) ? { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" } : { why: `can send to a web address (${action}, with a method that isn't fixed at GET)`, kind: "sends" };
+    if (body === undefined) return { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" };
+    const { does, overridden, shown } = httpCall(body, action);
+    if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends" };
+    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure" };
   }
   return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends" } : { why: "may write or send: Greenware can't prove it only reads", kind: "unsure" };
 }
@@ -181,10 +188,10 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   const id = idOf(body);
   const name = nameOf(body);
   if (!nodeType) return [{ id, name, why: "is of a type Greenware doesn't know", kind: "unsure" }];
-  // Every call it makes is a function a declared switch holds in dry run, in every place the step holds its input.
-  if (tools.length && tools.every((x) => FUNCTION.test(x)) && !outsideSteps([body], [], facts.switches).length && switchedOff(body, tools, facts.switches)) return [];
   const found: Finding[] = tools.flatMap((tool): Finding[] => {
     const fn = FUNCTION.exec(tool);
+    // A function a declared switch holds in dry run, in every place the step holds its input.
+    if (fn && isDryRun(body, tool, facts.switches) && switchedOff(body, [tool], facts.switches)) return [];
     if (fn) return functionWrites((fn[1] ?? fn[2])!, facts, inputs, seen);
     if (tool === "message") return [{ why: "sends a message", kind: "sends" }];
     if (tool === "rep_task") return [{ why: "creates a rep task", kind: "sends" }];
@@ -196,9 +203,11 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
   });
   if (nodeType === "agent") found.push(...agentWrites(body, facts));
-  else if (!tools.length && !nodeReach(nodeType, []).inside) found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
-  // One finding of a kind is enough to name the step.
-  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}`, { id, name, ...x }])).values()];
+  // What a step calls says nothing about the rest of it when its type is unknown.
+  else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
+    found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
+  // One finding of a kind is enough to name the step, but a person has to see every address it calls.
+  return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}\n${x.failed ?? ""}\n${/ to a web address| a web address/.test(x.why) ? x.why : ""}`, { id, name, ...x }])).values()];
 }
 
 const nameOf = (body: Raw) => str(body.name).trim() || idOf(body) || "a step with no name";
@@ -231,20 +240,54 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   if (!/^wf_[A-Za-z0-9_-]+$/.test(id)) return tableWrites(id, facts);
   const unread: Finding[] = [{ why: `calls the function ${id}, whose published steps Greenware can't read, so it counts as a write`, kind: "unproven" }];
   if (seen.includes(id) || seen.length >= MAX_DEPTH) return unread;
-  const failed: Finding[] = [{ why: `calls the function ${id}, and ${COUNTS_MEANWHILE}`, kind: "unproven", failed: true }];
-  // The caller runs the published version, and `graph get` shows the draft: they must be the same one.
-  const wf = facts.read(["workflows", "get", id]);
-  const versions = facts.read(["workflows", "snapshots", "list", id]);
-  if (wf === undefined || versions === undefined) return failed;
-  const published = isRecord(wf) ? str(wf.publishedSnapshotId) : "";
-  // A published function has a version: an empty list is Clay failing to show it.
-  if (published && isRecord(versions) && !list(versions.data).length) return failed;
-  if (!published || !isRecord(versions) || list(versions.data)[0]?.id !== published) return unread;
-  const graph = facts.read(["workflows", "graph", "get", id, "--mode", "full"]);
-  if (graph === undefined) return failed;
-  if (!isRecord(graph) || !isRecord(graph.summary) || graph.summary.workflowId !== id) return unread;
+  const graph = publishedGraph(id, facts);
+  if (graph === "failed") return [{ why: `calls the function ${id}, and ${COUNTS_MEANWHILE}`, kind: "unproven", failed: true }];
+  if (!graph) return unread;
   // What the caller fixes on the function's inputs is what its own routes see.
   return reached(graph, null, facts, inputs, [...seen, id]).map(({ id: _, name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name.replaceAll('"', "'")}", which ${w.why}` }));
+}
+
+/**
+ * The published steps of a workflow function: null when Clay doesn't show them, "failed" when a read failed just now.
+ * The caller runs the published version, so that one is read. The draft proves nothing about it, even when the newest
+ * version is the published one: a draft edited back to an older version makes no new version.
+ */
+function publishedGraph(id: string, facts: DraftFacts): ReturnType<typeof snapshotGraph> | "failed" {
+  const wf = facts.read(["workflows", "get", id]);
+  if (wf === undefined) return "failed";
+  const published = isRecord(wf) ? str(wf.publishedSnapshotId) : "";
+  if (!published) return null;
+  const version = ["workflows", "snapshots", "get", id, published];
+  const answer = answered(version, facts.read(version));
+  if (answer === undefined) return "failed";
+  const graph = snapshotGraph(answer, id, published);
+  return graph?.nodes.length ? graph : null;
+}
+
+/**
+ * `workflows snapshots get` as `graph get` shows a graph, or null when it isn't the version asked for. The fields of a
+ * node and a connection are Clay's own (its help). ASSUMED: `nodeConfig` holds a step's settings under the names
+ * `graph get` uses, a default route's handle is "default", and what a connection starts from without being a step is a
+ * trigger. Settings under other names prove nothing: the step they would settle counts as a write, the route as open.
+ */
+export function snapshotGraph(answer: unknown, workflowId: string, snapshotId: string): { nodes: Raw[]; summary: { edges: Raw[]; triggers: Raw[] } } | null {
+  if (!isRecord(answer) || answer.id !== snapshotId || !isRecord(answer.workflow) || answer.workflow.id !== workflowId) return null;
+  if (!Array.isArray(answer.nodes) || !answer.nodes.every(isRecord) || !Array.isArray(answer.edges) || !answer.edges.every(isRecord)) return null;
+  const empty = (v: unknown) => v === null || v === undefined || (Array.isArray(v) && !v.length);
+  const nodes = (answer.nodes as Raw[]).map(({ nodeConfig, ...n }) => {
+    if (!isRecord(nodeConfig)) return n;
+    const shown = Object.fromEntries(Object.entries(n).filter(([, v]) => !empty(v)));
+    // A setting the version holds twice, with two values, stays in both places: no reader takes either for fixed.
+    const differs = Object.keys(shown).some((k) => !empty(nodeConfig[k]) && canonical(nodeConfig[k]) !== canonical(shown[k]));
+    return { ...n, ...nodeConfig, ...shown, ...(differs ? { nodeConfig } : {}) };
+  });
+  const edges = (answer.edges as Raw[]).map((e): Raw => {
+    const handle = isRecord(e.metadata) ? e.metadata.conditionalSourceHandle : undefined;
+    return typeof handle === "string" ? { routingCriteria: handle, ...e } : e;
+  });
+  const steps = new Set(nodes.map(idOf));
+  const from = new Set(edges.flatMap((e) => edgeSource(e) ?? []).filter((id) => !steps.has(id)));
+  return { nodes, summary: { edges, triggers: [...from].map((id) => ({ id })) } };
 }
 
 /**
@@ -253,22 +296,37 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
  */
 export function tableWrites(id: string, facts: DraftFacts): Finding[] {
   const answer = /^t_[A-Za-z0-9_-]+$/.test(id) ? facts.read(["tables", "columns", "get", id]) : undefined;
-  const columns = isRecord(answer) && Array.isArray(answer.data) && answer.data.length && answer.data.every(isRecord) ? (answer.data as Raw[]) : null;
-  if (!columns) return unproven(`calls the table function ${id}`, ", whose columns Greenware couldn't read in Clay", id, facts);
+  const rows = isRecord(answer) && Array.isArray(answer.data) && answer.data.length && answer.data.every(isRecord) ? (answer.data as Raw[]) : null;
+  // A list that Clay cut off still shows what its first columns do.
+  const columns = rows && isRecord(answer) && !str(answer.cursor) && answer.hasMore !== true && answer.truncated !== true ? rows : null;
   const known: Finding[] = [];
   let unclear: string | undefined;
-  for (const c of columns) {
-    if (c.type === "basic" || c.type === "source" || (c.type === "formula" && showsFormula(c))) continue;
+  const calls: string[] = [];
+  for (const c of rows ?? []) {
+    if (c.type === "source") continue;
     const settings = isRecord(c.settings) ? c.settings : {};
     const key = str(settings.actionKey);
+    // Whatever a column holds beside its own action is found as in a step (nodeFacts).
+    const nested = nodeFacts({ nodeType: "tool", column: { ...c, settings: Object.values(settings) } }).tools ?? [];
+    // A plain column, or a formula that says what it computes, writes nothing.
+    const plain = c.type === "basic" || (c.type === "formula" && showsFormula(c));
+    if (plain && !nested.length) continue;
     const column = `"${(str(c.name).trim() || str(c.id)).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 80)}"`;
-    // A column that calls another function shows no steps of its own.
-    const does = c.type === "action" && key && !/subroutine/i.test(key) ? actionWrites(`clay_action:${str(settings.actionPackageId)}/${key.replaceAll("?", "%3F")}`, "tool", undefined) : { why: "", kind: "unsure" as const };
-    // An HTTP column may only read: how a column keeps its method isn't documented, so nothing here says which.
-    if (does && KNOWN.has(does.kind) && !/(?:^|-)http(?:-|$)/.test(key)) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
-    else if (does) unclear ??= column;
+    const own = c.type === "action" && key ? [`clay_action:${str(settings.actionPackageId)}/${key.replaceAll("?", "%3F")}`] : plain ? [] : [""];
+    for (const tool of [...own, ...nested]) {
+      // One that calls another function shows no steps of its own.
+      const does = tool && !/subroutine/i.test(tool) && !FUNCTION.test(tool) ? actionWrites(tool, "tool", undefined) : { why: "", kind: "unsure" as const };
+      // An HTTP action may only read: how a column keeps its method isn't documented, so nothing here says which.
+      const http = /^clay_action:[^/]*\/(?:.*-)?http(?:-|$)/.test(tool);
+      if (does && http) calls.push(`${column} (${columnCall(settings)})`);
+      if (does && KNOWN.has(does.kind) && !http) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
+      else if (does) unclear ??= column;
+    }
   }
-  return known.length ? known : unclear ? unproven(`calls the table function ${id}`, `, and Clay doesn't show what its column ${unclear} does`, id, facts) : [];
+  if (!known.length && !columns) return unproven(`calls the table function ${id}`, ", whose columns Greenware couldn't read in Clay", id, facts);
+  // Every address is told, also beside a column that is known to send.
+  if (known.length && calls.length) known[0]!.why += `, and which calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}`;
+  return known.length ? known : unclear ? unproven(`calls the table function ${id}`, `, and Clay doesn't show what its column ${unclear} does${calls.length ? `. It calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}` : ""}`, id, facts) : [];
 }
 
 /**
@@ -286,15 +344,22 @@ export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
   if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
   const id = ids[0];
   if (!id) {
-    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent|mcp/i.test(k));
+    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent/i.test(k)) && !opensMore(body);
     // Its own tools were judged as a step's are.
     return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
   }
+  if (opensMore(body)) return [{ why: `is an agent (${id}) whose step turns on a browser or an MCP server, so it counts as a write`, kind: "unproven" }];
+  // Clay keeps these itself and doesn't return them (`clay claygents get --help`), whatever id the step names.
+  if (fields.some(([k, v]) => k === "agentType" && v === "account")) return unproven(`is an agent with account context (${id})`, ", whose tools Clay doesn't show", id, facts);
   return claygentWrites(id, facts, fields.flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) ? [String(v)] : [])));
 }
 
 /** Every field anywhere inside a value, with what it holds. */
 const everyField = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.flatMap(everyField) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [[k, x] as [string, unknown], ...everyField(x)]) : []);
+
+/** Whether an agent's settings, on its step or its Claygent, turn on a browser or an MCP server. The names of its inputs and outputs aren't settings. */
+const opensMore = (v: unknown): boolean =>
+  Array.isArray(v) ? v.some(opensMore) : isRecord(v) && Object.entries(v).some(([k, x]) => !/^(?:input|output)Schema$/.test(k) && ((/mcp|browser/i.test(k) && ![null, undefined, "", false].includes(x as null) && !(Array.isArray(x) && !x.length)) || opensMore(x)));
 
 /** What a saved Claygent may do. `pins` are the versions the step names, none when it names none. */
 export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = []): Finding[] {
@@ -302,13 +367,122 @@ export function claygentWrites(id: string, facts: DraftFacts, pins: readonly str
   if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id})`, " whose tools Clay didn't show", id, facts);
   const writes = (agent.tools as Raw[]).find((x) => x.type !== "document_source");
   if (writes) return [{ why: `is an agent that can use ${str(writes.key) || (isRecord(writes.routine) ? str(writes.routine.id) : "") || str(writes.type) || "a tool"}, which may write or send`, kind: "sends" }];
+  if (opensMore(agent)) return [{ why: `is an agent (${id}) that can use a browser or an MCP server, so it counts as a write`, kind: "unproven" }];
   const { id: current, number } = agent.version;
   if (pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1) return [];
   return unproven(`is an agent (${id})`, " of which Clay shows only the current version, and this step may use an older one", id, facts);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// What a write to Audiences can set off
+
+/** Triggers that a change in Audiences can fire: a segment's members, the next sweep of one, or a signal on its records. */
+const FROM_AUDIENCES: ReadonlySet<string> = new Set(["audience_segment", "audience_scheduled", SIGNAL_EVENT_TRIGGER]);
+/** Triggers that only a person, a time, a request, a file or another source fires. A type that is in neither list counts as one that may. */
+const FROM_ELSEWHERE: ReadonlySet<string> = new Set([...TRIGGER_TYPES.filter((x) => !FROM_AUDIENCES.has(x)), "webhook_subscription"]);
+/** Clay's own words (its help) for one that isn't running. Any other status counts as running. */
+const STOPPED_SIGNAL: ReadonlySet<unknown> = new Set(["Paused", "Errored", "Disabled", "Testing"]);
+const STOPPED_SYNC: ReadonlySet<unknown> = new Set(["DRAFT", "PAUSED"]);
+const ENDED_SYNC: ReadonlySet<unknown> = new Set(["DONE", "FAILED", "BULK_ENRICHMENT_FAILED"]);
+const MAX_PAGES = 5;
+/**
+ * Each table takes a Clay call of its own, one after the other, before every test that may save to Audiences, and all of
+ * the workspace's lists together get 30 seconds (clayx METER_DEADLINE_MS). A workspace with more counts as unread.
+ */
+const MAX_TABLES = 20;
+
+/** Every row of a list, or null when it can't be read to its end. */
+function everyRow(read: ReadJson, args: readonly string[]): Raw[] | null {
+  const rows: Raw[] = [];
+  let cursor = "";
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const answer = read([...args, ...(cursor ? ["--cursor", cursor] : [])]);
+    if (!isRecord(answer) || !Array.isArray(answer.data) || !answer.data.every(isRecord) || answer.hasMore === true || answer.truncated === true) return null;
+    rows.push(...(answer.data as Raw[]));
+    cursor = str(answer.cursor);
+    if (!cursor) return rows;
+  }
+  return null;
+}
+
+/**
+ * What in the workspace is live and starts from Audiences records, a segment or a field change, in words that finish
+ * "writes to Audiences, and …"; null when Clay shows there is nothing. A test's row can be a real person, and what it
+ * saves could make another workflow message them. What can't be read counts, so null is the only yes.
+ *
+ * Clay shows it in five lists (each command's help): published workflow triggers, signals, active sequences, ad syncs,
+ * and tables, whose source is only on the table itself. A draft's own trigger isn't live, so a play never stops itself.
+ */
+function startsFromAudiences(read: ReadJson): string | null {
+  const named = (x: Raw) => `"${(str(x.name).trim() || str(x.id)).replace(/[\s\p{Cc}]+/gu, " ").replaceAll('"', "'").slice(0, 80)}"`;
+  const unread = (what: string) => `Clay didn't show every ${what} in this workspace, so something live may start from Audiences`;
+
+  const triggers = ["workflows", "triggers", "list"];
+  const published = read([...triggers, "--scope", "live"]);
+  const live = isRecord(published) && published.scope === "live" ? everyRow(() => published, triggers) : null;
+  // The live list holds published triggers only, so there just a paused one is stopped. It leaves out a published one
+  // whose settings Clay can't work out (its help); the other list has it, with the version that is live.
+  const all = live && everyRow(read, triggers);
+  if (!live || !all) return unread("published trigger");
+  const ids = new Set(live.map((x) => str(x.id)));
+  const starts = [...live, ...all.filter((x) => !ids.has(str(x.id)) && (x.status !== "draft" || !!x.liveVersionId))].find((x) => x.status !== "paused" && !FROM_ELSEWHERE.has(str(x.triggerType)));
+  if (starts) {
+    const wf = isRecord(starts.reactionSettings) ? str(starts.reactionSettings.workflowId) : "";
+    return `the live workflow ${wf || "behind trigger " + str(starts.id)} ${FROM_AUDIENCES.has(str(starts.triggerType)) ? "starts" : "may start"} from Audiences (${str(starts.triggerType) || "an unknown"} trigger)`;
+  }
+
+  const signals = everyRow(read, ["signals", "list"]);
+  if (!signals) return unread("signal");
+  const signal = signals.find((x) => !STOPPED_SIGNAL.has(x.runStatus) && (!isRecord(x.input) || (x.input.audiences !== null && x.input.audiences !== undefined) || (isRecord(x.signal) && x.signal.type === "AudienceFieldChange")));
+  if (signal) return `the running signal ${named(signal)} watches Audiences records`;
+
+  const sequences = everyRow(read, ["sequences", "list", "--filter", "status=active", "--limit", "100"]);
+  if (!sequences) return unread("active sequence");
+  const sequence = sequences.find((x) => x.audience !== null && x.audience !== undefined);
+  if (sequence) return `the active sequence ${named(sequence)} takes its leads from an audience`;
+
+  const syncs = everyRow(read, ["ad-syncs", "list", "--limit", "100"]);
+  if (!syncs) return unread("ad sync");
+  const sync = syncs.find((x) => !STOPPED_SYNC.has(x.status) && !(ENDED_SYNC.has(x.status) && isRecord(x.schedule) && x.schedule.scheduleType === "ONE_TIME"));
+  if (sync) return `the ad sync ${named(sync)} pushes an audience to an ad platform`;
+
+  const tables = everyRow(read, ["tables", "list", "--limit", "100"]);
+  if (!tables) return unread("table");
+  if (tables.length > MAX_TABLES) return `Greenware reads the source of at most ${MAX_TABLES} tables before a test and this workspace has ${tables.length}, so one of them may take its rows from Audiences. That limit is Greenware's own: a person deletes the tables nobody uses, or leaves this step to its first live check`;
+  for (const table of tables) {
+    const columns = /^t_[A-Za-z0-9_-]+$/.test(str(table.id)) ? everyRow(read, ["tables", "columns", "get", str(table.id)]) : null;
+    if (!columns?.length) return unread("table's source");
+    const sources = columns.filter((c) => c.type === "source").map((c) => (Array.isArray(c.sources) && c.sources.every(isRecord) ? (c.sources as Raw[]) : null));
+    if (sources.includes(null)) return unread("table's source");
+    if (sources.some((x) => x!.some((s) => (s.audience !== null && s.audience !== undefined) || /audience/i.test(str(s.sourceType))))) return `the table ${named(table)} takes its rows from an audience`;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 // Which steps a run reaches
+
+/**
+ * What these writes are when a test runs them. One to Audiences leaves Clay after all when something live in the
+ * workspace may start from it, or when Clay doesn't show that nothing does. The workspace is read only for such a
+ * write. Build's check and the gates judge the draft alone, so they don't ask.
+ */
+export function inATest(writes: readonly WriteStep[], facts: DraftFacts): WriteStep[] {
+  const starts = writes.every(leavesClay) ? null : audiencesStart(facts.read);
+  return writes.map((w) => (starts && !leavesClay(w) ? { ...w, kind: "spreads", why: `${w.why}, and ${starts.why}`, ...(starts.failed ? { failed: true as const } : {}) } : w));
+}
+
+/** What a write to Audiences can start now (startsFromAudiences); `failed` when a read didn't answer. `own` is a workflow whose own triggers don't count: the play that writes. */
+export function audiencesStart(ask: ReadJson, own?: string): { why: string; failed?: true; unread: string[] } | null {
+  const unread = new Set<string>();
+  const why = startsFromAudiences((args) => {
+    const answer = ask(args);
+    if (answer === undefined) unread.add(args.join(" "));
+    const others = (x: unknown) => !isRecord(x) || !isRecord(x.reactionSettings) || x.reactionSettings.workflowId !== own;
+    return own && args[1] === "triggers" && isRecord(answer) && Array.isArray(answer.data) ? { ...answer, data: answer.data.filter(others) } : answer;
+  });
+  return why ? { why, ...(unread.size ? { failed: true as const } : {}), unread: [...unread].sort() } : null;
+}
 
 interface Route { from: string; to: string; rule?: string; isDefault: boolean }
 
@@ -549,6 +723,8 @@ export const draftWrites = (graph: unknown, start: readonly string[] | null, fac
 export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, facts: DraftFacts): WriteStep[] | null {
   if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
   const nodes = graph.nodes as Raw[];
+  // From the trigger, everything runs.
+  if (triggersOf(graph).has(nodeId)) return fromHere ? everyStep(graph, facts) : draftWrites(graph, null, facts);
   const ids = new Set([nodeId]);
   if (fromHere) {
     const routes = routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : undefined);
@@ -558,6 +734,50 @@ export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, fa
   const steps = nodes.filter((n) => ids.has(idOf(n)));
   // No declared switch or address either: the test's own inputs decide what it holds.
   return steps.length === ids.size ? steps.flatMap((n) => writesOf(n, { ...facts, switches: [], oneStep: true }, NOTHING_FIXED, [])) : null;
+}
+
+/** A step as it is now, and what is behind it: what a test's record and Gate B are compared by. */
+export interface StepNow {
+  id: string;
+  name: string;
+  /** Its own settings and wiring. */
+  step: string;
+  /** What Clay shows of each function and Claygent it calls, however deep, by the read that shows it. */
+  behind: Record<string, string>;
+  /** The reads behind it that Clay gave no answer to. */
+  unread: string[];
+  /** What it may write when nothing holds it off. */
+  writes: WriteStep[];
+}
+
+/** Every step of a draft but its triggers, as it is now. */
+export function stepsNow(graph: unknown, facts: DraftFacts): StepNow[] {
+  if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return [];
+  return (graph.nodes as Raw[]).filter((n) => n.nodeType !== "trigger" && idOf(n)).map((n) => {
+    const behind: Record<string, string> = {};
+    const unread = new Set<string>();
+    const read: ReadJson = (args) => {
+      const answer = facts.read(args);
+      if (answer === undefined) unread.add(args.join(" "));
+      const shown = contentOf(args, answer);
+      if (shown !== undefined) behind[args.join(" ")] = shown;
+      return answer;
+    };
+    const writes = writesOf(n, { ...facts, read, switches: [] }, NOTHING_FIXED, []);
+    return { id: idOf(n), name: nameOf(n), step: nodeFingerprint(n).slice(0, 16), behind, unread: [...unread].sort(), writes };
+  });
+}
+
+/** Every write of a run of the whole draft that brings another run's values: they may decide any route, so each step counts. */
+export function everyStep(graph: unknown, facts: DraftFacts): WriteStep[] {
+  const run = draftWrites(graph, null, facts);
+  return run.some((w) => !w.id) ? run : (graph as { nodes: Raw[] }).nodes.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, []));
+}
+
+/** Every id a graph's triggers go by, as a trigger or as a step. */
+export function triggersOf(graph: Raw): Set<string> {
+  const listed = isRecord(graph.summary) ? list(graph.summary.triggers).flatMap((t) => [str(t.id), str(t.nodeId)]) : [];
+  return new Set([...listed, ...list(graph.nodes).filter((n) => n.nodeType === "trigger").map(idOf)].filter(Boolean));
 }
 
 /** A draft and the way through it, for one trigger or any. Null when its steps can't be read. */
@@ -578,9 +798,10 @@ function wayThrough(graph: unknown, start: readonly string[] | null, given: Give
   const nodes = isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? (graph.nodes as Raw[]) : null;
   if (!nodes || !isRecord(graph) || !isRecord(graph.summary) || !nodes.every(idOf)) return null;
   const byId = new Map(nodes.map((n) => [idOf(n), n]));
-  const triggers = new Set([...list(graph.summary.triggers).flatMap((t) => [str(t.id), str(t.nodeId)]), ...nodes.filter((n) => n.nodeType === "trigger").map(idOf)].filter(Boolean));
+  const triggers = triggersOf(graph);
   const draft: Draft = { byId, triggers: start ? new Set(start) : triggers, given };
-  const routes = routesOf(nodes, graph.summary.edges);
+  // Two steps with one id can't be told apart, so neither can their routes.
+  const routes = byId.size === nodes.length ? routesOf(nodes, graph.summary.edges) : null;
   const steps = nodes.filter((n) => n.nodeType !== "trigger");
   const blocked = (e: Route): boolean => {
     const from = byId.get(e.from);
@@ -720,7 +941,7 @@ function shutInBoth(before: Way | null, after: Way | null, facts: DraftFacts, is
     return (nodeFacts(n).tools ?? []).flatMap((tool): NeverLive[] => {
       const fn = /^wf_[A-Za-z0-9_-]+$/.exec(FUNCTION.exec(tool)?.[1] ?? FUNCTION.exec(tool)?.[2] ?? "")?.[0];
       if (!fn || !was || seen.includes(fn) || seen.length >= MAX_DEPTH) return [];
-      const graph = facts.read(["workflows", "graph", "get", fn, "--mode", "full"]);
+      const graph = publishedGraph(fn, facts);
       const as = (node: Raw, way: Way) => wayThrough(graph, null, (path) => (path.includes(".") ? undefined : fixedInput(node, path, way.draft)));
       return shutInBoth(as(was, before), as(n, after), facts, is, [...seen, fn]).map((x) => ({ ...x, inside: x.inside ?? nameOf(n) }));
     });

@@ -181,8 +181,10 @@ test("a twin of the 1.23.0 CLI refuses what 1.32.0 added, as that CLI does", () 
 });
 
 test("a 1.32 command the twin still doesn't model returns null, so clayx falls back as for any unmodelled command", () => {
-  expect(run(["sequences", "list"]).code).toBeNull();
+  expect(run(["sequences", "get", "seq_1"]).code).toBeNull();
   expect(run(["sequences", "pause", "seq_1"]).code).toBeNull();
+  // Its neighbour is modelled: the test guard asks for it before a test writes to Audiences (ORCHID-752).
+  expect(run(["sequences", "list"])).toMatchObject({ code: 0, json: { data: [] } });
 });
 
 // Through clayx, now that the pinned catalog knows the outputs commands (ORCHID 574): they are build commands, scoped

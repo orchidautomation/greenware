@@ -1,22 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { answerOf, clayx } from "../clay/clayx.ts";
-import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { claygentWrites, draftFacts, tableWrites } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { isAddress, plannedLookups } from "./lookup-address.ts";
 import { appendEvent, playDir, type PlayRef, readEvents } from "./play.ts";
 import { covers, loadReadOnly, namesOf, noAnswer, type Shown, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
-import { rawPrereqs } from "./open-settings.ts";
-import { loadPrereqs } from "./setup.ts";
-import { testCases } from "./test-rows.ts";
 
 /**
  * What a person can settle at Gate A about the functions and agents a plan reuses, and the web addresses it only looks
- * something up at, which the plan writes as `GET https://…` (ORCHID-739). For a function or an agent Greenware asks Clay
- * first, when the play reaches the gate, and the gate lists only the ones that doesn't settle: each counts as a write
- * until a person says that it only reads, as it is now (read-only-functions.ts).
+ * something up at, which the plan writes as `GET https://…` (ORCHID-739). No test of any play runs through one that may
+ * write (ORCHID-752). For a function or an agent Greenware asks Clay first, when the play reaches the gate, and the gate
+ * lists only the ones that doesn't settle: each counts as a write until a person says that it only reads, as it is now
+ * (read-only-functions.ts).
  *
  * A suggestion, never a stop: without the answer, what needs a test through it reaches Gate B unproven.
  */
@@ -30,16 +27,10 @@ export interface Declaration {
   ended?: string;
 }
 
-/** The table functions, saved Claygents and lookup addresses a plan names, for a play that is tested on made events or made rows. */
+/** The table functions, saved Claygents and lookup addresses a plan names. */
 function reused(f: Factory, play: PlayRef): string[] {
-  const dir = playDir(f, play);
-  const file = join(dir, "plan.md");
-  try {
-    const prereqs = existsSync(file) ? loadPrereqs(dir) : null;
-    if (!testCases(rawPrereqs(dir)).length && !prereqs?.triggers.some((x) => x.type === SIGNAL_EVENT_TRIGGER)) return [];
-  } catch {
-    return []; // an unreadable prereqs.json is reported by its own gate line
-  }
+  const file = join(playDir(f, play), "plan.md");
+  if (!existsSync(file)) return [];
   const plan = readFileSync(file, "utf8");
   const ids = (text: string, prefix: string) => [...text.matchAll(new RegExp(`(?<![A-Za-z0-9_])${prefix}_[A-Za-z0-9][A-Za-z0-9_-]*`, "g"))].map((m) => m[0]);
   const reuse = plan.split(/^## /m).find((x) => x.startsWith("Function reuse")) ?? "";

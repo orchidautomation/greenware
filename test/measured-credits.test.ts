@@ -35,7 +35,7 @@ function draft(extra: object[] = []) {
   const wf: string = json(clayx(["workflows", "create", "--name", "Probe"], build)).id;
   let prev: string = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
   const nodes: string[] = [];
-  for (const node of [{ nodeType: "agent", name: "Research", agentPrompt: "Find the domain", tools: [] }, { nodeType: "code", name: "Clean", code: "def handler(c): return {}" }, ...extra]) {
+  for (const node of [{ nodeType: "agent", name: "Research", agentName: "Research", agentPrompt: "Find the domain", tools: [] }, { nodeType: "code", name: "Clean", code: "def handler(c): return {}" }, ...extra]) {
     prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...node, incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
     nodes.push(prev);
   }
@@ -120,7 +120,7 @@ describe("a draft edited between runs", () => {
     expect(errorOf(d.run(2)).details.runsThatFit).toBe(1);
     expect(d.run(1).exitCode).toBe(0);
     expect(d.run(2).exitCode).toBe(0);
-    const node = json(clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "agent", name: "Second", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: d.nodes[1] }] })], d.build)).nodeId;
+    const node = json(clayx(["workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ nodeType: "agent", name: "Second", agentName: "Second", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: d.nodes[1] }] })], d.build)).nodeId;
     expect(node).toBeString();
     expect(errorOf(d.run(2))).toMatchObject({ code: "budget_would_exceed", details: { runsThatFit: 1, retryable: true } });
     expect(d.run(1).exitCode).toBe(0);

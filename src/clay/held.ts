@@ -17,6 +17,8 @@ export interface HeldCall {
   fromHere: boolean;
   /** It carries inputs of its own, or could: only a call that shows none is `false`. */
   typed: boolean;
+  /** Those inputs as they were written: JSON, a file's name or `-`. */
+  inputs?: string;
   noLaunch: boolean;
   /** A person started it (`gw test-data … run`), so what it holds is their call. */
   byPerson: boolean;
@@ -34,12 +36,14 @@ function read(args: string[]): Omit<HeldCall, "byPerson"> {
   const { path } = classify(args);
   const { flags, positionals } = argParts(args, path.length);
   const command = path.join(" ");
+  const inputs = flags.get("--inputs") ?? flags.get("--input");
   const rows = flags.get("--rows")?.split(",").map((x) => x.trim()).filter(Boolean);
   // A word after a flag may be read either way, so --from-here and --inputs count wherever they stand.
   const names = (flag: string) => args.some((a) => a === flag || a.startsWith(`${flag}=`));
   return {
     path: command, workflowId: positionals[0], ...(command === "workflows nodes test" ? { nodeId: positionals[1] } : {}),
     ...(rows?.length ? { rows } : {}), ...(flags.get("--source-run") ? { sourceRun: flags.get("--source-run") } : {}),
+    ...(inputs === undefined ? {} : { inputs }),
     fromHere: names("--from-here"), noLaunch: flags.has("--no-launch-sequences"),
     typed: names("--inputs") || names("--input") || (command !== "workflows nodes test" && !(command === "workflows test-data run" && !!rows?.length)),
   };

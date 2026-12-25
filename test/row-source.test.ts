@@ -110,8 +110,9 @@ describe("an agent's test-data add never says that a row is real", () => {
       [[{ ...row, Origin: "csv" }], "says where it comes from"], [[{ ...row, origin: ["csv"] }], "says where it comes from"], [[{ ...row, origin: "CSV" }], "says where it comes from"],
       [[{ ...row, record: { id: 1 } }], "says where it comes from"], ['[{"origin":"manual","inputs":{},"origin":"csv"}]', "says where it comes from"],
       [[{ recordId: 1, inputs: { domain: "invented.example" } }], "both a recordId and inputs"],
-      [{ ...row, origin: "csv" }, "a JSON list"], ["[{", "valid JSON"], ["gone.json", "can't be read"], [".", "can't be read"],
+      [{ ...row, origin: "csv" }, "a JSON list"], ["[{", "valid JSON"],
     ] as const) expect(refused(add(rows)), JSON.stringify(rows)).toMatchObject({ code: "test_rows_refused", message: expect.stringContaining(why) });
+    for (const file of ["gone.json", "."]) expect(refused(add(file)), file).toMatchObject({ code: "file_unreadable", message: expect.stringContaining("can't be read") });
     expect(refused(add([row], `--rows=${JSON.stringify([{ ...row, origin: "csv" }])}`)).message).toContain("more than once");
   });
 
