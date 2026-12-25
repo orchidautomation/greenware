@@ -33,6 +33,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^--from takes a play that waits for you/, "--from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],
   [/^The move of \S+ to \S+ was cut short/, "the-move-of--was-cut-short"],
   [/^Nothing was approved: (an audience cut has|audience cuts have) become empty/, "nothing-was-approved-an-audience-cut-has-become-empty-since-you-were-shown-the-counts"],
+  [/^Not saved: .*audience map|^Not saved: say which map you read|isn't the code of a map Greenware has shown|^The audience map (?:needs a person's yes|is read again)/, "the-audience-map-stops-or-warns"],
   [/is a person's to decide, so nothing was changed/, "-is-a-persons-to-decide-so-nothing-was-changed"],
   [/^Nothing was approved: --[a-z-]+ .* could mean a wait, a limit or a no/, "nothing-was-approved----could-mean-a-wait-a-limit-or-a-no"],
   [/^(?:A ruling needs more than an acknowledgement .*)?Gate A has decisions only you can make/, "gate-a-has-decisions-only-you-can-make"],

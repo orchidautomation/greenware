@@ -50,6 +50,7 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/CLAUDE.md`, `functions.md`, `functions.json` | client context and the function shortlist |
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
+| `clients/<id>/audience-map.*`, `audience-recipes.json`, `audiences.md` | what each audience is for this client, and the cuts approved plays ran on. The map names a few of the client's real companies |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
 | `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
 

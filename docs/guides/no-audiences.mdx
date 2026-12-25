@@ -31,6 +31,10 @@ Every stage of every play for this client then gets the rule "This plan has no A
 
 This applies only when **every** Audiences read fails **and** every failure is `plan_upgrade_required`. Auth errors, network errors and mixed failures still fail the refresh and write nothing.
 
+## Who is a customer, without Audiences
+
+The [audience map](/guides/onboarding#agree-what-each-audience-is) works here too. `gw client audience map initech` takes "never contact" from the lists you saved with `gw client suppression`, all of them together. A plan then has to name those lists, or say why the play may reach the people on them. For the rest it asks: it offers the Clay tables with a column that could hold the answer, such as "Is Customer", and your saved lists. It reads a table's columns and row count, never its rows, so nothing from a table is used until you say what it is.
+
 ## How plays change
 
 | Part of a play | With Audiences | Without Audiences |

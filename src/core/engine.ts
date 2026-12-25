@@ -25,6 +25,7 @@ import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState,
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
 import { audienceResolutionInputs, validateStage } from "./validate.ts";
+import { audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
 import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
 import {
   acquireLease,
@@ -1242,6 +1243,12 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     play = settleRulingFile(f, play).play;
   }
   await ensureWorkspaceFacts(f, play.client);
+  if (play.stage === "research" && !recheck) {
+    // Research starts from the audience map, so what changed since a person agreed it is flagged first (ORCHID-746).
+    const map = await recheckAudienceMap(f, play.client);
+    const warnings = map ? audienceMapWarnings(map) : [];
+    if (warnings.length) appendEvent(f, ref, "note", { audienceMap: warnings }, play.stage);
+  }
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
   const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play);
   const promptHash = sha256([prompt]);

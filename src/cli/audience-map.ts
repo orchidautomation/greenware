@@ -1,0 +1,122 @@
+/** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
+import { NONE } from "../core/audience-exclusions.ts";
+import { acceptCommand, type AudienceMapInputs, audienceMapPart, INPUTS, loadAudienceMap } from "../core/audience-map.ts";
+import type { SheetFact } from "../core/client-facts.ts";
+import { type Factory, loadClient } from "../core/factory.ts";
+import { UsageError } from "../core/fsutil.ts";
+import type { AudienceMapExample } from "../core/schemas.ts";
+import { loadStandards } from "../core/standards.ts";
+import { bold, dim, green, nextCommand, termWidth, wrapHanging, yellow } from "./format.ts";
+
+export interface AudienceMapArgs {
+  accept: boolean;
+  /** The code of the map that was read: `--accept` needs it. */
+  expect?: string;
+  refresh: boolean;
+  json: boolean;
+  /** Also the ids, dates and evidence, and each company on its own line. */
+  details: boolean;
+  /** `<entry>=<answer>`, as typed. */
+  set: string[];
+}
+
+function corrections(set: readonly string[]): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const s of set) {
+    const m = /^\s*([^=\s]+)\s*=\s*(.+)$/s.exec(s);
+    if (!m) throw new UsageError(`--set ${JSON.stringify(s)} must look like customers=audseg_abc, never_contact="none: <why>" or example.123="leave out: <why>"`);
+    if (Object.hasOwn(out, m[1]!)) throw new UsageError(`--set names ${m[1]} twice: give it one answer`);
+    out[m[1]!] = m[2]!.trim();
+  }
+  if (Object.hasOwn(out, "expect")) throw new UsageError("--expect is a flag of its own: --accept --expect <code>");
+  return out;
+}
+
+const mark = (x: SheetFact) => (x.ask ? yellow("?") : x.state === "gap" ? yellow("!") : x.state === "confirmed" ? green("✓") : "•");
+
+function factLines(x: SheetFact, width: number, details: boolean): string[] {
+  const hang = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width - 4).map((l) => `    ${paint(l)}`);
+  return [
+    ...wrapHanging(x.says, width - 2).map((l, i) => (i ? `  ${l}` : `${mark(x)} ${l}`)),
+    ...(x.ask ? [...hang(x.ask.question, bold), ...hang(`${x.key}: ${x.ask.options.map((o) => (o === x.ask!.recommended ? `${o} (recommended)` : o)).join(" · ")}`)] : []),
+    ...(details ? hang(`${x.key}: ${x.evidence}`, dim) : []),
+  ];
+}
+
+/** The real companies as one line per side; `--details` has one line each. */
+function companies(examples: readonly AudienceMapExample[]): SheetFact[] {
+  return (["target", "leave_out"] as const).flatMap((side) => {
+    const on = examples.filter((x) => (x.correction?.side ?? x.side) === side);
+    if (!on.length) return [];
+    const named = on.map((x) => (x.correction ? `${x.name} (you said: ${x.correction.reason})` : side === "target" ? x.name : `${x.name} (${x.why.split(", though")[0]})`));
+    return [{ key: side, says: `Greenware would ${side === "target" ? "target" : "leave out"} ${named.join(", ")}.`, evidence: "", state: on.every((x) => x.confirmed) ? ("confirmed" as const) : ("proposed" as const), asOf: "" }];
+  });
+}
+
+export async function audienceMapCommand(f: Factory, clientId: string, a: AudienceMapArgs, emit: (value: unknown) => void, inputs: AudienceMapInputs = INPUTS): Promise<number> {
+  const client = loadClient(f, clientId);
+  const part = audienceMapPart(inputs);
+  const said = corrections(a.set);
+  if (a.set.length && !a.accept) throw new UsageError("--set corrects the map as you accept it: add --accept");
+  if (a.expect !== undefined && !a.accept) throw new UsageError("--expect names the map you say yes to: add --accept");
+  if (a.accept && a.refresh) throw new UsageError("--refresh reads a new map to look at first: run it without --accept, then accept what it shows");
+  const width = termWidth();
+  const notes: string[] = [];
+  let unread: string[] = [];
+  if (a.accept) {
+    const before = new Map(loadStandards(f, clientId).map((s) => [s.key, s.version]));
+    // On stderr: it takes a while on a real workspace, and --json stays one value.
+    if (!a.json && process.stderr.isTTY) console.error(dim("Reading Clay again before anything is saved…"));
+    const redo = part.accept(f, clientId, { ...said, ...(a.expect === undefined ? {} : { expect: a.expect }) }, process.env.USER ?? "human");
+    const changed = loadStandards(f, clientId).filter((s) => before.get(s.key) !== s.version).map((s) => s.key);
+    if (changed.length) notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
+    if (redo.length) notes.push(`${redo.join(", ")} ${redo.length === 1 ? "waits" : "wait"} at Gate A with a plan written under older standards, so ${redo.length === 1 ? "it needs" : "they need"} planning again: ${redo.map((ref) => `gw reject ${ref} --gate A --to plan --comment "the client's standards changed"`).join(" && ")}`);
+  } else if (a.refresh || !loadAudienceMap(f, clientId)) unread = await part.collect(f, client);
+  const section = part.section(f, clientId);
+  const map = loadAudienceMap(f, clientId);
+  unread = unread.length ? unread : (map?.unread ?? []);
+  const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
+  for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
+  if (a.json) {
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], other: map?.other ?? 0, unread });
+    return section ? 0 : 1;
+  }
+  const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
+  if (!section) {
+    say(unread[0]?.startsWith("Clay can't be reached") ? `${unread[0]}, so ${clientId} has no audience map yet. Try again in a moment.` : `${clientId} has no audience map yet: Greenware couldn't read ${unread.join("; ")}`, yellow);
+    console.log(nextCommand(`gw client login ${clientId}`));
+    return 1;
+  }
+  const asked = section.facts.filter((x) => x.ask);
+  const gaps = section.facts.filter((x) => x.state === "gap" && !x.ask).length;
+  const open = section.facts.some((x) => x.state === "proposed");
+  const tally = [asked.length && `${asked.length} question${asked.length === 1 ? "" : "s"}`, gaps && `${gaps} not known`].filter(Boolean).join(", ") || (open ? "no questions" : "all confirmed");
+  say(a.accept ? `✓ Saved ${clientId}'s audience map: ${tally}` : `${clientId}'s audience map: ${tally}`, bold);
+  console.log("");
+  const isAside = (x: SheetFact) => x.key === "set_aside";
+  const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x)), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
+  for (const x of a.details ? section.facts : short) for (const l of factLines(x, width, a.details)) console.log(l);
+  console.log("");
+  if (a.details && map?.other) say(`The client's other ${map.other === 1 ? "saved audience is" : `${map.other} saved audiences are`} none of these, by ${map.other === 1 ? "its filter" : "their filters"}.`, dim);
+  for (const u of unread) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
+  for (const x of notes) say(x);
+  const other = asked.flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })))[0];
+  if (asked.length) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);
+  if (other) {
+    // On one line, however long: a wrapped command doesn't paste.
+    console.log(dim(`  ${acceptCommand(clientId, section.hash, other)}`));
+  }
+  if (!a.details) say("--details adds ids, dates and what was compared.", dim);
+  const gap = section.facts.find((x) => x.state === "gap" && !x.ask && /^(?:customers|never_contact(?:_companies)?)$/.test(x.key));
+  const others = map?.choices?.audiences ?? [];
+  if (others.length) say(`Saved audiences to choose from: ${others.map((x) => `${x.id} (${x.name})`).join(", ")}`);
+  if (open) console.log(nextCommand(acceptCommand(clientId, section.hash)));
+  else if (gap && others.length) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=<audience id>"`));
+  else if (gap) {
+    say(`If something in Clay says it, name the field, or save an audience and read the map again. Only if there really are none:`);
+    console.log(dim(`  gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=none: <why they have none>"`));
+    console.log(nextCommand(`gw client audience map ${clientId} --refresh`));
+  }
+  else console.log(nextCommand(`gw client status ${clientId}`));
+  return 0;
+}

@@ -434,6 +434,9 @@ const GreenwareName = z.string().regex(/^\[GREENWARE\] \S/, "must start with \"[
 export const AUDIENCE_COUNT_QUERY = /^count\s+from\s+(people|companies)(?:\s+where\s+(\S[\s\S]*))?$/i;
 /** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
 export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
+/** An exclusion of the client's audience map a play doesn't apply, and why it may reach those people (ORCHID-746). */
+export const LeftIn = z.object({ entry: z.string().min(1), why: z.string().trim().min(1) }).strict();
+export type LeftIn = z.infer<typeof LeftIn>;
 const AudiencePrereq = z.object({
   /**
    * A saved audience this plan reuses and reviews a filter for, whoever created it: `name` is then its current name
@@ -632,6 +635,7 @@ export const Prereqs = z.object({
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy.default("launch") }))
     .default([]),
   signals: z.array(SignalPrereq).default([]),
+  leftIn: z.array(LeftIn).optional(),
 }).superRefine((p, ctx) => {
   p.triggers.forEach((t, i) => {
     if (p.triggers.findIndex((x) => x.name === t.name) !== i) ctx.addIssue({ code: "custom", path: ["triggers", i, "name"], message: `two triggers are named "${t.name}"; each needs its own name so golive.md can name one` });
@@ -1053,6 +1057,128 @@ export type AudienceRecipe = z.infer<typeof AudienceRecipeSchema>;
 export const AudienceRecipesFile = z.object({ recipes: z.array(AudienceRecipeSchema), mac: z.string().optional() });
 export type AudienceRecipesFile = z.infer<typeof AudienceRecipesFile>;
 
+/** Where one entry of the audience map gets its records. `filter` is Greenware's own, which no saved audience holds yet. */
+export const AudienceMapSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("audience"), id: z.string().min(1), name: z.string() }).strict(),
+  z.object({ kind: z.literal("filter") }).strict(),
+  /** Saved suppression lists (`gw client suppression`), on a plan with no Audiences. */
+  z.object({ kind: z.literal("lists"), names: z.array(z.string().min(1)).min(1) }).strict(),
+  z.object({ kind: z.literal("table"), id: z.string().min(1), name: z.string(), column: z.string() }).strict(),
+]);
+export type AudienceMapSource = z.infer<typeof AudienceMapSource>;
+
+/** One cut an entry stands for, or could. `count` is null when it couldn't be counted, never 0. */
+const mapCut = {
+  source: AudienceMapSource,
+  entityType: z.enum(["companies", "people"]),
+  filter: z.unknown().optional(),
+  /** The filter in words. */
+  says: z.string(),
+  count: z.number().int().nonnegative().nullable(),
+  countedAt: z.string().nullable(),
+  /** Why this cut, from its filter, its count and who uses it. */
+  why: z.string(),
+  /** How many of a recent-wins cut won new business; null when Clay's deals don't say. */
+  newBusiness: z.number().int().nonnegative().nullable().optional(),
+};
+export const AudienceMapCut = z.object(mapCut).strict();
+export type AudienceMapCut = z.infer<typeof AudienceMapCut>;
+
+/** One list or field of an exclusion. */
+export const AudienceMapPart = z
+  .object({
+    cut: AudienceMapCut,
+    /** How many only this one holds: whom dropping it lets back in. Null when it couldn't be counted. */
+    alone: z.number().int().nonnegative().nullable(),
+    /** What two of those are called. */
+    like: z.array(z.string()).optional(),
+    /** Lists that hold the very same records as this one, itself included, and whom dropping all of them lets back in. */
+    same: z.object({ ids: z.array(z.string()), alone: z.number().int().nonnegative() }).strict().optional(),
+    /** Set until a person has said yes to it: why it is here now and wasn't when they agreed. It is left out meanwhile. */
+    new: z.string().optional(),
+  })
+  .strict();
+export type AudienceMapPart = z.infer<typeof AudienceMapPart>;
+
+/** How somebody is told apart who was let back in, or refused: by the audience's id and its filter as it was then. */
+const refusedCut = z.object({ id: z.string(), filter: z.string(), label: z.string(), count: z.number().int().nonnegative().nullable() }).strict();
+
+export const AudienceMapEntry = z
+  .object({
+    /** The role's name (`customers`, …), or the key of a recipe that is no role's. */
+    key: z.string().min(1),
+    title: z.string().min(1),
+    entityType: z.enum(["companies", "people"]),
+    state: z.enum(["confirmed", "proposed", "gap"]),
+    cut: AudienceMapCut.nullable(),
+    /** Why the entry can't be established. */
+    gap: z.string().optional(),
+    /** A person's word that the client has no such records, and why. */
+    none: z.string().optional(),
+    /** Entries whose records a play that starts here must leave out, and how many of them it holds now (null: not counted). */
+    leaveOut: z.array(z.object({ entry: z.string(), count: z.number().int().nonnegative().nullable() }).strict()).optional(),
+    /** An exclusion is everyone on any of these; `cut` is all of them together. */
+    parts: z.array(AudienceMapPart).optional(),
+    /** Lists a person let back in. */
+    dropped: z.array(refusedCut).optional(),
+    /** What a person answered "none of these" to, so it isn't offered again unless something new turns up. */
+    rejected: z.array(refusedCut).optional(),
+    /** Fields and lists that might mean the same, and gw can't tell, in words. */
+    unsure: z.array(z.string()).optional(),
+    /** A person said there were none, and there are some now. */
+    saidNone: z.object({ why: z.string(), by: z.string(), at: z.string() }).strict().optional(),
+    /** People who aren't on the lists but share an email with somebody who is. Null: too many to check. */
+    sameEmail: z.object({ count: z.number().int().nonnegative().nullable(), names: z.array(z.string()) }).strict().optional(),
+    /** Smaller cuts of the same thing, and what else a reader should know. */
+    notes: z.array(z.string()).default([]),
+    /** The recipe an approved play left for this cut (audience-recipes.json). */
+    recipe: z.string().optional(),
+    by: z.string().optional(),
+    at: z.string().optional(),
+    /** What was last agreed: a change is measured against it. */
+    base: z.object({ filter: z.unknown().optional(), count: z.number().int().nonnegative().nullable(), name: z.string().optional(), at: z.string() }).strict().optional(),
+    flag: z.object({ kind: z.enum(["filter", "count", "gone", "unread", "name", "new"]), says: z.string(), count: z.number().int().nonnegative().nullable().optional(), at: z.string() }).strict().optional(),
+    /** The first option is the recommended one. A null cut is "none of these". */
+    ask: z.object({ question: z.string(), options: z.array(z.object({ label: z.string(), cut: AudienceMapCut.nullable() }).strict()).min(2) }).strict().optional(),
+  })
+  .strict();
+export type AudienceMapEntry = z.infer<typeof AudienceMapEntry>;
+
+/** A real company shown to a person: what Greenware would do with it, and what they said about that. */
+export const AudienceMapExample = z
+  .object({
+    recordId: z.number().int().positive(),
+    name: z.string(),
+    side: z.enum(["target", "leave_out"]),
+    /** The entry that decided it. */
+    entry: z.string(),
+    why: z.string(),
+    confirmed: z.boolean().default(false),
+    /** What the person said instead, and the standard whose golden records hold it. `filed` once they do. */
+    correction: z.object({ side: z.enum(["target", "leave_out"]), reason: z.string(), standard: z.string(), filed: z.boolean(), by: z.string(), at: z.string() }).strict().optional(),
+  })
+  .strict();
+export type AudienceMapExample = z.infer<typeof AudienceMapExample>;
+
+/** clients/<id>/audience-map.json (ORCHID-746): what each audience a play needs is, for this client. gw is the only writer. */
+export const AudienceMapSchema = z
+  .object({
+    collectedAt: z.string().min(1),
+    entries: z.array(AudienceMapEntry),
+    setAside: z.array(z.object({ id: z.string(), name: z.string(), entityType: z.string(), count: z.number().nullable(), kind: z.string(), why: z.string(), confirmed: z.boolean().default(false) }).strict()),
+    /** How many saved audiences are neither set aside nor any of these: segments of something else. */
+    other: z.number().int().nonnegative().default(0),
+    /** Audiences a person brought back after gw set them aside. */
+    keep: z.array(z.string()).default([]),
+    examples: z.array(AudienceMapExample).default([]),
+    /** What the last read couldn't tell, in plain words. */
+    unread: z.array(z.string()).default([]),
+    /** The saved audiences offered for a required entry nothing establishes. */
+    choices: z.object({ key: z.string(), audiences: z.array(z.object({ id: z.string(), name: z.string(), filter: z.unknown() }).strict()) }).strict().optional(),
+  })
+  .strict();
+export type AudienceMap = z.infer<typeof AudienceMapSchema>;
+
 /** How a candidate audience serves a role: reuse it as saved, remix it (change its filter), or create a new one. */
 export const AUDIENCE_VERDICTS = ["reuse", "remix", "new"] as const;
 
@@ -1100,6 +1226,10 @@ export const AudienceRoleSchema = z
     chosen: z.string().min(1).optional(),
     /** Why the chosen candidate isn't rank 1 (required then). */
     reason: z.string().trim().min(1).optional(),
+    /** The client's audience-map entry the choice came from. The engine writes it. */
+    mapEntry: z.string().min(1).optional(),
+    /** Why no entry of the client's audience map fits, when the map has some and the choice is none of them. */
+    whyNotMap: z.string().trim().min(1).optional(),
   })
   .strict()
   .superRefine((r, ctx) => {
@@ -1115,7 +1245,7 @@ export const AudienceRoleSchema = z
 export type AudienceRole = z.infer<typeof AudienceRoleSchema>;
 
 /** `<play>/audiences.json`: Research's audience resolution, one block per role (ORCHID-418). */
-export const AudienceResolutionSchema = z.object({ roles: z.array(AudienceRoleSchema).min(1) }).strict();
+export const AudienceResolutionSchema = z.object({ roles: z.array(AudienceRoleSchema).min(1), leftIn: z.array(LeftIn).optional() }).strict();
 export type AudienceResolution = z.infer<typeof AudienceResolutionSchema>;
 
 /** A name that becomes a folder or a table cell: lowercase letters, digits and dashes (benchmark plays and configurations). */

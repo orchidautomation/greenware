@@ -1,13 +1,15 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
-import { type Factory, loadClient } from "./factory.ts";
+import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
-import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { type AudienceMap, AuditRecord, Contract, type PlayState, type Prereqs, Verification } from "./schemas.ts";
+import { howMany, notApplied, titleOf } from "./audience-exclusions.ts";
+import { audienceMapWarnings, loadAudienceMap } from "./audience-map.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
@@ -25,7 +27,8 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planApplies, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { readWorkspaceFacts } from "./workspace.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -304,13 +307,46 @@ function questionLines(f: Factory, play: PlayState): ReviewLine[] {
   return own ? [{ text: `${own.why}:`, tone: "warn" }, ...own.lines.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
+/** Each exclusion the client's map knows and this plan doesn't apply, from the map and the plan as they are now, with how many that is. */
+function notLeftOut(f: Factory, play: PlayState, map: AudienceMap): string[] {
+  const dir = playDir(f, play);
+  if (!existsSync(join(dir, "plan.md"))) return [];
+  let prereqs: Prereqs | null = null;
+  try {
+    prereqs = loadPrereqs(dir);
+  } catch {
+    // Gate A's own check names what is wrong with the file.
+  }
+  return notApplied(map, planApplies(dir, readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json")), prereqs)).map((d) =>
+    d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}` : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: gw reject ${play.client}/${play.id} --gate A --to plan --comment "leave out ${d.entry.key}"`,
+  );
+}
+
+/**
+ * Who the client says must be left out, before a plan that may contact anybody is approved: a gap or a changed audience in
+ * its audience map (ORCHID-746). A client with no map is told so only where real people are at stake.
+ */
+function audienceMapLines(f: Factory, play: PlayState): ReviewLine[] {
+  if (play.deliverable !== "workflow") return [];
+  const next = `gw client audience map ${play.client}`;
+  let said: string[];
+  try {
+    const map = loadAudienceMap(f, play.client);
+    if (map) return [...audienceMapWarnings(map).map((text) => `${text} (${next})`), ...notLeftOut(f, play, map)].map((text) => ({ text: `Audience map: ${text}`, tone: "warn" }));
+    said = f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
+  } catch (e) {
+    said = [(e as Error).message];
+  }
+  return said.map((text) => ({ text: `Audience map: ${text} (${next})`, tone: "warn" }));
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...audienceMapLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];

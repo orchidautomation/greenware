@@ -1,12 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
+import { allPages, type ClayCallResult, clayx, clayxReads, notFound } from "../clay/clayx.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { loadPlay, playDir, playDirs, refString } from "./play.ts";
-import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
+import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type ClientConfig, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { reconcileRecipes } from "./audience-recipes.ts";
 
@@ -445,6 +445,67 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;
+}
+
+/**
+ * The client's saved audiences as Clay has them now, from facts already collected: every name, and the filter and count of
+ * each audience in `ids`, of a new one and of an edited one. Nothing is written, and one read that fails fails it all: a yes
+ * rests on this. One after another, because what calls it can't wait on a promise.
+ */
+export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>): { facts: WorkspaceFacts } | { unread: string } {
+  if (!facts.audiencesAvailable) return { facts };
+  const read = (args: string[]) => clayx(args, { factory: f, client, stage: "human", mode: f.config.clay });
+  const why = (r: ClayCallResult) => errorMessage(r.stderr, r.exitCode);
+  const numberIn = (r: ClayCallResult) => {
+    const n = (r.json as { count?: unknown } | undefined)?.count;
+    return r.exitCode === 0 && typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
+  const next: WorkspaceFacts = { ...facts, recordCounts: { ...facts.recordCounts }, audiences: { ...facts.audiences } };
+  for (const t of ["companies", "people"]) {
+    const total = numberIn(read(["audiences", "records", "search-count", "--entity-type", t]));
+    if (total !== null) next.recordCounts[t] = total;
+    let failed = "the list was cut short";
+    const listed = allPages<ListedAudience>((cursor) => {
+      const r = read(["audiences", "list", "--entity-type", t, ...cursor]);
+      if (r.exitCode !== 0) failed = why(r);
+      return r.exitCode === 0 ? r.json : undefined;
+    });
+    if (!listed) {
+      // Unknown when the facts were collected too: nothing new.
+      if (!facts.audiences[t]) continue;
+      return { unread: `the saved ${t === "companies" ? "company" : "people"} audiences: ${failed}` };
+    }
+    const list: WorkspaceAudience[] = [];
+    for (const a of listed) {
+      const had = facts.audiences[t]?.find((x) => x.id === a.id);
+      const named: WorkspaceAudience = { ...(had ?? { id: a.id, description: a.description ?? null }), name: a.name };
+      const mismatched = typeof a.entityType === "string" && a.entityType !== t;
+      if (had && (mismatched || (!ids.has(a.id) && canReuseCached(had, a.updatedAt || null)))) {
+        list.push(named);
+        continue;
+      }
+      if (mismatched) continue;
+      const got = read(["audiences", "get", a.id]);
+      const filter = (got.json as { filter?: unknown } | undefined)?.filter;
+      const count = got.exitCode === 0 ? read(["audiences", "records", "search-count", "--entity-type", t, "--audience-id", a.id]) : got;
+      const size = numberIn(count);
+      if (got.exitCode === 0 && filter && size !== null) {
+        const { countError: _was, ...rest } = named;
+        list.push({ ...rest, filter, count: size, countedAt: nowIso(), updatedAt: a.updatedAt || null });
+      } else if (notFound(got) || notFound(count)) continue;
+      // It couldn't be read when the facts were collected either.
+      else if (had && (!had.filter || typeof had.count !== "number")) list.push(named);
+      else return { unread: `the saved audience "${a.name}" (${a.id}): ${count.exitCode === 0 ? "Clay gave no filter or count for it" : why(count)}` };
+    }
+    next.audiences[t] = list;
+  }
+  return { facts: next };
+}
+
+/** Keep what `rereadAudiences` found, so a stage reads the filters the map was agreed on. */
+export function saveReread(f: Factory, clientId: string, facts: WorkspaceFacts): void {
+  writeJson(join(clientDir(f, clientId), "workspace.json"), facts);
+  reconcileRecipes(f, clientId, facts);
 }
 
 /** The one-line note when a refresh found Audiences unavailable on the client's plan, else null. */

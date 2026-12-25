@@ -149,6 +149,25 @@ A correction runs Decompose again with your words, so the deliverable, blueprint
 
 ### Which audience the play runs on
 
+Research starts from the client's [audience map](/guides/onboarding#agree-what-each-audience-is) when it has one. Just before Research runs, Greenware reads Clay again and flags a filter that changed, a count that moved more than 20%, an audience that is gone, and a new list of people to leave out. It compares counts, not who is on a list, so an equal number of people joining and leaving isn't flagged. Research then uses the entry that fits and looks further only when none does, saying why. Its rows in `research.md` end with `- from the client's audience map: customers`, or `- not from the client's audience map: <why>`. A cut an approved play ran on is in the map too, so a repeat play uses it.
+
+**Who the play leaves out.** Every group a person confirmed on the map (never contact, customers, open deals, contacted recently) has to be left out by a suppression role in `audiences.json` and a suppression row in the plan. Greenware compares the filters, so calling an audience a suppression isn't enough. When the play may reach them, the agent gives the reason instead, in `audiences.json` or `prereqs.json`:
+
+```json
+"leftIn": [{ "entry": "customers", "why": "This play is an upsell to customers." }]
+```
+
+A stage that does neither is sent back once with the filter to add. A play that starts from lost deals needs customers left out even before anybody has confirmed them.
+
+Gate A shows the map's gaps and changes, and each group the plan doesn't leave out, on `Audience map:` lines. They compare the plan with the map as it is now, so a play that was already waiting hears of a list you confirmed since:
+
+```txt
+Audience map: this plan doesn't leave out never contact: 25 people. To leave them out: gw reject acme/win-back --gate A --to plan --comment "leave out never_contact"
+Audience map: this play may reach 40 companies in customers; the plan says why: This play is an upsell to customers.
+```
+
+They don't block approval.
+
 When the client has an audience inventory (`gw client refresh` saved audiences with their filters in `workspace.json`), Research resolves each audience role the play needs before Spec designs anything. The agent writes its judgment in `audiences.json`, one block per role (`source` always, `suppression` and others when the play uses them). When it finishes, the engine ranks the client's saved audiences for each role, completes the file and writes the same rows under `## Existing data` in `research.md`, so at Gate A you see `reuse / remix / new` with counts instead of a cut designed from prose:
 
 ```txt
