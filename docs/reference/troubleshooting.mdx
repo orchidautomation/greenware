@@ -312,7 +312,7 @@ The first command finishes the move. The second stops both plays.
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
 - "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.
 - "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
-- "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses), `a list of companies` or `a key`. The command stops tracking the data files and leaves them on disk. For a key, revoke it where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
+- "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses), `a list of companies`, `opt-outs` (an older `gw` wrote who opted out into a play's `audiences.json` or `research.md`) or `a key`. The command stops tracking the data files and leaves them on disk. For a key, revoke it where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
 - "git would commit … with private data in": the same, for a file that isn't in git yet. The command adds a line for it to `.gitignore`.
 - "line 40 of .gitignore (build/) keeps each play's build/graph.json … out of git": a line of your own ignores every `build` folder, also the one with Greenware's record of what was built. Name the folder you mean, such as `/build/`.
 - "an event log in git was written before gw left private data out": `gw doctor --fix` takes emails, phone numbers, keys, file text and Clay inputs out of the log, says how many lines it changed and what it took out, and keeps every event, those added while it runs included. Commit the file afterwards. A running play is skipped; run it again when the play stops.
@@ -328,6 +328,16 @@ A stage or a person read a node or column, where Greenware shows `[hidden-by-gre
 ### "changed after Build: a hidden value in … changed"
 
 A trigger's key, private webhook address, header, email or phone number isn't the one Build recorded. Greenware names its place and never shows either value. If you meant the change, `gw reopen <client>/<play> --gate B` builds and verifies with it. Otherwise put the old value back in Clay. After you replace a leaked key in a trigger, this is expected.
+
+### "Gate A: prereqs.json leaves people's addresses or numbers out … this machine doesn't have them"
+
+```text
+gw: Gate A: prereqs.json leaves people's addresses or numbers out ("[hidden-by-greenware: …]"), and this machine doesn't have them. Copy .greenware/people.json of this play and the factory's .greenware/secret from the machine that ran Plan, or reject Gate A so Plan writes them again
+```
+
+The plan was written on another machine. `plan.md` and `prereqs.json` are in git, so they count the people a filter names, and the values stay in `plays/<client>/<play>/.greenware/people.json` where Plan ran. Nothing was created in Clay. Approve on that machine, copy the two files over some private way, or reject Gate A so Plan writes the values again here.
+
+If a Plan attempt fails with `holds "[hidden-by-greenware: …]"`, its planner copied a placeholder instead of a value. The next attempt is told to write the value itself. If it has nowhere to read it, put the list in `clients/<client>/suppression/`, which git ignores, and run `gw retry <client>/<play>`.
 
 ### "can't review recipe …: its filter lists opt-outs … isn't on this machine"
 

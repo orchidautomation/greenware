@@ -25,7 +25,7 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { readPlan } from "./plan-people.ts";
+import { hiddenPeople, readPlan } from "./plan-people.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -101,6 +101,10 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
   lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
+  // Whole, never cut: the files count them, so this is where the person sees who the plan they approve names.
+  const people = hiddenPeople(playDir(f, play));
+  if (people.length) lines.push({ text: "  people the plan names, counted in its files because git keeps those:", tone: "heading" });
+  for (const x of people) lines.push({ text: `    ${x.file}, ${x.what}: ${x.said ?? "not on this machine, so approving is refused"}`, tone: x.said ? undefined : "bad" });
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   if (prereqs.existingTables.length) {
     lines.push({ text: "  uses existing tables; each use needs the person's own OK, named exactly in --allow-table:", tone: "warn" });

@@ -95,6 +95,8 @@ function hidePlanPeople(text: string, root: string, o: { json: boolean; keep: Se
   return { text: out.replace(new RegExp(`${OPEN}\\d+${CLOSE}`, "g"), say), texts };
 }
 
+/** The kinds only this module writes. */
+const PEOPLE_KIND = /^(?:\d+ (?:email address(?:es)?|phone numbers?|contacts?)|a phone number as digits)$/;
 const MARK = /("?)\[hidden-by-greenware: ([^\],\n]{1,60}), ([0-9a-f]{16})\]("?)/g;
 
 /** A plan file's text with its people where the marks stand. A mark whose text isn't here, or was changed, stays. */
@@ -167,6 +169,19 @@ export function wholePlan(dir: string): Array<{ name: string; text: string }> {
   });
 }
 
+/** Whom the plan files count, for the person who approves them. `said` is absent when this machine doesn't have it. */
+export function hiddenPeople(dir: string): Array<{ file: string; what: string; said?: string }> {
+  return PLAN_FILES.flatMap((file) => {
+    if (!existsSync(join(dir, file))) return [];
+    const marks = new Map([...readFileSync(join(dir, file), "utf8").matchAll(MARK)].filter((m) => PEOPLE_KIND.test(m[2]!)).map((m) => [`${m[2]}, ${m[3]}`, m[2]!]));
+    return [...marks].map(([key, kind]) => {
+      const mark = `[hidden-by-greenware: ${key}]`;
+      const text = withPeople(dir, mark);
+      return { file, what: kind, ...(text === mark ? {} : { said: text.replace(/[\\\s"'`*]+/g, " ").replace(/ ,/g, ",").trim() }) };
+    });
+  });
+}
+
 /** Why Gate A can't create what prereqs.json lists: what it leaves out isn't on this machine. */
 export function missingPeople(dir: string): string | null {
   const path = join(dir, "prereqs.json");
@@ -177,7 +192,7 @@ export function missingPeople(dir: string): string | null {
 /** A plan written on another machine shows its planner only the marks, and a new plan must not be made of them. */
 export function copiedMarkErrors(dir: string): string[] {
   // Prose may quote what Clay's answers show in a key's place. What gw creates from may not.
-  const copied = (name: string, text: string) => (name === "prereqs.json" ? holdsMarker(text) : [...text.matchAll(MARK)].some((m) => /(?:email address(?:es)?|phone numbers?|contacts?)$/.test(m[2]!)));
+  const copied = (name: string, text: string) => (name === "prereqs.json" ? holdsMarker(text) : [...text.matchAll(MARK)].some((m) => PEOPLE_KIND.test(m[2]!)));
   return PLAN_FILES.flatMap((name) => (existsSync(join(dir, name)) && copied(name, readPlan(join(dir, name))) ? [`${name} holds "[hidden-by-greenware: …]", which Greenware puts where it leaves a value out of a committed file. Write the value itself, from the person's own words or the client's files; Greenware leaves it out again when it saves the file`] : []));
 }
 

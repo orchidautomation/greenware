@@ -113,6 +113,8 @@ describe("the plan's two files", () => {
 describe("a play whose plan leaves people out", () => {
   const scripted = new ScriptedRunner("lookalikes");
   const seen: string[] = [];
+  const CUT = { type: "GroupOp", combinationMode: "And", items: [leaf("country", "Equal", "United States"), ...PEOPLE.map((p) => leaf("email", "NotEqual", p))] };
+  const COUNT = `count from people where country = "United States" and ${PEOPLE.map((p) => `email != "${p}"`).join(" and ")}`;
   /** The scripted play, with a planner that names people and a builder that looks for them. */
   const runner: Runner = {
     name: "planning",
@@ -121,7 +123,7 @@ describe("a play whose plan leaves people out", () => {
       if (ctx.stage === "plan") {
         const path = join(ctx.dir, "prereqs.json");
         const prereqs = JSON.parse(readFileSync(path, "utf8")) as { audiences: unknown[] };
-        writeFileSync(path, JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, { entityType: "people", name: "[GREENWARE] fit less opt-outs", description: "x", role: "suppression", expectedCount: "~40", query: QUERY, filter: FILTER }] }, null, 2));
+        writeFileSync(path, JSON.stringify({ ...prereqs, audiences: [...prereqs.audiences, { entityType: "people", name: "[GREENWARE] fit less opt-outs", description: "x", role: "suppression", expectedCount: "~40", query: COUNT, filter: CUT }] }, null, 2));
         writeFileSync(join(ctx.dir, "plan.md"), `${readFileSync(join(ctx.dir, "plan.md"), "utf8")}\nLeaves out ${PEOPLE.join(" and ")}.\n`);
       }
       if (ctx.stage === "build") seen.push(ctx.prompt, readFileSync(join(ctx.dir, ".greenware", "context", "plan", "prereqs.json"), "utf8"));
@@ -147,7 +149,9 @@ describe("a play whose plan leaves people out", () => {
       return list.filter((path) => PEOPLE.some((p) => readFileSync(join(t.f.root, path), "utf8").includes(p)));
     };
     expect(committed()).toEqual([]);
-    expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain(PEOPLE[1]!);
+    // The files count them, so what a person reads at the gate says who they are.
+    const review = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text);
+    for (const line of [`    plan.md, 2 email addresses: ${PEOPLE.join(" and ")}`, ...PEOPLE.map((p) => `    prereqs.json, 1 email address: ${p}`)]) expect(review).toContain(line);
     decideGate(t.f, ref, { gate: "A", decision: "approved" });
     const id = loadSetup(t.f, ref)!.audiences["[GREENWARE] fit less opt-outs"]!;
     expect(id).toStartWith("audseg_");
@@ -156,13 +160,14 @@ describe("a play whose plan leaves people out", () => {
     expect(seen[0]).toContain(".greenware/context/plan/");
     expect(seen[1]).toContain(PEOPLE[1]!);
     expect(committed()).toEqual([]);
-    expect(loadPrereqs(dir)!.audiences.at(-1)!.filter as unknown).toEqual(FILTER);
+    expect(loadPrereqs(dir)!.audiences.at(-1)!.filter as unknown).toEqual(CUT);
   });
 
   test("on a machine without the values Gate A refuses and creates nothing", async () => {
     const dir = await atGateA();
     rmSync(join(dir, ".greenware", "people.json"));
     expect(() => decideGate(loadFactory(t.f.root), ref, { gate: "A", decision: "approved" })).toThrow(/this machine doesn't have them\. Copy \.greenware\/people\.json/);
+    expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain("prereqs.json, 1 email address: not on this machine");
     expect(existsSync(join(dir, "setup.json"))).toBe(false);
   });
 });
