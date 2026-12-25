@@ -1,11 +1,14 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { factorySecretCheck } from "../src/cli/doctor.ts";
+import { fixDamagedKey } from "../src/core/damaged-key.ts";
 import { type Factory, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { hasFactorySecret, signRecord, verifyRecord } from "../src/core/integrity.ts";
+import { hasFactorySecret, secretHint, signRecord, verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, listPlaysWithProblems, loadPlay } from "../src/core/play.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import catalog from "../src/clay/commands.json" with { type: "json" };
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** The factory's signing key is made once, whole, and never again while the factory holds plays (ORCHID-759). */
 
@@ -115,6 +118,147 @@ test("an empty or cut-short key is refused, not signed with, and never written o
     expect(readFileSync(secret(copy), "utf8")).toBe(text);
     // Nothing was ever signed here, so there is nothing to bring over.
     rmSync(join(copy.root, "plays"), { recursive: true });
-    expect(() => createPlay(copy, "acme", "route demo requests to reps")).toThrow(/has no plays.*delete that file/);
+    expect(() => createPlay(copy, "acme", "route demo requests to reps")).toThrow(/has no plays\. gw doctor --fix, which a person runs/);
+    expect(readFileSync(secret(copy), "utf8")).toBe(text);
+  }
+});
+
+describe("gw doctor --fix, over a damaged key", () => {
+  /** A factory whose key is cut short, with nothing signed in it. The key is cached by path, so it is another folder. */
+  const damaged = (): Factory => {
+    t = tempFactory();
+    const f = clone();
+    mkdirSync(join(f.root, ".greenware"), { recursive: true });
+    writeFileSync(secret(f), "0123abcd");
+    return f;
+  };
+  const doctor = (f: Factory, ...args: string[]): string => {
+    const home = join(f.root, "..", `${basename(f.root)}-home`);
+    if (!existsSync(home)) scratch.push(home);
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, ".claude.json"), "{}\n");
+    const env = { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", CLAUDE_CONFIG_DIR: home, GW_CLAY_BIN: fakeClayBin(home, `"--version ") echo '${catalog.version}';;`) };
+    const r = Bun.spawnSync([process.execPath, MAIN, "doctor", ...args], { cwd: f.root, env });
+    return `${r.stdout}${r.stderr}`.replace(/\s+/g, " ");
+  };
+
+  test("where nothing was signed, it makes a new key and keeps the damaged file", () => {
+    const f = damaged();
+    expect(doctor(f)).toContain("signing secret (.greenware/secret) is damaged");
+    expect(doctor(f, "--fix")).toContain("✓ Made this factory a new signing key");
+    const beside = readdirSync(join(f.root, ".greenware")).filter((x) => x.startsWith("secret"));
+    expect(beside).toHaveLength(2);
+    expect(readFileSync(join(f.root, ".greenware", beside.find((x) => x !== "secret")!), "utf8")).toBe("0123abcd");
+    createPlay(f, "acme", "lookalikes off closed-won");
+    expect(fixDamagedKey(f.root)).toBeNull();
+  });
+
+  const signed = JSON.stringify({ recipes: [], mac: "a".repeat(64) });
+  const put = (f: Factory, path: string, text: string) => {
+    mkdirSync(join(f.root, path, ".."), { recursive: true });
+    writeFileSync(join(f.root, path), text);
+  };
+  const git = (f: Factory, ...args: string[]) => {
+    const r = Bun.spawnSync(["git", "-C", f.root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "core.hooksPath=/dev/null", ...args]);
+    if (r.exitCode !== 0) throw new Error(String(r.stderr));
+  };
+  const keep: [string, (f: Factory) => void, RegExp][] = [
+    ["a play", (f) => put(f, "plays/acme/p1/state.json", signed), /plays\/acme\/p1\/state\.json/],
+    ["a play that lost its state.json", (f) => put(f, "plays/acme/p1/spec.md", "# Spec"), /plays\/acme\/p1\/spec\.md/],
+    ["a play put aside under another name", (f) => put(f, "old/acme/p1/state.json", "{ cut sho"), /old\/acme\/p1\/state\.json/],
+    ["a hidden archived play", (f) => put(f, "plays/.archive/p1/state.json", signed), /plays\/\.archive\/p1/],
+    ["a client's signed record", (f) => put(f, "clients/acme/audience-recipes.json", signed), /audience-recipes\.json/],
+    ["a packed archive", (f) => put(f, "plays-2026.tar.gz", "x"), /plays-2026\.tar\.gz \(it may hold plays\)/],
+    ["a link to somewhere else", (f) => symlinkSync(tmpdir(), join(f.root, "plays-elsewhere")), /plays-elsewhere/],
+    ["a folder it can't read", (f) => (mkdirSync(join(f.root, "locked")), chmodSync(join(f.root, "locked"), 0)), /EACCES|permission denied/],
+    ["a git repository it can't read", (f) => put(f, ".git", "not a repository"), /git couldn't say/],
+    [
+      "a play only in git's history",
+      (f) => {
+        git(f, "init", "-q");
+        put(f, "plays/acme/p1/state.json", signed);
+        git(f, "add", "-f", "plays");
+        git(f, "commit", "-qm", "play");
+        rmSync(join(f.root, "plays", "acme"), { recursive: true });
+      },
+      /a play in git's history/,
+    ],
+  ];
+  for (const [what, make, says] of keep) {
+    test(`with ${what}, the key is left alone`, () => {
+      const f = damaged();
+      make(f);
+      try {
+        expect(fixDamagedKey(f.root)).toMatch(new RegExp(`^✗ The damaged signing key was left as it is: .*(?:${says.source})`));
+        expect(readdirSync(join(f.root, ".greenware")).filter((x) => x.startsWith("secret"))).toEqual(["secret"]);
+        expect(readFileSync(secret(f), "utf8")).toBe("0123abcd");
+      } finally {
+        if (existsSync(join(f.root, "locked"))) chmodSync(join(f.root, "locked"), 0o755);
+      }
+    });
+  }
+
+  test("a stage's agent can't ask for it, and an absent key isn't its business", () => {
+    const f = damaged();
+    const saved = process.env.GW_STAGE;
+    process.env.GW_STAGE = "build";
+    try {
+      expect(fixDamagedKey(f.root)).toContain("requires a person at the terminal");
+    } finally {
+      if (saved === undefined) delete process.env.GW_STAGE;
+      else process.env.GW_STAGE = saved;
+    }
+    expect(readFileSync(secret(f), "utf8")).toBe("0123abcd");
+    rmSync(secret(f));
+    expect(fixDamagedKey(f.root)).toBeNull();
+  });
+});
+
+test("a key gw may not read is called that, not damaged or missing, and nothing is made in its place", () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const copy = clone();
+  mkdirSync(join(copy.root, ".greenware"));
+  cpSync(secret(t.f), secret(copy));
+  for (const [path, mode, back] of [[join(copy.root, ".greenware"), 0, 0o700], [secret(copy), 0, 0o600]] as const) {
+    chmodSync(path, mode);
+    try {
+      expect(secretHint(copy.root)).toContain("signing secret (.greenware/secret) can't be read (EACCES)");
+      expect(secretHint(copy.root)).not.toMatch(/is damaged|is missing/);
+      expect(() => loadPlay(copy, play)).toThrow(/can't be read \(EACCES\)(?!.*scp )/s);
+      expect(() => createPlay(copy, "acme", "route demo requests to reps")).toThrow(/^No play was started: .*can't be read \(EACCES\)/);
+      expect(factorySecretCheck(copy)).toMatchObject({ ok: false, detail: expect.stringContaining("can't be read (EACCES)"), fix: expect.stringContaining("chmod") });
+    } finally {
+      chmodSync(path, back);
+    }
+  }
+  expect(readFileSync(secret(copy), "utf8")).toBe(readFileSync(secret(t.f), "utf8"));
+  expect(loadPlay(copy, play).id).toBe(play.id);
+});
+
+test("a folder where the key goes is said to be one, not an internal error", () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const copy = clone();
+  mkdirSync(secret(copy), { recursive: true });
+  expect(() => loadPlay(copy, play)).toThrow(/is damaged: a folder has its name, and gw wrote a file/);
+  expect(() => createPlay(copy, "acme", "route demo requests to reps")).toThrow(/^No play was started: .*a folder has its name/);
+  expect(factorySecretCheck(copy)?.detail).toContain("a folder has its name");
+});
+
+test("the command that brings the key over is for a person: a stage's agent never sees it", () => {
+  t = tempFactory();
+  const play = createPlay(t.f, "acme", "lookalikes off closed-won");
+  const copy = clone();
+  expect(() => loadPlay(copy, play)).toThrow(/A person runs this in their own terminal.*\n.*scp /);
+  for (const name of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) {
+    const saved = process.env[name];
+    process.env[name] = "x";
+    try {
+      expect(() => loadPlay(copy, play)).toThrow(/is missing(?!.*scp )/s);
+    } finally {
+      if (saved === undefined) delete process.env[name];
+      else process.env[name] = saved;
+    }
   }
 });

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
 import { appendJsonl, FactoryError } from "./fsutil.ts";
-import { mayStillRun, onThisHost } from "./lease.ts";
+import { mayStillRun, onThisHost, readIdentity } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import { parseRef, playDir } from "./play.ts";
 
@@ -128,7 +128,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
     if (!entry || typeof entry !== "object") continue;
     const e = entry as Partial<LedgerStart> & Partial<LedgerCall>;
     if (e.phase === "started") {
-      if (typeof e.callId === "string") started.set(e.callId, e as LedgerStart);
+      if (typeof e.callId === "string") started.set(e.callId, { ...(e as LedgerStart), ...readIdentity(e) });
       continue;
     }
     if (e.phase === ("metered" as unknown)) continue;

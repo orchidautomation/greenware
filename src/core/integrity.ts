@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { chmodSync, closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isThere } from "./disk.ts";
 import { FactoryError } from "./fsutil.ts";
@@ -13,10 +13,23 @@ import { FactoryError } from "./fsutil.ts";
 
 const cache = new Map<string, Buffer>();
 
-const secretPath = (root: string) => join(root, ".greenware", "secret");
+export const secretPath = (root: string) => join(root, ".greenware", "secret");
+
+/** What is at the key's path. A folder counts as nothing gw wrote; a refusal (no permission, a disk error) throws. */
+export function keyText(root: string): string | null {
+  try {
+    return readFileSync(secretPath(root), "utf8");
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    if (["ENOENT", "ENOTDIR"].includes(code)) return null;
+    if (code === "EISDIR") return "";
+    throw e;
+  }
+}
 
 /** What gw writes: 32 random bytes as hex. Anything else (empty, cut short) would sign with a key anyone could guess. */
 const WHOLE_KEY = /^[0-9a-f]{64}$/i;
+export const isWholeKey = (text: string) => WHOLE_KEY.test(text.trim());
 
 /**
  * The factory's signing key, if it has a whole one on disk. Asking never creates one: a read of a factory cloned
@@ -26,16 +39,19 @@ const WHOLE_KEY = /^[0-9a-f]{64}$/i;
 export function readFactorySecret(root: string): Buffer | null {
   const hit = cache.get(root);
   if (hit) return hit;
-  const path = secretPath(root);
-  if (!existsSync(path)) return null;
+  let text: string | null;
   try {
-    chmodSync(path, 0o600);
+    text = keyText(root);
+  } catch {
+    return null; // secretHint says what refused
+  }
+  if (text === null || !isWholeKey(text)) return null;
+  try {
+    chmodSync(secretPath(root), 0o600);
   } catch {
     /* not ours to tighten: reading it still works */
   }
-  const text = readFileSync(path, "utf8").trim();
-  if (!WHOLE_KEY.test(text)) return null;
-  const key = Buffer.from(text, "hex");
+  const key = Buffer.from(text.trim(), "hex");
   cache.set(root, key);
   return key;
 }
@@ -45,21 +61,33 @@ export function hasFactorySecret(root: string): boolean {
   return readFactorySecret(root) !== null;
 }
 
-const COPY_ORIGINAL = "copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
+export const COPY_ORIGINAL = "copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
 export const MISSING_SECRET_HINT =
   `the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: ${COPY_ORIGINAL}`;
 
 /** Why the factory's signing secret can't be used, and what brings it back. Never shows anything of its contents. */
 export function secretHint(root: string): string {
-  if (!isThere(secretPath(root))) return MISSING_SECRET_HINT;
-  const damaged = "the factory's signing secret (.greenware/secret) is damaged: it is empty, cut short or not what gw wrote";
-  return holdsPlays(root) ? `${damaged}. ${COPY_ORIGINAL[0]!.toUpperCase()}${COPY_ORIGINAL.slice(1)}` : `${damaged}. This factory has no plays, so nothing was signed with it: delete that file, and gw makes a new one with the first play`;
+  let text: string | null;
+  try {
+    text = keyText(root);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "unknown error";
+    return `the factory's signing secret (.greenware/secret) can't be read (${code}), so gw can't say whether it is whole. A person gives this user back the permission to open .greenware and read the file in it, then runs the command again`;
+  }
+  if (text === null) return MISSING_SECRET_HINT;
+  const folder = statSync(secretPath(root), { throwIfNoEntry: false })?.isDirectory();
+  const damaged = `the factory's signing secret (.greenware/secret) is damaged: ${folder ? "a folder has its name, and gw wrote a file" : "it is empty, cut short or not what gw wrote"}`;
+  return holdsPlays(root) ? `${damaged}. ${COPY_ORIGINAL[0]!.toUpperCase()}${COPY_ORIGINAL.slice(1)}` : `${damaged}. This factory has no plays. gw doctor --fix, which a person runs from their own shell, makes a new one if nothing here was signed with it`;
 }
 
-/** The hint, with the command that brings the secret over from the computer that has it. */
+/**
+ * The hint, with the command that brings the secret over from the computer that has it. The command is for a person: a
+ * stage's agent, which reads what gw prints inside its stage, never sees it, and neither does one whose key only can't be read.
+ */
 export function secretHelp(root: string): string {
-  if (!holdsPlays(root)) return secretHint(root);
-  return `${secretHint(root)}. From this factory's folder, with the other computer and its factory folder filled in:
+  const hint = secretHint(root);
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF || !hint.includes(COPY_ORIGINAL.slice(1)) || !holdsPlays(root)) return hint;
+  return `${hint}. A person runs this in their own terminal, from this factory's folder, with the other computer and its factory folder filled in:
   mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
 Don't paste it into a chat or an email, and don't commit it: whoever has it can forge an approval.`;
 }

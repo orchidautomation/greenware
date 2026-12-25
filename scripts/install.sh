@@ -34,14 +34,18 @@ DEST="${GREENWARE_HOME:-$HOME/.greenware/app}"
 BIN_DIR="${GREENWARE_BIN:-$HOME/.local/bin}"
 tmp=""
 swapping=""
+locked=""
+me=""
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  · %s\n' "$*"; }
 die() { printf 'greenware: %s\n' "$*" >&2; exit 1; }
-# Before the swap: say what is wrong and that the gw already here still works.
+# Before the swap: say what is wrong and what is true of the gw already here. It is run to find out.
 stop() {
-  if [ -d "$DEST" ]; then die "$* The gw you had is unchanged and still works."; fi
-  die "$* Nothing was installed."
+  if [ ! -e "$DEST" ] && [ ! -e "$DEST.old" ]; then die "$* Nothing was installed."; fi
+  if ! (cd / && GW_NO_UPDATE_CHECK=1 "$BIN_DIR/gw" --help) >/dev/null 2>&1 </dev/null; then die "$* The gw you had doesn't start; running this again once that is fixed puts a new one in its place."; fi
+  if [ -z "$locked" ] && [ -e "$DEST.lock" ]; then die "$* This run changed nothing."; fi
+  die "$* The gw you had is unchanged and still works."
 }
 # Whether version $1 is older than $2, by their first three numbers.
 older() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'; }
@@ -58,134 +62,58 @@ can_write() {
   stop "can't write in $at. Make it a folder your user can write in (don't run this with sudo)${2:+, or choose another one with $2=<folder>}, then run this again."
 }
 tidy() {
-  # A swap cut short between its two moves: put the old version back.
-  if [ -n "$swapping" ] && [ ! -e "$DEST" ] && [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST" || true; fi
-  rm -rf "$tmp" "$DEST.new" || true
-}
-
-# Everything runs from this function, called on the last line: a script cut off on its way through `curl | sh` runs
-# nothing, not half an install.
-main() {
-TAG="${1:-${GREENWARE_VERSION:-}}"
-case "$TAG" in "" | v[0-9]*) ;; *) die "\"$TAG\" isn't a release tag (like v0.5.0)";; esac
-
-# 1. What this needs, all of it checked before anything changes
-if ! command -v bun >/dev/null 2>&1 && [ -x "$HOME/.bun/bin/bun" ]; then export PATH="$HOME/.bun/bin:$PATH"; fi
-missing=""
-for c in curl tar gzip mktemp awk sed; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
-if ! command -v bun >/dev/null 2>&1; then
-  # Bun's own installer needs these two.
-  for c in bash unzip; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
-fi
-if [ -n "$missing" ]; then
-  stop "this needs tools that aren't here:$missing. Install them (Debian or Ubuntu: sudo apt-get install$missing; Fedora: sudo dnf install$missing; macOS: brew install$missing), then run this again."
-fi
-can_write "$(dirname "$DEST")" GREENWARE_HOME
-can_write "$BIN_DIR" GREENWARE_BIN
-command -v bun >/dev/null 2>&1 || can_write "$HOME/.bun" ""
-
-# An install killed between its two moves left the old version beside its place: put it back first, so gw works even
-# if this run stops too. A gw update started by that old version names the place it runs from now, not its own.
-if [ -d "$DEST" ] && [ "${DEST%.old}" != "$DEST" ] && [ ! -e "${DEST%.old}" ] && grep -qsF "gw_app=\"${DEST%.old}\"" "$BIN_DIR/gw"; then DEST="${DEST%.old}"; fi
-if [ ! -e "$DEST" ] && [ -d "$DEST.old" ]; then
-  mv "$DEST.old" "$DEST"
-  say "Put back the version an interrupted install had moved aside."
-fi
-
-# Plays with a live run hold a lease in <factory>/.greenware/locks (pid and host in the file). Their engines and
-# stage agents read prompts and call gw from $DEST, so swapping it in place would change the code under them.
-STATE="${GREENWARE_STATE_DIR:-$HOME/.greenware}"
-FACTORY="$(cat "$STATE/factory" 2>/dev/null || true)"
-if [ -d "$DEST" ] && [ -n "$FACTORY" ] && [ -d "$FACTORY/.greenware/locks" ]; then
-  RUNNING=""
-  THIS_HOST="$(hostname 2>/dev/null || uname -n 2>/dev/null || true)"
-  # A Mac's name changes with its network; its boot session doesn't (bootId in src/core/lease.ts).
-  THIS_BOOT="$(/usr/sbin/sysctl -n kern.bootsessionuuid 2>/dev/null || true)"
-  for lock in "$FACTORY"/.greenware/locks/*.lock; do
-    [ -f "$lock" ] || continue
-    pid="$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$lock" | head -n 1)"
-    host="$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
-    boot="$(sed -n 's/.*"bootId":"session-\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
-    [ "$host" = "$THIS_HOST" ] || { [ -n "$boot" ] && [ "$boot" = "$THIS_BOOT" ]; } || continue
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
-    play="$(basename "$lock" .lock)"
-    play="${play%.build-test}"
-    RUNNING="$RUNNING
-  ${play%%--*}/${play#*--} (pid $pid)"
-  done
-  [ -z "$RUNNING" ] || die "not while plays are running; the new code would replace what they run on:$RUNNING
-Let them finish (gw wait <client>/<play>) or stop them (gw stop <client>/<play> --force --comment \"<why>\"), then run this again."
-fi
-
-# 2. The release, made ready in $DEST.new
-tmp="$(mktemp -d)"
-trap tidy EXIT
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-if [ -n "$TAG" ]; then url="https://github.com/$REPO/releases/download/$TAG/greenware.tar.gz"
-else url="https://github.com/$REPO/releases/latest/download/greenware.tar.gz"; fi
-if [ -n "${GREENWARE_TARBALL:-}" ]; then
-  # Maintainers: test a build before releasing it.
-  cp "$GREENWARE_TARBALL" "$tmp/greenware.tar.gz" || stop "couldn't read GREENWARE_TARBALL."
-else
-  say "Downloading Greenware ${TAG:-(latest)} from ${REPO}..."
-  got=0
-  curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null || got=$?
-  case "$got" in
-    0) ;;
-    # curl's exits for a name, connection, timeout, TLS or cut-off transfer: github.com was never properly reached.
-    5 | 6 | 7 | 18 | 28 | 35 | 52 | 56) stop "couldn't reach github.com to download the release (curl exit $got). Check your network, VPN or proxy, then run this again." ;;
-    *)
-      # A private fork: the asset is only downloadable with an account that has access.
-      command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || stop "couldn't download $url (for a private fork, install gh and run gh auth login)."
-      gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern greenware.tar.gz --dir "$tmp" || stop "no greenware.tar.gz in $REPO ${TAG:-latest release}."
-      ;;
-  esac
-fi
-rm -rf "$DEST.new" || stop "couldn't clear $DEST.new, left by an earlier install. Delete it, then run this again."
-mkdir -p "$DEST.new"
-tar -xzf "$tmp/greenware.tar.gz" -C "$DEST.new" --strip-components=1 || stop "couldn't unpack the release: the download is damaged, or the disk is full. Run this again."
-
-# Bun, once the release says which version it needs
-if ! command -v bun >/dev/null 2>&1; then
-  say "Installing Bun (https://bun.sh)…"
-  curl -fsSL https://bun.sh/install -o "$tmp/bun-install.sh" 2>/dev/null || stop "couldn't download Bun's installer from https://bun.sh. Check your network, VPN or proxy, then run this again."
-  if ! BUN_INSTALL="$HOME/.bun" bash "$tmp/bun-install.sh" >"$tmp/bun.log" 2>&1 </dev/null || [ ! -x "$HOME/.bun/bin/bun" ]; then
-    tail -n 5 "$tmp/bun.log" >&2 || true
-    stop "Bun didn't install (its last lines are above). Install it yourself (https://bun.sh), then run this again."
+  [ -z "$tmp" ] || rm -rf "$tmp" || true
+  # What follows belongs to whoever holds the lock.
+  if ours; then
+    # A swap cut short between its two moves: put the old version back.
+    if [ -n "$swapping" ] && [ ! -e "$DEST" ] && [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST" || true; fi
+    rm -rf "$DEST.new" || true
   fi
-  export PATH="$HOME/.bun/bin:$PATH"
-fi
-need_bun="$(sed -n 's/.*"bun" *: *">= *\([0-9][0-9.]*\)".*/\1/p' "$DEST.new/package.json" | head -n 1)"
-have_bun="$(bun --version 2>/dev/null </dev/null || true)"
-[ -n "$have_bun" ] || stop "Bun is at $(command -v bun) but doesn't run. Reinstall it (https://bun.sh), then run this again."
-if [ -n "$need_bun" ] && older "$have_bun" "$need_bun"; then
-  stop "Bun is too old: this Greenware needs $need_bun or newer, and $(command -v bun) is $have_bun. Update it (bun upgrade, or brew upgrade bun if Homebrew installed it), then run this again."
-fi
-(cd "$DEST.new" && bun install --frozen-lockfile >/dev/null </dev/null) || stop "couldn't install the release's dependencies (Bun's message is above). Check your network and disk space, then run this again."
-# Tried before it replaces a gw that works.
-(cd "$DEST.new" && GW_NO_UPDATE_CHECK=1 bun --config="$DEST.new/src/runtime.bunfig.toml" --no-env-file "$DEST.new/src/cli/main.ts" --help >/dev/null </dev/null) || stop "the new version doesn't start here (its message is above)."
+  unlock
+}
+# When process $1 started, so that another one with its id later is never taken for it. Nothing when that can't be read.
+began() {
+  if [ -r "/proc/$1/stat" ]; then sed 's/.*) //' "/proc/$1/stat" 2>/dev/null | awk '{ print ($1 == "Z" ? "dead" : $20) }'
+  else LC_ALL=C TZ=UTC ps -p "$1" -o lstart= 2>/dev/null || true; fi
+}
+# One install at a time: two would clear and swap the same folders. The lock names its holder and appears whole (a hard
+# link), and one whose holder is gone, however it went, is taken over.
+lock() {
+  me="$$ $(began $$)"
+  mkdir -p "$(dirname "$DEST")"
+  # What an install killed while it took the lock left behind.
+  for f in "$DEST".lock.*; do
+    if [ -e "$f" ] && ! kill -0 "${f##*.}" 2>/dev/null; then rm -f "$f"; fi
+  done
+  printf '%s\n' "$me" > "$DEST.lock.$$" || stop "couldn't write in $(dirname "$DEST")."
+  tries=0
+  until ln "$DEST.lock.$$" "$DEST.lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    held="$(cat "$DEST.lock" 2>/dev/null || true)"
+    pid="${held%% *}"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+      since="$(began "$pid")"
+      if [ -z "$since" ] || [ "$pid $since" = "$held" ]; then
+        rm -f "$DEST.lock.$$"
+        die "another install or gw update is running (pid $pid). Let it finish, then run this again. This run changed nothing."
+      fi
+    fi
+    if [ "$tries" -gt 9 ]; then rm -f "$DEST.lock.$$"; stop "couldn't make the lock $DEST.lock."; fi
+    # Moved aside, not deleted: another run may have taken it over since it was read, and then it goes back.
+    if mv "$DEST.lock" "$DEST.lock.old.$$" 2>/dev/null; then
+      [ "$(cat "$DEST.lock.old.$$")" = "$held" ] || ln "$DEST.lock.old.$$" "$DEST.lock" 2>/dev/null || true
+      rm -f "$DEST.lock.old.$$"
+    fi
+  done
+  rm -f "$DEST.lock.$$"
+  locked=1
+}
+ours() { [ -n "$locked" ] && [ "$(cat "$DEST.lock" 2>/dev/null || true)" = "$me" ]; }
+unlock() { if ours; then rm -f "$DEST.lock"; fi; locked=""; }
 
-# The swap: two renames that a signal can't separate. A power cut can, and then the launcher runs $DEST.old until this
-# is run again.
-rm -rf "$DEST.old" || stop "couldn't clear $DEST.old, left by an earlier install. Delete it, then run this again."
-swapping=1
-trap '' HUP INT TERM
-if [ -d "$DEST" ]; then mv "$DEST" "$DEST.old" || stop "couldn't move $DEST aside."; fi
-if ! mv "$DEST.new" "$DEST"; then
-  if [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST"; fi
-  stop "couldn't move the new version into $DEST."
-fi
-swapping=""
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
-rm -rf "$DEST.old" || note "Couldn't delete the old version in $DEST.old; delete it yourself."
-VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
-
-mkdir -p "$BIN_DIR"
-# Written beside the launcher and moved over it, so a gw started meanwhile never reads half of one.
+# Writes the gw command, beside the launcher and then moved over it, so a gw started meanwhile never reads half of one.
+launcher() {
+mkdir -p "$BIN_DIR" || return 1
 # The functions are PLAY_GUARD_SH in src/core/factory.ts (test/bun-start.test.ts keeps the copies the same): gw refuses to
 # start in a play or onboarding folder that holds a tsconfig.json or jsconfig.json, which Bun would read (ORCHID-720).
 {
@@ -237,9 +165,133 @@ gw_app="$DEST"
 if [ ! -e "\$gw_app/src/cli/main.ts" ] && [ -e "\$gw_app.old/src/cli/main.ts" ]; then gw_app="\$gw_app.old"; fi
 exec bun --config="\$gw_app/src/runtime.bunfig.toml" --no-env-file "\$gw_app/src/cli/main.ts" "\$@"
 EOS
-} > "$BIN_DIR/.gw.new"
-chmod +x "$BIN_DIR/.gw.new"
-mv -f "$BIN_DIR/.gw.new" "$BIN_DIR/gw"
+} > "$BIN_DIR/.gw.new" && chmod +x "$BIN_DIR/.gw.new" && mv -f "$BIN_DIR/.gw.new" "$BIN_DIR/gw"
+}
+
+# Everything runs from this function, called on the last line: a script cut off on its way through `curl | sh` runs
+# nothing, not half an install.
+main() {
+TAG="${1:-${GREENWARE_VERSION:-}}"
+case "$TAG" in "" | v[0-9]*) ;; *) die "\"$TAG\" isn't a release tag (like v0.5.0)";; esac
+
+# 1. What this needs, all of it checked before anything changes
+if ! command -v bun >/dev/null 2>&1 && [ -x "$HOME/.bun/bin/bun" ]; then export PATH="$HOME/.bun/bin:$PATH"; fi
+missing=""
+for c in curl tar gzip mktemp awk sed ln; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
+if ! command -v bun >/dev/null 2>&1; then
+  # Bun's own installer needs these two.
+  for c in bash unzip; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
+fi
+if [ -n "$missing" ]; then
+  stop "this needs tools that aren't here:$missing. Install them (Debian or Ubuntu: sudo apt-get install$missing; Fedora: sudo dnf install$missing; macOS: brew install$missing), then run this again."
+fi
+can_write "$(dirname "$DEST")" GREENWARE_HOME
+can_write "$BIN_DIR" GREENWARE_BIN
+command -v bun >/dev/null 2>&1 || can_write "$HOME/.bun" ""
+
+# An install killed between its two moves left the old version beside its place: put it back first, so gw works even
+# if this run stops too. A gw update started by that old version names the place it runs from now, not its own.
+if [ -d "$DEST" ] && [ "${DEST%.old}" != "$DEST" ] && [ ! -e "${DEST%.old}" ] && grep -qsF "gw_app=\"${DEST%.old}\"" "$BIN_DIR/gw"; then DEST="${DEST%.old}"; fi
+trap tidy EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+lock
+if [ ! -e "$DEST" ] && [ -d "$DEST.old" ]; then
+  mv "$DEST.old" "$DEST"
+  say "Put back the version an interrupted install had moved aside."
+fi
+
+# Plays with a live run hold a lease in <factory>/.greenware/locks (pid and host in the file). Their engines and
+# stage agents read prompts and call gw from $DEST, so swapping it in place would change the code under them.
+STATE="${GREENWARE_STATE_DIR:-$HOME/.greenware}"
+FACTORY="$(cat "$STATE/factory" 2>/dev/null || true)"
+if [ -d "$DEST" ] && [ -n "$FACTORY" ] && [ -d "$FACTORY/.greenware/locks" ]; then
+  RUNNING=""
+  THIS_HOST="$(hostname 2>/dev/null || uname -n 2>/dev/null || true)"
+  # A Mac's name changes with its network; its boot session doesn't (bootId in src/core/lease.ts).
+  THIS_BOOT="$(/usr/sbin/sysctl -n kern.bootsessionuuid 2>/dev/null || true)"
+  for lock in "$FACTORY"/.greenware/locks/*.lock; do
+    [ -f "$lock" ] || continue
+    pid="$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$lock" | head -n 1)"
+    host="$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
+    boot="$(sed -n 's/.*"macBoot":"session-\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
+    [ "$host" = "$THIS_HOST" ] || { [ -n "$boot" ] && [ "$boot" = "$THIS_BOOT" ]; } || continue
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
+    play="$(basename "$lock" .lock)"
+    play="${play%.build-test}"
+    RUNNING="$RUNNING
+  ${play%%--*}/${play#*--} (pid $pid)"
+  done
+  [ -z "$RUNNING" ] || die "not while plays are running; the new code would replace what they run on:$RUNNING
+Let them finish (gw wait <client>/<play>) or stop them (gw stop <client>/<play> --force --comment \"<why>\"), then run this again."
+fi
+
+# 2. The release, made ready in $DEST.new
+tmp="$(mktemp -d)"
+if [ -n "$TAG" ]; then url="https://github.com/$REPO/releases/download/$TAG/greenware.tar.gz"
+else url="https://github.com/$REPO/releases/latest/download/greenware.tar.gz"; fi
+if [ -n "${GREENWARE_TARBALL:-}" ]; then
+  # Maintainers: test a build before releasing it.
+  cp "$GREENWARE_TARBALL" "$tmp/greenware.tar.gz" || stop "couldn't read GREENWARE_TARBALL."
+else
+  say "Downloading Greenware ${TAG:-(latest)} from ${REPO}..."
+  got=0
+  curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null || got=$?
+  case "$got" in
+    0) ;;
+    # curl's exits for a name, connection, timeout, TLS or cut-off transfer: github.com was never properly reached.
+    5 | 6 | 7 | 18 | 28 | 35 | 52 | 56) stop "couldn't reach github.com to download the release (curl exit $got). Check your network, VPN or proxy, then run this again." ;;
+    *)
+      # A private fork: the asset is only downloadable with an account that has access.
+      command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || stop "couldn't download $url (for a private fork, install gh and run gh auth login)."
+      gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern greenware.tar.gz --dir "$tmp" || stop "no greenware.tar.gz in $REPO ${TAG:-latest release}."
+      ;;
+  esac
+fi
+rm -rf "$DEST.new" || stop "couldn't clear $DEST.new, left by an earlier install. Delete it, then run this again."
+mkdir -p "$DEST.new"
+tar -xzf "$tmp/greenware.tar.gz" -C "$DEST.new" --strip-components=1 || stop "couldn't unpack the release: the download is damaged, or the disk is full. Run this again."
+
+# Bun, once the release says which version it needs
+if ! command -v bun >/dev/null 2>&1; then
+  say "Installing Bun (https://bun.sh)…"
+  curl -fsSL https://bun.sh/install -o "$tmp/bun-install.sh" 2>/dev/null || stop "couldn't download Bun's installer from https://bun.sh. Check your network, VPN or proxy, then run this again."
+  if ! BUN_INSTALL="$HOME/.bun" bash "$tmp/bun-install.sh" >"$tmp/bun.log" 2>&1 </dev/null || [ ! -x "$HOME/.bun/bin/bun" ]; then
+    tail -n 5 "$tmp/bun.log" >&2 || true
+    stop "Bun didn't install (its last lines are above). Install it yourself (https://bun.sh), then run this again."
+  fi
+  export PATH="$HOME/.bun/bin:$PATH"
+fi
+need_bun="$(sed -n 's/.*"bun" *: *">= *\([0-9][0-9.]*\)".*/\1/p' "$DEST.new/package.json" | head -n 1)"
+have_bun="$(bun --version 2>/dev/null </dev/null || true)"
+[ -n "$have_bun" ] || stop "Bun is at $(command -v bun) but doesn't run. Reinstall it (https://bun.sh), then run this again."
+if [ -n "$need_bun" ] && older "$have_bun" "$need_bun"; then
+  stop "Bun is too old: this Greenware needs $need_bun or newer, and $(command -v bun) is $have_bun. Update it (bun upgrade, or brew upgrade bun if Homebrew installed it), then run this again."
+fi
+(cd "$DEST.new" && bun install --frozen-lockfile >/dev/null </dev/null) || stop "couldn't install the release's dependencies (Bun's message is above). Check your network and disk space, then run this again."
+# Tried before it replaces a gw that works.
+(cd "$DEST.new" && GW_NO_UPDATE_CHECK=1 bun --config="$DEST.new/src/runtime.bunfig.toml" --no-env-file "$DEST.new/src/cli/main.ts" --help >/dev/null </dev/null) || stop "the new version doesn't start here (its message is above)."
+
+# The swap: two renames that a signal can't separate. A power cut can, and then the launcher runs $DEST.old until this
+# is run again. An older release's launcher doesn't know that, so an update puts this one in place first.
+if [ -d "$DEST" ]; then launcher || stop "couldn't write $BIN_DIR/gw."; fi
+ours || die "another install took over from this one. This run changed nothing."
+rm -rf "$DEST.old" || stop "couldn't clear $DEST.old, left by an earlier install. Delete it, then run this again."
+swapping=1
+trap '' HUP INT TERM
+if [ -d "$DEST" ]; then mv "$DEST" "$DEST.old" || stop "couldn't move $DEST aside."; fi
+if ! mv "$DEST.new" "$DEST"; then
+  if [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST"; fi
+  stop "couldn't move the new version into $DEST."
+fi
+swapping=""
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+rm -rf "$DEST.old" || note "Couldn't delete the old version in $DEST.old; delete it yourself."
+VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
+launcher || die "couldn't write $BIN_DIR/gw. The new version is in $DEST; run this again once that is fixed."
 say "✓ gw $VERSION → $DEST (launcher: $BIN_DIR/gw)"
 NEW_PATH=""
 case ":$PATH:" in
@@ -376,6 +428,8 @@ fi
 (cd "$DEST" && GREENWARE_BIN="$BIN_DIR" PATH="$BIN_DIR:$PATH" bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/clay-maintenance.ts") ||
   die "Clay setup didn't finish. Resolve the error and rerun the installer (or use GREENWARE_SKIP_CLAY=1 for offline twin mode)."
 
+# Setup can wait on a person for a long time, and changes nothing here.
+unlock
 say ""
 if [ -z "${GREENWARE_NO_START:-}" ] && ! "$BIN_DIR/gw" start --check; then
   command -v claude >/dev/null 2>&1 && say "Easiest: open Claude Code anywhere and say \"set up Greenware\". It runs everything for you."

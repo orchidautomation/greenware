@@ -24,6 +24,8 @@ The installer checks what it needs first, prepares the new version beside the in
 | `couldn't unpack the release` | The download was damaged or the disk is full |
 | `couldn't install the release's dependencies` | Usually the network or the disk; Bun's message is above it |
 | `the new version doesn't start here` | The release doesn't run on this machine. The gw you had stays; open an issue with the lines above it |
+| `another install or gw update is running (pid …)` | Two installs would swap the same folders, so the second stops and changes nothing. Let the first finish, then run it again. An install that was killed never blocks the next one |
+| `The gw you had doesn't start` | The installer ran the `gw` already there and it failed, so it can't promise it still works. Fix what the line before it names, then run the installer again: it puts a new one in its place |
 | `couldn't clear …`, or `couldn't move … aside` | Something in the install folder belongs to another user. Delete the folder it names, or take it back with `chown` |
 
 "Put back the version an interrupted install had moved aside" is good news: an earlier install was killed in the middle of the swap (a power cut), `gw` ran the old version meanwhile, and this run carries on from there.
@@ -1251,6 +1253,12 @@ Another live process is running that play, or deciding on it: Herdr, a detached 
 
 A lease is only live while the process it names is: one recorded before a reboot, or one whose pid now belongs to a different program, is reclaimed first, so `busy` means a process really is running the play. On a Mac the boot is macOS's own boot session, so setting the clock or changing networks never makes a live run look dead. A forced stop signals only the process the play recorded (the `gw` that took the lease and the stage agent it started), never whatever holds that pid now.
 
+When gw can't tell whether the process with that pid is the run (`ps` is refused, as in some sandboxes, or an older gw recorded it), the play counts as running and the message adds "as far as gw can tell". If you know nothing runs it, `gw stop <client>/<play> --comment "…" --force` frees the play. It then signals nothing, and says so:
+
+```text
+gw did not signal pid 4242: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p 4242
+```
+
 ### "the factory's signing secret (.greenware/secret) is missing"
 
 Every play's `state.json`, approvals and `setup.json` are signed with the factory's secret, which git never carries. A clone or a restored folder without it (a teammate's checkout, your second machine) refuses to run or verify anything, and `gw doctor` fails `factory secret`. Starting a play there is refused too ("No play was started"), because a new secret would make every play look forged. Nothing is changed.
@@ -1263,11 +1271,33 @@ mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenw
 
 A USB drive or a password manager works too. Never put it in a chat, an email or git: whoever has it can forge an approval. If the original is gone for good, these plays can't be run again: move `plays/` out of the factory, and gw makes a new secret with the next play.
 
+Reading never mints a replacement: only a write the engine signs creates a secret, so reading a clone (even `gw doctor`) leaves it missing and says so. If a command recreated the secret on a clone that already did, remove that new file and copy the original over the top; records it signed in between are ignored.
+
+### "the factory's signing secret (.greenware/secret) can't be read"
+
+The file or the `.greenware` folder refuses this user (`EACCES`), for example after a copy made with `sudo`. gw can't say whether the key is whole, so it neither uses nor replaces it. In the factory's folder:
+
+```bash
+sudo chown -R "$(id -un)" .greenware && chmod 700 .greenware && chmod 600 .greenware/secret
+```
+
 ### "the factory's signing secret (.greenware/secret) is damaged"
 
-The file is there but is empty, cut short or not what `gw` wrote (a copy that stopped half way, an edit). gw doesn't sign with it and doesn't write over it. With plays in the factory, copy the original in again as above. In a factory with no plays nothing was signed with it: delete the file, and gw makes a new one with the first play.
+The file is there but is empty, cut short or not what `gw` wrote (a copy that stopped half way, an edit), or a folder has its name; rename that folder first. gw doesn't sign with it and doesn't write over it. With plays in the factory, copy the original in again as above.
 
-Nothing mints a replacement: only a write the engine signs creates a secret, so reading a clone (even `gw doctor`) leaves it missing and says so. If a command recreated the secret on a clone that already did, remove that new file and copy the original over the top; records it signed in between are ignored.
+In a factory with no plays, run `gw doctor --fix` from your own shell. It makes a new secret only when nothing here can have been signed with the old one, and keeps the damaged file beside it:
+
+```text
+✓ Made this factory a new signing key: nothing here was signed with the damaged one, which is kept as .greenware/secret.damaged-2026-12-25T16-40-00-000Z
+```
+
+Otherwise it changes nothing and says why:
+
+```text
+✗ The damaged signing key was left as it is: old/acme/lookalikes/state.json may have been signed with the original. To run it here, copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git
+```
+
+It stops like that for a play (whole, damaged, put aside, or only in git's history), a client's signed `audience-recipes.json`, an archive or a link it can't look into, and anything it isn't allowed to read. A stage's agent can't run it. If the original is gone for good, start a new factory with `gw init <folder>`: this one keeps its records.
 
 ### Gate A failed partway through its setup
 

@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { hostname, uptime } from "node:os";
-import { bootId, type LeaseInfo, leaseExpiry, machine, mayStillRun, onThisHost, procStartTime, rereadBoot, sameProcess, STALE_MS } from "../src/core/lease.ts";
+import { join } from "node:path";
+import { stopPlay } from "../src/core/engine.ts";
+import { type Factory } from "../src/core/factory.ts";
+import { bootId, inspectRun, leaseDoubt, type LeaseInfo, leaseExpiry, leasePath, machine, mayStillRun, onThisHost, pidAlive, procStartTime, readLease, rereadBoot, sameProcess, STALE_MS } from "../src/core/lease.ts";
+import { nextStep } from "../src/core/next.ts";
+import { createPlay, loadPlay } from "../src/core/play.ts";
+import { tempFactory } from "./helpers.ts";
 
 /**
  * Who a recorded run is on a Mac, which has no /proc (ORCHID-759): the boot comes from sysctl and a process's start
@@ -89,6 +96,56 @@ describe("a live run is never called dead", () => {
   });
 });
 
+/** Every way the two programs can fail to say something true, as gw's reader hands it on. */
+const NONSENSE = ["", "Z", "Zsh: command not found", "ps: warning: something", "S+", "S+   not a date", "S+   Fri Dec 25 17:00:00 2026\nS   Fri Dec 25 18:00:00 2026", "0"];
+
+describe("a program that is missing, slow or prints something else never makes a live run look dead", () => {
+  const silent = () => lease({ heartbeatAt: ago(STALE_MS + 60_000) });
+
+  for (const said of [null, ...NONSENSE.filter((s) => s !== "Z")]) {
+    test(`ps says ${JSON.stringify(said)}`, () => {
+      const now = silent();
+      const older = { ...silent(), bootId: "boot-1766650000", pidStart: ps.local };
+      machine.ps = () => said;
+      for (const l of [now, older]) {
+        expect(leaseExpiry(l)).toBeNull();
+        expect(mayStillRun(asRef(l))).toBe(true);
+        expect(sameProcess(asRef(l))).toBe(false);
+      }
+    });
+  }
+
+  test("ps answers in the fixed locale only", () => {
+    const older = { ...silent(), bootId: "boot-1766650000", pidStart: ps.local };
+    ps.local = null;
+    expect(leaseExpiry(older)).toBeNull();
+  });
+
+  for (const said of [null, ...NONSENSE, "sysctl: unknown oid 'kern.bootsessionuuid'"]) {
+    test(`sysctl says ${JSON.stringify(said)}`, () => {
+      const l = silent();
+      machine.bootSession = () => said;
+      rereadBoot();
+      expect(bootId()).toStartWith("boot-");
+      expect(leaseExpiry(l)).toBeNull();
+      expect(sameProcess(asRef(l))).toBe(true);
+      // The Mac's name changed as well, so nothing says whose lease it is: the process with that pid does.
+      machine.hostname = () => "studio.lan";
+      expect(leaseExpiry(l)).toBeNull();
+      expect(leaseExpiry({ ...l, pidStart: "utc Thu Dec 24 09:00:00 2026" })).toContain("no heartbeat");
+    });
+  }
+
+  test("neither answered when the lease was taken, and neither does now", () => {
+    machine.bootSession = () => null;
+    machine.ps = () => null;
+    rereadBoot();
+    const l = silent();
+    expect(l.pidStart).toBeNull();
+    expect(leaseExpiry(l)).toBeNull();
+  });
+});
+
 describe("a dead run is still found", () => {
   test("after a reboot, even when its pid is live again and under the same name", () => {
     const l = lease({ bootId: "session-0000" });
@@ -109,7 +166,58 @@ describe("a dead run is still found", () => {
   test("when only the time it was recorded says it predates the boot", () => {
     machine.bootSession = () => null;
     rereadBoot();
-    expect(leaseExpiry(lease({ bootId: "boot-1", pidStart: null, startedAt: ago(uptime() * 1000 + 60_000) }))).toContain("before this host booted");
+    const old = ago(uptime() * 1000 + 60_000);
+    expect(leaseExpiry(lease({ bootId: "boot-1", pidStart: null, startedAt: old, heartbeatAt: old }))).toContain("before this host booted");
+    // A run still refreshing it since the boot is alive, even if the clock was moved past its start.
+    expect(leaseExpiry(lease({ bootId: "boot-1", pidStart: null, startedAt: old }))).toBeNull();
+  });
+});
+
+describe("when nothing says whether a live pid is the run", () => {
+  /** A play whose lease names a live process that isn't the run: its pid was used again in the same boot, and ps is refused. */
+  const reused = (f: Factory) => {
+    const play = createPlay(f, "acme", "lookalikes off closed-won", { id: "p1" });
+    const stranger = Bun.spawn(["sleep", "60"]);
+    const l = lease({ pid: stranger.pid, heartbeatAt: ago(STALE_MS + 60_000) });
+    mkdirSync(join(f.root, ".greenware", "locks"), { recursive: true });
+    writeFileSync(leasePath(f, play), JSON.stringify({ pid: l.pid, host: l.host, runId: l.runId, startedAt: l.startedAt, heartbeatAt: l.heartbeatAt, macBoot: l.bootId, macStart: "utc Fri Dec 25 09:00:00 2026" }));
+    return { play, stranger };
+  };
+
+  test("it counts as live, and every message says gw couldn't tell", () => {
+    const t = tempFactory();
+    const { play, stranger } = reused(t.f);
+    try {
+      ps.utc = ps.local = null;
+      const doubt = "as far as gw can tell: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer)";
+      expect(inspectRun(t.f, loadPlay(t.f, play))).toMatchObject({ state: "live", reason: expect.stringContaining(doubt) });
+      expect(() => stopPlay(t.f, play, { comment: "practising a stop" })).toThrow(doubt);
+      expect(nextStep(t.f, loadPlay(t.f, play)).reason).toContain(doubt);
+      // Once ps answers, the pid is known to be another process's.
+      ps.utc = "Fri Dec 25 17:00:00 2026";
+      expect(leaseDoubt(readLease(t.f, play)!)).toBeNull();
+      expect(inspectRun(t.f, loadPlay(t.f, play)).state).toBe("idle");
+    } finally {
+      stranger.kill();
+      t.cleanup();
+    }
+  });
+
+  test("gw stop --force frees the play, signals nothing, and says so", () => {
+    const t = tempFactory();
+    const { play, stranger } = reused(t.f);
+    try {
+      ps.utc = ps.local = null;
+      let said = "";
+      const stopped = stopPlay(t.f, play, { comment: "practising a forced stop", force: true, by: "sam", unsignalled: (why) => void (said = why) });
+      expect(said).toBe(`gw did not signal pid ${stranger.pid}: a process with that pid is running, but gw couldn't tell whether it is this run (ps gave no usable answer). If that is the run, it stops at its next heartbeat, within 30 s; look at it with: ps -p ${stranger.pid}`);
+      expect(stopped).toMatchObject({ status: "stopped", statusMessage: `Stopped by sam: practising a forced stop (${said})` });
+      expect(pidAlive(stranger.pid)).toBe(true);
+      expect(readLease(t.f, play)).toBeNull();
+    } finally {
+      stranger.kill();
+      t.cleanup();
+    }
   });
 });
 

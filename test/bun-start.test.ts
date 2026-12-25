@@ -400,6 +400,9 @@ const STARTS_IN: Record<string, string> = {
   "src/clay/clayx.ts: spawn(bin)": "callDir(o)",
   // The rehearsal runner checks the play folder just before.
   "src/runner/scripted.ts: Bun.spawnSync([process.execPath, ...BUN_RUN_FLAGS, script])": "ctx.dir",
+  // The system's own programs, by full path, which say which boot this is and when a process started.
+  'src/core/lease.ts: spawnSync("/usr/sbin/sysctl")': '"/"',
+  'src/core/lease.ts: spawnSync("/bin/ps")': '"/"',
   // Maintainers' scripts.
   "scripts/setup.ts: spawnSync(\"bun\")": "root",
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",

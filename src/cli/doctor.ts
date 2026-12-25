@@ -13,7 +13,8 @@ import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
-import { hasFactorySecret, secretHint } from "../core/integrity.ts";
+import { isThere } from "../core/disk.ts";
+import { hasFactorySecret, secretHint, secretPath } from "../core/integrity.ts";
 import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
 import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
@@ -452,10 +453,14 @@ export function stageSettingsCheck(f: Factory): Check | null {
 /**
  * `gw doctor`'s factory secret check: a factory whose signing secret is gone can't verify a single record, so say
  * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine. A
- * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem.
+ * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem. A
+ * damaged one is, because the first play is refused over it.
  */
 export function factorySecretCheck(f: Factory): Check | null {
-  if (hasFactorySecret(f.root) || !playDirs(f).length) return null;
+  const empty = !playDirs(f).length;
+  if (hasFactorySecret(f.root) || (empty && !isThere(secretPath(f.root)))) return null;
+  const hint = secretHint(f.root);
+  const unreadable = hint.includes("can't be read");
   const { unverified } = listPlaysWithProblems(f);
   const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
   const plays = unverified.length
@@ -464,8 +469,8 @@ export function factorySecretCheck(f: Factory): Check | null {
   return {
     name: "factory secret",
     ok: false,
-    detail: `${secretHint(f.root)}.${plays}`,
-    fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+    detail: `${hint}.${plays}`,
+    fix: unreadable ? "chmod 700 .greenware && chmod 600 .greenware/secret   # in the factory's folder; with sudo chown first if another user owns them" : empty ? "gw doctor --fix" : "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
   };
 }
 

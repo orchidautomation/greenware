@@ -14,7 +14,7 @@ import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-o
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
+import { acquireLease, hostName, identityFields, newRunId } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { nodeFacts, nodeReach } from "../core/golive.ts";
 import { edgeSource, edgeTarget } from "../core/plan-graph.ts";
@@ -545,8 +545,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(buildTest ? { buildTest } : {}),
     pid: process.pid,
     host: hostName(),
-    bootId: bootId(),
-    start: procStartTime(process.pid),
+    ...identityFields(),
     deadline: new Date(ts + timeoutMs + START_GRACE_MS).toISOString(),
   });
   return callId;

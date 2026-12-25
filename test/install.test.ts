@@ -327,7 +327,7 @@ exit 0
 
 // The skills for Codex and OpenCode (ORCHID-710). The PATH here holds only what the installer itself needs, so an
 // agent the developer has installed never counts, and every link goes into the temporary HOME.
-const TOOLS = ["awk", "basename", "cat", "chmod", "cp", "curl", "dirname", "grep", "gzip", "head", "hostname", "mkdir", "mktemp", "mv", "rm", "sed", "sh", "tar"];
+const TOOLS = ["awk", "basename", "cat", "chmod", "cp", "curl", "dirname", "grep", "gzip", "head", "hostname", "ln", "mkdir", "mktemp", "mv", "rm", "sed", "sh", "tar"];
 const SHIPPED = readdirSync(join(root, "claude-plugin", "skills")).filter((n) => existsSync(join(root, "claude-plugin", "skills", n, "SKILL.md"))).sort();
 const LINKED = `✓ Linked ${SHIPPED.length} Greenware skills into ~/.agents/skills.`;
 const DONE = "Update later with: gw update";
@@ -519,6 +519,11 @@ const clean = (m: Machine) => {
 
 test("a download of the installer cut off anywhere runs nothing", () => {
   using m = machine();
+  // A part that ran anyway would get a release from this curl, not from the network.
+  using from = machine();
+  const tarball = from.release();
+  rmSync(join(m.home, "tools", "curl"));
+  m.command("curl", `[ "$3" = -o ] && cp "${tarball}" "$4"`);
   const text = script();
   const lines = text.split("\n");
   for (const part of [0.2, 0.5, 0.8, 0.99]) attempt(m, {}, lines.slice(0, Math.floor(lines.length * part)).join("\n"));
@@ -589,6 +594,100 @@ test("an install killed between the swap's two moves: gw still runs the old vers
   clean(m);
 }, 60_000);
 
+/** The launcher releases up to v0.20.1 wrote: no way back to a version moved aside. */
+const oldLauncher = (m: Machine) =>
+  writeFileSync(join(m.home, ".local", "bin", "gw"), `#!/bin/sh\nexport PATH="${join(m.home, ".local", "bin")}:$PATH"\nexec bun --config="${m.app}/src/runtime.bunfig.toml" --no-env-file "${m.app}/src/cli/main.ts" "$@"\n`, { mode: 0o755 });
+
+test("an update killed outright at any step leaves a gw that works, old or new, over v0.20.1's launcher too", async () => {
+  using m = machine();
+  const [first, next] = [versioned(m, "0.0.1"), versioned(m, "0.0.2")];
+  const count = join(m.home, "count");
+  // Every tool that changes a file kills the whole install, with SIGKILL, just before the n-th such step.
+  for (const tool of ["chmod", "ln", "mkdir", "mv", "rm"]) {
+    const real = realpathSync(join(m.home, "tools", tool));
+    rmSync(join(m.home, "tools", tool));
+    m.command(tool, `if [ -n "\${KILL_AT:-}" ]; then echo x >> "${count}"; [ "$(wc -l < "${count}")" -lt "$KILL_AT" ] || kill -9 0; fi\nexec ${real} "$@"`);
+  }
+  symlinkSync(Bun.which("wc", { PATH: "/usr/bin:/bin" })!, join(m.home, "tools", "wc"));
+  m.install(first);
+  const seen = new Set<string>();
+  let finished = false;
+  for (let at = 1; !finished && at < 60; at++) {
+    if (!version(m).includes("0.0.1")) m.install(first);
+    oldLauncher(m);
+    rmSync(count, { force: true });
+    const child = spawn("sh", [], { cwd: m.home, env: { ...m.env, GREENWARE_TARBALL: next, KILL_AT: String(at) }, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    child.stdin.on("error", () => {});
+    child.stdin.end(script());
+    finished = (await new Promise((done) => child.once("exit", done))) === 0;
+    const works = /0\.0\.[12]/.exec(version(m))?.[0];
+    expect(works, `killed at step ${at}`).toBeDefined();
+    seen.add(works!);
+  }
+  expect(finished).toBe(true);
+  expect([...seen].sort()).toEqual(["0.0.1", "0.0.2"]);
+  // Whatever the last kill left, a lock included, the next run finishes.
+  m.install(next);
+  clean(m);
+}, 240_000);
+
+test("two installs at once: one finishes, the other says so and changes nothing, whenever it starts", async () => {
+  using m = machine();
+  m.install(versioned(m, "0.0.1"));
+  const next = versioned(m, "0.0.2");
+  const run = () => {
+    const child = Bun.spawn(["sh"], { cwd: m.home, env: { ...m.env, GREENWARE_TARBALL: next }, stdin: new Blob([script()]), stdout: "pipe", stderr: "pipe" });
+    return Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]).then(([code, out, err]) => ({ code, out: out + err }));
+  };
+  for (const gap of [0, 100, 250, 400, 600, 900]) {
+    const a = run();
+    await Bun.sleep(gap);
+    const both = await Promise.all([a, run()]);
+    for (const r of both.filter((x) => x.code !== 0)) {
+      expect(r.out, `gap ${gap}`).toMatch(/another install or gw update is running \(pid \d+\)\. Let it finish, then run this again\. This run changed nothing\./);
+    }
+    expect(both.some((r) => r.code === 0), `gap ${gap}`).toBe(true);
+    expect(version(m), `gap ${gap}`).toContain("0.0.2");
+    clean(m);
+  }
+}, 180_000);
+
+test("a lock whose install is gone never blocks the next one, even when its pid is in use again; a live one does", async () => {
+  using m = machine();
+  const tarball = versioned(m, "0.0.1");
+  mkdirSync(join(m.home, ".greenware"), { recursive: true });
+  const lock = `${m.app}.lock`;
+  for (const held of ["999999999 12345", `${process.pid} 1`, "", "not a lock"]) {
+    writeFileSync(lock, `${held}\n`);
+    m.install(tarball);
+    clean(m);
+  }
+  const holder = Bun.spawn(["sleep", "60"]);
+  try {
+    const stat = existsSync("/proc/self/stat") ? readFileSync(`/proc/${holder.pid}/stat`, "utf8").replace(/^.*\) /s, "").split(" ")[19]! : Bun.spawnSync(["ps", "-p", String(holder.pid), "-o", "lstart="], { env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }).stdout.toString().replace(/\n$/, "");
+    writeFileSync(lock, `${holder.pid} ${stat}\n`);
+    const r = attempt(m, { GREENWARE_TARBALL: tarball });
+    expect(r).toMatchObject({ code: 1, out: expect.stringContaining(`another install or gw update is running (pid ${holder.pid})`) });
+    expect(existsSync(lock)).toBe(true);
+  } finally {
+    holder.kill();
+    await holder.exited;
+  }
+  m.install(tarball);
+  clean(m);
+}, 90_000);
+
+test("a refusal only says the old gw still works when it does", () => {
+  using m = machine();
+  m.install(versioned(m, "0.0.1"));
+  const bad = { GREENWARE_TARBALL: join(m.home, "nothing.tar.gz") };
+  expect(attempt(m, bad).out).toContain("The gw you had is unchanged and still works.");
+  writeFileSync(join(m.app, "src", "cli", "main.ts"), "throw new Error('broken')\n");
+  const r = attempt(m, bad).out;
+  expect(r).toContain("The gw you had doesn't start; running this again once that is fixed puts a new one in its place.");
+  expect(r).not.toContain("still works");
+}, 60_000);
+
 test("no network: one line says so and gw is as it was; an address GitHub refuses says that instead", () => {
   using m = machine();
   const fake = (exit: number) => {
@@ -616,6 +715,8 @@ test("missing tools are all named at once, with how to install them; unzip and b
   const tarball = m.release();
   rmSync(join(m.home, "tools", "bun"));
   rmSync(join(m.home, "tools", "gzip"));
+  rmSync(join(m.home, "tools", "curl"));
+  m.command("curl", "exit 6");
   const r = attempt(m, { GREENWARE_TARBALL: tarball });
   expect(r.code).toBe(1);
   expect(r.out).toContain("this needs tools that aren't here: gzip bash unzip.");
