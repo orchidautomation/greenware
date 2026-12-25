@@ -276,13 +276,14 @@ function rowsThroughAll(nodeId: string, path: readonly string[][], byNode: Reado
 
 const REAL_ROWS_HEADING = "## Real records tested";
 
-type ToldRows = Pick<Verification, "csvRows" | "ownRows" | "runRows">;
+type ToldRows = Pick<Verification, "csvRows" | "ownRows" | "runRows" | "suppliersRead">;
 
 /** What Gate B has to say of the counted rows that aren't plainly the client's own records: whose file they came from, or that they were copied from a run. */
 export function toldRows(f: Factory, play: PlayRef, rows: readonly { source: RowSource; trigger: string }[]): ToldRows {
   const from = (source: RowSource) => rows.filter((r) => r.source === source);
   const csv = from("csv");
   return {
+    suppliersRead: true,
     ...(csv.length ? { csvRows: { rows: csv.length, files: [...new Set(csv.map((r) => r.trigger))].flatMap((t) => uploadedFiles(f, play.client, t)) } } : {}),
     ...(from("person").length ? { ownRows: from("person").length } : {}),
     ...(from("run").length ? { runRows: from("run").length } : {}),
@@ -298,7 +299,7 @@ export function recordRealRows(dir: string, counted: number, told: ToldRows = {}
   const file = join(dir, "verification.json");
   const report = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   // Where the rows came from is the engine's to say too, never Verify's.
-  const { csvRows, ownRows, runRows, ...rest } = report;
+  const { csvRows, ownRows, runRows, suppliersRead, ...rest } = report;
   const right = report.realRecordsTested === counted;
   const next = { ...rest, realRecordsTested: counted, ...told };
   if (canonical(report) !== canonical(next)) writeJson(file, next);

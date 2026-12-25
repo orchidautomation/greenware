@@ -13,7 +13,7 @@ import { builtDraft, type Draft, refused, rowsIn } from "./draft-fixture.ts";
 
 setDefaultTimeout(60_000);
 const TYPED = '{"domain":"invented.example"}';
-const SHOWN = [undefined, "all", "least"] as const;
+const SHOWN = [undefined, "all", "least", "null"] as const;
 let d: Draft;
 let real: string;
 beforeEach(async () => {
@@ -110,11 +110,11 @@ describe("a held step test and what can leave Clay (ORCHID-752)", () => {
     undecided(id);
   });
 
-  test("typed inputs that could change what an AI step does count though Clay doesn't show them, and harmless ones don't stop it", () => {
+  for (const shows of SHOWN) test(`typed inputs that could change what an AI step does count, and harmless ones don't stop it (Clay shows ${shows ?? "no inputs"})`, () => {
     for (const [inputs, stopped] of [['{"useCase":"use-mcp"}', true], ["typed.json", true], [TYPED, false]] as const) {
       writeFileSync(join(playDir(d.t.f, d.play), "typed.json"), '{"useCase":"use-mcp"}');
       const step = d.look("Changes");
-      const id = hold("build", undefined, "workflows", "nodes", "test", d.wf, step, "--inputs", inputs);
+      const id = hold("build", shows, "workflows", "nodes", "test", d.wf, step, "--inputs", inputs);
       change(step, AI);
       const said = approve("build", id);
       expect([inputs, said.exitCode === 0 ? false : refused(said).code]).toEqual([inputs, stopped ? "test_writes_outside" : false]);

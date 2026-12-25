@@ -1276,19 +1276,20 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     return `approval request ${id} is for ${wf ?? "another resource"}, not this play's draft ${draft ?? ""}`.trimEnd();
   }
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
-  const part = PART_ACTIONS.has(req.action) || req.input?.input?.startingNodeId !== undefined;
+  const part = PART_ACTIONS.has(req.action) || (req.input?.input?.startingNodeId ?? undefined) !== undefined;
   const held = req.input?.input;
   const shownRows = [held?.rowIds, held?.rows].flatMap((v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [v as string[]] : typeof v === "string" && v.trim() ? [v.split(",").map((x) => x.trim())] : []))[0];
   const shownNode = nodeId ?? [held?.startingNodeId, held?.nodeId].find((v) => typeof v === "string") as string | undefined;
   // What Clay shows of a request may leave out its inputs, the run it reuses or --from-here. The call it holds is in
   // Greenware's own receipt, and only that one says what an approval would run. Without it, the most careful reading.
+  // A field Clay shows as null is one it doesn't show: it neither contradicts the receipt nor adds to it.
   const receipt = heldCall(o.factory, o.play, o.mode, id);
   const mine = receipt && isHeldTest(receipt, { action: req.action, workflowId: wf, nodeId: shownNode, rows: shownRows, sourceRun: held?.sourceRunId ?? undefined }) ? receipt : undefined;
   if (o.stage === "build" && mine?.fromHere) return "Build may approve only a pending single-node test, and this one runs the steps after its step too";
   const testNode = shownNode ?? mine?.nodeId;
   const heldRows = mine ? mine.rows : shownRows;
   const sourceRun = mine?.sourceRun ?? (typeof held?.sourceRunId === "string" ? held.sourceRunId : undefined);
-  const typed = !mine || mine.typed || held?.inputs !== undefined;
+  const typed = !mine || mine.typed || (held?.inputs ?? undefined) !== undefined;
   return {
     workflowId: wf, nodeId, ...(testNode ? { testNode } : {}), ...(heldRows ? { heldRows } : {}),
     ...(typed ? { heldTyped: true as const } : {}), ...(mine ? {} : { unrecorded: true as const }), ...(sourceRun ? { sourceRun } : {}),
@@ -1304,12 +1305,14 @@ function heldTestOf(action: string, shown: Record<string, unknown>, mine: HeldRe
   const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
   // Typed inputs are judged by their names. Any that can't be read here may change what an AI step does.
   const own = mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
-  const inputs = mine.typed ? (own && (shown.inputs === undefined || object(shown.inputs)) ? { ...own, ...object(shown.inputs) } : "not known") : shown.inputs;
+  // One Clay shows as null is one it doesn't show, here too.
+  const told = shown.inputs ?? undefined;
+  const inputs = mine.typed ? (own && (told === undefined || object(told)) ? { ...own, ...object(told) } : "not known") : told;
   return {
     action,
     input: {
       ...shown, ...(inputs === undefined ? {} : { inputs }), ...(mine.sourceRun ? { sourceRunId: mine.sourceRun } : {}),
-      ...(node && shown.nodeId === undefined && shown.startingNodeId === undefined ? { nodeId: node } : {}),
+      ...(node && (shown.nodeId ?? shown.startingNodeId ?? undefined) === undefined ? { nodeId: node } : {}),
     },
   };
 }
