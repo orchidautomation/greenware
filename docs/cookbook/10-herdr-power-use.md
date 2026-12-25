@@ -38,7 +38,7 @@ The viewer is the play's driver. Close it and the play stops advancing. `gw herd
 | `prefix+y` | Greenware: review gates | The gates popup: what's waiting at A and B (in a play's tab, that play's review directly), with the plan or verification summary |
 | `prefix+m` | Greenware: board | In a client's workspace its board tab; elsewhere the factory board in a tab, refreshing every 2 seconds |
 
-Gates sit on `y` because `prefix+g` is Herdr's goto, and the inbox on `u` because `prefix+a` is herdr-projects' popup. The gates popup shows the same cost and credit-ceiling warning as the board before you approve, and asks for gold data (or a reason to waive it) when a holdout check needs it. Onboarding a client from its domain is a plugin action too (**Greenware: onboard a client from its domain**). It has no key by default.
+Gates sit on `y` because `prefix+g` is Herdr's goto, and the inbox on `u` because `prefix+a` is herdr-projects' popup. The gates popup shows the same cost and credit-ceiling warning as the board before you approve, and at Gate B asks for your reason when something is unverified. Onboarding a client from its domain is a plugin action too (**Greenware: onboard a client from its domain**). It has no key by default.
 
 ## Working with the maestro
 
@@ -80,7 +80,7 @@ herdr:
   maestro: true
 ```
 
-Herdr by day, headless by night: `GW_RUNNER=headless` overrides `runner:` for one command, so cron can drive the same factory (see [Headless in cron and CI](09-headless-cron-and-ci.md)). Don't drive the same play from both at once. A play has one viewer, and the cron script skips while its own last run holds the lock, but it can't see a Herdr viewer.
+Herdr by day, headless by night: `GW_RUNNER=headless` overrides `runner:` for one command, so cron can drive the same factory (see [Headless in cron and CI](09-headless-cron-and-ci.md)). Don't drive the same play from both at once. If a Herdr viewer is already running the play, the cron run exits `4` and changes nothing.
 
 ## Failure modes
 

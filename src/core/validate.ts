@@ -1,4 +1,4 @@
-import { loadGoLive } from "./golive.ts";
+import { loadGoLive, runModeErrors } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { decisionsText, gateDecisions, settledInClarify } from "./gate-decisions.ts";
@@ -891,12 +891,13 @@ const NAMED_TRIGGER_EDIT = 'trigger <type> "<name>" <path>: <JSON from> → <JSO
 /**
  * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
  * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
- * allowed only while the plan declares exactly one trigger of its type.
+ * allowed only while the plan declares exactly one trigger of its type. A run mode has to go live as "live" (runModeErrors).
  */
 function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigger[]): void {
   const plan = loadGoLive(dir);
+  const text = join(dir, "plan.md");
+  errors.push(...(plan?.errors ?? []), ...runModeErrors(plan?.edits ?? [], existsSync(text) ? readFileSync(text, "utf8") : ""));
   if (!plan) return;
-  errors.push(...plan.errors);
   for (const e of plan.edits) {
     if (e.target.kind !== "trigger") continue;
     const target = e.target;

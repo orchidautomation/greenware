@@ -23,22 +23,22 @@ Each client has one list: CRM owner ID, name, work email, whether they left, and
 gw client reps acme
 ```
 
-The first time, Greenware reads who owns the client's won and open deals. The read is free and changes nothing.
+The first time, Greenware reads who owns the client's won and open deals. The read is free and changes nothing. Two of the owners it lists:
 
 ```text
 OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
-005SIM000000001AAA  ?     ?           held  26 won and 15 open deals  no
-005SIM000000002AAA  ?     ?           held  17 won and 8 open deals   no
+005SIM000000106AAA  ?     ?           held  26 won and 15 open deals  no
+005SIM000000103AAA  ?     ?           held  17 won and 8 open deals   no
 
 Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
 ! Clay's users couldn't be read, so no name or email is proposed.
-next: gw client reps acme --rep '005SIM000000001AAA = <name, work email>'   # or: left, Riley Novak takes over
+next: gw client reps acme --rep '005SIM000000106AAA = <name, work email>'   # or: left, Riley Novak takes over
 ```
 
 Say who they are, and who left:
 
 ```bash
-gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example' --rep '005SIM000000103AAA = left, Riley Novak takes over'
 ```
 
 Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check. `gw client reps acme --accept` confirms them. Nobody receives anything until a person has confirmed them.
@@ -71,7 +71,7 @@ gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example"
 
 An answer in your own words is shown back to you first, with the same command and `--as-is` to run if it is right.
 
-With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000002AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
+With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
 

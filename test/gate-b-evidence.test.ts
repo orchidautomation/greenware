@@ -91,8 +91,8 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: ["A2"], requiresAcceptance: true });
-    expect(play.statusMessage).toContain("holdout A2 waived at Gate A");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
+    expect(play.statusMessage).toContain("holdout A2 had no gold data at Gate A");
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout whose gold data was missing at Gate A, so it didn't pass/);
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Pilot without a backtest");
   }, 60_000);

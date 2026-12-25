@@ -9,10 +9,6 @@ sidebar:
 
 Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run`) run it on to the next stop in your terminal and print where it landed and the next step. Add `--no-run` (on all of them but `retry` and `run`) to record the decision without running, or `--detach` to run it in the background (see [Long runs, detach and wait](#long-runs-detach-and-wait)). Under `runner: herdr` the play's tab runs it instead. When an approval, rejection or reopening is refused, the `approve`, `reject` and `reopen` commands it prints keep these flags as you typed them.
 
-:::note[New in v0.9.0]
-The exit codes below, strict flag parsing (unknown flags exit 2, `--flag=value`, `--`), `--json` beyond `status` and `version`, the compact `status --json` (`--full` for the old output), `--detach`, `gw wait`, interrupted-run recovery with `gw retry`, `gw stop --force` and `gw clay --client` arrived in v0.9.0. On v0.8.0 and earlier, every command exits 0 or 1 and `status --json` prints full play states.
-:::
-
 ## Exit codes
 
 Every command except `gw clay` and `gw clay-read` exits with one of these. `gw clay` keeps the Clay CLI's codes and adds its own ([gw clay](#gw-clay)); `gw clay-read` adds `77` for a command that isn't a read ([gw clay-read](#gw-clay-read)).
@@ -106,10 +102,6 @@ gw init ~/twin-factory --runner scripted --clay twin
 ```
 
 ### gw update, gw upgrade
-
-:::note[New in v0.8.0]
-`gw upgrade`, `--check`, `--json`, the fuller `gw version`, `gw help <command>` and `gw models` arrived in v0.8.0. v0.7.0 has `gw update [vX.Y.Z]` and `gw version`.
-:::
 
 ```bash
 gw upgrade [vX.Y.Z]
@@ -408,7 +400,7 @@ gw client decide acme constraint.persona-input \
   '{"requiresInput":[{"function":"t_persona","input":"Persona","matches":"ICP-A"}]}'
 ```
 
-`verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then approves without `--waive-gold`, and Gate B without `--accept-unverified` for the holdouts alone, and both gates show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`. Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
+`verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then stops listing the missing holdouts, Gate B approves without `--accept-unverified` for the holdouts alone, and both gates show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`. Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
 
 ```bash
 gw client decide acme verify.holdouts "none: no closed-won history yet, first quarter on Clay"
@@ -513,12 +505,12 @@ The first run reads who owns the client's won and open deals, and the names wher
 - `--rep` adds or corrects one, and can be repeated: `005… = Riley Novak, riley@acme.example`, or `005… = left, Riley Novak takes over`, or `005… = left` when nobody does yet. Whoever takes over must be on the list and active. If any entry can't be used, or holds a password, key or login, nothing is saved.
 
 ```text
-$ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+$ gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example' --rep '005SIM000000103AAA = left, Riley Novak takes over'
 ✓ Saved 2 reps of acme. Every play that hands work to a rep uses this list.
 
 OWNER ID            NAME         WORK EMAIL          NOW                 DEALS                     CONFIRMED
-005SIM000000001AAA  Riley Novak  riley@acme.example  active              26 won and 15 open deals  pat, 2026-12-25
-005SIM000000002AAA                                   left → Riley Novak  17 won and 8 open deals   pat, 2026-12-25
+005SIM000000106AAA  Riley Novak  riley@acme.example  active              26 won and 15 open deals  pat, 2026-12-25
+005SIM000000103AAA                                   left → Riley Novak  17 won and 8 open deals   pat, 2026-12-25
 ```
 
 `NOW` is `active`, `left → <who takes over>`, or `held`: nobody receives what that owner has. An owner nobody has confirmed is always held. The command names the plays built with the earlier list; they keep working. A stage agent can't save to the list.
@@ -614,7 +606,7 @@ gw idea acme - < call-notes.txt
 
 The words are saved exactly as gw got them, and the command prints them back as `idea:` (a long one is shortened, with the file that has all of it). A shell changes some characters before gw runs: in double quotes, `"companies over $50M ARR"` arrives as `companies over 0M ARR`. Single quotes keep a `$`; `-` reads the idea from stdin, where nothing is changed, so use it for anything pasted. Only a `-` reads stdin: piped text without one is refused, and an empty idea is an error, so a loop over a file never hands one client's line to another.
 
-One line warns, with the command that undoes the play, when the idea is only the client's name or repeats one of the client's plays word for word. In `--json` the warnings are in `warnings`, and `idea` is the saved text.
+One line warns, with the command that undoes the play, when the idea is only the client's name or repeats one of the client's plays word for word. Another warns when the shell seems to have dropped part of a dollar amount (`! The shell may have dropped part of a dollar amount. If so: …`). In `--json` the warnings are in `warnings`, and `idea` is the saved text.
 
 When the idea names another client, gw asks at a terminal which one it's for. With nobody there to ask (a pipe, a script, an agent, `--json`), the play is saved and not started, and gw prints both ways on: the command that runs it, and the one that moves the same words to the other client. `--json` has them in `held` (`clients`, `run` and `move`). The play stays `waiting_human` until someone names it with `gw run <client>/<play>`:
 
@@ -684,7 +676,7 @@ gw inbox ack <key> --reason "<why>" [--not-a-secret]
 gw inbox snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
 ```
 
-Hides one item (a damaged play can't be hidden: nobody can see what it needs) (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`) until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them. A reason that holds a password, key or login is refused and nothing is hidden ([`--not-a-secret`](#gw-answer)).
+Hides one item, by its `key` from `gw inbox --json` (such as `off:acme/lookalikes`), until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. A damaged play can't be hidden, because nobody can see what it needs. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them. A reason that holds a password, key or login is refused and nothing is hidden ([`--not-a-secret`](#gw-answer)).
 
 ### gw check
 

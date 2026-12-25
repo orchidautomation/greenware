@@ -22,7 +22,7 @@ An agency's risk isn't a bad workflow. It's a good workflow built in the wrong c
       functions.md             # which of Kestrel's Clay functions to reuse
       workspace.json           # audiences, record counts, field ids
       resources.json           # everything Greenware created in Kestrel's workspace
-      gold/  suppression/      # holdouts and do-not-reach lists (gitignored)
+      gold/  suppression/  reps/   # holdouts, do-not-reach lists and sales reps (gitignored)
     orbitly/
       …
   plays/

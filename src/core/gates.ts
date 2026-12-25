@@ -35,7 +35,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { type DraftSteps, draftStepLines, type Covered, comparedSteps, lastReviewHash, openSteps } from "./gate-steps.ts";
+import { type DraftSteps, draftStepLines, type Covered, comparedSteps, lastReviewHash, openSteps, RUN_MODE_REPLAN, runModeNeverOpens } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -575,7 +575,7 @@ export function holdoutsCoveredByDecision(f: Factory, ref: PlayRef): HoldoutsDec
 
 /**
  * What Gate B approval must be told about: every verdict that isn't a pass counts toward maxUnverifiedShare;
- * a holdout the person waived at Gate A and that never passed needs a reason whatever the share; and a failed
+ * a holdout Gate A went ahead without gold data for, and that never passed, needs a reason whatever the share; and a failed
  * assertion that was accepted needs its own. `requiresAcceptance` is what needs --accept-unverified.
  */
 export function gateBCoverage(f: Factory, ref: PlayRef) {
@@ -636,7 +636,7 @@ function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pic
   if (!coverage.requiresAcceptance || d.acceptUnverified) return null;
   const notPassed = coverage.unverifiedIds.length + coverage.failedIds.length;
   const share = coverage.exceedsShare ? `${notPassed}/${coverage.total} assertions ${coverage.failedIds.length ? "not passed" : "unverified"} (${coverage.unverifiedIds.join(", ")})` : "";
-  const waived = coverage.waivedHoldoutIds.length ? `${coverage.waivedHoldoutIds.join(", ")} ${coverage.waivedHoldoutIds.length === 1 ? "is a holdout" : "are holdouts"} that was waived at Gate A and didn't pass` : "";
+  const waived = coverage.waivedHoldoutIds.length ? `${coverage.waivedHoldoutIds.join(", ")} ${coverage.waivedHoldoutIds.length === 1 ? "is a holdout" : "are holdouts"} whose gold data was missing at Gate A, so ${coverage.waivedHoldoutIds.length === 1 ? "it" : "they"} didn't pass` : "";
   const unverifiedHoldout = coverage.unverifiedHoldouts.length
     ? coverage.unverifiedHoldouts.map((h) => `${h.id} is a holdout that did not pass (${h.evidence})`).join("; ")
     : "";
@@ -2061,6 +2061,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       );
     }
   }
+  // After the reading above, so it judges the draft as Clay shows it now.
+  const shut = d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? runModeNeverOpens(f, state) : null;
+  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${RUN_MODE_REPLAN}"`);
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,

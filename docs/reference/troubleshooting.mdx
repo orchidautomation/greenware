@@ -7,6 +7,36 @@ sidebar:
 
 Start with `gw doctor` (what's installed and signed in) and `gw logs <client>/<play>` (what the play did last). `gw show <client>/<play>` always ends with the next command.
 
+## Find your message
+
+Search this page for a few words of the message, or start from the exit code or from where it stopped.
+
+| Exit code | What it means | Entries |
+| --- | --- | --- |
+| `1` | The command failed or was refused. The message says why: find it in the next table. | [`plan_upgrade_required`](#quota_exceeded-or-plan_upgrade_required-exit-1) |
+| `2` | A command, flag or setting is mistyped. | [a mistyped command or flag](#a-mistyped-command-or-flag), [`GW_CLAY must be one of live, twin`](#gw_clay-must-be-one-of-live-twin-exit-2) |
+| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway) |
+| `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
+| `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
+| `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
+| `79` | The play's test credit limit. | [`budget_exhausted`](#budget_exhausted-exit-79), [`budget_would_exceed`](#budget_would_exceed-exit-79), [`budget_unverifiable`](#budget_unverifiable-exit-79), [`budget_unbounded`](#budget_unbounded-exit-79) |
+| `82` | Clay couldn't confirm the workspace. | [`workspace_check_unavailable`](#workspace_check_unavailable-exit-82) |
+| `124` | `gw wait` timed out, and the play still runs. Run it again. | – |
+
+| Where it stopped | Common messages |
+| --- | --- |
+| Installing or updating | [the installer stops](#the-installer-stops-the-gw-you-had-is-unchanged-and-still-works), [`gw: command not found`](#gw-command-not-found-after-installing), [wrong Clay CLI version](#clay_version_mismatch-or-gw-doctor-says-the-clay-cli-must-be-1390), [Clay setup didn't finish](#gw-update-says-greenware--is-installed-but-its-clay-setup-didnt-finish), [skills don't show up](#the-claude-code-skills-dont-show-up), [no factory yet](#no-factory-yet) |
+| Signing in to Clay | [wrong workspace pinned](#the-wrong-workspace-got-pinned), [session expired](#clay-session-expired--clay_session_expired-exit-78), [Clay unavailable](#a-stage-is-blocked-with-clay-unavailable) |
+| Starting a play | [unknown client](#unknown-client--did-you-mean), [the idea looks like it holds a password](#this-idea-looks-like-it-holds--so-nothing-was-saved), [the idea names another client](#the-idea-names--another-client-here-so-it-is-saved-and-not-started), [needs a suppression list](#a-play-waits-at-plan-needs-1-suppression-list) |
+| Plan | [no trigger can hold test data](#plan-fails-no-trigger-can-hold-a-test-dataset), [the run mode never goes live](#plan-fails-golivemd-line--sets-the-run-mode-to), [a Salesforce query](#plan-fails-salesforce-would-refuse-or-never-match-the-query-of), [an audience needs a key](#plan-fails-an-audience-needs-a-key-or-a-justification), [a missing capability](#plan-fails-needs-capability--at-node), [an unknown path node](#plan-fails-with-names-pathnode--which-no-row-of-planmds-graph-table-names) |
+| Gate A | [decisions only you can make](#gate-a-has-decisions-only-you-can-make), [not a plain yes](#nothing-was-approved--isnt-a-plain-yes), [changed since you reviewed it](#gate-a-changed-since-you-reviewed-it), [needs gold data](#gate-a-needs-gold-data), [replan needed](#a-play-at-a-gate-says-replan-needed), [you already have a signal](#gate-a-is-refused-you-already-have-a-signal-in-clay-for) |
+| Build | [nothing holds a step off in a test](#build-fails-nothing-holds-it-off-in-a-test), [a step would never run live](#build-fails-would-never-run-live), [the draft differs from the plan](#build-fails-the-draft-differs-from-the-plans-graph), [stopped on your to-do](#a-play-is-blocked-at-build-build-stopped-on-your-to-do) |
+| Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1) |
+| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost cap](#gate-b-warns-over-a-cost-cap) |
+| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
+| Herdr | ["Is this a project you trust?"](#the-stage-pane-shows-is-this-a-project-you-trust), [couldn't link the plugin](#couldnt-link-the-herdr-plugin-or-herdr-couldnt-link-the-greenware-plugin), [a play doesn't open](#a-play-doesnt-open-in-herdr), [the driver stopped](#a-plays-board-pane-shows-a-shell-prompt-or-the-driver-for--stopped) |
+| Files and notices | [damaged](#a-play-or-a-client-is-damaged), [the signing secret is missing](#the-factorys-signing-secret-greenwaresecret-is-missing), [git would commit client data](#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins), [a notice didn't arrive](#the-notice-about--did-not-reach-slack-or-the-desktop) |
+
 ## Setup
 
 ### The installer stops: "The gw you had is unchanged and still works"
@@ -551,7 +581,7 @@ The client has an audience inventory (saved audiences with filters in `workspace
 - `research.md doesn't carry the audience resolution`: the engine had nowhere to put its rows. Keep the `## Existing data` heading, outside any code fence, with your own findings under it.
 - `research.md has audience-resolution lines the engine didn't write`: a heading or a `**chosen**` row in the engine's own form (written by the agent, or left by an older Greenware) reads as a second resolution. Delete the lines it quotes and the rows under them; the engine adds its own.
 
-A play that stopped here on Greenware v0.20.0 or v0.21.0 with `expected object, received array`, `candidates.0.name`, `has missing …, but the inventory's saved filter and counts give …` or `put these lines under "## Existing data"` was asked for values the engine now writes. Update Greenware, then `gw retry <client>/<play>`.
+A play that stopped here on Greenware v0.20.0 or v0.20.1 with `expected object, received array`, `candidates.0.name`, `has missing …, but the inventory's saved filter and counts give …` or `put these lines under "## Existing data"` was asked for values the engine now writes. Update Greenware, then `gw retry <client>/<play>`.
 
 ### `gw client decide … fields.<concept>` is refused
 
@@ -703,7 +733,7 @@ The refusal above is the next check: every declared trigger type holds no test d
 - add a segment entry point: a source audience a run starts on, `on-membership` → `audience_segment` or `sweep` → `audience_scheduled` (these two also carry the record rows golden records load on); or
 - make every assertion provable without rows: a node test (`gw clay workflows nodes test <wf> <node> --inputs <file>`), a code test (`gw clay workflows code test …`), or — for `deterministic` assertions only — a graph check (`gw clay workflows graph get <wf> --mode full`).
 
-`audience_manual` is refused even beside a webhook, manual or CSV trigger: those carry their own records, so the manual audience itself would never be exercised. Add an `audience_segment` or `audience_scheduled` entry point on that audience. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so ORCHID-252's path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
+`audience_manual` is refused even beside a webhook, manual or CSV trigger: those carry their own records, so the manual audience itself would never be exercised. Add an `audience_segment` or `audience_scheduled` entry point on that audience. A plan without Audiences whose data arrives by `csv:` or `webhook:` is not refused: `csv_upload` and `webhook` hold a test dataset, so that path stays valid. A `prereqs.json` that names no triggers (written before this field existed) validates as before.
 
 ### Verify fails: "passes without rows, but Verify ran no successful … on this draft"
 
@@ -843,7 +873,7 @@ The play doesn't stop. Verify reports what the test would have shown as `unverif
 row 1 says where it comes from ({"origin":"csv"}), and only Clay or a person can say that a row is real; nothing was added
 ```
 
-A stage's agent tried to add test rows that say they are real. An agent's own rows carry no `origin`, or `ai` or `manual`. Greenware also refuses rows it can't read (standard input, a file that is missing or isn't a JSON list, `--rows` given twice) a `recordId` too large to compare exactly, and a row with both a `recordId` and `inputs`, which could say something else about a real record. The agent can fix the call and try again, so you have nothing to do. Real rows come from `workflows test-data seed`, from a record's id, or from you (`gw test-data <client>/<play> add`).
+A stage's agent tried to add test rows that say they are real. An agent's own rows carry no `origin`, or `ai` or `manual`. Greenware also refuses rows it can't read (standard input, a file that is missing or isn't a JSON list, `--rows` given twice), a `recordId` too large to compare exactly, and a row with both a `recordId` and `inputs`, which could say something else about a real record. The agent can fix the call and try again, so you have nothing to do. Real rows come from `workflows test-data seed`, from a record's id, or from you (`gw test-data <client>/<play> add`).
 
 ### Build fails: "nothing holds it off in a test"
 
@@ -977,7 +1007,7 @@ plan.md: node 4 reads $.result.suppressed, but the only node that produces it is
 plan.md: node 5 reads $.result.missing, but no earlier node produces it. Declare it under the producer's outputs: `outputs: $.result.missing`
 ```
 
-A plan names each node's data paths after `inputs:` and `outputs:`, for example `4. Tool (clay_function): suppression_check; inputs: $.domain; outputs: $.result.suppressed`. A function call publishes every output under `$.result.` plus the published output's name; writing `$.` plus that name is the #201 defect and cannot be wired at Build. Every `$.result.` path a node reads must be declared by an earlier numbered node (or published by a function call before it); move the producer earlier, declare its `outputs:`, or correct the path. Plain paths such as a trigger's `$.domain` are not checked as node outputs.
+A plan names each node's data paths after `inputs:` and `outputs:`, for example `4. Tool (clay_function): suppression_check; inputs: $.domain; outputs: $.result.suppressed`. A function call publishes every output under `$.result.` plus the published output's name; writing `$.` plus that name can't be wired at Build. Every `$.result.` path a node reads must be declared by an earlier numbered node (or published by a function call before it); move the producer earlier, declare its `outputs:`, or correct the path. Plain paths such as a trigger's `$.domain` are not checked as node outputs.
 
 ### Plan fails: "Salesforce would refuse or never match the query of …"
 
@@ -1253,7 +1283,7 @@ Clay is holding a test run for approval and Verify may not approve credit spend.
 
 ### `approval_resubmit_requires_person` (exit 77)
 
-A stage agent passed Clay's `--approval <id>` (Clay CLI 1.39), which re-runs a command Clay held for approval. A stage never re-runs a held request. Nothing ran. For a held test run, use `gw test-data <client>/<play> run --approve <aar_id>`, never Clay's own screen: Greenware reads the draft again first, and Clay doesn't. For anything else, read the request in Clay (its id starts `aar_` and is in the stage's notes) and decide it there. If the held command is a read, re-run it yourself with `gw clay <command> --approval <id>`, then `gw retry <client>/<play>`. Your own `gw clay` runs only reads, saved segments and schema fields, so a held test run, draft edit or gated command can't be re-run through Greenware yet: `gw test-data … run --approve` goes through `approvals approve`, which doesn't execute a resubmit-mode hold. Leave the play blocked and record the request; support for these holds is tracked separately.
+A stage agent passed Clay's `--approval <id>` (Clay CLI 1.39), which re-runs a command Clay held for approval. A stage never does that, and nothing ran. Read the request in Clay: its id starts `aar_` and is in the stage's notes. If the held command is a read, run it yourself with `gw clay <command> --approval <id>`, then `gw retry <client>/<play>`. Greenware can't re-run any other held command yet, a test run or a draft edit included: leave the play blocked and record the request.
 
 ### `go_live_no_spend` (exit 77)
 
@@ -1265,7 +1295,7 @@ Something other than Publish tried to make a go-live edit. Only the engine's Pub
 
 ### Plan or Gate B: "golive.md … has an arrow but is not an edit"
 
-Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "production"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play past Gate A with such a `golive.md` stops before any stage runs (next entry). One already waiting at Gate B is refused when you approve; reject it to Plan there, since reopen is for blocked plays: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits"`.
+Every `golive.md` line with an arrow (`→` or `->`) is an edit Publish applies, so it must read `- node "<node name>" <path>: <JSON from> → <JSON to>` or `- trigger <triggerType> <path>: <JSON from> → <JSON to>`, with JSON values (`"test" → "live"`, `null → {"batchSize": 50}`). Plan fails on any other line with an arrow, a value that isn't JSON, an edit of a node's `id`, `nodeType` or `incomingEdges` or a trigger's `id`, `triggerType`, `status`, `webhookUrl` or `outputSchema`, two edits of the same value, or a `golive.md` with no edit. A play past Gate A with such a `golive.md` stops before any stage runs (next entry). One already waiting at Gate B is refused when you approve; reject it to Plan there, since reopen is for blocked plays: `gw reject <client>/<play> --gate B --to plan --comment "rewrite golive.md as edits"`.
 
 ### A play at a gate says "replan needed"
 
@@ -1313,9 +1343,19 @@ Run the `next:` command: Plan runs again and rewrites `golive.md` as edits, and 
 
 Only Greenware 0.14.2 and older print these, so the `gw` that ran the play is older than the one you upgraded to. A long-running process (a Herdr pane's driver, a cron job, `gw status --watch`) keeps the code it started with, and another install can sit earlier on `PATH`. Check with `gw version` and `which gw` in the shell that runs the play, restart anything started before the upgrade, then `gw retry <client>/<play>`.
 
+### Plan fails: "golive.md line … sets the run mode to …"
+
+A workflow is tested with its run mode at `"test"`, and `golive.md` changes it at go-live. The check that holds back the steps that write or send opens only for `"live"`. With any other word (`"production"`, `"prod"`, `"Live"`) the workflow would publish and those steps would never run, so Plan is refused and tries again with this line:
+
+```text
+- node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"
+```
+
+You have nothing to do while Plan retries. If a play planned on an older Greenware is waiting at Gate A with such a line, approving is refused and `gw recheck` lists the play as `replan needed`: run the `gw reject <client>/<play> --gate A` command it prints, and approve the new plan. Past Gate A, the end of Build finds it and [the play goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on). At Gate B, approving is refused and names the steps that would never run: `gw reject <client>/<play> --gate B --to plan --comment "set the run mode to live at go-live"`. A workflow that was already published this way keeps those steps off, and `gw recheck` doesn't list it. If one of yours never writes or sends, look at its run mode in Clay.
+
 ### Build fails: "already holds the go-live value"
 
-The draft holds a value `golive.md` says only goes live after Gate B (for example a run mode already set to production). The tested draft keeps the test values; Build sets it back to the `from` value and Verify tests that. The same check fails Build when an edit's node (by name) or trigger (by type) isn't in the draft, or holds neither value: build it the way `golive.md` names it, or reject to Plan.
+The draft holds a value `golive.md` says only goes live after Gate B (for example a run mode already set to `"live"`). The tested draft keeps the test values; Build sets it back to the `from` value and Verify tests that. The same check fails Build when an edit's node (by name) or trigger (by type) isn't in the draft, or holds neither value: build it the way `golive.md` names it, or reject to Plan.
 
 ### Build fails: the draft differs from the plan's graph
 
@@ -1389,7 +1429,7 @@ Clay didn't publish, for a reason other than the draft, or gw couldn't tell. The
 
 Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
 
-- "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. Nothing was published: `gw reopen <client>/<play> --gate B`, then re-verify and re-approve.
+- "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. Nothing was published: `gw reopen <client>/<play> --gate B --comment "<what changed>"`, then re-verify and re-approve.
 - "go-live changed more than golive.md names": something besides the edited values changed (another node, an edge, a trigger setting, the workflow's settings). The message lists each change it found, for example `node nd_7 (Suppression check) changed after Gate B, and golive.md doesn't name it: description (unset) → "edited after Gate B"` or `edge Find buyers by persona (max 3) → Suppression check was added after Gate B`. Nothing was published; restore it in Clay and `gw retry`, or reopen Gate B. Nodes are compared on their configuration and edges by the nodes they connect (with their route), so what Clay changes on its own is never listed: an edge it re-created with a new id when a node was updated, a node's recent output paths after test runs, or timestamps. A go-live started before Greenware kept the tested draft's content can name a changed node but not show its values; compare that node in Clay with the snapshot the message names.
 - "Clay refused …": Clay rejected an edit (a network error, a bad path). Nothing was published; `gw retry` resumes, skipping edits already applied.
 - "go-live read-back failed": Clay answered an edit but the value read back differs. Nothing was published; inspect the draft in Clay, then reopen Gate B.
@@ -2044,9 +2084,9 @@ gw: Gate A needs gold data: A2: provide gold/closed_won.csv as a readable regula
 
 The contract has a holdout assertion and the client has no holdout to score it. A standing approval (`gw reject --approve`, `gw reopen --approve`) can't go ahead without it; your own approval can, after the gate has listed what is missing. Export one with `gw client gold <client> <name> --audience <id>` (or `--csv`, see [holdouts](/guides/onboarding#holdouts-for-verify)), or approve and leave that assertion unverified: Gate B then asks for your reason. A client that has no holdouts at all records that once, `gw client decide <client> verify.holdouts "none: <reason>"`, and its gates stop asking.
 
-### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
+### "Gate B: A2 is a holdout whose gold data was missing at Gate A"
 
-Any holdout that did not verify (whether waived at Gate A or left unverified by thin gold) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
+Any holdout that did not verify (its gold data was missing at Gate A, or too thin to score it) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 

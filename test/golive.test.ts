@@ -9,7 +9,8 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
-import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
+import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, runModeErrors, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
+import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -181,6 +182,99 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
   }, 60_000);
 });
 
+// v0.20.1 told Plan to set the run mode "to production", while Build's live-run check asks for "live". Such a workflow
+// publishes, every write behind the check stays off for good, and nothing fails.
+describe("the run mode goes live as the value its check asks for (ORCHID-744)", () => {
+  const PRODUCTION = LIVE_EDIT.replace('"live"', '"production"');
+  const GATE = "25. Conditional (rules): `Mode gate`; inputs: `$.run_mode`. `live` → `Write status`; default → `End run`.";
+  const set = (path: string, to: string, from = '"test"') => `- node "S" ${path}: ${from} → ${to}\n`;
+  const errors = (golive: string, plan = GATE) => {
+    const parsed = parseGoLive(golive);
+    expect(parsed.errors).toEqual([]);
+    return runModeErrors(parsed.edits, plan);
+  };
+  const MERGE = "mergeInputMappingConfig.run_mode.candidates.0.value";
+  const lit = (v: string) => `{"type":"static","value":"${v}"}`;
+
+  test.each([
+    ["production", set(MERGE, '"production"')],
+    ["another case, which Clay doesn't take for the same word", set(MERGE, '"Live"')],
+    ["a value that isn't text", set(MERGE, "true")],
+    ["the whole candidate", set("mergeInputMappingConfig.run_mode.candidates.0", lit("prod"), lit("test"))],
+    ["the whole list of candidates", set("mergeInputMappingConfig.run_mode.candidates", `[${lit("production")}]`, `[${lit("test")}]`)],
+    ["the settings around it", set("mergeInputMappingConfig", `{"runMode":{"type":"coalesce","candidates":[${lit("production")}]}}`, "{}")],
+    ["the path v0.20.1's instructions gave", set("tools.0.inputMappingConfig.run_mode.value", '"production"')],
+  ])("refused: %s", (_, golive) => {
+    expect(errors(golive)).toEqual([expect.stringMatching(/^golive\.md line 1 sets the run mode to .+ at go-live, but the live-run check asks for "live", so the steps behind it would never run/)]);
+  });
+
+  test.each([
+    ["live", LIVE_EDIT],
+    ["the whole candidate", set("mergeInputMappingConfig.run_mode.candidates.0", lit("live"), lit("test"))],
+    ["an edit of something else", set("tools.0.inputMappingConfig.environment.value", '"production"')],
+    ["a gate's own rule", set("rulesConditionalConfig.rules.0.condition.items.0.value", '"live"', '"off"')],
+    // A function may have a run_mode of its own: the plan's check is opened by the other edit.
+    ["a called function's own input, beside the edit that opens the check", LIVE_EDIT + set("tools.0.inputMappingConfig.run_mode.value", '"production"')],
+  ])("accepted: %s", (_, golive) => expect(errors(golive)).toEqual([]));
+
+  test("a called function's own input, in a plan with no live-run check", () => {
+    expect(errors(set("tools.0.inputMappingConfig.run_mode.value", '"production"'), "4. Tool (clay_function): `Push`; inputs: `$.run_mode`")).toEqual([]);
+  });
+
+  test("a check that tests for production is refused in plan.md, and prose about production isn't", () => {
+    for (const gate of [GATE.replace("`live`", "`production`"), "| Mode gate | conditional | run_mode Equal `production` |"]) {
+      expect(errors(LIVE_EDIT, gate)).toEqual([expect.stringContaining('plan.md line 1 has the live-run check test the run mode for "production"')]);
+    }
+    expect(errors(LIVE_EDIT, `${GATE}\nThe rule for the run mode is production after go-live.\n- The conditional split sends production accounts to AEs.`)).toEqual([]);
+  });
+
+  test("Plan is refused, retries with the error, and passes once it says live", async () => {
+    t = tempFactory();
+    let tries = 0;
+    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+    await advance(t.f, ref, { runner: scripted });
+    acceptAllDefaults(t.f, ref);
+    const play = await advance(t.f, ref, { runner: runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), tries++ ? LIVE_EDIT : PRODUCTION) }) });
+    expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+    expect(play.attempts.filter((a) => a.stage === "plan").map((a) => [a.outcome, a.errors.join()])).toEqual([["flawed", expect.stringContaining('sets the run mode to "production"')], ["success", ""]]);
+  }, 60_000);
+
+  describe("a play v0.20.1 planned with production", () => {
+    test("at Gate A: approving is refused, and gw recheck lists it with the replan command", async () => {
+      t = tempFactory();
+      const { ref } = await toGateA();
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" })).toThrow(/Cannot approve the plan: golive\.md line 1 sets the run mode to "production"/);
+      expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", to: "plan", command: expect.stringContaining("gw reject acme/lookalikes-01 --gate A --to plan") });
+      expect(JSON.stringify(inFlightReplans(t.f, [loadPlay(t.f, ref)]))).toContain("lookalikes-01");
+    }, 60_000);
+
+    test("past Gate A: Build finds it, and the play goes back to Plan by itself", async () => {
+      t = tempFactory();
+      const { ref } = await toGateA(LIVE_EDIT);
+      decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+      // Signed over that plan, as v0.20.1 did.
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      const { mac: _, ...approval } = JSON.parse(readFileSync(approvalPath(t.f, ref, "A"), "utf8"));
+      writeFileSync(approvalPath(t.f, ref, "A"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
+      const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "plan", status: "ready" });
+      expect(play.replanned?.errors.join(" ")).toMatch(/would never run live: golive\.md sets run_mode to "production", and "[^"]+" asks for "live"\. .*gw reopen acme\/lookalikes-01 --gate A --comment "have golive\.md set run_mode to live"/);
+    }, 60_000);
+
+    test("at Gate B: approving is refused, naming the steps that would never run, and so is the next step", async () => {
+      t = tempFactory();
+      const { ref } = await toGateB(LIVE_EDIT);
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      // The file changed under the gate, so the first yes only shows the review again.
+      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved/);
+      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+".*gw reject acme\/lookalikes-01 --gate B --to plan --comment "set the run mode to live at go-live"/);
+      expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "B", to: "plan" });
+      expect(isGateApproved(t.f, ref, "B")).toBe(false);
+    }, 60_000);
+  });
+});
+
 describe("the tested draft never holds go-live values (ORCHID-298)", () => {
   test("Gate B shows what will go live, while the draft still holds every tested value", async () => {
     t = tempFactory();
@@ -230,9 +324,9 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
   test("a run-mode edit is named as the run mode that goes live", async () => {
     t = tempFactory();
     const { ref } = await toGateB();
-    writeFileSync(join(playDir(t.f, ref), "golive.md"), '- node "Run mode" tools.0.inputMappingConfig.run_mode.value: "test" → "production"\n');
+    writeFileSync(join(playDir(t.f, ref), "golive.md"), LIVE_EDIT);
     const text = gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).join("\n");
-    expect(text).toContain('Run mode: "production" (tested as "test"; node "Run mode" tools.0.inputMappingConfig.run_mode.value)');
+    expect(text).toContain('Run mode: "live" (tested as "test"; node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value)');
   }, 60_000);
 
   test("without golive.md Gate B says the tested draft goes live unchanged, with its trigger facts", async () => {

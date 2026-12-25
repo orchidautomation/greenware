@@ -6,7 +6,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { audiencesStart, draftFacts, type ReadJson } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
-import { goLiveEdits, nodeReach } from "./golive.ts";
+import { goLiveEdits, nodeReach, runModeErrors } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
 import { type LiveStep, liveSteps } from "./made-guard.ts";
@@ -386,6 +386,21 @@ export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
 
 /** The list as it was last read, for a pane that only shows it. It never reads Clay. */
 export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, play)?.list ?? (play.stage === "gate_b" && play.status === "gate" && draftOf(f, play)?.workflowId ? { ...NO_STEPS, notRead: true } : NO_STEPS);
+
+/**
+ * Why publishing this draft would leave its writes off for good: golive.md sets a run mode that isn't "live", and a step
+ * that writes stays shut with golive.md's edits in. Plan refuses such a plan now (runModeErrors); this is a draft an older
+ * gw built. A draft whose check asks for the same word opens, so it passes. Read from the last reading, never from Clay.
+ */
+export function runModeNeverOpens(f: Factory, play: PlayState): string | null {
+  const edits = goLiveEdits(f, play);
+  const plan = join(playDir(f, play), "plan.md");
+  if (typeof edits === "string" || !edits.length) return null;
+  const wrong = runModeErrors(edits, existsSync(plan) ? readFileSync(plan, "utf8") : "").filter((e) => e.startsWith("golive.md"));
+  const shut = draftSteps(f, play).steps.filter((s) => s.writes && s.live === false && !s.off);
+  return wrong.length && shut.length ? `${wrong.join("; ")}. That is ${shut.map((s) => `"${oneLineOf(s.name)}"`).join(", ")}` : null;
+}
+export const RUN_MODE_REPLAN = "set the run mode to live at go-live";
 
 /** The review an approval covers: its hash, and when it was shown. Without a hash it is the reading the play reached Gate B with. */
 export interface Covered { hash?: string; at?: string }

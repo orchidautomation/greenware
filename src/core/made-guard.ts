@@ -162,6 +162,11 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
   return neverLive(graph, withGoLive(graph, edits), facts, isLiveRun).map((x) => {
     const c = x.checks[0]!;
     const writes = x.steps.filter((s) => s.write);
+    // golive.md already changes the very value this gate reads, to one it doesn't ask for: nothing Build does opens it.
+    const wrong = switches.find((s) => s.input && inputKey(s.input) === inputKey(c.input) && s.step === c.from?.name);
+    if (writes.length && wrong) {
+      return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: golive.md sets ${wrong.input} to ${JSON.stringify(c.held)}, and ${quote(c.gate)} asks for ${c.onDefault ? "something else" : JSON.stringify(c.wanted)}. ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md set ${wrong.input} to ${c.onDefault ? "the value the live-run check asks for" : String(c.wanted)}`)}`;
+    }
     const [sets] = switches.filter((s) => s.input);
     const fix = [
       ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : names(x.steps.map((s) => quote(s.name)))} off that route`] : []),

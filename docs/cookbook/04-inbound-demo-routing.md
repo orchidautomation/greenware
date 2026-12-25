@@ -27,6 +27,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first) the reading s
 |---|---|
 | `routing.owner` decision with the rule order | `gw client decide acme routing.owner "existing owner, then territory (country + headcount), then weighted round-robin"` |
 | The rep roster | `gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)" --note "RevOps sheet, 2026-11"` |
+| Who each rep is: CRM owner ID and work email | `gw client reps acme` ([Route to reps](/cookbook/route-to-reps)); the roster above only sets the weights |
 | `reach.person.exclude` standard | `gw client standard acme reach.person.exclude --rule "Students, job seekers, competitors and people in restricted countries never get a sequence"` (they still get a path) |
 | A routing holdout | 50–100 historical leads with who they went to and what happened, plus about 10 personal-email cases |
 

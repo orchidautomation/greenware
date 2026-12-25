@@ -60,10 +60,6 @@ The schema lives in `src/core/schemas.ts` (`FactoryConfig`). A key you leave out
 
 ### models and effort
 
-:::note[New in v0.8.0]
-Per-agent keys, the `onboarding`, `shortlist` and `maestro` keys, the unknown-key error and `gw models` arrived in v0.8.0. On v0.7.0, `models` takes only `strong` and `mid`, `agents.effort` takes tiers and stage ids, and unknown keys are ignored.
-:::
-
 Which Claude model each agent runs on (`models`), and how hard it thinks per turn (`agents.effort`). Both take the same keys:
 
 | Key | Agents it covers |
@@ -98,15 +94,15 @@ agents:
 `gw models` shows what every agent runs with and which key set it:
 
 ```txt
-agent       tier    model   from                  effort  from
-decompose   strong  opus    models.strong (tier)  low     agents.effort.decompose
-clarify     strong  opus    models.strong (tier)  medium  agents.effort.strong (tier)
+AGENT       TIER    MODEL   FROM             EFFORT  FROM
+decompose   strong  opus    models.strong    low     agents.effort.decompose
+clarify     strong  opus    models.strong    medium  agents.effort.strong
 …
-verify      mid     opus    models.verify         medium  agents.effort.mid (tier)
-document    mid     haiku   models.document       medium  agents.effort.mid (tier)
-onboarding  strong  opus    models.strong (tier)  medium  agents.effort.strong (tier)
-shortlist   mid     sonnet  models.mid (tier)     medium  agents.effort.mid (tier)
-maestro     mid     sonnet  models.mid (tier)     medium  agents.effort.mid (tier)
+verify      mid     opus    models.verify    medium  agents.effort.mid
+document    mid     haiku   models.document  medium  agents.effort.mid
+onboarding  strong  opus    models.strong    medium  agents.effort.strong
+shortlist   mid     sonnet  models.mid       medium  agents.effort.mid
+maestro     mid     sonnet  models.mid       medium  agents.effort.mid
 ```
 
 Until `onboarding` is set, client research keeps reading an older `agents.effort.research` (shown as `legacy; set onboarding`). `gw client research --model <m>` and `gw client functions --model <m>` override the model for one run.

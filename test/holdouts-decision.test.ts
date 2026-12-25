@@ -129,7 +129,7 @@ test("without the decision, a plain approval goes ahead as shown, on record as n
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
   expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "<the user\'s reason>"');
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout whose gold data was missing at Gate A, so it didn't pass/);
 }, 60_000);
 
 describe("recording the decision", () => {

@@ -4,6 +4,7 @@ import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem } from "./gates.ts";
+import { RUN_MODE_REPLAN, runModeNeverOpens } from "./gate-steps.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -32,7 +33,8 @@ export interface GateReplan {
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
  * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B
- * (workflows): golive.md must read as edits Publish can apply, which Gate B's approval also refuses. Read-only.
+ * (workflows): golive.md must read as edits Publish can apply, and its run mode must open the live-run check. Gate B's
+ * approval refuses both too. Read-only.
  */
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
@@ -48,6 +50,8 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   }
   if (play.stage === "gate_b" && play.deliverable === "workflow") {
     const edits = goLiveEdits(f, play);
+    const shut = runModeNeverOpens(f, play);
+    if (shut) return { gate: "B", checks: [shut], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${RUN_MODE_REPLAN}"` };
     if (typeof edits !== "string") return null;
     return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }
