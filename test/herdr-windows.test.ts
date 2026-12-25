@@ -395,15 +395,24 @@ describe("a stage's pane", () => {
   const closed = (pane: string) => of("pane", "close").some((c) => c[2] === pane);
   const paneText = () => readFileSync(join(playDir(t.f, ref), ".greenware", "panes", "research-1.txt"), "utf8");
 
-  test.if(linux)("an agent that ended: said in words, its pane closed, and what it showed kept in a file the message names", async () => {
+  // Herdr says that an agent isn't running, or calls one that was killed while it worked done.
+  test.if(linux).each([{ failWaitedPrompt: "agent_not_running" }, { diesWorking: true }])("an agent that ended (%j): said in words, its pane closed, and what it showed kept in a file the message names", async (how) => {
     const { pid } = await shell();
-    script({ failWaitedPrompt: "agent_not_running", onPrompt: "sleep 0.5", foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": [`${LAUNCH}\n⏺ Read(spec.md)\nHalf the accounts have no domain`, `${LAUNCH}\nResume this session with:\nclaude --resume 1f\n$ `] } });
+    script({ ...how, onPrompt: "sleep 0.5", foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": [`${LAUNCH}\n⏺ Read(spec.md)\nHalf the accounts have no domain`, `${LAUNCH}\nResume this session with:\nclaude --resume 1f\n$ `] } });
     expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. What it showed last is in plays/acme/p-01/.greenware/panes/research-1.txt. To run the stage again: gw retry acme/p-01" });
     const pane = of("agent", "start")[0]![of("agent", "start")[0]!.indexOf("--pane") + 1]!;
     expect(closed(pane)).toBe(true);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
     expect(paneText()).toContain("Half the accounts have no domain");
     expect(paneText()).toContain("claude --resume 1f");
+  });
+
+  test("a Claude that stops at once (no connection, say) is said in words, and its pane stays to be looked at", async () => {
+    script({ failWaitedPrompt: "agent_prompt_stalled" });
+    expect(await run()).toEqual({ ok: false, error: "Claude Code took Research's instructions and stopped at once, without working on them. Its pane shows why (no connection, say, or a usage limit). To run the stage again: gw retry acme/p-01" });
+    const pane = loadPlay(t.f, ref).herdr.stagePaneId!;
+    expect(closed(pane)).toBe(false);
+    expect(titles(pane)).toEqual([`working · ${TITLE}`, `stopped · ${TITLE}`]);
   });
 
   test.if(linux)("a pane somebody is using is never closed: it's theirs from then on, and the play says so once", async () => {

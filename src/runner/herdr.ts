@@ -7,7 +7,7 @@ import { refString } from "../core/play.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { ensurePlayTab, herdrFor, letGoOfStagePane, openStagePane, savePaneText, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
-import { AGENT_LINE, backAtPrompt, LOOK_WAIT_MS } from "../herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, bareShell, LOOK_WAIT_MS } from "../herdr/pane-use.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
 import { RESTRICTED_SETTINGS, removeStageSettings, removeStageSettingsOnExit, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -252,6 +252,9 @@ function watchPaneClosed(h: Herdr, pane: string, everyMs: number): { signal: Abo
 /** Herdr's words for an agent that ended while something waited for it. */
 const AGENT_ENDED = new Set(["agent_not_running", "agent_not_found", "pane_not_found"]);
 
+/** Herdr's words for an agent that took a message and was idle again at once: Claude Code showed an error, most often. */
+const NEVER_WORKED = "agent_prompt_stalled";
+
 /** What to do about a Herdr failure the person can fix (a stage agent that never started says nothing else). */
 export function herdrHint(e: HerdrError): string {
   if (e.code !== "timeout" && !/timed out/i.test(e.message)) return "";
@@ -378,7 +381,11 @@ export class HerdrRunner implements Runner {
       };
       closedPane = async (e) => {
         if (closing.signal.aborted || (await h.paneGone(pane))) return closed();
-        return e instanceof HerdrError && AGENT_ENDED.has(e.code) ? ended() : null;
+        if (!(e instanceof HerdrError)) return null;
+        if (AGENT_ENDED.has(e.code)) return ended();
+        return failed(e.code === NEVER_WORKED
+          ? `Claude Code took ${title}'s instructions and stopped at once, without working on them. Its pane shows why (no connection, say, or a usage limit). ${again}`
+          : `herdr ${e.code}: ${e.message}${herdrHint(e)}`);
       };
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, closing.signal]) : closing.signal;
 
@@ -387,7 +394,7 @@ export class HerdrRunner implements Runner {
         if ((await untilAbort(h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx), undefined, signal), signal)) === ABORTED) return cut();
       } catch (e) {
         if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
-          return (await closedPane(e)) ?? failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);
+          return (await h.paneGone(pane)) ? closed() : failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);
         }
         // Not ready: it runs, and waits for the person (usually Claude Code's folder trust prompt. Accepting it in the
         // pane trusts this play's folder only; trusting the factory root, gw doctor --fix, covers every play).
@@ -417,8 +424,9 @@ export class HerdrRunner implements Runner {
       }
       if (status === ABORTED) return cut();
       stopWatchingPane();
-      // A pane closed at the last moment can read as an agent that settled.
-      if (!SETTLED.includes(status) && (await h.paneGone(pane))) return closed();
+      // Herdr calls an agent that ended while it worked done, and a pane closed at the last moment reads so too.
+      if (await h.paneGone(pane)) return closed();
+      if (h.paneProcesses(pane)?.foreground.every(bareShell)) return await ended();
       ctx.setAttention?.(null);
       ctx.onEvent?.("agent.result", { ok: SETTLED.includes(status), status, agent: name });
       // A pane that ended oddly stays up for inspection; the next attempt replaces it.
