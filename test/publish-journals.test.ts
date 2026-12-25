@@ -39,15 +39,13 @@ async function atGateB(kind: "function" | "routine", failure: { exitCode: number
 }
 
 for (const kind of ["function", "routine"] as const) {
-  test(`${kind}: a rate-limited publish releases the journal, and gw retry publishes (GREE-15 #1)`, async () => {
+  test(`${kind}: a rate-limited publish releases the journal, and the play waits and publishes by itself (GREE-15 #1)`, async () => {
     const { ref, runner, journal, submissions } = await atGateB(kind, { exitCode: 4, stderr: JSON.stringify({ error: { code: "rate_limited", message: "Too many requests" } }) + "\n" });
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
     const first = await advance(t.f, ref, { runner: runner() });
-    expect(first).toMatchObject({ stage: "publish", status: "blocked" });
-    expect(first.statusMessage).toContain("nothing was submitted");
+    expect(first).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "rate_limit", source: "clay" } });
     expect(existsSync(journal)).toBe(false);
-    expect(nextStep(t.f, first)).toMatchObject({ action: "retry", needsHuman: false });
-    resetForRetry(t.f, ref);
+    expect(nextStep(t.f, first)).toMatchObject({ action: "run", needsHuman: false });
     expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
     expect(submissions()).toEqual([4, 0]);
     expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(true);

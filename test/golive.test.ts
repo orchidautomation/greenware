@@ -332,12 +332,11 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     const target = nodeNamed(ref, snap.workflowId, "Suppression check");
     const extra = nodeNamed(ref, snap.workflowId, "Find buyers by persona (max 3)");
     const wired = [...target.incomingEdges.map(({ sourceNode }: { sourceNode: string }) => ({ sourceNode })), { sourceNode: extra.id }];
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, target.id, "--input", JSON.stringify({ incomingEdges: wired })]);
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain("go-live changed more than golive.md names: edge Find buyers by persona (max 3) → Suppression check was added after Gate B");
@@ -351,7 +350,7 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     const other = nodeNamed(ref, snap.workflowId, "Suppression check");
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
     // The journal is a plain file: rewrite its tested copy so the change looks approved.
@@ -359,7 +358,6 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     const journal = JSON.parse(readFileSync(journalFile, "utf8"));
     journal.draft[other.id].body.description = "edited after Gate B";
     writeFileSync(journalFile, JSON.stringify(journal));
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain(`node ${other.id} (Suppression check) changed after Gate B, and golive.md doesn't name it (compare the node in Clay with snapshot ${snap.snapshotId}`);
@@ -402,7 +400,7 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     expect(play.statusMessage).toContain("Clay refused trigger audience_scheduled batchProcessing");
     expect(limitOf(ref, snap.workflowId)).toBe(50); // the node edit went through before the trigger failed
     expect(existsSync(join(t.f.root, ".greenware", "golive", "acme", "lookalikes-01.json"))).toBe(true);
@@ -410,7 +408,6 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     // Someone edits another node meanwhile: the resumed go-live refuses to publish it.
     const other = nodeNamed(ref, snap.workflowId, "Suppression check");
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play.statusMessage).toMatch(/go-live changed more than golive\.md names: node \S+ \(Suppression check\) changed after Gate B, and golive\.md doesn't name it: description \(unset\) → "edited after Gate B"\./);
     expect(play.statusMessage).not.toContain("Find similar companies"); // the go-live edit re-created its edge: not a change
