@@ -62,7 +62,8 @@ describe("the full factory on the Clay twin", () => {
     play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("done");
     const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
-    expect(published.publishedSnapshotId).toBe(snap.snapshotId);
+    // The tested draft, with golive.md's one edit on top.
+    expect(published.goLive).toMatchObject({ testedSnapshotId: snap.snapshotId, edits: [{ readBack: "live" }] });
     expect(published.sequencesLaunched).toBe(false);
     expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("--no-launch-sequences");
     expect(existsSync(join(dir, "deliverables", "README.md"))).toBe(true);
@@ -172,7 +173,7 @@ describe("the full factory on the Clay twin", () => {
       expect(play.status).toBe("done");
       const published = JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8"));
       const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
-      expect(published.publishedSnapshotId).toBe(snap.snapshotId);
+      expect(published.goLive).toMatchObject({ testedSnapshotId: snap.snapshotId, edits: [{ readBack: "live" }] });
       const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8");
       expect(ledger).toContain('"approvals","approve"');
     } finally {

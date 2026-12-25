@@ -22,6 +22,16 @@ import { refuseSecrets, type Vouched } from "./secrets.ts";
  * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
 
+/** A step a test could run that sends or writes outside Clay, or may: as the draft was when the test started (ORCHID-739). */
+export interface LeavingStep {
+  id: string;
+  name: string;
+  /** After the step's name: `sends a message`. */
+  why: string;
+  /** It is known to send. Without it, Greenware can't tell. */
+  sends?: true;
+}
+
 export interface LedgerCall {
   ts: string;
   play: string | null;
@@ -35,14 +45,28 @@ export interface LedgerCall {
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];
   heldTestId?: string;
+  /** The approval request Clay held this call on. The line's own `args` then say what an approval would run (src/clay/held.ts). */
+  heldRequest?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
+  /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
+  personRows?: string[];
+  /** Rows an agent typed with `test-data add`, by id, whatever origin Clay shows for them. */
+  agentRows?: string[];
+  /** The rows of this agent's add were read and none said where it comes from. An older gw's receipt has no such mark. */
+  rowsChecked?: true;
+  /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
+  clayRows?: string[];
+  /** Of a call that changes test rows, or creates the workflow: when its started line was written. Read from that line, never written here. */
+  began?: string;
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
   heldSignalInputs?: string[];
   changedRows?: boolean;
   /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
   started?: string[] | null;
+  /** On a test: the steps it could run that may leave Clay, as the draft was then. Absent when the draft couldn't be read, and from an older gw. */
+  leaves?: LeavingStep[];
 }
 
 export interface LedgerStart {
@@ -61,6 +85,8 @@ export interface LedgerStart {
   start?: string | null;
   /** After this the call can no longer be running: clayx's own time limit plus a margin. */
   deadline: string;
+  starts?: { leaves?: LeavingStep[] };
+  rowsChecked?: true;
 }
 
 export type ResolutionOutcome = "happened" | "did-not-happen";
@@ -139,7 +165,8 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    calls.push(e as LedgerCall);
+    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
+    calls.push((began ? { ...e, began } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
   const inFlight: LedgerStart[] = [];
@@ -205,4 +232,9 @@ export function signalEventRowIds(f: Factory, clientId: string, play: string, mo
   return new Set(readLedger(f, clientId).calls
     .filter((c) => c.play === play && c.stage === "human" && c.mode === mode && c.exitCode === 0)
     .flatMap((c) => c.signalRows ?? []));
+}
+
+/** The other test row ids a person added for this play. Verify counts none of them as real; no check calls them an agent's. */
+export function personRowIds(f: Factory, clientId: string, play: string, mode: string): Set<string> {
+  return new Set(readLedger(f, clientId).calls.filter((c) => c.play === play && c.stage === "human" && c.mode === mode && c.exitCode === 0).flatMap((c) => c.personRows ?? []));
 }

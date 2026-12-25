@@ -1244,7 +1244,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   const reusedWaiveGold = d.waiveGold !== undefined && !d.waiveGold.trim() ? priorGateAApproval?.waiveGold : undefined;
-  const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : undefined;
+  const kept = d.gate === "A" && d.decision === "approved" && !d.byRuling && state.replanned ? state : null;
+  const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : kept ? keptWaiver(f, kept) : undefined;
   assertNotRetired(state, "take a gate decision");
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
@@ -1330,7 +1331,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const flags: ApprovalFlags = { ...d, waiveGold };
   if (d.decision === "approved" && !d.byRuling) {
     // A reused waiver was read when it was first given.
-    refuseReasonInDoubt(f, state, d, flags, "--waive-gold", reusedWaiveGold ? undefined : waiveGold);
+    refuseReasonInDoubt(f, state, d, flags, "--waive-gold", reusedWaiveGold ? undefined : d.waiveGold);
     refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
     refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
   }
@@ -1361,7 +1362,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (!live?.justEmptied.length) live?.forget();
     throw wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags);
   }
-  if (waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
+  if (d.waiveGold !== undefined && waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
   if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
   if (d.acceptFailed !== undefined) requireSubstance(d.acceptFailed, "--accept-failed");
   if (d.gate === "A" && d.decision === "approved") {
@@ -1371,7 +1372,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
   }
   // An approved Gate A creates the play's prerequisites first; if that fails, nothing is approved.
-  const requested = d.allowTables ?? [];
+  const requested = [...new Set([...(d.allowTables ?? []), ...(kept ? keptTables(f, kept) : [])])];
   if (requested.length && (state.deliverable !== "workflow" || d.gate !== "A" || d.decision !== "approved")) {
     throw new FactoryError("--allow-table applies only when approving a workflow at Gate A.");
   }
@@ -1399,7 +1400,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (problem) throw new FactoryError(problem.message);
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
-  let acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []), refString(ref), (keys) => approveCommand(state, "A", { ...flags, ackTodos: [...(d.ackTodos ?? []), ...keys] }, d.comment, d.asIs === true)) : undefined;
+  let acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, [...(d.ackTodos ?? []), ...(kept ? keptTodos(kept, pendingBuildTodos(f, ref)) : [])]), refString(ref), (keys) => approveCommand(state, "A", { ...flags, ackTodos: [...(d.ackTodos ?? []), ...keys] }, d.comment, d.asIs === true)) : undefined;
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
@@ -1579,6 +1580,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // The stage and its status in one write: a kill between two would leave the play at a stage that waits for no one.
     setStatus(f, {
       ...state,
+      ...decidedSince(state),
       stage: back,
       autoApprove,
       goLive: undefined,
@@ -1609,7 +1611,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, ...decidedSince(state), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -1646,6 +1648,59 @@ export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   refuseInStage("Reopening a gate");
   refuseSecrets(d.comment, "--comment", d.vouched);
   withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0 }, () => reopenGateLocked(f, ref, d));
+}
+
+/** What is missing, and what it would have proven: a reason given for one check says nothing about another with its id and file. */
+const waivedGaps = (f: Factory, ref: PlayRef): string[] =>
+  readJson(join(playDir(f, ref), "contract.json"), Contract).assertions.flatMap((a) => holdoutGoldGaps(clientDir(f, ref.client), [a]).map((gap) => `${gap} · ${oneLine(a.statement)}`));
+
+/** What a person had already said at Gate A when the play went back to Plan by itself, for the new plan's approval. */
+function keptChoices(f: Factory, state: PlayState, approval: Approval | null): NonNullable<PlayState["replanned"]>["kept"] {
+  const acked = new Set(approval?.acknowledgedTodos);
+  return {
+    ...(approval?.waiveGold ? { waiveGold: approval.waiveGold } : {}),
+    gaps: approval?.waiveGold ? waivedGaps(f, state) : [],
+    todos: personTodos(f, state).filter((x) => acked.has(x.key)).map((x) => ({ key: x.key, what: x.what })),
+    tables: approval?.tableConsent?.uses ?? [],
+  };
+}
+
+/**
+ * A person has decided on the play since Greenware sent it back by itself. No view explains that again, and nothing they
+ * had said before it is kept any longer: they may have just taken it back, and gw can't tell which words do. What they
+ * approved with is in the approval. It stays on record that the play went back by itself, so it doesn't a second time.
+ */
+const decidedSince = (state: PlayState): Pick<PlayState, "replanned"> => (state.replanned ? { replanned: { ...state.replanned, unseen: false, kept: { gaps: [], todos: [], tables: [] } } } : {});
+
+/** The person's own earlier reason for having no gold data, while the new plan lacks nothing more than the old one did. */
+export function keptWaiver(f: Factory, state: PlayState): string | undefined {
+  const kept = state.replanned?.kept;
+  return kept?.waiveGold && waivedGaps(f, state).every((g) => kept.gaps.includes(g)) ? kept.waiveGold : undefined;
+}
+/** The to-dos the person had already seen, where the new plan still asks for the same thing. */
+export const keptTodos = (state: PlayState, pending: readonly PersonTodo[]): string[] => pending.filter((x) => state.replanned?.kept.todos.some((k) => k.key === x.key && k.what === x.what)).map((x) => x.key);
+/** The table uses the person had allowed, where the new plan still asks for exactly that use. */
+export const keptTables = (f: Factory, state: PlayState): string[] => (loadPrereqs(playDir(f, state))?.existingTables ?? []).filter((u) => state.replanned?.kept.tables.includes(u));
+
+/**
+ * Sends a play back to Plan without a person, because no Build can finish on the plan they approved (ORCHID-739).
+ * Nothing goes on without them: Gate A is open again, and the new plan needs their approval like any other. What they
+ * had said there is kept. Null when it already happened, or when Publish may have sent the workflow: a person decides.
+ * The caller holds the play's lease.
+ */
+export function replanByItself(f: Factory, ref: PlayRef, why: string, errors: string[]): PlayState | null {
+  const state = loadPlay(f, ref);
+  if (state.replanned || state.deliverable !== "workflow" || state.stage !== "build" || state.goLive || publishSent(f, state)) return null;
+  const prior = loadApproval(f, ref, "A");
+  if (prior?.decision !== "approved") return null;
+  const replanned = { at: nowIso(), why, errors, unseen: true, kept: keptChoices(f, state, prior) };
+  const reopened = Approval.parse({ gate: "A", decision: "rejected", by: "greenware", at: replanned.at, comment: `Back to Plan by itself: ${why}`, waiveGold: prior.waiveGold, artifactHash: gateHash(f, ref, "A", true) });
+  writeSignedRecord(f, approvalPath(f, ref, "A"), "approval", reopened as unknown as Record<string, unknown>);
+  appendEvent(f, ref, "gate.reopened", { gate: "A", from: state.stage, comment: why, by: "greenware" }, "gate_a");
+  // The failed Builds were of a plan that no Build could finish on, so the next one starts with all its tries.
+  const attempts = state.attempts.filter((a) => (a.stage !== "plan" && a.stage !== "build") || a.outcome === "success");
+  for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
+  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined }, "ready", `Back to Plan by itself: ${why}`);
 }
 
 const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional() });
@@ -1743,7 +1798,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

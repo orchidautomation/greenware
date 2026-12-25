@@ -35,7 +35,7 @@ function twinDraft() {
   let prev: string = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
   const nodes: string[] = [];
   for (const name of ["A", "B", "C"]) {
-    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name, agentPrompt: "x", incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
+    prev = json(clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name, agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: prev }] })], build)).nodeId;
     nodes.push(prev);
   }
   const c = json(clayx(["workflows", "estimate-credits", wf], build)).estimatedCredits as { data: number; action: number };
@@ -188,6 +188,7 @@ test("a Build node test whose run pauses settles for Build, so later node tests 
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;
   "workflows get") echo '{"id":"wf_mine","publishedSnapshotId":null}';;
   "workflows nodes") echo '{"runId":"wfr_p1"}';;
+  "workflows graph") echo '{"summary":{"workflowId":"wf_mine","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = list ]]; then echo '{"data":[{"runId":"wfr_p1","status":"paused"}]}';
     else echo '{"runId":"wfr_p1","workflow":{"id":"wf_mine"},"status":"paused","dataCreditsUsed":0,"actionCreditsUsed":0}'; fi;;

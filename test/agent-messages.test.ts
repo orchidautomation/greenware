@@ -69,7 +69,7 @@ test("no message asks an agent to take a file away", () => {
 });
 
 test("a check on an agent's files names a command it can't run only as something a person does", () => {
-  const checks = ["validate", "artifacts", "open-settings", "test-rows", "audience-resolution", "contract-plan", "plan-graph"].map((f) => `core/${f}.ts`);
+  const checks = ["validate", "artifacts", "open-settings", "test-rows", "audience-resolution", "contract-plan", "plan-graph", "made-guard", "draft-reach"].map((f) => `core/${f}.ts`);
   // Neither is an instruction to run one: where a factory list comes from, and what the handoff must print.
   const quoted = ["(origin list, from gw client suppression:", "must give table destination"];
   const found = checks.flatMap((f) => texts(f, ANOTHER_COMMAND).filter((x) => ANOTHER_COMMAND.test(x) && !/\bperson\b/.test(x) && !quoted.some((q) => x.includes(q))).map((x) => `${f}: ${x}`));

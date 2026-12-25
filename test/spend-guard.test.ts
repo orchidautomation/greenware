@@ -88,8 +88,9 @@ function live(stage: "verify" | "build" | "document" = "verify") {
   };
   const workflow = (over: object = {}) => writeFileSync(at("workflow.json"), JSON.stringify({ id: "wf_mine", publishedSnapshotId: null, onNodeFailure: "fail_run", ...over }));
   const trigger = (over: object = {}) => writeFileSync(at("trigger.json"), JSON.stringify({ id: "trg_1", triggerType: "manual", ...over }));
+  // One step that writes nothing, so a typed row may run in it.
   const graph = (node: object = {}) =>
-    writeFileSync(at("graph.json"), JSON.stringify({ summary: { workflowId: "wf_mine", triggers: [{ id: "trg_1" }], edges: [] }, nodes: [{ id: "nd_1", nodeType: "tool", ...node }] }));
+    writeFileSync(at("graph.json"), JSON.stringify({ summary: { workflowId: "wf_mine", triggers: [{ id: "trg_1" }], edges: [] }, nodes: [{ id: "nd_1", name: "Score", nodeType: "code", ...node }] }));
   mkdirSync(at("next"));
   files();
   workflow();
@@ -261,6 +262,21 @@ describe("5. only a whole run of the draft is a measurement", () => {
       expect(fits(d)).toBe(1);
     });
   }
+
+  test("a code or action test that Greenware has no receipt of is the person's to approve; only what the draft would save with it stops an action test", () => {
+    const d = live();
+    const ask = (action: string) => {
+      writeFileSync(d.at("approval.json"), JSON.stringify({ action, workspace: { id: "ws_demo" }, input: { workflowId: "wf_mine", input: { inputs: [{}] } } }));
+      d.answer({ result: { runId: "wfr_part" } }, { wfr_part: { status: "completed", data: 1 } });
+      return clayxTestData({ ...d.o, stage: "human" }, { operation: "run", approvalId: "aar_1", confirmed: true }, "someone");
+    };
+    d.graph({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record" }] });
+    // A code test runs only the code it was given, so what the draft saves is no reason to stop it.
+    expect(ask("workflows.code.test").stderr).toBe("");
+    const said = errorOf(ask("workflows.actions.test")) as { code: string; details?: { hint?: string } };
+    expect(said.code).toBe("made_event_write");
+    expect(said.details?.hint).toStartWith("start the test again and decide the request that one gets");
+  });
 
   test("a whole run does size the next call", () => {
     const d = live();
@@ -487,7 +503,7 @@ test("the twin's own run: a paused test run no longer holds the next row, and co
   const json = (r: Result) => r.json as Record<string, any>;
   const wf: string = json(clayx(["workflows", "create", "--name", "Probe"], build)).id;
   const from = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
-  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "A", agentPrompt: "x", incomingEdges: [{ sourceNode: from }] })], build);
+  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "A", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: from }] })], build);
   const rows: string[] = json(clayx(["workflows", "test-data", "seed", wf], verify)).data.map((r: { id: string }) => r.id);
   setRunTicks(t.f.root, 1000);
   setRunCosts(t.f.root, [{ data: 7, action: 0 }]);
@@ -1010,7 +1026,9 @@ describe("third review", () => {
     d.row({ status: "completed", data: 1 });
     const graph = readFileSync(d.at("graph.json"), "utf8");
     writeFileSync(d.at("graph.json"), "{}");
-    expect(d.lost(1, { wfr_dear: { status: "completed", data: 60 } }).exitCode).toBe(0);
+    // A person's call: an agent's row may not run in a draft nobody can read.
+    d.answer("garbage", { wfr_dear: { status: "completed", data: 60 } });
+    expect(clayxTestData({ ...d.o, stage: "human" }, { operation: "run", rows: "wfts_0", confirmed: true }, "someone").exitCode).toBe(0);
     writeFileSync(d.at("graph.json"), graph);
     later(61);
     // 61 spent: 439 left, at 60 a run.
