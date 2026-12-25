@@ -1,5 +1,6 @@
 import type { Factory } from "../core/factory.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
+import type { Passing } from "../core/passing.ts";
 
 export interface StageContext {
   factory: Factory;
@@ -43,9 +44,13 @@ export interface StageRunResult {
   costUsd?: number;
   /** The run was stopped by ctx.signal before the agent finished (the engine records the attempt as interrupted). */
   interrupted?: boolean;
+  /** What about a failed run passes with time, from the model's own error fields (src/core/passing.ts). Absent when nothing says so. */
+  passing?: Passing;
 }
 
 export interface Runner {
   readonly name: string;
   runStage(ctx: StageContext): Promise<StageRunResult>;
+  /** Whether the model is plainly still out of reach (no network, not signed in), found without a model call. False when nothing cheap tells. */
+  stillAway?(kind: Passing["kind"]): Promise<boolean>;
 }

@@ -88,6 +88,30 @@ export const StageAttempt = z.object({
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
 
+/** What a play waits for by itself after a failure that passes with time (src/core/wait-out.ts), or the login it waits for a person to renew. */
+export const PlayWait = z.object({
+  kind: z.enum(["network", "server", "rate_limit", "usage_limit", "lock", "login"]),
+  source: z.enum(["clay", "model"]),
+  stage: StageId,
+  /** The first failure of this run of tries. For a login: when it was first asked for, the same through every try gw makes by itself. */
+  since: z.string(),
+  /** When the stage is tried again. Null while a try is on. */
+  until: z.string().nullable(),
+  /** Tries that ended this way, the first included. */
+  tries: z.number().int().positive(),
+  /** The waiting planned so far. A usage limit's is not in it: that ends at a time the model names. */
+  waitedMs: z.number().nonnegative(),
+  /** Agent runs that ended this way. */
+  runs: z.number().int().nonnegative().default(0),
+  /** Failed looks since the last agent run: reads that found the service still away, and nothing started. */
+  checks: z.number().int().nonnegative().default(0),
+  /** How often the stage starts over by itself after it had paid for test runs. */
+  paid: z.number().int().nonnegative().default(0),
+  /** The process that sits the wait out. Without a live one, the next `gw run`, the board or cron picks the play up. */
+  by: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().nullable().optional() }).optional(),
+});
+export type PlayWait = z.infer<typeof PlayWait>;
+
 /** A stage stopped because it needs an environment, permission, or person-owned prerequisite. */
 export const BlockedReport = z.object({
   blocked: z.literal(true),
@@ -199,6 +223,10 @@ export const PlayState = z.object({
    * it: the stage it came from stops on it again even when a later run doesn't raise it, and Gate B refuses approval.
    */
   unruled: z.array(Unruled).optional(),
+  /** Set after a failure that passes with time, until the stage ends another way. */
+  wait: PlayWait.optional(),
+  /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
+  died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

@@ -436,7 +436,9 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
     if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it` };
-    return { state: "idle", lease, reason: `${play.status}; no run in progress` };
+    // A play that waits by itself (wait-out.ts) has no run to miss: what a gw killed right after planning the wait left behind says nothing.
+    const waits = play.status === "ready" && play.wait?.until;
+    return { state: "idle", ...(waits ? {} : { lease }), reason: `${play.status}; no run in progress` };
   }
   if (!lease) return { state: "stale", reason: "no process holds its run lease" };
   if (expiry) return { state: "stale", lease, reason: expiry };

@@ -25,8 +25,9 @@ import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
+import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
-import { hostName } from "../core/lease.ts";
+import { hostName, withPlayLease } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -46,7 +47,7 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
     case "running":
       return { state: "working", message: stageDef(play.stage).title };
     case "ready":
-      return { state: "working", message: `${stageDef(play.stage).title} next` };
+      return { state: "working", message: pendingWait(play) ? play.statusMessage : `${stageDef(play.stage).title} next` };
     case "waiting_human":
       if (isHeld(play)) return { state: "blocked", message: play.statusMessage ?? "Which client is it for?" };
       // Plan waits only for suppression lists a person must save (its message names each command).
@@ -76,7 +77,8 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
  */
 function recoverIfStale(f: Factory, ref: PlayRef): void {
   const p = loadPlay(f, ref);
-  if (p.status !== "running" || inspectRun(f, p).state !== "stale") return;
+  const run = inspectRun(f, p);
+  if (p.status !== "running" || run.state !== "stale" || diedLongAgo(p, run)) return;
   try {
     recoverInterrupted(f, ref, "resumed by gw watch");
   } catch (e) {
@@ -144,7 +146,7 @@ function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
     case "running":
       return [`${title} is running. Nothing needed from you.`];
     case "ready":
-      return [`${title} is next. Nothing needed from you.`];
+      return [pendingWait(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -413,8 +415,10 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
   const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
+  // Nor does a wait that ends, so a driver asks that every time too. It costs a look at the clock until then.
+  const goes = () => (driving && !advancing && shown !== null && shown.status !== "running" && goesOnByItself(f, shown) ? "goes on" : "");
   // The pane's size too: the view is fitted to it.
-  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()}`);
+  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()} ${goes()}`);
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
@@ -440,8 +444,19 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
         /* Herdr unreachable: the pane stays until the next tick or the next stage */
       }
     }
-    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
-      advancing = (o.advance ?? advance)(f, ref)
+    const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
+    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !reloadFailed && !reloadWaits) {
+      if (goesOn && pendingWait(play)) {
+        // The wait may have lasted days: what the person set meanwhile holds for this try.
+        try {
+          readSettingsAgain(f, ref);
+        } catch (e) {
+          withPlayLease(f, ref, () => stopWaiting(f, loadPlay(f, ref), (e as Error).message));
+          void tellAboutWait(f, ref);
+          return;
+        }
+      }
+      advancing = (o.advance ?? advance)(f, ref, goesOn ? { mayGoOn: stillGoesOn(f) } : {})
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
           if (e instanceof PlayBusyError || e instanceof RunSupersededError) return;
@@ -511,7 +526,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       await tick(mayAdvance, n);
     } else chrome?.idle(n);
     // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
-    if (mayAdvance && driving && !advancing && (read || run() === "stale")) recoverIfStale(f, ref);
+    if (mayAdvance && driving && !advancing && (read || (run() === "stale" && !diedLongAgo(shown!, inspectRun(f, shown!, { ps: false }))))) recoverIfStale(f, ref);
     if (driverError || terminalGone()) break;
     const waited = waitsOn();
     if (n > 0 && reloadIfUpdated()) return;

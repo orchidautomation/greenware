@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { ClayUnavailableError, clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
@@ -189,6 +189,14 @@ test("no missing, out-of-range, failed, or malformed count can follow an earlier
     expect(checkSegmentCount(t.f, ref)).toEqual([]);
     fake(`"audiences records") ${reply};;`);
     expect(checkSegmentCount(t.f, ref).join(" ")).toContain(failure!);
+    expect(existsSync(path)).toBe(false);
+  }
+  // Clay couldn't be read, so the play waits and counts again (ORCHID-761). The earlier pass is gone by then too.
+  for (const [exit, code] of [[5, "network_error"], [4, "rate_limited"], [1, "server_error"], [3, "auth_required"]] as const) {
+    fake(`${records(3)}`);
+    expect(checkSegmentCount(t.f, ref)).toEqual([]);
+    fake(`"audiences records") echo '{"error":{"code":"${code}","message":"m"}}' >&2; exit ${exit};;`);
+    expect(() => checkSegmentCount(t.f, ref)).toThrow(ClayUnavailableError);
     expect(existsSync(path)).toBe(false);
   }
   gate();

@@ -58,7 +58,7 @@ export function loginExpired(f: Factory, clientId: string): boolean {
   const at = `${mtimeMs}:${size}`;
   const hit = logins.get(path);
   if (hit?.at === at) return hit.expired;
-  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || /Clay session expired/.test(c.denied ?? "")));
+  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || c.passing?.kind === "login" || /Clay session expired/.test(c.denied ?? "")));
   const expired = last !== undefined && last.exitCode !== 0;
   logins.set(path, { at, expired });
   return expired;

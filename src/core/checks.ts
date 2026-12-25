@@ -28,7 +28,7 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
-import { runSearch } from "./searches.ts";
+import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
@@ -572,7 +572,8 @@ function snapshotRecord(s: Record<string, unknown>) {
 
 const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
 const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
+/** `final`: running Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). */
+type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; final?: true };
 
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
@@ -732,7 +733,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
-      return error ? { ok: false, error } : { ok: true, versionNumber: null };
+      return error ? { ok: false, error, ...(searchGoesOn(f, play) ? {} : { final: true as const }) } : { ok: true, versionNumber: null };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
@@ -823,7 +824,8 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const pending = approvalRequestId(r.stderr);
   if (r.exitCode !== 0 && pending) {
     r = clay(f, play, "publish", ["approvals", "approve", pending]);
-    if (r.exitCode !== 0) return { ok: false, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
+    // Publishing again would ask Clay for a second approval while this one is still open.
+    if (r.exitCode !== 0) return { ok: false, final: true, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
     out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
   } else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
