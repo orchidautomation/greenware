@@ -476,6 +476,21 @@ signals (prereqs.json, approved at Gate A)
 
 The create runs once per play and to-do, only on a current Gate A approval: an edited `prereqs.json`, plan or spec voids the approval and nothing is created. If Clay doesn't confirm the signal is paused, holds the create for approval, or may have made it without answering, the play stops before Build with `Signal not created paused:` and what to do. A create that may have reached Clay is never sent again ([Troubleshooting](/reference/troubleshooting)). A standing `--approve` can't approve a plan with signals: you approve it yourself.
 
+If a replan changes a signal that already exists, Gate A shows both and is refused until you settle it, so the workflow never listens to a signal you didn't approve and nothing is created twice:
+
+```txt
+  signal.news: JobPost "[GREENWARE] news-lookalikes-01: hiring" watching …, daily (CHANGED since its signal was made)
+    was: clay signals create --type News --name '[GREENWARE] news-lookalikes-01: funding news' … --schedule weekly
+    now: clay signals create --type JobPost --name '[GREENWARE] news-lookalikes-01: hiring' … --schedule daily
+    The old signal (sig_twin2, trigger td_twin1) is still in Clay, unchanged: gw never updates or deletes one. …
+      keep the old one for this plan: gw todo done acme/news-lookalikes-01 signal.news --value "sig_twin2"
+      or delete it, and approving creates the new one paused: gw action acme/news-lookalikes-01 --confirm -- signals delete td_twin1
+```
+
+A signal the plan didn't change is not created again: Greenware reads it back in Clay before Build.
+
+The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
+
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
 Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.

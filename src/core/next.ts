@@ -20,7 +20,7 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
 import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.ts";
-import { SIGNAL_STOP } from "./engine-signals.ts";
+import { settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 
@@ -277,6 +277,20 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             needsHuman: true,
             reason: `plan.md reuses ${missing.map((c) => c.name).join(", ")}, which Clay doesn't have in this workspace, so approving is refused: ask the user which saved audience to use instead and reject with their words so Plan replans (if they restore it in Clay instead, approving re-reads the counts)`,
             review,
+          };
+        }
+        // A signal made for another config is the person's to settle first: approving is refused until then.
+        for (const s of loadPrereqs(playDir(f, play))?.signals ?? []) {
+          const now = signalNow(f, play, s);
+          if (now.state !== "changed" && now.state !== "unknown") continue;
+          const { keep, replace } = settleSignal(play, s.key, now);
+          return {
+            action: "record_todo",
+            command: keep,
+            needsHuman: true,
+            reason: `${s.key} already has a signal in Clay (${now.id ?? now.trigger ?? "no id recorded"}) ${now.state === "unknown" ? "and nothing on file says which config it was made with" : "made for another config"}: show the user both (gw show), and run this only if they keep the old one for this plan. To have the new one created instead, they delete the old one (${replace}) and approve`,
+            review,
+            alternatives: [{ action: "approve_gate", command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`, needsHuman: true, reason: "once the old signal is deleted" }, reject],
           };
         }
         const inSpec = pending.needsRuling ? [] : openDecisions(f, play, pending).filter((d) => isNumberName(d.name));

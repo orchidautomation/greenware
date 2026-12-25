@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../clay/clayx.ts";
+import { clayx, loginRejected } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { isGateApproved, loadApproval, ruledAtGateA } from "./gates.ts";
@@ -32,7 +32,10 @@ type Reason = { reason?: string; connection?: string };
  */
 export function reasonHolds(f: Factory, play: PlayState, r: Reason, stage: "plan" | "build"): boolean | null {
   const call = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
-  if (r.reason === "clay_login") return call(["whoami"]).exitCode !== 0;
+  if (r.reason === "clay_login") {
+    const who = call(["whoami"]);
+    return who.exitCode === 0 ? false : loginRejected(who) ? true : null;
+  }
   if (r.reason !== "connection_missing" || !r.connection) return null;
   const there = connectionIn(call, r.connection);
   return typeof there === "string" ? null : !there;
@@ -89,8 +92,9 @@ export function buildStopBeforeAgent(f: Factory, play: PlayState): { message: st
     return { message: stopMessage(play, todo, todo.what, `still missing: setup.json doesn't record ${todo.key} done, and the workflow can't listen to a signal without its id`), key: todo.key };
   }
   // A stop on something the plan didn't list: the last Build named the reason, and Clay still says so.
+  // A Build of an earlier plan says nothing about what this one needs.
   const stub = readStub(playDir(f, play));
-  if (!stub || stub.prereq) return null;
+  if (!stub || stub.prereq || statSync(join(playDir(f, play), "build.json")).mtimeMs < Date.parse(loadApproval(f, play, "A")?.at ?? "")) return null;
   const why = reasonOf(stub);
   if (reasonProblem(why.reason, why.connection) || reasonHolds(f, play, why, "build") !== true) return null;
   return { message: stopMessage(play, undefined, String(stub.personAction ?? stub.blockedReason ?? ""), `still missing: ${reasonText(why)}`), key: null };
@@ -160,7 +164,10 @@ export interface Settled {
   specific: boolean;
 }
 
-/** Every ruling, accepted recommendation and accepted gap that stands on this play, with its id. */
+/**
+ * Every ruling, accepted recommendation and accepted gap that stands on this play, with its id. Each is bound to the plan
+ * it was given under, by the hash of Gate A's approval: after a replan, A3 and F1 are other things.
+ */
 export function settledItems(f: Factory, play: PlayState): Settled[] {
   const out: Settled[] = [];
   const dir = playDir(f, play);
@@ -183,6 +190,7 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
     if (a.comment?.trim()) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by, specific: false });
   }
   for (const r of play.accepted ?? []) {
+    if (!a || r.plan !== a.artifactHash) continue;
     const id = !r.finding || !r.findingText ? `${r.stage}.${sha256([r.text]).slice(0, 8)}` : r.stage === "verify" ? `verify.${r.finding}` : `audit.${sha256([r.findingText]).slice(0, 8)}`;
     if (!out.some((x) => x.id === id)) out.push({ id, what: `accepted as it is: ${clause(r.text)}`, by: "a person", specific: !!r.finding && !!r.findingText });
   }

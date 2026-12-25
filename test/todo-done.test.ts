@@ -82,6 +82,8 @@ test("gw todo done records the value, who and when in a re-signed setup.json; Ga
   const after = loadSetup(t.f, ref)!;
   expect(after.external.find((x) => x.key === "crm.attio")).toEqual({
     key: "crm.attio", what: before.external.find((x) => x.key === "crm.attio")!.what, neededBy: "build", status: "done", value: "sig_abc", doneBy: "dana", doneAt: rec.at,
+    // What it asked then, so a later plan that asks something else doesn't inherit it.
+    asks: { mode: "twin", workspace: "ws_demo", required: true, reason: "connection_missing", connection: "attio" },
   });
   // Only that entry changed: every other field is as Gate A signed it.
   expect({ ...after, external: [] }).toEqual({ ...before, external: [] });
