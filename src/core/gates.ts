@@ -32,6 +32,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
+import { newAtGateB } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
@@ -1427,6 +1428,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
         ? `Gate B: ${drift.join("; ")}. Restore it and approve again: a changed Gate A cut is a person's to restore, never by Build, so rejecting to Build would only spend another Build and Verify.`
         : `Gate B: the draft no longer matches what Build recorded and Gate A approved: ${drift.join("; ")}. Reject to Build to fix or re-record it; a changed Gate A cut among them is restored by a person as above, never by Build.`);
     }
+    // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't shown.
+    const unseen = newAtGateB(f, state);
+    if (unseen) throw new FactoryError(unseen);
   }
   if (d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow") {
     const std = gateBStandards(f, ref);

@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { cachedSnapshots, judgedSteps, recordJudged, recordRan, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
+import { cachedSnapshots, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
 import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import type { DraftFacts, ReadJson } from "../src/core/draft-reach.ts";
 import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { DoorSwitch } from "../src/core/golive.ts";
-import { nodeFingerprint } from "../src/core/graph-diff.ts";
 import { advance } from "../src/core/engine.ts";
+import { type JudgedStep, readLedger } from "../src/core/ledger.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { ungatedWrites } from "../src/core/made-guard.ts";
 import { signRecord } from "../src/core/integrity.ts";
@@ -144,17 +144,14 @@ test("a plain enrichment draft tests as before, whole, from the middle and one s
   }
   // The twin has no `runs test`, so it answers that itself: the guard let the call through.
   expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--inputs", '{"domain":"a.example"}'], d.verify)).code).toBe("twin_unsupported");
-  // What a test proved is kept for Gate B, and only the engine can have written it.
-  const now = d.must("workflows", "graph", "get", d.wf, "--mode", "full");
-  expect([...judgedSteps(d.f, d.play, "twin").proven].sort()).toEqual((now.nodes as Json[]).filter((n) => n.nodeType !== "trigger").map(nodeFingerprint).sort());
-  const path = join(d.f.root, ".greenware", "test-guard", "twin", "acme", `${d.play.id}.json`);
-  writeFileSync(path, readFileSync(path, "utf8").replace('"steps": [', '"steps": ["made-up",'));
-  expect(judgedSteps(d.f, d.play, "twin").proven.size).toBe(0);
 
   // Nothing live starts from Audiences, so a save stays inside Clay. Only the other rule speaks up, and only because this row was typed (ORCHID-739).
   const save = d.tool("Save", "upsert-audiences-record", email);
   expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, save, "--inputs", '{"domain":"b.example"}'], d.verify)).code).toBe("made_event_write");
   expect(clayx(["workflows", "nodes", "test", d.wf, save, "--source-run", run], d.verify).stderr).toBe("");
+  // The ledger keeps what each step was for Gate B, of a refused test too. A step that writes nothing and calls nothing needs no word.
+  const kept = readLedger(d.f, "acme").calls.filter((c) => c.judged);
+  expect(kept.map((c) => [c.exitCode === 0, c.judged!.map((x) => [x.id, x.was])]).slice(-2)).toEqual([[false, [[save, "saves"]]], [true, [[save, "saves"]]]]);
 });
 
 /** The draft a play with writes should have: a merge step fixes run_mode, and a rules step before the write needs "live". */
@@ -379,10 +376,10 @@ describe("write switches", () => {
     const r = testRefusal(WHOLE, guard({ [GRAPH]: [graph(fn({ dry_run: lit(true) })), graph(fn({ dry_run: lit(false) }))] }, { switches: SWITCH }))!;
     expect(r.code).toBe("test_unverifiable");
   });
-  test("a step in dry run isn't recorded as proven to stay inside Clay", () => {
-    const proven: string[] = [];
-    testRefusal(WHOLE, on(graph(fn({ dry_run: lit(true) }), step("a", {}, ["f"])), {}, { switches: SWITCH, judged: (p) => proven.push(...p) }));
-    expect(proven).toEqual([nodeFingerprint(step("a", {}, ["f"]))]);
+  test("a step in dry run is recorded as one that could leave Clay without it", () => {
+    const heard: JudgedStep[] = [];
+    testRefusal(WHOLE, on(graph(fn({ dry_run: lit(true) }), step("a", {}, ["f"])), {}, { switches: SWITCH, judged: (all) => heard.push(...all) }));
+    expect(heard.map((x) => [x.id, x.was])).toEqual([["f", "leaves"]]);
   });
 });
 
@@ -453,8 +450,8 @@ describe("a run that goes on uses the version it started with", () => {
   const at = (key: string) => ({ ...run, [`workflows snapshots get ${WF} snap_1`]: { id: "snap_1", workflow: { id: WF }, nodes: [{ id: "a", name: "a", nodeType: "tool", tools: [action(key)] }], edges: [] } });
   test("only when that version is proven", () => {
     expect(testRefusal(resume, guard(at("enrich-company")))).toBeNull();
-    // Only the draft's own steps are kept as proven, never an older version's.
-    const kept: string[][] = [];
+    // Only the draft's own steps are kept, never an older version's.
+    const kept: JudgedStep[][] = [];
     expect(testRefusal(resume, guard(at("enrich-company"), { judged: (p) => kept.push(p) }))).toBeNull();
     expect(kept).toEqual([]);
     expect(testRefusal(resume, guard(at("send-slack-message")))!.code).toBe("test_writes_outside");
@@ -589,43 +586,28 @@ describe("a write to Audiences, and what live in the workspace it could set off"
     expect(asked).toEqual([]);
   });
 
-  test("Gate B hears of it: why it was refused, or that it waits for a run that shows it ran", () => {
-    const heard: [string[], Record<string, string>, Record<string, string>][] = [];
-    const over = { judged: (p: string[], r: Record<string, string>, s: Record<string, string>) => void heard.push([p, r, s]) };
-    const [find, save] = [SAVE.nodes[1], SAVE.nodes[2]].map(nodeFingerprint) as [string, string];
-    judge(published(trigger("audience_segment")), over);
-    expect(heard).toEqual([[[find], { [save]: expect.stringContaining("the live workflow wf_other starts") }, {}]]);
-    heard.length = 0;
-    judge({}, over);
-    // A test may run it now. That Clay was asked proves nothing: it may hold the call or refuse it.
-    expect(heard).toEqual([[[find], {}, { [save]: "writes to Audiences" }]]);
-    // A test that didn't reach it says nothing about it.
-    heard.length = 0;
+  test("Gate B hears what each step is, whatever comes of the test, and what stands behind it by content", () => {
+    const heard: JudgedStep[][] = [];
+    const over = { judged: (all: JudgedStep[]) => void heard.push(all) };
+    const last = (g: Json, answers: Json, c = WHOLE) => { testRefusal(c, on(g, { ...QUIET, ...answers }, over)); return heard.at(-1)!; };
+    const saves = [{ id: "save", step: expect.any(String), was: "saves" }];
+    expect(judge(published(trigger("audience_segment")), over)).not.toBeNull();
+    expect(judge({}, over)).toBeNull();
+    // Of the whole draft, though this test runs one other step.
     testRefusal(nodeTest("find", "--inputs", "{}"), on(SAVE, QUIET, over));
-    expect(heard).toEqual([[[find], {}, {}]]);
-  });
+    expect(heard).toEqual([saves, saves, saves] as JudgedStep[][]);
 
-  test("the newest judgment wins, and only a run settles a save", () => {
-    t = tempFactory();
-    const play = { client: "acme", id: "p" };
-    const { f } = t;
-    const now = () => { const j = judgedSteps(f, play, "twin"); return [[...j.proven].sort(), Object.fromEntries(j.refused)]; };
-    recordJudged(f, play, "twin", ["look", "call"], {}, { save: "writes to Audiences" });
-    const waits = "writes to Audiences, and no test has run it yet";
-    expect(now()).toEqual([["call", "look"], { save: waits }]);
-    // The function behind `call` was published again and sends: the step itself is the same.
-    recordJudged(f, play, "twin", ["look"], { call: "sends a message" });
-    expect(now()).toEqual([["look"], { save: waits, call: "sends a message" }]);
-    // A run settles the save, never a refusal, and the next test doesn't list the save again.
-    recordRan(f, play, "twin", ["save", "call", "look"]);
-    recordJudged(f, play, "twin", ["look"], {}, { save: "writes to Audiences" });
-    expect(now()).toEqual([["look", "save"], { call: "sends a message" }]);
-    // Something live starts from Audiences now, and a run from before doesn't change that.
-    recordJudged(f, play, "twin", [], { save: "writes to Audiences, and a signal watches" });
-    recordRan(f, play, "twin", ["save"]);
-    expect(now()).toEqual([["look"], { call: "sends a message", save: "writes to Audiences, and a signal watches" }]);
-    recordJudged(f, play, "twin", ["call"], {});
-    expect(now()[0]).toEqual(["call", "look"]);
+    const calls = (more: object = {}) => graph(step("f", { tools: [{ toolType: "clay_function", tableId: "t_1", inputMappingConfig: more }] }, ["start"]));
+    const column = (actionKey: string, at = "1") => ({ "tables columns get t_1": { data: [{ type: "action", id: "f_1", name: "Do it", updatedAt: at, settings: { actionPackageId: "pkg_clay", actionKey } }] } });
+    const [f] = last(calls(), column("lookup-audiences-record"));
+    expect(f).toEqual({ id: "f", step: expect.any(String), behind: { "tables columns get t_1": expect.any(String) }, was: "inside" });
+    // Another date is no change; another column is, though the step is the same; another setting of the step is one of the step.
+    expect(last(calls(), column("lookup-audiences-record", "2"))).toEqual([f!]);
+    const [posts] = last(calls(), column("salesforce-create-task"));
+    expect([posts!.step === f!.step, posts!.behind, posts!.was]).toEqual([true, expect.not.objectContaining(f!.behind!), "leaves"]);
+    const [edited] = last(calls({ domain: lit("a.example") }), column("lookup-audiences-record"));
+    expect([edited!.step === f!.step, edited!.behind]).toEqual([false, f!.behind]);
+    expect(last(calls(), { "tables columns get t_1": "not shown: auth_forbidden" })[0]!.behind).toMatchObject({ "tables columns get t_1": "not shown: auth_forbidden" });
   });
 });
 

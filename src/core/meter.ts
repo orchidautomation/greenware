@@ -3,7 +3,7 @@ import type { Factory } from "./factory.ts";
 import { appendJsonl, sha256 } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { canonical } from "./integrity.ts";
-import { type LeavingStep, ledgerPath } from "./ledger.ts";
+import { type JudgedStep, type LeavingStep, ledgerPath } from "./ledger.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -42,6 +42,8 @@ export interface SpendStart {
   seed?: true;
   /** The steps a test could run that may leave Clay (made-guard.ts, stepsThatLeave). */
   leaves?: LeavingStep[];
+  /** What the test guard found of the draft's steps (test-guard.ts). */
+  judged?: JudgedStep[];
 }
 
 /** How long Clay may take to list a run after the call that started it; `runs list` can miss one a few seconds old. */

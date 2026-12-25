@@ -12,9 +12,10 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
-import { addMadeEvents, draftStepLines, type DraftSteps, NO_STEPS, testableCommand } from "../src/core/made-events.ts";
+import { type DraftSteps, draftStepLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
+import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, stricter, ungatedWrites, unjudged, withGoLive } from "../src/core/made-guard.ts";
+import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -172,7 +173,8 @@ describe("what a signal event may be made from", () => {
     for (const body of [useAi, { nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) {
       expect(rule(draft({ odd: body as Body })).use).toBe("none");
       for (const signal of [true, false]) expect(ungatedWrites(draft({ odd: body as Body }), factsOf(), signal)).toEqual([]);
-      expect(unjudged(draft({ odd: body as Body }), factsOf())).toEqual({ open: [{ id: "odd", name: "odd", why: expect.any(String) }], gated: [] });
+      const [odd, ...more] = liveSteps(draft({ odd: body as Body }), factsOf(), [])!;
+      expect([odd!.name, odd!.writes, odd!.live, more]).toEqual(["odd", undefined, true, []]);
     }
   });
 
@@ -394,35 +396,43 @@ describe("what Build must hold off", () => {
 
     test("a step Greenware can't judge behind the live-run gate goes live untested, and Gate B says so", () => {
       const ask = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
-      const step = { id: "Step", name: "Step", why: expect.any(String) };
-      expect(unjudged(behindGate(ask), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [step] });
+      const now = (body: object, key?: string, value?: string, edits: GoLiveEdit[] | null = RUN_MODE) => liveSteps(behindGate(body, key, value), factsOf(), edits)!.map(({ name, writes, audiences, live, off }) => ({ name, writes, audiences, live, off }));
+      const step = { name: "Step", writes: undefined, audiences: undefined, live: true, off: undefined };
+      expect(now(ask)).toEqual([step]);
       // Nothing turns it on, so it isn't going live.
-      expect(unjudged(behindGate(ask, "kill_switch", "on"), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
-      // A known write behind the gate is what the gate is for.
-      expect(unjudged(behindGate(TASK), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
-      const lines = draftStepLines({ unjudged: [], gated: [{ id: "Step", name: "Step", why: "may write" }], off: [], before: [], maybe: [], live: liveSteps(behindGate(ask), factsOf(), RUN_MODE), unknownRuns: 0 }).map((l) => l.text);
-      expect(lines).toEqual(["Not proven by a test: 1 step that sends or writes, or that Greenware can't judge. Check it before you approve:", '  "Step": may write. Once live, it runs for real people, whatever it does']);
+      expect(now(ask, "kill_switch", "on")).toEqual([{ ...step, live: false }]);
+      expect(now(TASK, "kill_switch", "on")).toEqual([{ ...step, writes: true, live: false, off: 'kill_switch is "off" and "Gate" asks for "on"' }]);
+      // A known write behind the gate is held in every test, so it is listed too: one that sends, and one that saves to Audiences.
+      expect(now(TASK)).toEqual([{ ...step, writes: true }]);
+      expect(now(UPSERT)).toEqual([{ ...step, writes: true, audiences: true }]);
+      // golive.md can't be read: nobody says that it stays off.
+      expect(now(TASK, undefined, undefined, null)).toEqual([{ ...step, writes: true, live: null }]);
+      expect(liveSteps({ nodes: "?" }, factsOf(), RUN_MODE)).toBeNull();
     });
 
-    test("Gate B lists each step once: those known to send or write first, and each says what it does once live", () => {
-      const step = (id: string, why: string) => ({ id, name: id, why });
-      const live = (id: string, writes: boolean, open: boolean | null) => ({ ...step(id, "x"), ...(writes ? { writes: true as const } : {}), live: open });
-      const never = [step("Look up", "may write or send"), step("Create task", "creates a rep task"), step("Post", "posts to Slack"), step("Old path", "enrolls a contact")];
-      const d = { ...NO_STEPS, unjudged: [step("Look up", "may write or send")], off: [step("Post", 'kill_switch is "off"')], live: [live("Look up", false, true), live("Create task", true, true), live("Post", true, false), live("Old path", true, false)] };
-      expect(draftStepLines(d, never).map((l) => l.text)).toEqual([
-        "Not proven by a test: 4 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try what never ran on a few records first:",
+    const shown = (d: Partial<DraftSteps>) => draftStepLines({ ...NO_STEPS, ...d }).map((l) => l.text);
+    test("Gate B says of each step what it does, what tests did with it, and what it does once live", () => {
+      const step = (name: string, why: string, more: Partial<GateStep> = {}): GateStep => ({ id: name, name, why, live: true, ...more });
+      expect(shown({ steps: [
+        step("Create task", "creates a rep task", { writes: true }),
+        step("Post", "posts to Slack", { writes: true, live: false, off: 'kill_switch is "off"' }),
+        step("Old path", "enrolls a contact", { writes: true, live: false }),
+        step("Look up", "may write or send"),
+        step("Hidden", "may write or send", { live: null }),
+      ] })).toEqual([
+        "Not proven by a test: 5 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:",
         '  "Create task": creates a rep task. Once live, it acts on real people',
         '  "Post": posts to Slack. Stays off after go-live: kill_switch is "off", and golive.md doesn\'t change that',
         '  "Old path": enrolls a contact. Nothing turns it on at go-live, so it won\'t act on real people',
         '  "Look up": may write or send. Once live, it runs for real people, whatever it does',
+        '  "Hidden": may write or send. Greenware couldn\'t read whether it runs once live, so count on it acting on real people',
       ]);
     });
 
     test("Gate B never calls a draft tested that it couldn't read, or a run harmless that it couldn't see", () => {
-      const text = (d: Partial<DraftSteps>) => draftStepLines({ ...NO_STEPS, ...d }).map((l) => l.text).join("\n");
-      expect(text({ unjudged: [{ name: "the draft", why: "can't be read" }] })).toContain("couldn't read all of the draft in Clay, so this list may leave out steps");
-      expect(text({ unjudged: [{ id: "n1", name: "Ask", why: "may write" }], unknownRuns: 2 })).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
-      expect(text({})).toBe("");
+      expect(shown({ unread: true })[0]).toContain("couldn't read all of the draft in Clay, so this list may leave out steps");
+      expect(shown({ steps: [{ id: "n1", name: "Ask", why: "may write", live: true }], unknownRuns: 2 }).join("\n")).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
+      expect(shown({})).toEqual([]);
     });
   });
 
@@ -512,7 +522,8 @@ describe("on simulated Clay", () => {
     expect(b.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
     expect(loadMadeEvents(t.f, b)!.source).toBe("none");
     const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
-    expect(lines).toContain("Not proven by a test: 1 step that sends or writes, or that Greenware can't judge. Check it before you approve");
+    // After the two saves to Audiences that the live-run gate holds.
+    expect(lines).toContain("Not proven by a test: 3 steps that send or write, or that Greenware can't judge. Check each before you approve");
     expect(lines).not.toContain("Already ran in tests");
     expect(lines).toContain('  "Ask the wiki": may write or send: Greenware can\'t prove it only reads. Once live, it runs for real people, whatever it does');
   });

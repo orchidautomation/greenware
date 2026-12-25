@@ -112,6 +112,19 @@ const COLUMNS = "tables columns get";
 const keep = (part: string, answer: unknown, whole: boolean): string =>
   typeof answer === "string" ? answer : answer === null || answer === undefined ? "not shown" : sha256([canonical(whole && part === COLUMNS ? without(rowsOf(answer) ?? answer, new Set([...COUNTS, "updatedAt"])) : without(answer, COUNTS))]);
 
+/**
+ * One answer about a function or a Claygent as a short text that changes when what it does may have, and not when it
+ * runs. Of a workflow function that is the version its callers run. Undefined for a read that failed, and for one that
+ * says nothing of its own.
+ */
+export function contentOf(args: readonly string[], answer: unknown): string | undefined {
+  const part = partOf(args);
+  if (args[0] === "workflows") return part === "workflows get" && answer !== undefined ? (isRecord(answer) && typeof answer.publishedSnapshotId === "string" ? answer.publishedSnapshotId : "not published") : undefined;
+  if (answer === undefined || typeof answer === "string") return answer;
+  if (answer === null) return "not shown";
+  return sha256([canonical(without(answer, part === COLUMNS ? new Set([...COUNTS, "updatedAt"]) : COUNTS))]).slice(0, 16);
+}
+
 const some = (names: readonly string[], one: string) => `the ${one}${names.length === 1 ? "" : "s"} ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 const doing = (rows: readonly Raw[]) => rows.filter((c) => c.type !== "basic" && c.type !== "source").map((c) => `"${plain(c.name) || plain(c.id)}"${isRecord(c.settings) && plain(c.settings.actionKey) ? ` (${plain(c.settings.actionKey)})` : ""}`);
 /** What one answer shows, in a few words. */

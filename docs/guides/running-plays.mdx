@@ -871,16 +871,31 @@ Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the t
 
 #### Steps no test proves
 
-A test can't take back a message or a CRM record, so Greenware never runs a step from a test that can send or write outside Clay, or one it can't judge. Verify tests everything before it and checks the message or record it would receive. `gw show` lists each such step once at Gate B, because approving is the first time it runs. Steps that send, enroll or write come first, then those Greenware can't judge. Each line says why the step is there and what happens once the play is live:
+A test can't take back a message or a CRM record, so Greenware never runs a step from a test that can send or write outside Clay, or one it can't judge. Verify tests everything before it and checks the message or record it would receive. `gw show` lists each such step once at Gate B, because approving is the first time it runs. The list is what Clay shows of the draft at that moment, with `golive.md`'s edits in. Steps that send, enroll or write outside Clay come first, then those that save to Audiences, then those Greenware can't judge. Each line says why the step is there and what happens once the play is live:
 
 ```txt
-Not proven by a test: 3 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try what never ran on a few records first:
+Not proven by a test: 4 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:
   "Create account task": writes or sends outside Clay (create-object). Once live, it acts on real people
   "Tell the team": writes or sends outside Clay (send-message-to-channel-botname). Stays off after go-live: kill_switch is "off" and "Kill switch" asks for "on", and golive.md doesn't change that
-  "Look up the domain": calls a web address, and Greenware can't prove that it only reads. Once live, it runs for real people, whatever it does
+  "Save the result": writes to Audiences. Once live, it writes to real records in Audiences
+  "Look up the domain": calls a web address (GET https://api.example.com/v1/companies), and Greenware can't prove that it only reads. Once live, it runs for real people, whatever it does
 ```
 
-A step may already have run, in a test an older `gw` started. The line then says so, counted from Clay's own record of the runs, and so does one for a step that Build has taken out since: what it sent is still sent. Greenware notes before each test which steps it could run that may leave Clay, so it can say what the step did then:
+An HTTP step shows its method and address, so you can tell a webhook from a lookup. A login, a query, a webhook's path and anything that looks like a key are left out.
+
+Tests never take a step off this list, with one exception: a save to Audiences that a test ran as it is now, while nothing live in the workspace starts from Audiences.
+
+A function or a Claygent can change while the draft that calls it stays the same. When a step didn't send or write outside Clay in the last test and does now, Gate B says that first:
+
+```txt
+Changed since it was tested: "Suppression check" now sends or writes outside Clay. Find out in Clay who changed it and why before you approve
+...
+  "Suppression check": calls the table function t_suppress, whose column "Post it" writes or sends outside Clay (slack-send-message). It didn't send or write outside Clay when it was last tested, and now it does. Tests ran it for 12 test rows, but the function behind it (t_suppress) has changed since. Once live, it acts on real people
+```
+
+Approving reads Clay once more. If a step may now act outside Clay and Gate B didn't list it before, the approval stops and shows it ([what to do](/reference/troubleshooting#gate-b-clay-shows-something-gate-b-didnt-list-before)).
+
+A step may already have run, in a test an older `gw` started. The line then says so, counted from Clay's own record of the runs, and so does one for a step that sent and that Build has taken out since: what it sent is still sent. Greenware notes before each test which steps it could run that may leave Clay, so it can say what the step did then:
 
 ```txt
   "Create AE task": Already ran in tests, for 3 test rows: whatever it sent has already gone out. As it was then, it creates a rep task. It isn't in the draft any more
@@ -888,7 +903,7 @@ A step may already have run, in a test an older `gw` started. The line then says
 
 Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list the first time you open it.
 
-After Publish, `ops.md` has a **First live check** with the steps that never ran: pick two or three records you know, pause the trigger if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, pause the trigger if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
 
 Each line gives the reason Greenware had for not running the step. For a function or an agent that Clay doesn't show in full, it ends with the command that settles it. Gate A asks about the ones the plan reuses; one that Build added shows up here first:
 

@@ -242,6 +242,52 @@ test("one that only waits never keeps others out for long: what it waits for can
   }
 });
 
+/** A waiter's file as another gw left it: `since` seconds ago it began to wait. */
+const waiter = (name: string, use: string, since: number, more: object = {}) => {
+  const dir = join(d!.t.f.root, ".greenware", "locks", "drafts", "acme");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${name}.json`), JSON.stringify({ use, ids: [WF], pid: process.pid, host: hostName(), runId: name, startedAt: "2000-01-01T00:00:00Z", heartbeatAt: new Date().toISOString(), pidStart: procStartTime(process.pid), waiting: true, since: uptime() - since, ...more }));
+};
+
+test("one that has waited half a minute goes before every newcomer, however long that one waits; after three minutes it doesn't", () => {
+  d = liveDraft();
+  const test_ = (waitMs = 600) => holdDrafts(d!.t.f, "acme", "test", null, waitMs);
+  const passes = (h: ReturnType<typeof test_>) => { if (!("busy" in h)) h.release(); return !("busy" in h); };
+  // A short wait: the newcomer lets it go first for half of its own wait, then goes on.
+  waiter("edit", "edit", 5);
+  expect(passes(test_())).toBe(true);
+  waiter("edit", "edit", 31);
+  expect(passes(test_())).toBe(false);
+  waiter("edit", "edit", 181);
+  expect(passes(test_())).toBe(true);
+  // It stops nobody on another draft.
+  waiter("edit", "edit", 31);
+  expect(passes(holdDrafts(d.t.f, "acme", "test", ["wf_other"], 0))).toBe(true);
+});
+
+test("one that gives up keeps its place, and the same command run again takes it back", () => {
+  d = liveDraft();
+  const { f } = d.t;
+  const slow = holdDrafts(f, "acme", "test", [WF], 0);
+  if ("busy" in slow) throw new Error("nothing else holds it");
+  const edit = (who: string, waitMs = 5_000) => holdDrafts(f, "acme", "edit", [WF], waitMs, who);
+  expect(edit("play a")).toMatchObject({ busy: { use: "test" } });
+  const kept = () => holders().map((x) => JSON.parse(readFileSync(join(f.root, ".greenware", "locks", "drafts", "acme", x), "utf8"))).filter((h) => h.waiting);
+  const [first] = kept();
+  expect(kept()).toEqual([expect.objectContaining({ who: "play a", until: expect.any(Number) })]);
+  // The same command again: one place, and it is as old as the first try. One that hardly waited keeps none.
+  expect("busy" in edit("play a")).toBe(true);
+  expect(kept().map((h) => [h.who, h.since, h.startedAt])).toEqual([["play a", first.since, first.startedAt]]);
+  expect("busy" in edit("play b", 100)).toBe(true);
+  expect(kept()).toHaveLength(1);
+  slow.release();
+  // Its place stands for nobody else, and is gone once it had its turn.
+  const again = edit("play a");
+  expect("busy" in again).toBe(false);
+  if (!("busy" in again)) again.release();
+  expect(holders()).toEqual([]);
+});
+
 test("a gw killed while Clay works on its edit: the next test waits for the edit too, and reads the draft again", () => {
   // The edit's gw is this script's parent.
   d = liveDraft({ update: LATE('kill -9 $PPID; exit 1') });

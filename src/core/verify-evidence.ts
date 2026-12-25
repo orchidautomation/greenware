@@ -13,7 +13,6 @@ import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, row
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { recordRan } from "./test-guard.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
 
 /** The trigger types on the tested draft, from the engine-signed snapshot. */
@@ -151,7 +150,6 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   }
   const errors: string[] = [];
   const covered = new Set<string>();
-  const ran = new Set<string>();
   const real = new Set<string>();
   const byNode = new Map<string, Set<string>>();
   /** Rows by the trigger they entered through, the events Greenware made included: a finished run on a trigger's row started at that trigger. */
@@ -196,7 +194,6 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     covered.add(rowId);
-    for (const n of result.nodes ?? []) if (n.nodeId && n.status === "completed") ran.add(n.nodeId);
     const isReal = isRealOrigin(dataset.get(rowId)!) || signalRows.has(rowId);
     // An event Greenware made can support a verdict, but it is never one of the real records tested.
     if (!isReal && !made.has(rowId)) continue;
@@ -211,7 +208,6 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       byNode.set(n.nodeId, set);
     }
   }
-  recordRan(f, play, f.config.clay, [...ran].flatMap((id) => snap.draftNodes?.[id]?.hash ?? []));
   for (const id of feedback?.rowIds ?? []) if (!covered.has(id)) errors.push(`Gate feedback requires a fresh test run on row ${id}`);
   const contract = readJson(join(playDir(f, play), "contract.json"), Contract);
   // A play no trigger of which can supply real rows proves its node-test, code-test and graph-check assertions by the

@@ -20,14 +20,14 @@ import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { type DraftSteps, draftStepLines, draftSteps, madeEventRows, madeEventsNote, madeEventsText, NO_STEPS, testableCommand } from "./made-events.ts";
+import { type DraftSteps, draftStepLines, draftSteps } from "./gate-steps.ts";
+import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
-import { neverRunForReal } from "./first-live-check.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
@@ -416,7 +416,7 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
-  /** Workflows: the steps no test of something invented ran through, and those that stay off after go-live. */
+  /** Workflows and functions: every step that may send or write, or that Greenware can't judge, with what its tests say of it (ORCHID-752). */
   draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
@@ -441,8 +441,6 @@ export interface GateBReport {
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
   planGraph?: { source: "table"; differences: string[] };
-  /** Steps that may send or write outside Clay, which no test ran for real, each with the reason (ORCHID-752). */
-  neverRun?: { id: string; name: string; why: string }[];
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
@@ -520,7 +518,6 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   const madeText = play && madeRows.length ? madeEventsText(f, play, madeRows) : null;
   const madeNote = play?.deliverable === "workflow" ? madeEventsNote(f, play) : null;
   const auditValue = audit.value;
-  const neverRun = play ? neverRunForReal(f, play).map(({ id, name, why }) => ({ id, name: oneLine(name).slice(0, 100), why })) : [];
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
@@ -536,7 +533,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
-    ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
+    ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
@@ -553,7 +550,6 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ],
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),
-    ...(neverRun.length ? { neverRun } : {}),
     ...(play?.deliverable === "workflow" ? { standards: gateBStandards(f, ref) } : {}),
     ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences } } : {}),
   };
@@ -573,7 +569,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
-  for (const x of draftStepLines(r.draftSteps ?? NO_STEPS, r.neverRun, !r.draftSteps)) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
+  for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

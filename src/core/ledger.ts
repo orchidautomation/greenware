@@ -31,6 +31,16 @@ export interface LeavingStep {
   sends?: true;
 }
 
+/** What the test guard found of a step that calls a function or an agent, or that writes, when a test was asked for (ORCHID-752). Gate B compares it with what the step is by then. */
+export interface JudgedStep {
+  id: string;
+  /** Its own settings and wiring, and what Clay showed of each function and agent behind it (draft-reach.ts, stepsNow). */
+  step: string;
+  behind?: Record<string, string>;
+  /** `inside`: it wrote nothing. `saves`: only to Audiences. `leaves`: it might leave Clay when nothing holds it off. */
+  was: "inside" | "saves" | "leaves";
+}
+
 export interface LedgerCall {
   ts: string;
   play: string | null;
@@ -56,6 +66,8 @@ export interface LedgerCall {
   started?: string[] | null;
   /** On a test: the steps it could run that may leave Clay, as the draft was then. Absent when the draft couldn't be read, and from an older gw. */
   leaves?: LeavingStep[];
+  /** On a test, refused ones too: what those steps were then. */
+  judged?: JudgedStep[];
 }
 
 export interface LedgerStart {
@@ -74,7 +86,7 @@ export interface LedgerStart {
   start?: string | null;
   /** After this the call can no longer be running: clayx's own time limit plus a margin. */
   deadline: string;
-  starts?: { leaves?: LeavingStep[] };
+  starts?: { leaves?: LeavingStep[]; judged?: JudgedStep[] };
 }
 
 export type ResolutionOutcome = "happened" | "did-not-happen";

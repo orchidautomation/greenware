@@ -4,7 +4,7 @@ import { loadApproval } from "./gates.ts";
 import { measuredLine } from "./credits.ts";
 import { writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
-import { firstLiveCheck } from "./first-live-check.ts";
+import { firstLiveCheck } from "./gate-steps.ts";
 import { playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 

@@ -15,7 +15,9 @@ import { bootId, hostName, leaseExpiry, newRunId, pidAlive, procStartTime } from
  * Tests don't stop tests, and edits don't stop edits. Each holder has a file of its own, written before it looks for
  * others, so of a test and an edit that start together at least one sees the other. A test's file stays while it waits
  * for edits already being sent, and an edit steps back for it. One that waits says so in its file, and a newcomer of the
- * other kind lets it go first (YIELD_MS), so tests that follow each other closely never keep an edit out.
+ * other kind lets it go first (YIELD_MS), so tests that follow each other closely never keep an edit out. One that has
+ * waited half a minute goes before every newcomer (turnOf), and keeps its place while its command is run again, so plays
+ * that test without a pause don't keep it out either.
  *
  * A call without a clear answer (it timed out, the network failed, or its `gw` was killed) may still reach Clay, so what
  * it held stays held for SETTLE_S more. One that lands later still is seen only by the guard's own two reads.
@@ -34,7 +36,11 @@ const Holder = z.object({
   bootId: z.string().optional(), pidStart: z.string().nullish(),
   /** It holds nothing yet: it waits for the other kind. */
   waiting: z.boolean().optional(),
-  /** Its call ended without a clear answer: it holds until this many seconds after the machine started, whatever its process does. */
+  /** Whose command this is, so the same one, run again, takes its place back. */
+  who: z.string().optional(),
+  /** When it began to wait, in seconds after the machine started, first try included. */
+  since: z.number().optional(),
+  /** Its call ended without a clear answer, or it gave up waiting and keeps its place: it holds until this many seconds after the machine started, whatever its process does. */
   until: z.number().optional(),
 });
 type Holder = z.infer<typeof Holder>;
@@ -55,6 +61,12 @@ const POLL_MS = 100;
 export const SETTLE_S = 30;
 /** The longest a newcomer lets one that already waits go first. What that one waits for can take ten minutes, and nobody else should. */
 const YIELD_MS = 10_000;
+
+/** After this long a waiter goes before every newcomer, until TURN_ENDS_S: what it waits for may be a call of ten minutes. */
+const TURN_S = 30;
+const TURN_ENDS_S = 180;
+const KEEPS_MS = 5_000;
+const turnOf = (h: Holder): boolean => h.host === hostName() && h.since !== undefined && uptime() - h.since >= TURN_S && uptime() - h.since < TURN_ENDS_S;
 
 const folder = (f: Pick<Factory, "root">, client: string) => join(f.root, ".greenware", "locks", "drafts", client);
 
@@ -121,8 +133,22 @@ function parsed(text: string): unknown {
   }
 }
 
-/** Holds these drafts of a client (null: all of them) for a test or an edit, waiting up to `waitMs` for the other kind. */
-export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftUse, ids: readonly string[] | null, waitMs: number): DraftHold | { busy: Holder } {
+/** The place this command kept when it last gave up, with its file. */
+function placeOf(dir: string, who: string): { path: string; startedAt: string; since: number } | null {
+  for (const name of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+    try {
+      const h = Holder.parse(JSON.parse(readFileSync(join(dir, name), "utf8")));
+      if (h.who === who && h.waiting && h.until !== undefined && h.since !== undefined && stateOf(h) === "holds") return { path: join(dir, name), startedAt: h.startedAt, since: h.since };
+    } catch {} // released or replaced while this looked
+  }
+  return null;
+}
+
+/**
+ * Holds these drafts of a client (null: all of them) for a test or an edit, waiting up to `waitMs` for the other kind.
+ * `who` names the command: one that gives up keeps its place for SETTLE_S, and takes it back when it is run again.
+ */
+export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftUse, ids: readonly string[] | null, waitMs: number, who?: string): DraftHold | { busy: Holder } {
   const dir = folder(f, client);
   mkdirSync(dir, { recursive: true });
   const runId = newRunId();
@@ -135,8 +161,14 @@ export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftU
     use, ids: ids && [...ids], pid: process.pid, host: hostName(), runId, startedAt: new Date(now).toISOString(),
     // A call blocks its own process, so nothing refreshes this: another machine counts from the end of the longest call.
     heartbeatAt: new Date(now + LONGEST_MS).toISOString(),
-    bootId: bootId(), pidStart: procStartTime(process.pid),
+    bootId: bootId(), pidStart: procStartTime(process.pid), since: uptime(), ...(who ? { who } : {}),
   };
+  const place = who ? placeOf(dir, who) : null;
+  if (place) {
+    holder.startedAt = place.startedAt;
+    // One that has had its turn waits for the next.
+    if (uptime() - place.since < TURN_ENDS_S) holder.since = place.since;
+  }
   const write = () => put(path, holder);
   let over = false;
   const release = (unclear = false) => {
@@ -150,12 +182,13 @@ export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftU
   try {
     holder.waiting = true;
     write();
+    if (place) rmSync(place.path, { force: true });
     for (let waited = false; ; ) {
       const found = others(dir, use, ids);
       const holds = found.find((h) => !h.waiting);
       if (!holder.waiting && !holds) return { waited, narrow: (to) => { holder.ids = [...to]; write(); }, release };
       if (holder.waiting) {
-        const ahead = performance.now() - from < yieldMs && found.some((h) => h.waiting && first(h));
+        const ahead = found.some((h) => h.waiting && first(h) && (performance.now() - from < yieldMs || turnOf(h)));
         // A test holds from here on, also while an edit that is being sent goes on, so no new edit starts.
         if (!ahead && (use === "test" || !holds)) {
           holder.waiting = undefined;
@@ -167,7 +200,9 @@ export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftU
         write();
       }
       if (late()) {
-        rmSync(path, { force: true });
+        // One that hardly waited has no place to keep.
+        if (who && waitMs >= KEEPS_MS) put(path, { ...settling(holder), waiting: true });
+        else rmSync(path, { force: true });
         return { busy: holds ?? found[0]! };
       }
       Bun.sleepSync(Math.min(POLL_MS, waitMs));

@@ -177,7 +177,7 @@ Every Clay call goes through `clayx` (`src/clay/`), the only path to the officia
 - allows each stage only its classes (the table above). The planner can't build; the builder can't publish.
 - asserts the client's pinned workspace on every non-read call.
 - limits workflow writes and spend to the play's own workflows, and holds every spend call to `maxCreditsPerPlay`, on what Clay metered: one row first, then as many as the costliest measured run says fit, and nothing new while an earlier test run is unfinished. A fix to one node is re-tested from a run Verify already made (`nodes test … --source-run <run> --from-here`, Clay CLI 1.32): only that node and what follows it run, so the nodes above it aren't paid for again.
-- refuses every test that could send a message, enroll a contact or write outside Clay, for any row and whoever asks. A write behind a live-run check that the draft holds shut is tested up to that check. Gate B lists the steps [no test proves](/guides/running-plays#steps-no-test-proves).
+- refuses every test that could send a message, enroll a contact or write outside Clay, for any row and whoever asks. A write behind a live-run check that the draft holds shut is tested up to that check. Gate B lists the steps [no test proves](/guides/running-plays#steps-no-test-proves), as Clay shows them at that moment, and says first when one began to send after it was tested.
 - writes every call to the client's ledger and the play's events.
 
 See the [security model](/reference/security).

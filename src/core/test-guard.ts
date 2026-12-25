@@ -3,12 +3,12 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
+import { type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepsNow, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
-import type { PlayRef } from "./play.ts";
+import type { JudgedStep } from "./ledger.ts";
 
 /**
  * The test guard (ORCHID-752): no test Greenware starts can send a message, enroll a contact or write to a system
@@ -92,11 +92,8 @@ export interface TestGuard {
   ownRun: (runId: string) => boolean;
   /** `--inputs` as an object; undefined when it can't be read here. */
   inputs: (value: string) => unknown;
-  /**
-   * Told what is known of the draft's steps, by fingerprint: those that write nothing, why another may not run in a
-   * test, and those that save to Audiences, which count once a run shows that the step ran.
-   */
-  judged?: (proven: string[], refused: Record<string, string>, saves: Record<string, string>) => void;
+  /** Told what the draft's steps are now, whatever comes of the call: Gate B compares them with what they are by then. */
+  judged?: (steps: JudgedStep[]) => void;
   /** Another rule on the same draft, asked once nothing in it can leave Clay. `read` answers with the draft judged here. */
   also?: (read: ReadJson) => TestRefusal | null;
 }
@@ -155,19 +152,12 @@ export function testRefusal(call: TestCall, guard: TestGuard): TestRefusal | nul
   const refusedNow = leaving(writes, facts);
   const outside = perStep(before, refusedNow);
   const retry = missed;
-  // Gate B lists what no test ran for real, with the reason. A step whose own test could leave Clay stays on that list,
-  // whatever holds it off here. One that writes to Audiences leaves it once a run shows that it ran (recordRan).
-  const proven: string[] = [];
-  const refused: Record<string, string> = {};
-  const saves: Record<string, string> = {};
-  for (const n of before.nodes.filter((x) => x.nodeType !== "trigger")) {
-    const own = stepWrites(before, idOf(n), false, facts);
-    const why = perStep(before, own?.filter(leavesClay) ?? [])[0]?.why ?? outside.find((x) => x.id === idOf(n))?.why;
-    if (own && !own.length) proven.push(nodeFingerprint(n));
-    else if (own && why) refused[nodeFingerprint(n)] = why;
-    else if (own && writes.some((w) => w.id === idOf(n))) saves[nodeFingerprint(n)] = perStep(before, own)[0]!.why;
-  }
-  guard.judged?.(proven, refused, saves);
+  guard.judged?.(stepsNow(before, facts).flatMap(({ id, step, behind, writes: own }): JudgedStep[] => {
+    const hasBehind = Object.keys(behind).length > 0;
+    // A step that writes nothing and calls nothing that could change without it has nothing to compare.
+    if (!own.length && !hasBehind) return [];
+    return [{ id, step, ...(hasBehind ? { behind } : {}), was: own.some(leavesClay) ? "leaves" : own.length ? "saves" : "inside" }];
+  }));
   if (outside.length) return writesOutside(before, wf, scope, outside, call, retry, refusedNow);
   const other = guard.also?.((args) => (args.join(" ") === graphOf(wf).join(" ") ? before : facts.read(args)));
   if (other) return other;
@@ -329,51 +319,10 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// What the guard has proven, for Gate B
-
-/**
- * What is known of a play's steps, by fingerprint, as the newest judgment or run left it: `steps` need no first live
- * check, `refused` do, with the reason. No step is in both. `waits` are those of `refused` that only wait for a run.
- */
-export const ProvenSteps = z.object({ play: z.string(), mode: z.string(), steps: z.array(z.string()), refused: z.record(z.string(), z.string()).optional(), waits: z.array(z.string()).optional(), mac: z.string().optional() });
+// Published versions, kept
 
 /** One published version's graph, as Clay answered. */
 export const CachedVersion = z.object({ workspaceId: z.string(), workflowId: z.string(), snapshotId: z.string(), answer: z.unknown(), mac: z.string().optional() });
-
-const provenPath = (f: Factory, ref: PlayRef, mode: string) => join(f.root, ".greenware", "test-guard", mode, ref.client, `${ref.id}.json`);
-
-/** What the guard recorded of this play's steps. Anything unreadable or unsigned is nothing. */
-export function judgedSteps(f: Factory, ref: PlayRef, mode: string = f.config.clay): { proven: ReadonlySet<string>; refused: ReadonlyMap<string, string>; waits: ReadonlySet<string> } {
-  const none = { proven: new Set<string>(), refused: new Map<string, string>(), waits: new Set<string>() };
-  try {
-    const record = JSON.parse(readFileSync(provenPath(f, ref, mode), "utf8")) as Record<string, unknown>;
-    const { data } = ProvenSteps.safeParse(record);
-    if (!data || !verifyRecord(f.root, record) || data.play !== `${ref.client}/${ref.id}` || data.mode !== mode) return none;
-    return { proven: new Set(data.steps), refused: new Map(Object.entries(data.refused ?? {})), waits: new Set(data.waits ?? []) };
-  } catch {
-    return none;
-  }
-}
-
-/**
- * Records a judgment. The newest one wins: a step keeps its fingerprint when the function it calls is published again,
- * and that version may send. A step that `saves` to Audiences stays listed until a run shows that it ran.
- */
-export function recordJudged(f: Factory, ref: PlayRef, mode: string, steps: readonly string[], refused: Readonly<Record<string, string>>, saves: Readonly<Record<string, string>> = {}): void {
-  const held = judgedSteps(f, ref, mode);
-  const waiting = Object.entries(saves).filter(([s]) => !held.proven.has(s)).map(([s, w]) => [s, `${w}, and no test has run it yet`] as const);
-  const why = { ...Object.fromEntries(waiting), ...refused };
-  if (steps.every((s) => held.proven.has(s)) && Object.entries(why).every(([s, w]) => held.refused.get(s) === w)) return;
-  const now = new Set(steps);
-  mkdirSync(join(provenPath(f, ref, mode), ".."), { recursive: true });
-  writeSignedRecord(f, provenPath(f, ref, mode), "test-guard proof", { play: `${ref.client}/${ref.id}`, mode, steps: [...new Set([...held.proven, ...steps])].filter((s) => !Object.hasOwn(why, s)), refused: Object.fromEntries([...held.refused, ...Object.entries(why)].filter(([s]) => !now.has(s))), waits: [...new Set([...held.waits].filter((s) => !Object.hasOwn(refused, s)).concat(waiting.map(([s]) => s)))].filter((s) => !now.has(s)) });
-}
-
-/** The steps Clay's own record of a finished run says ran, by fingerprint. It settles only those that waited for one: a run from before a refusal never undoes it. */
-export const recordRan = (f: Factory, ref: PlayRef, mode: string, steps: readonly string[]): void => {
-  const { waits } = judgedSteps(f, ref, mode);
-  recordJudged(f, ref, mode, steps.filter((s) => waits.has(s)), {});
-};
 
 /** A published version never changes, so its graph is read once. Signed, in the factory's private folder: a changed file is read again from Clay. */
 export function cachedSnapshots(f: Factory, workspaceId: string, read: ReadJson): ReadJson {
