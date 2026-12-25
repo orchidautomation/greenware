@@ -6,7 +6,7 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
-import { ClayTwin } from "../src/clay/twin.ts";
+import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
@@ -467,6 +467,34 @@ describe("on simulated Clay", () => {
     expect(refused(verifyCall(play, ["workflows", "nodes", "test", wf, node, "--source-run", run, "--inputs", '{"employer":"Invented Co"}'])).code).toBe("made_event_write");
     // The run's own results are the person's event, which did happen.
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, node, "--source-run", run]).stderr).not.toContain("made_event_write");
+  });
+
+  // The security review of #340: nothing here is invented, so only the test guard can refuse it (ORCHID-752).
+  test("a person's own event doesn't clear a write that nothing holds off: its run is no source for the step's own test, nor for a path to it", async () => {
+    const { play, wf, first } = await built("theirs");
+    expect(manageTestData(t.f, play, { operation: "add", rows: signalEventRows(JSON.stringify([{ fields: { recordId: 101, domain: "northwind.example" }, signal: { type: "News" } }])), confirmed: false, signalEvents: true }).exitCode).toBe(0);
+    const row = twin(["workflows", "test-data", "list", wf]).data[0].id;
+    expect(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row]).exitCode).toBe(0);
+    const run = twin(["workflows", "runs", "list", wf]).data[0].runId;
+    verifyCall(play, ["workflows", "runs", "get", run, "--wait", "5"]);
+    const before = first();
+    const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(before)]).nodeId;
+    const calls = () => (existsSync(outsideCallsPath(t.f.root)) ? readFileSync(outsideCallsPath(t.f.root), "utf8").trim().split("\n").filter(Boolean) : []);
+    for (const stage of ["build", "verify"] as const) {
+      for (const how of [[task], [task, "--from-here"], [before, "--from-here"]]) {
+        const [node, ...rest] = how as [string, ...string[]];
+        const e = refused(clayx(["workflows", "nodes", "test", wf, node, "--source-run", run, ...rest], { factory: t.f, client: loadClient(t.f, "acme"), play, stage, mode: "twin" }));
+        expect({ stage, how, code: e.code, message: e.message }).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining('the step "Create AE task"') });
+      }
+    }
+    expect(refused(verifyCall(play, ["workflows", "test-data", "run", wf, "--rows", row])).code).toBe("test_writes_outside");
+    expect(calls()).toEqual([]);
+    expect(twin(["workflows", "runs", "list", wf]).data).toHaveLength(1);
+    // The step before it still tests on that same run.
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, before, "--source-run", run]).exitCode).toBe(0);
+    // Without the guard the step would really write, and the simulator's record of it would show that.
+    twin(["workflows", "nodes", "test", wf, task, "--source-run", run]);
+    expect(calls()).toHaveLength(1);
   });
 
   // Review scene 4: only the signal trigger was checked.

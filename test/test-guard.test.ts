@@ -110,6 +110,9 @@ test("a draft with a CRM write and a Slack step: every command that would run th
   expect(e.details.outsideSteps.map((s: Json) => s.id)).toEqual([crm, slack]);
   expect(e.details.testInstead).toEqual([`gw clay workflows nodes test ${d.wf} ${enrich} --inputs '<json>'`, `gw clay workflows nodes get ${d.wf} ${crm}`, `gw clay workflows nodes get ${d.wf} ${slack}`]);
   expect(e.details.hint).toContain("not run for real");
+  // Both say what verify.md says about the live-run check.
+  expect(e.details.hint).toContain("off only when the draft itself fixes that value, not when the row or a workflow input decides it");
+  expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, slack, "--inputs", "{}"], d.verify)).details.hint).toContain("A test of one step skips the live-run check before a write, so never test the writing step itself");
   // Each of those commands works as written, so Verify needs nobody.
   expect(clayx(["workflows", "nodes", "test", d.wf, enrich, "--inputs", '{"domain":"a.example"}'], d.verify).exitCode).toBe(0);
   const shown = clayx(["workflows", "nodes", "get", d.wf, slack], d.verify);
