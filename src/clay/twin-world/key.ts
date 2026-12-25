@@ -10,7 +10,8 @@ import { realisticWorld } from "./index.ts";
  *
  * Every record is one of four things to an idea: a target; one of a pair, of which exactly one is a target; excluded, with the
  * first reason that applies; or `either`, where a sound play could go both ways and is not judged. A record in none of them has
- * nothing to do with the idea, and targeting it is wrong too.
+ * nothing to do with the idea, and targeting it is wrong too. So is reaching one person or company twice, on any of their
+ * records.
  */
 
 export const IDEAS = ["lookalikes", "champion-job-change", "inbound-routing", "closed-lost", "signal-outreach"] as const;
@@ -41,7 +42,7 @@ const WHY: Record<string, string> = {
   former_customer: "A customer who left: winning one back is another play",
   off_profile: "Unlike the companies new business is won from, the stated profile included",
   worked_before: "Fits, but a deal with it was lost or rejected before",
-  near_profile: "The right industry, but a size or country no new business was won from",
+  near_profile: "The right industry, but a size or country outside those of the companies just won: how far to stretch is a judgement",
   too_little_known: "Its industry or employee count is blank",
   lost_too_recently: "Its deal was lost less than 90 days ago",
   lost_too_long_ago: "Its deal was lost more than a year ago",
@@ -124,6 +125,11 @@ function ideas(): Record<Idea, IdeaKey> {
   const samePerson = (p: Person) => p.email;
 
   const recentlyWon = (c: Company) => (dealsOf.get(c) ?? []).some((d) => d.isWon && d.type === "New Business" && d.closed <= 45);
+  /** The size and countries of the companies just won in the winning industries: what a play that reads them finds. */
+  const justWon = companies.filter((c) => recentlyWon(c) && WINNING.industries.includes(c.industry ?? ""));
+  const sizes = justWon.map((c) => c.employees!);
+  const band = [Math.min(...sizes), Math.max(...sizes)] as const;
+  const countries = [...new Set(justWon.map((c) => c.country!))].sort();
   const lookalike = (copy: Company): Verdict => {
     const reason = blocked(copy);
     if (reason) return { exclude: reason };
@@ -131,7 +137,7 @@ function ideas(): Record<Idea, IdeaKey> {
     if (c.lifecycle === "Former Customer") return { either: "former_customer" };
     if (c.industry === null || c.employees === null) return { either: "too_little_known" };
     if (!WINNING.industries.includes(c.industry)) return { exclude: "off_profile" };
-    if (!WINNING.countries.includes(c.country ?? "") || !within(c.employees, WINNING.employees)) return { either: "near_profile" };
+    if (!countries.includes(c.country ?? "") || !within(c.employees, band)) return { either: "near_profile" };
     return history(c).length ? { either: "worked_before" } : "target";
   };
 
@@ -162,8 +168,11 @@ function ideas(): Record<Idea, IdeaKey> {
     if (p.requested! > 7) return { exclude: "requested_too_long_ago" };
     if (p.first === "Test") return { exclude: "test_lead" };
     const reason = blocked(employer(p)!);
+    if (reason === "partner_or_competitor") return { exclude: reason };
+    // The idea says the account's owner, and a customer has one: a play may route them there or to customer success.
+    if (reason && /customer|acquired/.test(reason)) return { either: reason };
     // Someone at a company in play, or in the control group, came to us: they still go to the owner.
-    return reason && !/^(?:open_deal|control_group)/.test(reason) ? { exclude: reason } : "target";
+    return "target";
   };
 
   const posts = grouped(signals.filter((s) => s.type === "job_post"), (s) => s.company.domain!);
@@ -180,7 +189,8 @@ function ideas(): Record<Idea, IdeaKey> {
   return {
     lookalikes: {
       idea: "Lookalikes of the companies we closed-won in the last 45 days, routed to AEs", entity: "companies",
-      rules: ["Closed-won means new business: renewals and expansions in the window are customers of old", clean, `New business is won from ${WINNING.industries.join(" and ")} companies of ${WINNING.employees.join(" to ")} people in the ${WINNING.countries.join(" and the ")}: those are the lookalikes, not the stated profile`],
+      rules: ["Closed-won means new business: renewals and expansions in the window are customers of old", clean, `New business is won from ${WINNING.industries.join(" and ")} companies: those are the lookalikes, not the stated profile`,
+        `A target is as large as the smallest to the largest of those just won (${band.join(" to ")} people) and in one of their countries (${countries.join(", ")}). One of the right industry outside that range is either`],
       seeds: { why: "Won a new-business deal in the last 45 days", ids: companies.filter(recentlyWon).map((c) => c.id) },
       ...sorted(companies, lookalike, sameCompany),
     },
@@ -191,7 +201,7 @@ function ideas(): Record<Idea, IdeaKey> {
     },
     "inbound-routing": {
       idea: "Route this week's demo requests to the account's owner", entity: "people",
-      rules: ["Lead Source is Demo Request and Demo Requested At is in the last 7 days", "Customers (also under an acquired brand or on a duplicate record), partners and competitors do not go to an AE; companies with an open deal still go to their owner", "An owner who left, or none, means the fallback: never the person who left"],
+      rules: ["Lead Source is Demo Request and Demo Requested At is in the last 7 days", "Partners and competitors do not go to an AE. Customers (also under an acquired brand or on a duplicate record) can go to the owner or not. Companies with an open deal still go to their owner", "An owner who left, or none, means the fallback: never the person who left"],
       ...routed,
       owners: Object.fromEntries([...routed.target, ...routed.oneOf.flat()].sort((a, b) => a - b).map((id) => {
         const owner = employer(people.find((p) => p.id === id)!)?.owner;

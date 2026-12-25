@@ -7,12 +7,13 @@
  *   bun scripts/twin-world.ts score <idea> --records <file.json>     score these records: ids, domains, emails, or
  *                                                                {"record": …, "owner": "<CRM user id>" or null}
  *
- * `score` reads the factory in GW_HOME, prints the comparison as JSON, and exits 1 unless the play is right.
+ * `score --play` reads the factory in GW_HOME. It can't score lookalikes or check routing: use --records for those.
+ * Both print the comparison as JSON, and exit 1 unless the play is right, or 2 when it can't be scored.
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { answerKey, IDEAS, type Idea, keyText } from "../src/clay/twin-world/key.ts";
-import { KEY_PATH, playRecords, score, type Targeted } from "../src/clay/twin-world/score.ts";
+import { KEY_PATH, parseRecords, type Score, score, scorePlay } from "../src/clay/twin-world/score.ts";
 import { loadFactory } from "../src/core/factory.ts";
 
 const [command, idea, from, value] = process.argv.slice(2);
@@ -30,14 +31,14 @@ if (command === "key") {
 } else if (command === "score") {
   if (!IDEAS.includes(idea as Idea)) stop(`score needs an idea: ${IDEAS.join(", ")}`);
   if (!value || (from !== "--play" && from !== "--records")) stop("score needs --play <client>/<play> or --records <file.json>");
-  let records: Targeted[];
-  if (from === "--records") records = JSON.parse(readFileSync(value, "utf8")) as Targeted[];
-  else {
-    if (!process.env.GW_HOME) stop("Set GW_HOME to the factory that holds the play");
-    const [client = "", play = ""] = value.split("/");
-    records = playRecords(loadFactory(process.env.GW_HOME), { client, id: play });
+  if (from === "--play" && !process.env.GW_HOME) stop("Set GW_HOME to the factory that holds the play");
+  const [client = "", play = ""] = value.split("/");
+  let result: Score;
+  try {
+    result = from === "--records" ? score(idea as Idea, parseRecords(readFileSync(value, "utf8"))) : scorePlay(idea as Idea, loadFactory(process.env.GW_HOME!), { client, id: play });
+  } catch (e) {
+    stop((e as Error).message);
   }
-  const result = score(idea as Idea, records);
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.pass ? 0 : 1);
 } else stop("usage: bun scripts/twin-world.ts key [--check] | score <idea> --play <client>/<play> | score <idea> --records <file.json>");

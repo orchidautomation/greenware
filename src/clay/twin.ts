@@ -18,7 +18,7 @@ import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type Fie
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
-import { REALISTIC, startingState, worldOf, worldRead } from "./twin-world/index.ts";
+import { REALISTIC, savedWorkspace, startingState, worldOf, worldRead } from "./twin-world/index.ts";
 
 /**
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
@@ -614,8 +614,13 @@ export class ClayTwin {
   /** A new twin state starts empty unless GW_TWIN_WORKSPACE is seeded or realistic; a saved state keeps the workspace it began with. */
   private load(): State {
     if (existsSync(this.statePath())) return readJson(this.statePath(), State);
-    const workspace = ["seeded", REALISTIC].find((w) => w === process.env.GW_TWIN_WORKSPACE) ?? "empty";
+    const workspace = this.workspaceKind();
     return State.parse({ workspace, ...startingState(workspace) });
+  }
+  /** Which workspace this login's calls answer from, without reading the rest of its state. */
+  private workspaceKind(): State["workspace"] {
+    const wanted = existsSync(this.statePath()) ? savedWorkspace(this.statePath()) : process.env.GW_TWIN_WORKSPACE;
+    return (["seeded", REALISTIC] as const).find((w) => w === wanted) ?? "empty";
   }
   private save(s: State) {
     writeJson(this.statePath(), s);
@@ -1009,7 +1014,7 @@ export class ClayTwin {
       activeCliVersion = this.options.cliVersion ?? PINNED_CLAY_VERSION;
       let leaveWorld = () => {};
       try {
-        leaveWorld = enterWorld(worldOf(this.load().workspace));
+        leaveWorld = enterWorld(worldOf(this.workspaceKind()));
         return this.guarded(args, cwd, scenario);
       } catch (e) {
         if (!(e instanceof CodeUnavailable)) throw e;
@@ -1259,8 +1264,7 @@ export class ClayTwin {
     if (parsed && "error" in parsed) return fail(2, "validation_error", parsed.error);
     // A command a later CLI added is answered only by a twin of a version whose recording has it.
     if (!parsed && (ADDED_IN_1_32.has(key) || RECORDED_ONLY.has(key))) return null;
-    const start = this.load();
-    const own = start.workspace === REALISTIC && scenario !== "no-audiences" ? worldRead(key, { flag: (name) => flag(args, name), audiences: start.audiences }) : undefined;
+    const own = this.workspaceKind() === REALISTIC && scenario !== "no-audiences" ? worldRead(key, { flag: (name) => flag(args, name), audiences: () => this.load().audiences }) : undefined;
     if (own) return ok(own);
     if (Object.hasOwn(resourceCommands, key)) return this.resource(key, args.slice(path.length), cwd, resourceCommands[key]!);
     if (LIFECYCLE_COMMANDS.has(key)) return this.lifecycle(key, args, path.length, cwd);

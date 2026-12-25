@@ -211,6 +211,8 @@ What it holds that catches a play out:
 
 Every name is made up and every address ends in `.example`. The sample play and `gw demo` reuse an audience only the `seeded` workspace has, so run them there.
 
+It refuses a search it can't answer honestly. Whether Clay counts a blank as different from a value isn't recorded, so `audf_experiment != "control"` ends in `twin_unsupported`, because the field is blank on most companies. Say which you mean: `(audf_experiment is_null or audf_experiment != "control")` keeps the blanks, and `is_not_null and` leaves them out.
+
 Two limits. An audience trigger's test rows come from all of the workspace's companies or people, whichever audience the trigger names, so add the rows you want with `workflows test-data add --rows`. And a write changes no record, as everywhere on the twin.
 
 **What a run on the twin computes, and what it makes up.** A test run follows your graph and records every step, so Verify can check the route a row took with `gw clay workflows runs steps <workflowId> <runId>`:

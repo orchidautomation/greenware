@@ -59,7 +59,12 @@ GW_HOME=<factory> bun scripts/twin-world.ts score closed-lost --play acme/<play>
 bun scripts/twin-world.ts score inbound-routing --records reached.json   # [{"record": "<email, domain or id>", "owner": "<CRM user id>"}, …]
 ```
 
-It prints `pass`, `precision`, `recall`, and each missed, wrong or misrouted record with the reason, and exits 1 unless the play is right. `--play` can't see what the workflow drops after its trigger; use `--records` for such a play. Records not in the workspace, such as net-new companies, are listed as `unknown` and not judged.
+It prints `pass`, `precision`, `recall`, and each missed, wrong or misrouted record with the reason. It exits 0 when the play is right, 1 when it isn't, and 2 when it can't be scored.
+
+- **Give every row the play sent, repeats included.** Reaching a person or company twice is wrong, on any of their records. So is an id the workspace doesn't hold. An email or domain it doesn't hold is `unknown` and stops a pass.
+- **`inbound-routing` needs an `owner` on every row:** the CRM user id it went to, or `null` for the fallback. `--play` can't see who got each person, so it says routing was not checked and never passes.
+- **`lookalikes` needs `--records`.** Its saved audience is the won customers it starts from. Companies it found that the workspace doesn't hold are listed as `netNew` and not judged.
+- **`--play` can't see what the workflow drops after its trigger.** Use `--records` for such a play.
 
 Everything is generated from a fixed seed, so a change to `generate.ts` moves record ids. After one, run `bun scripts/twin-world.ts key` and read the diff; `test/twin-world.test.ts` fails while the key is out of date. The key is for scoring: never put it, or what it says, where a stage agent reads.
 

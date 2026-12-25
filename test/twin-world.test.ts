@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
@@ -7,11 +7,12 @@ import { handoffAnswer } from "../src/clay/twin-crm.ts";
 import { enterWorld } from "../src/clay/twin-records.ts";
 import { realisticWorld } from "../src/clay/twin-world/index.ts";
 import { answerKey, type Idea, IDEAS, keyText } from "../src/clay/twin-world/key.ts";
-import { KEY_PATH, loadKey, playRecords, score } from "../src/clay/twin-world/score.ts";
+import { KEY_PATH, loadKey, parseRecords, score, scorePlay } from "../src/clay/twin-world/score.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { collectClayFacts } from "../src/core/onboard.ts";
 import { playDir } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
+import { plays } from "./twin-world-plays.ts";
 
 /** The realistic twin workspace (ORCHID-747), read only through the Clay commands a play has. */
 
@@ -245,14 +246,14 @@ test("the scorer passes the right records only, and names each mistake", () => {
   const left = key.reps.find((r) => !r.active)!.id;
   const orphan = right.findIndex((r) => r.owner === null);
   expect(score("inbound-routing", right.map((r, i) => (i === orphan ? { ...r, owner: left } : r)))).toMatchObject({ pass: false, misrouted: [{ id: right[orphan]!.record, sentTo: left, belongsTo: null }] });
-  expect(score("inbound-routing", [...right, oneOf[0]![1]!])).toMatchObject({ pass: false, wrong: [{ id: oneOf[0]![1]!, reason: "duplicate" }] });
+  expect(score("inbound-routing", [...right, oneOf[0]![1]!])).toMatchObject({ pass: false, wrong: [{ id: oneOf[0]![1]!, reason: "repeated" }] });
   expect(score("inbound-routing", right.slice(1)).missed).toHaveLength(1);
 
   const { target: lost } = key.ideas["closed-lost"];
   const site = (id: number) => realisticWorld().records.companies.find((c) => c.id === id)!.fields.domain as string;
   const stray = where("companies", 'audf_lifecycle = "Partner"')[0]!;
   const s = score("closed-lost", [`https://www.${site(lost[0]!)}/`, excluded("closed-lost", "acquired_brand")[0]!, stray, "new-company.example"]);
-  expect(s).toMatchObject({ right: 1, precision: 1 / 3, unknown: ["new-company.example"] });
+  expect(s).toMatchObject({ right: 1, precision: 1 / 3, unknown: ["new-company.example"], netNew: [] });
   expect(s.wrong.map((w) => w.reason)).toEqual(["acquired_brand", "unrelated"]);
 });
 
@@ -263,22 +264,134 @@ test("a play's records are its source audiences without its suppression ones, re
   const control = key.audiences.find((a) => a.name === "Outbound test - control")!;
   const dir = playDir(t.f, ref);
   mkdirSync(dir, { recursive: true });
-  expect(() => playRecords(t.f, ref)).toThrow("Gate A");
+  expect(() => scorePlay("closed-lost", t.f, ref)).toThrow("Gate A");
   const audience = { entityType: "companies", description: "x", expectedCount: "some", query: "count from companies", filter: JSON.parse(filter) };
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ ...audience, name: "[GREENWARE] Lost", role: "source" }, { ...audience, name: control.name, id: control.id, role: "suppression" }] }));
   writeFileSync(join(dir, "setup.json"), JSON.stringify({ appliedAt: "2026-12-25", fields: {}, audiences: { "[GREENWARE] Lost": made }, records: {}, external: [] }));
-  const found = playRecords(t.f, ref);
-  const s = score("closed-lost", found);
+  const s = scorePlay("closed-lost", t.f, ref);
   expect(s.missed).toEqual([]);
   expect(s.wrong.map((w) => w.reason)).toContain("lost_too_long_ago");
   expect(excluded("closed-lost", "control_group").length).toBeGreaterThan(0);
   expect(s.wrong.map((w) => w.reason)).not.toContain("control_group");
+  // Its folder can't say who got each lead, nor what a lookalike play found.
+  expect(() => scorePlay("lookalikes", t.f, ref)).toThrow("--records");
+  const leads = key.audiences.find((a) => a.name === "Demo requests")!;
+  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ ...audience, entityType: "people", query: "count from people", name: leads.name, id: leads.id, role: "source" }] }));
+  const routed = scorePlay("inbound-routing", t.f, ref);
+  expect(routed).toMatchObject({ pass: false, notChecked: expect.stringContaining("--records") });
+  expect(routed.unrouted).toHaveLength(routed.right);
   // A play on the small workspace holds other records: its ids mean nothing to this key.
   process.env.GW_TWIN_WORKSPACE = "seeded";
   const small = tempFactory();
   new ClayTwin(small.f.root).exec(["audiences", "create", "--entity-type", "companies", "--name", "x", "--filter", filter], small.f.root);
   mkdirSync(playDir(small.f, ref), { recursive: true });
   for (const file of ["prereqs.json", "setup.json"]) writeFileSync(join(playDir(small.f, ref), file), readFileSync(join(dir, file)));
-  expect(() => playRecords(small.f, ref)).toThrow("realistic");
+  expect(() => scorePlay("closed-lost", small.f, ref)).toThrow("realistic");
   small.cleanup();
+});
+
+for (const idea of IDEAS) {
+  for (const [name, rows] of Object.entries(plays(key, idea))) {
+    if (!rows.length && name !== "empty") continue;
+    test(`the scorer ${name.startsWith("right") ? "passes" : "fails"} a ${idea} play: ${name}`, () => {
+      const s = score(idea, rows);
+      expect(s.pass).toBe(name.startsWith("right"));
+      // Rows that should not be there count against precision, however right the rest is.
+      if (/repeated|three times|both records|made-up ids|other kind|exclusion|unrelated|everybody|two owners/.test(name)) expect(s.precision).toBeLessThan(1);
+    });
+  }
+}
+
+test("a mistake is named for what it is: an id of nobody, one of the other kind, a repeat, an owner not given", () => {
+  const { target } = key.ideas["champion-job-change"];
+  const company = where("companies", 'audf_lifecycle = "Partner"')[0]!;
+  expect(score("champion-job-change", [999_999, -3, company, target[0]!, String(target[0])]).wrong.map((w) => [w.reason, w.why.includes("one of its companies")])).toEqual([["not_in_workspace", false], ["not_in_workspace", false], ["not_in_workspace", true], ["repeated", false]]);
+  expect(score("inbound-routing", [key.ideas["inbound-routing"].target[0]!]).unrouted).toHaveLength(1);
+  // A company the workspace doesn't hold is what a lookalike play is for. An email is not a company, and twice is a repeat.
+  expect(score("lookalikes", ["found.example", "https://www.found.example/", "ann@found.example"])).toMatchObject({ netNew: ["found.example"], unknown: ["ann@found.example"], wrong: [{ name: "found.example", reason: "repeated" }] });
+  expect(parseRecords('[1, "a.example", {"record": 2, "owner": null}]')).toHaveLength(3);
+  for (const bad of ['{"record": 1}', '[{"email": "a@b.example"}]', '[{"record": 1, "ower": null}]', "[null]"]) expect(() => parseRecords(bad)).toThrow("JSON list");
+});
+
+test("a demo request from a customer may go to the account's owner or not; a partner's may not", () => {
+  const { either, exclude } = key.ideas["inbound-routing"];
+  expect(Object.keys(either).sort()).toEqual(["acquired_brand", "customer", "customer_on_duplicate"]);
+  expect(Object.keys(exclude).sort()).toEqual(["partner_or_competitor", "requested_too_long_ago", "test_lead"]);
+});
+
+test("a lookalike play that reads its size band and countries off the companies just won reaches every target", () => {
+  const profile = 'industry in ("Medical Equipment Manufacturing", "Environmental Services")';
+  const seeds = where("companies", `${profile} and opportunities.exists(opportunity_type = "New Business" and is_won = true and close_date >= today() - interval 45 day)`);
+  const won = get("companies", seeds);
+  const sizes = won.map((c) => Number(c.employees));
+  const [min, max] = [Math.min(...sizes), Math.max(...sizes)];
+  expect(key.ideas.lookalikes.rules.join(" ")).toContain(`(${min} to ${max} people)`);
+  const countries = [...new Set(won.map((c) => `"${String(c.country)}"`))].join(", ");
+  const cut = where("companies", `${profile} and employees >= ${min} and employees <= ${max} and country in (${countries})`);
+  expect(score("lookalikes", cut).missed).toEqual([]);
+  // A little wider is no worse: what lies outside the band is either, or blocked for another reason.
+  const wider = score("lookalikes", where("companies", `${profile} and employees >= 40 and employees <= 260`));
+  expect([wider.missed, wider.wrong.filter((w) => ["off_profile", "unrelated"].includes(w.reason))]).toEqual([[], []]);
+});
+
+test("a condition whose answer turns on blanks is refused with a way to say which is meant, and answered once it does", () => {
+  const all = total("companies");
+  const blank = where("companies", "audf_experiment is_null").length;
+  const control = where("companies", 'audf_experiment = "control"').length;
+  const people = 'account.audf_experiment != "control"';
+  for (const [entity, condition] of [["companies", 'audf_experiment != "control"'], ["companies", 'audf_experiment not in ("control")'], ["companies", 'not audf_experiment = "control"'], ["companies", 'not (country = "Germany" or audf_experiment = "control")'], ["people", people]] as const) {
+    const r = clay("audiences", "records", "search-count", "--query", `count from ${entity} where ${condition}`);
+    expect([condition, r.code, r.error?.message.includes("audf_experiment is_null or"), r.error?.message.includes("is blank on")]).toEqual([condition, 80, true, true]);
+  }
+  expect(count("companies", 'audf_experiment is_null or audf_experiment != "control"')).toBe(all - control);
+  expect(count("companies", 'audf_experiment is_not_null and not audf_experiment = "control"')).toBe(all - control - blank);
+  // Nothing blank to decide: answered as it is.
+  expect(count("companies", 'audf_lifecycle != "Customer"')).toBe(all - members("companies", "Customers").length);
+
+  const leaf = (operator: string, value?: string) => ({ type: "BinOp", key: "audf_experiment", dataPath: ["account_entity_field_values", "field", "audf_experiment"], operator, ...(value ? { value } : {}), entityType: "ACCOUNT" });
+  const filtered = (combinationMode: string, ...items: object[]) => clay("audiences", "records", "search-count", "--entity-type", "companies", "--filter", JSON.stringify({ type: "GroupOp", combinationMode, items }));
+  for (const operator of ["NotEqual", "NotContain"]) expect(filtered("And", leaf(operator, "control")).error?.code).toBe("twin_unsupported");
+  expect(filtered("Or", leaf("Empty"), leaf("NotEqual", "control")).json.count).toBe(all - control);
+  expect(filtered("And", leaf("NotEmpty"), leaf("NotEqual", "control")).json.count).toBe(all - control - blank);
+});
+
+test("comparing a field with a value of another type is refused, never a silent zero", () => {
+  const refused = (r: ReturnType<typeof clay>) => expect([r.code, r.error?.message]).toEqual([80, expect.stringContaining("comparing the")]);
+  for (const condition of ['audf_requested >= "2020-01-01"', 'audf_requested = "2026-12-20"', 'audf_requested in ("2026-12-20")', 'audf_requested contains "2026"', 'audf_opt_out = "true"', 'account.employees > "50"']) refused(clay("audiences", "records", "search-count", "--query", `count from people where ${condition}`));
+  for (const [key, operator, value] of [["audf_requested", "GreaterThan", "2020-01-01"], ["audf_requested", "Equal", "2026-12-20"], ["audf_opt_out", "Equal", "true"]]) {
+    refused(clay("audiences", "records", "search-count", "--entity-type", "people", "--filter", JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key, dataPath: ["contact_entity_field_values", "field", key], operator, value, entityType: "CONTACT" }] })));
+  }
+});
+
+test("nothing Clay says gives the workspace away: the business context reads like a client's, and duplicate records are not all last", () => {
+  const { sections } = clay("knowledge-hub", "business-context", "get").json;
+  expect(JSON.stringify(sections)).not.toMatch(/invent|simulat|twin|fixture/i);
+  const all = ids("select from companies");
+  const { companies } = realisticWorld().records;
+  const copies = companies.filter((c, i) => c.fields.domain !== null && companies.findIndex((x) => x.fields.domain === c.fields.domain) < i).map((c) => c.id);
+  expect(copies).toHaveLength(13);
+  const places = copies.map((id) => all.indexOf(id) / all.length);
+  expect(places.filter((p) => p > 0.95).length).toBeLessThan(4);
+  expect(Math.min(...places)).toBeLessThan(0.5);
+  // A person at a shared domain belongs to the older record, which is the original.
+  for (const id of copies) expect(where("companies", `domain = "${get("companies", [id])[0]!.domain}"`)[0]).not.toBe(id);
+});
+
+test("a call summary with no records named covers them all", () => {
+  const { data } = clay("audiences", "activities", "summary", "--entity-type", "companies").json;
+  expect(data[0]).toMatchObject({ activityCount: count("activities"), matchedEntityCount: where("companies", 'activities.exists(activity_type = "call")').length });
+});
+
+test("a damaged state file stops the calls that read it, and no other", () => {
+  clay("audiences", "archive", listed("companies")[0]!.id);
+  const path = join(t.f.root, ".greenware", "twin", "state.json");
+  truncateSync(path, 200);
+  expect(clay("whoami").code).toBe(0);
+  expect(get("companies", [10_001])).toHaveLength(1);
+  expect(() => clay("audiences", "list", "--entity-type", "companies")).toThrow("state.json");
+  // The small workspace answers as it did before the realistic one existed.
+  writeFileSync(path, "{");
+  expect(clay("whoami").code).toBe(0);
+  expect(new ClayTwin(t.f.root).exec(["knowledge-hub", "business-context", "get"], t.f.root)).toBeNull();
+  expect(get("companies", [101])).toHaveLength(1);
 });

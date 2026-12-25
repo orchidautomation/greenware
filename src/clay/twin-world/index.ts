@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Deal, TwinWorld } from "../twin-records.ts";
 import { AUDIENCES, DEAL_FIELDS, FIELDS } from "./audiences.ts";
 import { crmOf } from "./crm.ts";
@@ -41,6 +42,7 @@ export function realisticWorld(now = Date.now()): TwinWorld {
     deals: () => deals,
     calls: g.calls.map((c) => ({ id: c.id, companyId: c.company.id, activity_type: "call", activity_timestamp: on(c.ago)!, summary: c.summary })),
     signals: g.signals.map((s) => ({ companyId: s.company.id, type: s.type, activity_time: on(s.ago)!, topics: s.topic })),
+    strictBlanks: true,
     crm: crmOf(g, (ago) => on(ago)!),
   };
   loaded = { day, world };
@@ -50,6 +52,20 @@ export function realisticWorld(now = Date.now()): TwinWorld {
 /** The world a saved workspace answers from; undefined for the small one, which twin-records.ts holds itself. */
 export const worldOf = (workspace: string): TwinWorld | undefined => (workspace === REALISTIC ? realisticWorld() : undefined);
 
+/**
+ * Which workspace a saved state began with. A damaged file still answers from its own workspace where its text says which,
+ * and stops only the calls that read the rest of it.
+ */
+export function savedWorkspace(path: string): string {
+  let text = "";
+  try {
+    text = readFileSync(path, "utf8");
+    return String((JSON.parse(text) as { workspace?: unknown }).workspace);
+  } catch {
+    return /"workspace"\s*:\s*"(\w+)"/.exec(text)?.[1] ?? "";
+  }
+}
+
 /** What a new state of this workspace starts with, in the twin's own shapes: later calls read, change and archive them as any other. */
 export function startingState(workspace: string): object {
   if (workspace !== REALISTIC) return {};
@@ -58,7 +74,7 @@ export function startingState(workspace: string): object {
 }
 
 export const AUDIENCE_PAGE = 50;
-interface Read { flag: (name: string) => string | undefined; audiences: readonly ({ entityType: string; filter: unknown } | null)[] }
+interface Read { flag: (name: string) => string | undefined; audiences: () => readonly ({ entityType: string; filter: unknown } | null)[] }
 /**
  * The reads twin.ts answers from a recording of the small workspace, answered from this one. Undefined for every other
  * call, and for one with an input Clay refuses, so twin.ts gives the error.
@@ -68,13 +84,15 @@ export function worldRead(key: string, { flag, audiences }: Read): object | unde
   if (key === "knowledge-hub business-context get") return businessContext();
   if (key === "audiences activities summary") {
     // Only companies have calls here. A read of people or deals finds none.
-    const ids = new Set((flag("entity-ids") ?? "").split(",").map(Number));
-    const calls = entity === "companies" ? realisticWorld().calls.filter((c) => ids.has(c.companyId)) : [];
+    // ASSUMED: with no --entity-ids the summary covers every record of the type.
+    const asked = flag("entity-ids");
+    const ids = asked === undefined ? undefined : new Set(asked.split(",").map(Number));
+    const calls = entity === "companies" ? realisticWorld().calls.filter((c) => !ids || ids.has(c.companyId)) : [];
     const dates = calls.map((c) => c.activity_timestamp).sort();
     return { data: calls.length ? [{ activityType: "call", activityTypeId: "at_twin_call", source: "GONG", activityCount: calls.length, matchedEntityCount: new Set(calls.map((c) => c.companyId)).size, firstActivityAt: dates[0], lastActivityAt: dates.at(-1) }] : [], segmentSnapshotAt: null };
   }
   if (key === "audiences list" && (entity === "companies" || entity === "people")) {
-    const all = audiences.flatMap((a) => (a?.entityType === entity ? [a] : []));
+    const all = audiences().flatMap((a) => (a?.entityType === entity ? [a] : []));
     // ASSUMED: the cursor is an offset, and a list that ends carries none. Clay's own is opaque; its page holds 50.
     const start = Number(flag("cursor") ?? 0);
     if (!Number.isInteger(start) || start < 0) return undefined;
@@ -85,12 +103,12 @@ export function worldRead(key: string, { flag, audiences }: Read): object | unde
 }
 
 function businessContext() {
-  const section = (id: string, title: string, body: string) => ({ id, title, body, evidence: "twin", entries: [] });
+  const section = (id: string, title: string, body: string) => ({ id, title, body, evidence: "Company website and sales deck", entries: [] });
   const [from, to] = STATED.employees;
   return {
     repositoryExists: true,
     sections: [
-      section("company-description", "Company Description", "We sell scheduling and compliance software for teams that send technicians to customer sites (an invented client, for simulated Clay)."),
+      section("company-description", "Company Description", "We sell scheduling and compliance software for teams that send technicians to customer sites. Customers use it to plan visits, track certifications and keep inspection records."),
       section("ideal-customer-profile", "Ideal Customer Profile", `${STATED.industries.join(" and ")} companies with ${from}–${to.toLocaleString("en-US")} employees in the ${STATED.countries.join(" and ")}. The buyer is the VP Operations.`),
     ],
   };

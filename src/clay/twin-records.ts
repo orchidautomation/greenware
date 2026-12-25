@@ -85,6 +85,11 @@ export interface TwinWorld {
   deals: (now: number) => Deal[];
   calls: Call[];
   signals: SignalEvent[];
+  /**
+   * Refuse a condition whose answer turns on whether Clay counts a blank as different (`matching`). ASSUMED in the small
+   * workspace, whose recordings were made so: a blank is not equal to anything, so it meets `!=`, `not in` and `not`.
+   */
+  strictBlanks?: true;
   /** The simulated CRM's tables, where the workspace has its own (twin-crm.ts holds the small one's). */
   crm?: Record<string, () => Record<string, Value>[]>;
 }
@@ -129,7 +134,8 @@ export class InvalidScope extends Error {}
 /** The query or filter is beyond what the twin models: exit 80, never a guess. The message completes "Simulated Clay does not model …". */
 export class UnmodelledScope extends Error {}
 
-type Test = (r: TwinRecord) => boolean;
+/** Null where a blank leaves the answer open, which only happens while `openBlanks` is set. */
+type Test = (r: TwinRecord) => boolean | null;
 type Token = { kind: "string" | "number" | "op" | "word"; text: string };
 
 /** A workspace's own field definitions of an entity, by id, with their data type (`audiences fields list`). */
@@ -180,6 +186,47 @@ function assertField(scope: Scope, id: string): void {
   if (scope.label === "activities" || scope.label === "signals") throw new UnmodelledScope(`"${id}" on ${scope.label} (it answers ${[...scope.types.keys()].join(" and ")})`);
   if (id === "id" || SYSTEM_FIELDS.has(id)) throw new UnmodelledScope(`the system field "${id}" on ${scope.label}`);
   throw new InvalidScope(`unknown field "${id}" on ${scope.label}. This workspace's ${scope.label} fields: ${[...scope.types.keys()].join(", ")}`);
+}
+
+/** While set, comparing a blank answers null and `not` keeps it so, as SQL does; the fields that were blank are noted. */
+let openBlanks: Set<string> | null = null;
+/** `test`, except that a blank in `field` leaves it open. */
+const unlessBlank = (field: string, get: (r: TwinRecord) => Value, test: Test): Test => (r) => {
+  if (!openBlanks || !blank(get(r))) return test(r);
+  openBlanks.add(field);
+  return null;
+};
+
+/**
+ * The records a condition matches. Whether Clay counts a blank as different from a value is not recorded, so a workspace
+ * with strictBlanks answers both ways, and refuses where they differ.
+ */
+function matching(records: readonly TwinRecord[], test: Test, subject: string): number[] {
+  const ids = records.filter((r) => test(r)).map((r) => r.id);
+  if (!world.strictBlanks) return ids;
+  const counted = new Set(ids);
+  const fields = new Set<string>();
+  let open = 0;
+  try {
+    for (const r of records) {
+      openBlanks = new Set();
+      if ((test(r) ?? false) === counted.has(r.id)) continue;
+      open++;
+      for (const f of openBlanks) fields.add(f);
+    }
+  } finally {
+    openBlanks = null;
+  }
+  if (!open) return ids;
+  const [field] = fields;
+  throw new UnmodelledScope(`a negative condition on a blank value: ${[...fields].map((f) => `"${f}"`).join(" and ")} ${fields.size > 1 ? "are" : "is"} blank on ${open} of the ${subject} it decides, and whether Clay counts a blank as different is not recorded. Say which you want: (${field} is_null or …) keeps them and (${field} is_not_null and …) leaves them out. In a filter, that is Empty in an Or group and NotEmpty in an And group`);
+}
+
+const JS_TYPES: Record<string, string> = { text: "string", url: "string", email: "string", number: "number", boolean: "boolean" };
+/** Refuses comparing a field with a value of another type, which would quietly match nothing. What Clay does with one is not recorded. */
+function assertComparable(field: string, type: string | undefined, values: readonly unknown[]): void {
+  const odd = values.find((v) => v !== null && v !== undefined && type !== undefined && (type === "date" || (JS_TYPES[type] !== undefined && typeof v !== JS_TYPES[type])));
+  if (odd !== undefined) throw new UnmodelledScope(`comparing the ${type} field "${field}" with ${JSON.stringify(odd)}${type === "date" ? " (a date is recorded only against today() - interval N day, or in a filter with WithinLast, WithinNext, Before and After)" : ""}`);
 }
 
 /** A stored date as epoch ms; null for a blank. */
@@ -393,22 +440,37 @@ function compileWhere(text: string, root: Scope): Test {
     const op = operator();
     if (op === "is_null") return (r) => left(r) === null;
     if (op === "is_not_null") return (r) => left(r) !== null;
+    const typeOf = (o: Operand) => ("field" in o ? (o.ofAccount ? scope.account! : scope).types.get(o.field) : undefined);
+    const nameOf = (o: Operand) => ("field" in o ? `${o.ofAccount ? "account." : ""}${o.field}` : "");
     if (op === "in" || op === "not in") {
       const values = list();
-      return op === "in" ? (r) => values.includes(left(r)) : (r) => !values.includes(left(r));
+      if (!("field" in l)) throw new UnmodelledScope(`"${op}" on anything but a field`);
+      assertComparable(nameOf(l), typeOf(l), values);
+      return unlessBlank(nameOf(l), left, op === "in" ? (r) => values.includes(left(r)) : (r) => !values.includes(left(r)));
     }
     const rightOperand = operand();
     if (scope.label === "opportunities" && "field" in rightOperand && !rightOperand.ofAccount) throw new UnmodelledScope("comparing a deal field with another field");
     const right = read(rightOperand);
     if ("date" in l || "date" in rightOperand) {
-      if (!("field" in l) || (l.ofAccount ? scope.account! : scope).types.get(l.field) !== "date" || !["<", "<=", ">", ">="].includes(op)) throw new UnmodelledScope(`a ${op} comparison with today() on anything but a date field`);
-      const day = (rightOperand as { date: number }).date;
-      if (!("date" in rightOperand)) throw new UnmodelledScope("a date field compared with anything but today() - interval N day");
-      return (r) => {
+      if (!("date" in rightOperand) || typeOf(l) !== "date" || !["<", "<=", ">", ">="].includes(op)) throw new UnmodelledScope(`a ${op} comparison with today() other than <date field> <, <=, > or >= today() - interval N day`);
+      const day = rightOperand.date;
+      return unlessBlank(nameOf(l), left, (r) => {
         const at = instant(left(r));
         return at !== null && (op === "<" ? at < day : op === "<=" ? at <= day : op === ">" ? at > day : at >= day);
-      };
+      });
     }
+    for (const [a, b] of [[l, rightOperand], [rightOperand, l]] as const) {
+      if (!("field" in a)) continue;
+      if ("field" in b && [typeOf(a), typeOf(b)].includes("date")) throw new UnmodelledScope("comparing a date field with another field");
+      if ("value" in b && (typeOf(a) === "date" || !["contains", "starts_with", "ends_with"].includes(op))) assertComparable(nameOf(a), typeOf(a), [b.value]);
+    }
+    const compare = compared(op, left, right);
+    // Comparing with a literal null asks about blanks, and says so.
+    if ("value" in rightOperand && rightOperand.value === null) return compare;
+    const either = "field" in rightOperand ? unlessBlank(nameOf(rightOperand), right, compare) : compare;
+    return "field" in l ? unlessBlank(nameOf(l), left, either) : either;
+  };
+  const compared = (op: string, left: (r: TwinRecord) => Value, right: (r: TwinRecord) => Value): Test => {
     switch (op) {
       case "=": return (r) => left(r) === right(r);
       case "!=": case "<>": return (r) => left(r) !== right(r);
@@ -443,7 +505,10 @@ function compileWhere(text: string, root: Scope): Test {
       const before = blankCompared;
       const inner = unary();
       if (scope.label === "opportunities" && blankCompared > before) throw new UnmodelledScope("not around a deal field that is blank on some deals: whether Clay matches a blank is not recorded");
-      return (r) => !inner(r);
+      return (r) => {
+        const v = inner(r);
+        return v === null ? null : !v;
+      };
     }
     if (peek()?.text === "(") {
       at++;
@@ -459,13 +524,23 @@ function compileWhere(text: string, root: Scope): Test {
     }
     return comparison();
   };
+  /** An and (`by` false) or an or (`by` true): the first part to answer `by` settles it, and else one left open leaves it open. */
+  const settle = (parts: Test[], r: TwinRecord, by: boolean): boolean | null => {
+    let open = false;
+    for (const p of parts) {
+      const v = p(r);
+      if (v === by) return by;
+      open ||= v === null;
+    }
+    return open ? null : !by;
+  };
   const and = (): Test => {
     const parts = [unary()];
     while (word("and")) {
       at++;
       parts.push(unary());
     }
-    return (r) => parts.every((p) => p(r));
+    return (r) => settle(parts, r, false);
   };
   const or = (): Test => {
     const parts = [and()];
@@ -473,7 +548,7 @@ function compileWhere(text: string, root: Scope): Test {
       at++;
       parts.push(and());
     }
-    return (r) => parts.some((p) => p(r));
+    return (r) => settle(parts, r, true);
   };
 
   const test = or();
@@ -493,7 +568,7 @@ export function runQuery(query: string, fieldsOf: FieldsOf = () => NO_FIELDS): {
   if (/^\s*$/.test(rest)) return { entity, ids: records.map((r) => r.id) };
   const where = /^\s*where\b([\s\S]*)$/i.exec(rest);
   if (!where) throw new UnmodelledScope("anything but a where clause after the entity");
-  return { entity, ids: records.filter(compileWhere(where[1]!, scope)).map((r) => r.id) };
+  return { entity, ids: matching(records, compileWhere(where[1]!, scope), entity) };
 }
 
 const NODE_TYPES = ["GroupOp", "BinOp", "ColOp", "AggOp"];
@@ -624,11 +699,14 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
       return at !== null && (at >= from && at <= to) !== /^Not/.test(n.operator!);
     };
   }
+  const type = scope.types.get(key);
+  if (type === "date" && !/^(?:Not)?Empty$/.test(String(n.operator))) assertComparable(key, type, [target ?? String(n.operator)]);
+  if (/^(?:Not)?Equal$|^(?:Greater|Less)Than/.test(String(n.operator))) assertComparable(key, type, [target]);
   switch (n.operator) {
     case "Equal": return (r) => value(r) === target;
-    case "NotEqual": return (r) => value(r) !== target;
+    case "NotEqual": return target === null ? (r) => value(r) !== null : unlessBlank(key, value, (r) => value(r) !== target);
     case "Contain": return (r) => lower(value(r)).includes(lower(target));
-    case "NotContain": return (r) => !lower(value(r)).includes(lower(target));
+    case "NotContain": return unlessBlank(key, value, (r) => !lower(value(r)).includes(lower(target)));
     case "ContainAny": return (r) => (Array.isArray(target) ? target : [target]).some((t) => lower(value(r)).includes(lower(t)));
     case "StartsWith": return (r) => lower(value(r)).startsWith(lower(target));
     case "EndsWith": return (r) => lower(value(r)).endsWith(lower(target));
@@ -646,7 +724,7 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
 
 /** The ids of an entity's records that match a filter AST, ascending. `fieldsOf` gives the workspace's own fields. */
 export function matchFilter(entity: EntityType, filter: unknown, fieldsOf: FieldsOf = () => NO_FIELDS): number[] {
-  return RECORDS[entity].filter(filterTest(filter, entity, scopeOf(entity, fieldsOf))).map((r) => r.id);
+  return matching(RECORDS[entity], filterTest(filter, entity, scopeOf(entity, fieldsOf)), entity);
 }
 
 /**

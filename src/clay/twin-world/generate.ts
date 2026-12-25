@@ -398,6 +398,16 @@ function generate(): Generated {
   number(people, 200_001);
   number(deals, 3_001);
   calls.forEach((c, i) => { c.id = 4_001 + i; });
+  // The copies came in over the years, not all last: each changes places with an ordinary company listed after its original.
+  const special = new Set<{ id: number }>([...copies, ...planted.flatMap((p) => p.records)]);
+  for (const copy of copies) {
+    const [from, to] = [companies.findIndex((c) => c.domain === copy.domain) + 1, companies.indexOf(copy)];
+    const ordinary = companies.slice(from, to).filter((c) => !special.has(c));
+    const place = companies.indexOf(pick(ordinary));
+    special.add(companies[place]!);
+    [companies[place], companies[to]] = [companies[to]!, companies[place]!];
+    [companies[place]!.id, companies[to]!.id] = [companies[to]!.id, companies[place]!.id];
+  }
   const traps = Object.fromEntries(planted.map(({ name, entity, records, what }) => [name, { entity, ids: records.map((r) => r.id), what }]));
   return { companies, people, deals, signals, calls, traps };
 }
