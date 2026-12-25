@@ -10,8 +10,9 @@ import { parseCommand, UsageError } from "../src/cli/args.ts";
 import { ignoreLinesCheck, ignoreLinesFixed } from "../src/cli/ignore-lines.ts";
 import { runDoctor } from "../src/cli/doctor.ts";
 import { ideaCommand } from "../src/cli/idea-input.ts";
-import { addClient, addMissingIgnores, type Factory, FACTORY_GITIGNORE, initFactory, missingIgnores } from "../src/core/factory.ts";
+import { addClient, addMissingIgnores, type Factory, FACTORY_GITIGNORE, initFactory, loginFolder, missingIgnores } from "../src/core/factory.ts";
 import { createPlay, listPlays, playDir } from "../src/core/play.ts";
+import { ClientConfig } from "../src/core/schemas.ts";
 import { findSecrets, refuseSecrets, SecretError, secretKinds } from "../src/core/secrets.ts";
 
 setDefaultTimeout(60_000);
@@ -405,9 +406,9 @@ describe("a wrong refusal is cheap", () => {
     expect(listPlays(f)).toEqual([]);
   });
 
-  test("the flag on the command, and the flags already typed are kept in the command that goes on", async () => {
+  test("the flag on the command; the flags already typed are kept in the command that goes on, their values aren't", async () => {
     const f = factory(["acme"]);
-    expect(await ideaError(f, ["acme", likely, "--id", "p-07", "--json"])).toContain("next: gw idea acme - --id p-07 --json --not-a-secret");
+    expect(await ideaError(f, ["acme", likely, "--id", "p-07", "--json"])).toContain('next: gw idea acme - --id "<the same id>" --json --not-a-secret');
     expect(await ideaError(f, ["acme", likely, "--id", "p-07", "--not-a-secret"])).toBe("");
     expect(listPlays(f).map((p) => p.idea)).toEqual([likely]);
   });
@@ -666,6 +667,26 @@ describe("git is asked what it would commit", () => {
     expect(ignoreLinesCheck(f)!.fix).toContain("clients/acme/client.yaml keeps the client's Clay login among its other files");
     expect(ignoreLinesFixed(f.root)).toStartWith("✗ ");
     expect(commits(f, "clients/acme/CLAUDE.md")).toBe(true); // nothing else was hidden
+  });
+
+  test("the factory by any path: a link to it, a backslash in its name, and one that isn't there yet", () => {
+    for (const name of ["fac", "fac\\1"]) {
+      const real = join(tmp(), name);
+      const link = join(tmp(), "link");
+      const f = initFactory(real, { runner: "scripted", clay: "twin" });
+      symlinkSync(real, link);
+      // Opened by one path, with the login folder given by the other: git commits it all the same.
+      for (const [root, other] of [[real, link], [link, real]] as const) {
+        const add = (clayConfigHome: string) => message(() => addClient({ ...f, root }, { id: "globex", clayConfigHome }));
+        for (const home of [join(other, "logins"), join(root, "logins"), other]) expect([root, home, add(home)]).toEqual([root, home, expect.stringContaining("where git would commit it")]);
+        const client = (clayConfigHome: string) => ClientConfig.parse({ schema: "greenware.client/v1", id: "acme", name: "Acme", clayConfigHome });
+        expect(loginFolder({ ...f, root }, client(join(other, "clients/acme/.clay")))).toBe("clients/acme/.clay");
+        expect(loginFolder({ ...f, root }, client(join(real, "..", "elsewhere")))).toBeNull();
+      }
+    }
+    const f = { ...factory(), root: join(tmp(), "not-yet") };
+    const at = (clayConfigHome: string) => loginFolder(f, ClientConfig.parse({ schema: "greenware.client/v1", id: "acme", name: "Acme", clayConfigHome }));
+    expect([at(".clay"), at(join(f.root, "logins")), at(join(f.root, "..", "logins"))]).toEqual(["clients/acme/.clay", "logins", null]);
   });
 
   test("the folder an export is written in", () => {

@@ -7,12 +7,13 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SPECS } from "../src/cli/args.ts";
 import { sameWordsAgain } from "../src/cli/shell.ts";
 import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
 import { approvalWords, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
 import { recordTodoDone } from "../src/core/setup.ts";
@@ -112,12 +113,16 @@ test("a ruling a person let through isn't refused again when the engine applies 
   expect(thrown(() => decideGate(f, ref, { ...standing, byRuling: true }))).not.toBeInstanceOf(SecretError);
 });
 
-test("a refused command comes back whole, with the words left out and the flag before a --", () => {
+test("a refused command comes back with only what gw knows: its name, the play, flag names, question ids and gates", () => {
+  const again = ([cmd, ...args]: string[], others = ["Q1", "Q2", "A", "B"]) => sameWordsAgain(cmd!, SPECS[cmd!]!, args, { subject: "acme/p-01", others });
   const said = ["login", `password: ${PASSWORD}`];
-  expect(sameWordsAgain(["approve", "acme/p-01", "--gate", "A", "--comment", said[1]!, "--detach"])).toBe('gw approve acme/p-01 --gate A --comment "<the same words>" --detach --not-a-secret');
-  expect(sameWordsAgain(["answer", "acme/p-01", "Q2", "--", `- ${said[1]}`])).toBe('gw answer acme/p-01 Q2 --not-a-secret -- "<the same words>"');
+  expect(again(["approve", "acme/p-01", "--gate", "A", "--comment", said[1]!, "--detach"])).toBe('gw approve acme/p-01 --gate A --comment "<the same words>" --detach --not-a-secret');
+  expect(again(["answer", "acme/p-01", "Q2", "--", `- ${said[1]}`])).toBe('gw answer acme/p-01 Q2 --not-a-secret -- "<the same words>"');
   // Typed without quotes, the words arrive one by one, and the value is the one left out.
-  expect(sameWordsAgain(["answer", "acme/p-01", "Q1", "password:", PASSWORD])).toBe('gw answer acme/p-01 Q1 password: "<the same words>" --not-a-secret');
+  expect(again(["answer", "acme/p-01", "Q1", "password:", PASSWORD])).toBe('gw answer acme/p-01 Q1 "<the same words>" --not-a-secret');
+  // Nothing is looked at again: a word that holds no secret by itself is left out too, and so is each value of a flag.
+  expect(again(["answer", "acme/p-01", "Q1", "blue", "--json", "sky"])).toBe('gw answer acme/p-01 Q1 "<the same words>" --json --not-a-secret');
+  expect(again(["reject", "p-01", "--comment=blue", "--gate=b", "--rows", "r1", "--to", "sky"])).toBe('gw reject acme/p-01 --comment "<the same words>" --gate B --rows "<the same rows>" --to "<the same to>" --not-a-secret');
 });
 
 test("words typed at the board's or the popup's approve prompt are refused before they are shown as a ruling", () => {
@@ -153,9 +158,9 @@ test("the gates popup never prints a secret back, at any of its prompts", async 
   };
   // Twice at the first prompt, then in place of a choice about words that aren't a yes, then as the reason to reject.
   const twice = await popup(secret, secret);
-  expect(twice).toContain('"…" isn\'t approve, reject or skip');
+  expect(twice).toContain("That isn't approve, reject or skip");
   const choosing = await popup("yes but only US", secret, "c");
-  expect(choosing).toContain('"…" isn\'t one of the choices');
+  expect(choosing).toContain("That looks like it holds a password or key, so nothing was saved");
   const rejecting = await popup(`reject: ${secret}`, "n");
   expect(rejecting).toContain("so nothing was saved");
   for (const out of [twice, choosing, rejecting]) expect(out).not.toContain(PASSWORD);
@@ -187,6 +192,92 @@ test("a secret in a ruling is refused before the ruling is placed, also one --as
   expect(loadPlay(t.f, ref).stage).toBe("build");
   expect(holding(playDir(t.f, ref), "leave password reset emails out")).not.toEqual([]);
   expect(holding(playDir(t.f, ref), "7: weekly")).not.toEqual([]);
+});
+
+test("a secret in any position and form of any command that takes words is in no output, --json's error included", () => {
+  const { f } = play();
+  // In the forms a person or an agent may type them.
+  const values = {
+    whole: [`password: ${PASSWORD}`],
+    lines: [`Password\tOwner\n${PASSWORD}\tJane`],
+    block: [`use this login\npassword:\n${PASSWORD}`],
+    key: [`use ${KEY}`],
+  };
+  const words: Record<string, (said: string[]) => string[]> = {
+    idea: (s) => ["idea", "acme", ...s],
+    "idea, no client": (s) => ["idea", ...s],
+    answer: (s) => ["answer", "acme/p-01", "Q1", ...s],
+    "answer, no id": (s) => ["answer", "acme/p-01", ...s],
+    "answer reading": (s) => ["answer", "acme/p-01", "reading", ...s],
+    decide: (s) => ["client", "decide", "acme", "outreach.sequencer", ...s],
+    "decide, no key": (s) => ["client", "decide", "acme", ...s],
+  };
+  const flags: [string[], [string, ...string[]]][] = [
+    [["approve", "acme/p-01", "--gate", "A"], ["comment", "waive-gold", "waive-field-budget", "waive-field-map"]],
+    [["approve", "acme/p-01"], ["comment"]],
+    [["approve", "acme/p-01", "--gate", "B"], ["accept-unverified", "accept-failed"]],
+    [["reject", "acme/p-01", "--gate", "A"], ["comment"]],
+    [["reopen", "acme/p-01", "--gate", "A"], ["comment"]],
+    [["accept", "acme/p-01"], ["comment"]],
+    [["stop", "acme/p-01"], ["comment"]],
+    [["todo", "done", "acme/p-01", "slack"], ["value"]],
+    [["client", "decide", "acme", "outreach.sequencer", "Outreach"], ["note"]],
+  ];
+  const commands: string[][] = [];
+  const split = ["password:", "--json", PASSWORD];
+  for (const make of Object.values(words)) for (const said of [...Object.values(values), split, ["password:", PASSWORD], ["--", "password:", PASSWORD]]) commands.push(make(said));
+  for (const [start, [name, ...others]] of flags) {
+    for (const [said] of Object.values(values)) commands.push([...start, `--${name}`, said!], [...start, `--${name}=${said}`]);
+    commands.push([...start, `--${name}`, ...split], [...start, `--${name}=password:`, PASSWORD], [...start, `--${name}`, `“password:`, `${PASSWORD}”`], [...start, `--${name}`, "password:", `--${PASSWORD.toLowerCase().replace("!", "")}`]);
+    for (const other of others) commands.push([...start, `--${other}`, values.lines[0]!], [...start, `--${other}=password:`, PASSWORD]);
+  }
+  // Half in one of a command's words and half in another.
+  commands.push(["approve", "acme/p-01", "--gate", "A", "--comment", "password:", "--waive-gold", PASSWORD], ["accept", "acme/p-01", "--comment", "no", "--fix", `password: ${PASSWORD}`]);
+  const before = readFileSync(join(playDir(f, { client: "acme", id: "p-01" }), "state.json"), "utf8");
+  const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const all = commands.flatMap((c) => (c.includes("--json") || c.includes("--") || c[0] === "client" ? [c] : [...(c.includes(values.whole[0]!) ? [c] : []), [...c, "--json"]])); // with --json the same line is on stderr too
+  // gw's own main.ts, started again for each command in one process: hundreds of processes would take minutes.
+  const driver = join(f.root, "each.ts");
+  const main = JSON.stringify(join(import.meta.dir, "../src/cli/main.ts"));
+  writeFileSync(driver, `
+    const { log, error } = console;
+    for (const [i, args] of (JSON.parse(process.env.EACH)).entries()) {
+      Object.assign(console, { log, error });
+      process.argv = ["bun", "gw", ...args];
+      const code = await new Promise((done) => {
+        process.exit = done;
+        void import(${main} + "?" + i);
+      });
+      for (const out of [process.stdout, process.stderr]) out.write("@@" + code + "@@");
+    }
+  `);
+  const r = Bun.spawnSync(["bun", driver], { stdin: "ignore", env: { ...env, EACH: JSON.stringify(all) } });
+  // What each command said, and its exit code, by turns.
+  const [out, err] = [r.stdout, r.stderr].map((x) => x.toString().split("@@"));
+  expect([out!.length, err!.length]).toEqual([all.length * 2 + 1, all.length * 2 + 1]);
+  const leaks = all.flatMap((args, i) => {
+    const said = `${out![i * 2]}\n${err![i * 2]}`;
+    const code = out![i * 2 + 1]!;
+    return !said.includes("gw: ") || code === "0" || [PASSWORD, PASSWORD.slice(0, -1).toLowerCase(), KEY].some((s) => said.includes(s)) ? [[...args, code, said]] : [];
+  });
+  expect(leaks).toEqual([]);
+  expect(readFileSync(join(playDir(f, { client: "acme", id: "p-01" }), "state.json"), "utf8")).toBe(before);
+  expect([...holding(f.root, PASSWORD), ...holding(f.root, KEY)]).toEqual([]);
+}, 300_000);
+
+test("--not-a-secret is on the play's record: which words, and never the words", () => {
+  const { f, ref } = play();
+  const odd = "the old deck says password: goodbye";
+  const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const gw = (...args: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { stdin: "ignore", env }).exitCode;
+  const notes = (r: PlayRef) => readEvents(f, r).filter((e) => e.type === "note" && e.data.notASecret).map((e) => e.data.notASecret);
+  expect(gw("idea", "acme", odd, "--id", "p-02", "--no-run", "--not-a-secret")).toBe(0);
+  expect(readEvents(f, { client: "acme", id: "p-02" })[0]).toMatchObject({ type: "play.created", data: { notASecret: true } });
+  expect(readEvents(f, ref)[0]!.data.notASecret).toBeUndefined();
+  expect(gw("stop", "acme/p-02", "--comment", "nothing odd here", "--not-a-secret")).toBe(0);
+  expect(notes({ client: "acme", id: "p-02" })).toEqual([]); // the flag let nothing through
+  expect(gw("stop", "acme/p-01", "--comment", odd, "--not-a-secret")).toBe(0);
+  expect(notes(ref)).toEqual([{ in: ["--comment"], by: expect.any(String) }]);
 });
 
 test("the real commands, on a play that waits for answers and at a gate: nothing printed, nothing saved", () => {

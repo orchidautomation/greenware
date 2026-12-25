@@ -7,7 +7,7 @@ import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resol
 import { workspaceDoubt } from "./onboard.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
-import { NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
+import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
 
 export interface PlayRef {
@@ -243,7 +243,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
   });
   writeAtomic(join(playDir(f, ref), "idea.md"), `# Idea\n\n${idea}\n`);
   savePlay(f, state);
-  appendEvent(f, ref, "play.created", { idea, ...(others.length ? { namesClients: others.map((o) => o.id) } : {}) });
+  appendEvent(f, ref, "play.created", { idea, ...(opts.notASecret && holdsSecret([idea]) ? { notASecret: true } : {}), ...(others.length ? { namesClients: others.map((o) => o.id) } : {}) });
   return state;
 }
 

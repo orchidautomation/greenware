@@ -19,7 +19,7 @@ import { saidYes, yesOr } from "../src/cli/yes.ts";
 import { addClient, clientDir, type Factory, findClient, initFactory, listClients, loadClient, loadFactory, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { workspaceMismatch } from "../src/core/onboard.ts";
 import { createPlay, listPlays, loadPlay, parseRef, playDir, playDirs, refString, resolveRef, savePlay, setStatus } from "../src/core/play.ts";
-import { advance } from "../src/core/engine.ts";
+import { advance, moveHeld, resetForRetry } from "../src/core/engine.ts";
 import { heldPlays, isHeld, releaseHold } from "../src/core/hold.ts";
 import { playDamage } from "../src/core/inbox.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
@@ -307,9 +307,9 @@ describe("3. a pasted password or key is refused before anything is written", ()
 
   test("a corrected command never repeats one", () => {
     expect(gwCommand(["idea", "acme", `use ${FAKE["a GitHub token"]}`])).toBe('gw idea acme "…"');
-    // Typed without quotes, no word alone looks like a password.
+    // Typed without quotes, no word alone looks like a password. Which ones belong to it is a guess, so none is shown.
     const words = ["idea", "acme", "sync", "deals,", "password:", ["hunt", "er2"].join(""), "thanks"];
-    expect(gwCommand(words)).toBe('gw idea acme sync deals, password: "…" thanks');
+    expect(gwCommand(words)).toBe('gw idea acme "…"');
     // What comes after it on the command line doesn't make it read like a sentence.
     expect(gwCommand(["approve", "acme/p-01", "--waive-gold", "the login is password: goodbye", "--no-run"])).toBe('gw approve acme/p-01 --waive-gold "…" --no-run');
     expect(message(() => parseCommand("status", ["acme", "password:", words[5]!], () => new UsageError("sub")))).not.toContain(words[5]!);
@@ -367,9 +367,9 @@ describe("4. one line warns about an idea that is probably a slip", () => {
     expect(r.code).toBe(0);
     expect(r.json).toMatchObject({ ref: "acme/p-01", ok: true, created: true, idea: text, ran: [], to: { stage: "decompose", status: "waiting_human" }, held: { clients: ["globex"], run: "gw run acme/p-01" }, next: { action: "rule", command: "gw run acme/p-01", needsHuman: true } });
     const { move } = r.json!.held as { move: string };
-    expect(move).toStartWith('gw stop acme/p-01 --force --comment "meant for globex" && ');
+    expect(move).toBe("gw idea globex --from acme/p-01");
     expect((r.json!.warnings as string[]).join("\n")).toContain(`so it is saved and not started. If it is for acme: gw run acme/p-01. If it is for globex: ${move}`);
-    // The move, as a shell runs it: the same words for the other client, to the byte.
+    // The move, pasted whole: the same words for the other client, to the byte.
     const bin = tmp();
     writeFileSync(join(bin, "gw"), `#!/bin/sh\nexec bun ${MAIN} "$@"\n`, { mode: 0o755 });
     const moved = Bun.spawnSync(["bash", "-c", `${move} --no-run`], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
@@ -406,17 +406,17 @@ describe("4. one line warns about an idea that is probably a slip", () => {
     }
     expect(message(() => clientArg(f, "Hooli", ["status", "Hooli"]))).toBe('Unknown client "Hooli". Did you mean hooli-uk or hooli-us?');
     addClient(f, { id: "acme", name: "Acme", clayWorkspaceId: "ws_acme" });
-    expect((await idea(f, ["acme", "Hooli renewals"], { json: true })).json).toMatchObject({ held: { clients: ["hooli-uk", "hooli-us"], move: expect.stringContaining("| gw idea <client> -") } });
+    expect((await idea(f, ["acme", "Hooli renewals"], { json: true })).json).toMatchObject({ held: { clients: ["hooli-uk", "hooli-us"], move: expect.stringContaining("gw idea --from acme/") } });
   });
 
   test("every undo command is one gw accepts", async () => {
     const f = factory("acme", "globex");
     const undo: string[] = [];
-    for (const text of ["acme", "globex renewals", "globex renewals", "over 0M ARR"]) undo.push(...[...(await idea(f, ["acme", text])).out.matchAll(/gw (stop \S+ --force --comment "[^"]+")/g)].map((m) => m[1]!));
+    for (const text of ["acme", "globex renewals", "globex renewals", "over 0M ARR"]) undo.push(...[...(await idea(f, ["acme", text])).out.matchAll(/gw (stop \S+ --force --comment "[^"]+"|idea globex --from [\w/-]+)/g)].map((m) => m[1]!));
     expect(undo.length).toBeGreaterThanOrEqual(5);
     for (const line of [undo[0]!, undo[1]!, undo.at(-1)!]) {
       const argv = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!);
-      expect(gw(f.root, argv)).toMatchObject({ code: 0 });
+      expect(gw(f.root, [...argv, ...(argv[0] === "idea" ? ["--no-run"] : [])])).toMatchObject({ code: 0 });
     }
   });
 
@@ -795,7 +795,7 @@ describe("a new client starts clean", () => {
 describe("a held idea never starts by accident", () => {
   const held = { client: "acme", id: "held-01" };
   const text = "lookalikes of Globex customers";
-  const MOVE = /gw stop acme\/held-01 --force --comment "meant for globex" && tail -n \+3 \S+idea\.md \| gw idea globex -/;
+  const MOVE = /gw idea globex --from acme\/held-01/;
   async function withHeld(...more: string[]): Promise<Factory> {
     const f = factory("acme", "globex");
     expect((await idea(f, ["acme", text, "--id", held.id])).code).toBe(0);
@@ -839,7 +839,7 @@ describe("a held idea never starts by accident", () => {
     const f = await withHeld();
     // state.json is the only record needed: the event may never have been written.
     rmSync(join(playDir(f, held), "events.jsonl"));
-    expect(heldPlays(f)).toMatchObject([{ clients: [], run: "gw run acme/held-01", move: expect.stringContaining("| gw idea <client> -") }]);
+    expect(heldPlays(f)).toMatchObject([{ clients: [], run: "gw run acme/held-01", move: expect.stringContaining("gw idea --from acme/") }]);
     const copy = join(tmp(), "f");
     const git = (dir: string, ...a: string[]) => expect(Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { cwd: dir }).exitCode).toBe(0);
     git(f.root, "init", "-q");
@@ -860,10 +860,58 @@ describe("a held idea never starts by accident", () => {
     expect(heldPlays(f)[0]!.clients).toEqual([]);
   });
 
-  test("an idea a person cleared with --not-a-secret moves with the flag", async () => {
+  test("moving it is one command: the words to the byte, the held play stopped, and a cleared idea isn't asked about again", async () => {
     const f = factory("acme", "globex");
-    const r = await idea(f, ["acme", "Globex subject line - password: goodbye", "--not-a-secret"], { json: true });
-    expect((r.json!.held as { move: string }).move).toEndWith("| gw idea globex - --not-a-secret");
+    const words = "Globex subject line - password: goodbye\n\n  50% off, `AE` owned — 日本語\t$50M";
+    await idea(f, ["acme", words, "--not-a-secret", "--id", held.id]);
+    // idea.md is a copy anyone can change; the words the engine signed are the ones that move.
+    writeFileSync(join(playDir(f, held), "idea.md"), "# Idea\n\nsomething else\n");
+    const r = gw(f.root, ["idea", "globex", "--from", "acme/held-01", "--id", "p-01", "--no-run", "--json"]);
+    expect([r.code, JSON.parse(r.out)]).toMatchObject([0, { ref: "globex/p-01", created: true, idea: words, movedFrom: "acme/held-01" }]);
+    expect(loadPlay(f, { client: "globex", id: "p-01" })).toMatchObject({ idea: words, status: "ready", stage: "decompose" });
+    expect(readFileSync(join(playDir(f, { client: "globex", id: "p-01" }), "idea.md"), "utf8")).toBe(`# Idea\n\n${words}\n`);
+    expect(loadPlay(f, held)).toMatchObject({ status: "stopped", statusMessage: expect.stringContaining("Moved to globex/p-01") });
+    // Pasted twice, it doesn't start a second one. A retry of the old play holds it again.
+    expect(gw(f.root, ["idea", "globex", "--from", "acme/held-01"])).toMatchObject({ code: 1, err: expect.stringContaining("acme/held-01 isn't one, so nothing was started.\nnext: gw show acme/held-01") });
+    expect(listPlays(f)).toHaveLength(2);
+    expect(isHeld(resetForRetry(f, held))).toBe(true);
+  });
+
+  test("an idea that names several clients: one command without a blank, which asks for a choice", async () => {
+    const f = factory("acme", "globex", "initech");
+    const r = await idea(f, ["acme", "lookalikes of Globex and Initech", "--id", held.id], { json: true });
+    const { move } = r.json!.held as { move: string };
+    expect(move).toBe("gw idea --from acme/held-01");
+    // With nobody to ask, it names one whole command for each, and the play still waits.
+    const asked = gw(f.root, move.split(" ").slice(1));
+    expect([asked.code, asked.err]).toEqual([2, expect.stringContaining("next: gw idea globex --from acme/held-01\n  or: gw idea initech --from acme/held-01")]);
+    expect(isHeld(loadPlay(f, held))).toBe(true);
+    expect(gw(f.root, ["idea", "initech", "--from", "acme/held-01", "--no-run"]).code).toBe(0);
+    expect(listPlays(f).map((p) => [p.client, p.status])).toEqual([["acme", "stopped"], ["initech", "ready"]]);
+  });
+
+  test("a move that can't be made changes nothing: the play still waits", async () => {
+    const f = await withHeld("p-01");
+    addClient(f, { id: "initech", name: "Initech" }); // no Clay workspace, so no play can start there
+    const before = () => [readFileSync(join(playDir(f, held), "state.json"), "utf8"), listPlays(f).length];
+    const was = before();
+    for (const [args, code, says] of [
+      [["initech", "--from", "acme/held-01"], 1, "Client initech has no Clay workspace pinned"],
+      [["acme", "--from", "acme/held-01"], 1, "next: gw run acme/held-01"],
+      [["globx", "--from", "acme/held-01"], 1, "next: gw idea globex --from acme/held-01"],
+      [["globex", "other words", "--from", "acme/held-01"], 2, "next: gw idea globex --from acme/held-01"],
+      [["--from", "acme/held-01"], 2, "Name the client the idea is for: globex.\nnext: gw idea globex --from acme/held-01"],
+      [["--from", "acme/p-01"], 1, "acme/p-01 isn't one, so nothing was started"],
+      [["globex", "--from", "acme/p-01"], 1, "acme/p-01 isn't one, so nothing was started"],
+      [["globex", "--from", "acme/nope"], 1, "acme/nope"],
+    ] as const) {
+      const r = gw(f.root, ["idea", ...args]);
+      expect([args, r.code, r.err]).toEqual([args, code, expect.stringContaining(says)]);
+    }
+    for (const vars of [{ GW_STAGE: "decompose" }, { GW_PLAY: "acme/p-01" }, { GW_STAGE_PROOF: "x" }] as Record<string, string>[]) {
+      inStage(vars, () => expect(message(() => moveHeld(f, held, "globex"))).toContain("is a person's to decide"));
+    }
+    expect(before()).toEqual(was);
   });
 
   test("gw run with no play named starts the rest and names it, in text and --json; gw run <play> starts it", async () => {

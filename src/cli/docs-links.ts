@@ -29,6 +29,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "--from--would-undo-an-approved-gate"],
+  [/^--from takes a play that waits for you/, "--from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],
   [/^Nothing was approved: (an audience cut has|audience cuts have) become empty/, "nothing-was-approved-an-audience-cut-has-become-empty-since-you-were-shown-the-counts"],
   [/is a person's to decide, so nothing was changed/, "-is-a-persons-to-decide-so-nothing-was-changed"],
   [/^Nothing was approved: --[a-z-]+ .* could mean a wait, a limit or a no/, "nothing-was-approved----could-mean-a-wait-a-limit-or-a-no"],

@@ -21,18 +21,18 @@ import { heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLines } from 
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
-import { shownBack } from "../core/secrets.ts";
+import { hideSecrets, refuseSplitSecret, shownBack, type Vouched } from "../core/secrets.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
 import { damagedPlays } from "../core/inbox.ts";
-import { type Parsed, parseCommand, SPECS, subcommands, UsageError } from "./args.ts";
+import { type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
@@ -40,7 +40,7 @@ import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts
 import { clientArg, ideaCommand } from "./idea-input.ts";
 import { forReader } from "./next-words.ts";
 import { proposedStandardsLines } from "./proposed-standards.ts";
-import { sameWordsAgain } from "./shell.ts";
+import { type KnownArgs, sameWordsAgain } from "./shell.ts";
 import { gateMissing, refuseSplitRef } from "./slips.ts";
 import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
@@ -71,11 +71,14 @@ Get started
       --remember just switches)
   gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach]
         [--not-a-secret] [--json]
+  gw idea [<client>] --from <client>/<play> [--id <play-id>]
+        [--no-run | --detach] [--json]
       start a play from a raw GTM idea
       in the client's own words, saved exactly. A - in place of the idea reads
       it from stdin (paste it, or pipe it in), so the shell can't change a $ or
       a quote in it. --not-a-secret: you read the line gw took for a password,
-      and it isn't one
+      and it isn't one. --from: a play that waits because its idea names another
+      client is for this one: start its words here and stop it there
 
 Run and watch
   gw run [<client>/<play>] [--detach] [--json]
@@ -505,6 +508,23 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
   const detach = p.bool("detach");
   if (noRun && detach) throw new UsageError("--no-run and --detach don't go together: --no-run records the change only; --detach also starts the run in the background");
   return { noRun, detach };
+}
+
+/** What a command that keeps a person's words passes on with them. A secret split over two of its words is refused here. */
+function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used?: (what: string) => void): Vouched {
+  const spec = SPECS[p.command]!;
+  const vouched = { notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(p.command, spec, args, known), used };
+  refuseSplitSecret(args, [spec.rest ? p.text() : undefined, ...(spec.value ?? []).filter((x) => PROSE.has(x) && x !== "fix").map((x) => p.str(x))], vouched);
+  return vouched;
+}
+
+/** The ids of the play's questions; none when it has none, or when they can't be read. */
+function questionIds(f: Factory, ref: PlayRef): string[] {
+  try {
+    return loadQuestions(f, ref)?.questions.map((q) => q.id) ?? [];
+  } catch {
+    return [];
+  }
 }
 
 /** Load the play first, so a read of a missing play fails ("No play acme/nope") instead of printing nothing. */
@@ -973,13 +993,18 @@ async function main(argv: string[], io: Io): Promise<number> {
 
   const f = loadFactory();
   /** For the commands that keep a person's words: whether they said these hold no secret, and the command that says so. */
-  const vouched = () => ({ notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(argv) });
+  const letThrough = new Set<string>();
+  const vouched = (ref: PlayRef) => vouchedWords(p, rest.slice(p.command.split(" ").length - 1), { subject: refString(ref), others: ["A", "B", "reading", ...AGENT_STAGES, ...questionIds(f, ref)] }, (what) => void letThrough.add(what));
+  /** Once the words are saved: that --not-a-secret let them through, and which they were. Never the words. */
+  const recordVouched = (ref: PlayRef) => {
+    if (letThrough.size) appendEvent(f, ref, "note", { notASecret: { in: [...letThrough], by: process.env.USER ?? "human" } });
+  };
 
   switch (cmd) {
     case "client":
       return clientCommand(f, p, need, io);
     case "idea":
-      return ideaCommand(f, p, io, { ...runFlags(p), id: p.str("id") });
+      return ideaCommand(f, p, io, { ...runFlags(p), id: p.str("id"), from: p.str("from") === undefined ? undefined : existingPlay(f, p.str("from")!) });
     case "run": {
       const detach = p.bool("detach");
       // A play whose idea names another client starts only when a person names the play (ORCHID-757).
@@ -1406,7 +1431,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (p.bool("defaults")) {
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
           if (p.positional.length > 1) {
-            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${shownBack(p.positional[1]!)} -`);
+            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${hideSecrets(p.positional).slice(1).map((x) => JSON.stringify(x === null ? "…" : shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${questionIds(f, ref).find((q) => q === p.positional[1]!.toUpperCase()) ?? "<Qn>"} -`);
           }
           recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
           acceptAllDefaults(f, ref);
@@ -1414,7 +1439,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched());
+            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
             said = done(`Recorded your correction of how the agent read ${name}`);
             then = "Decompose reads the idea again with it.";
           } catch (e) {
@@ -1426,13 +1451,14 @@ async function main(argv: string[], io: Io): Promise<number> {
           const text = p.text();
           const byDefault = takesDefault(text);
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched() });
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref) });
           recorded = [id];
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
       const lines = then ? [said, then] : [said];
@@ -1474,7 +1500,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
-          vouched: vouched(),
+          vouched: vouched(ref),
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
@@ -1499,6 +1525,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const name = refString(ref);
       let said: string;
       if (cmd === "approve") {
@@ -1520,10 +1547,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
       let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        r = acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: vouched() });
+        r = acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
       return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
     }
@@ -1537,10 +1565,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
       return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
@@ -1568,10 +1597,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<why>"');
       let play: PlayState;
       try {
-        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched() });
+        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       if (!io.json) io.print(stoppedLine(play));
       return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, text: (pl, n) => landedText(pl, n) }));
     }
@@ -1583,10 +1613,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { recordPersonTodoDone } = await import("../core/setup.ts");
       let rec: ReturnType<typeof recordPersonTodoDone>;
       try {
-        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched() });
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
+      recordVouched(ref);
       const play = loadPlay(f, ref);
       const n = nextStep(f, play);
       if (io.json) {
@@ -2141,7 +2172,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "decide") {
     const { decide } = await import("../core/decisions.ts");
-    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), vouched: { notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(argv) }, entity: p.str("entity"), writable: p.bool("writable") });
+    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), vouched: vouchedWords(p, argv.slice(2), { subject: cid }), entity: p.str("entity"), writable: p.bool("writable") });
     if (d.field) {
       const { describeEntry } = await import("../core/fields.ts");
       console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);

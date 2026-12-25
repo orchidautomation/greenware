@@ -16,8 +16,8 @@ export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
-import { stoppedWhileHeld } from "./hold.ts";
-import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
+import { isHeld, stoppedWhileHeld } from "./hold.ts";
+import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
@@ -1482,20 +1482,50 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
       }
     }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
-    // The person's reason reaches the stage that runs after `gw retry`: statusMessage is replaced by the next attempt,
-    // so a stop comment kept only in events.jsonl would never reach its agent.
-    let at = Date.now();
-    while (existsSync(join(playDir(f, play), "feedback", `stop-${at}.md`))) at++;
-    writeAtomic(
-      join(playDir(f, play), "feedback", `stop-${at}.md`),
-      `# Stopped by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${d.comment.trim()}\n`,
-    );
-    appendEvent(f, ref, "note", { stopped: { by, comment: d.comment.trim(), from: play.status, message: play.statusMessage ?? null } }, play.stage);
-    // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
-    return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${d.comment.trim()}`);
+    return recordStop(f, play, by, d.comment.trim());
   } finally {
     lease.release();
   }
+}
+
+/** What stopping leaves behind. The caller holds the play's lease. */
+function recordStop(f: Factory, play: PlayState, by: string, comment: string): PlayState {
+  // The person's reason reaches the stage that runs after `gw retry`: statusMessage is replaced by the next attempt,
+  // so a stop comment kept only in events.jsonl would never reach its agent.
+  let at = Date.now();
+  while (existsSync(join(playDir(f, play), "feedback", `stop-${at}.md`))) at++;
+  writeAtomic(
+    join(playDir(f, play), "feedback", `stop-${at}.md`),
+    `# Stopped by ${by}, ${nowIso()}\n\nStopped on: ${play.statusMessage ?? "(no message)"}\n\n${comment}\n`,
+  );
+  appendEvent(f, play, "note", { stopped: { by, comment, from: play.status, message: play.statusMessage ?? null } }, play.stage);
+  // Stopping withdraws a standing "approve the replan" (--approve): a later retry must not approve a plan unseen.
+  return setStatus(f, savePlay(f, { ...play, autoApprove: undefined }), "stopped", `Stopped by ${by}: ${comment}`);
+}
+
+/** Refuses to move a play that isn't waiting for a person to say which client it is for. */
+export function assertHeld(play: PlayState): void {
+  const name = refString(play);
+  if (!isHeld(play)) throw new FactoryError(`--from takes a play that waits for you to say which client it is for, and ${name} isn't one, so nothing was started.\nnext: gw show ${name}`);
+}
+
+/**
+ * `gw idea <client> --from <client>/<play>`: a person says a held play is for another client. Its words, as the engine
+ * signed them, start a play there, then the held one is stopped. In that order, under its lease: when the new play can't
+ * be created, the held one still waits and nothing is lost.
+ */
+export function moveHeld(f: Factory, ref: PlayRef, client: string, opts: { id?: string; by?: string } = {}): PlayState {
+  refuseInStage("Which client an idea is for");
+  return withPlayLease(f, ref, () => {
+    const play = loadPlay(f, ref);
+    const name = refString(play);
+    assertHeld(play);
+    if (client === play.client) throw new FactoryError(`${name} is ${client}'s already, so nothing was moved.\nnext: gw run ${name}`);
+    // Its words were checked, or cleared by a person, when they were saved. A known key is refused all the same.
+    const moved = createPlay(f, client, play.idea, { id: opts.id, notASecret: true });
+    recordStop(f, play, opts.by ?? process.env.USER ?? "human", `Moved to ${refString(moved)}`);
+    return moved;
+  });
 }
 
 /**

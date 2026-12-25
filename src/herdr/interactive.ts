@@ -12,7 +12,7 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
-import { shownBack } from "../core/secrets.ts";
+import { holdsSecret } from "../core/secrets.ts";
 import { loadPrereqs } from "../core/setup.ts";
 import { createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
@@ -108,8 +108,13 @@ async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise
     if (canSetAside && reply === "approve") return "set-aside";
     // Nothing typed, or the end of the input, leaves the gate open; anything else is asked again.
     if (!reply || ["c", "cancel"].includes(reply) || isSkip(reply)) return "cancel";
+    // With the words before it: "use the password:" and then the password alone. Said once, and never shown.
+    if (holdsSecret([e.words, typed!])) {
+      say(`That looks like it holds a password or key, so nothing was saved. Take it out. ${keys}`);
+      continue;
+    }
     if (rule.length && !["approve", "yes", "y", "ok"].includes(reply) && !/^(approve )?as[ -]is$/.test(reply)) return { more: typed! };
-    say(`"${shownBack(oneLine(typed!), 400)}" isn't one of the choices, so nothing is decided yet. ${keys}`);
+    say(`That isn't one of the choices, so nothing is decided yet. ${keys}`);
   }
 }
 
@@ -420,7 +425,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const { d } = reply;
       if (d === "s") leave();
       if (d === "?") {
-        leave(`"${shownBack(reply.raw, 400)}" isn't approve, reject or skip. `);
+        leave("That isn't approve, reject or skip. ");
         refused = true;
       }
       if (d === "approve") {
@@ -523,7 +528,7 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
           client = chosen;
           break;
         }
-        say(`No client ${shownBack(pick)}. Pick 1-${clients.length} or type a client id.`);
+        say(`That isn't a client here. Pick 1-${clients.length} or type a client id.`);
       }
     }
     console.log(dim(`client: ${client}`));

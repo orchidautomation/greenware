@@ -532,6 +532,7 @@ next: gw client research initech
 ```bash
 gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
 gw idea <client> - [--id <play-id>] [--no-run | --detach] [--not-a-secret] [--json]
+gw idea [<client>] --from <client>/<play> [--id <play-id>] [--no-run | --detach] [--json]
 ```
 
 Starts a play and runs it to its first stop (usually Clarify's questions). On a live factory it first warns when the client isn't onboarded (see `gw client status`): the warning names the missing items and appears under `warnings` in `--json`. Under Herdr it opens the play's tab. `--no-run` only queues it; run it later with `gw run <client>/<play> --detach`.
@@ -549,9 +550,13 @@ One line warns, with the command that undoes the play, when the idea is only the
 When the idea names another client, gw asks at a terminal which one it's for. With nobody there to ask (a pipe, a script, an agent, `--json`), the play is saved and not started, and gw prints both ways on: the command that runs it, and the one that moves the same words to the other client. `--json` has them in `held` (`clients`, `run` and `move`). The play stays `waiting_human` until someone names it with `gw run <client>/<play>`:
 
 ```bash
-gw run acme/lookalikes-01        # it is for acme
-gw stop acme/lookalikes-01 --force --comment "meant for globex" && tail -n +3 plays/acme/lookalikes-01/idea.md | gw idea globex -        # it is for globex
+gw run acme/lookalikes-01                     # it is for acme
+gw idea globex --from acme/lookalikes-01      # it is for globex
 ```
+
+When the idea names several clients, the second one reads `gw idea --from acme/lookalikes-01`: at a terminal it asks which client, and elsewhere it prints one command for each.
+
+`--from` takes only a play that waits for this. It starts the saved words, unchanged, for the client you name, then stops the waiting play (its message reads `Moved to globex/…`). When the new play can't be created, nothing changes and the first one keeps waiting. `--json` has the old play in `movedFrom`. Like `gw run` on such a play, it is refused inside a play stage.
 
 Nothing is saved when the idea holds a password, API key, token or login ([why](/reference/troubleshooting#this-idea-looks-like-it-holds--so-nothing-was-saved)), or has no letter or number in it. A known key, a private key or a link with a login in it is always refused. When only a word such as "password" and a value beside it gave it away, gw names the line: at a terminal it asks whether to save it anyway (Enter is no), and elsewhere `--not-a-secret` does, once you have read that line.
 
@@ -654,7 +659,9 @@ gw answer <client>/<play> reading "<what it should be>"
 
 Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
-Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value or a client decision holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done` and `client decide`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it.
+Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value or a client decision holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done` and `client decide`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
+
+The refusal prints the command again with every word of yours left out: each `<the same …>` is a blank to fill in.
 
 ### gw approve
 

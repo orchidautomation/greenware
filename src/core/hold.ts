@@ -4,14 +4,12 @@
  * state.json from the first write, and everything that starts ready plays without naming one passes it by, an older gw
  * included. Only a person naming the play clears it (releaseHold).
  */
-import { join } from "node:path";
 import { type Factory, FactoryError, listClients } from "./factory.ts";
 import { withPlayLease } from "./lease.ts";
 import type { Next } from "./next.ts";
-import { assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, setStatus } from "./play.ts";
-import { listed, shellArg } from "./printable.ts";
+import { assertNotRetired, listPlays, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
+import { listed } from "./printable.ts";
 import type { PlayState } from "./schemas.ts";
-import { findSecrets, NOT_A_SECRET } from "./secrets.ts";
 
 export const isHeld = (play: Pick<PlayState, "stage" | "status">): boolean => play.stage === "decompose" && play.status === "waiting_human";
 
@@ -22,7 +20,7 @@ export interface Held {
   clients: string[];
   /** Starts it for the client it was typed for. */
   run: string;
-  /** Stops it and starts the same words for the client they name, from the play's own file, byte for byte. */
+  /** Starts the same words for the client they name, and stops this one (moveHeld in engine.ts). Several names: it asks which. */
   move: string;
 }
 
@@ -31,10 +29,7 @@ export function heldPlay(f: Factory, play: PlayState): Held {
   // The event is a file in the play's folder, so only names of clients this factory has are taken from it.
   const said = (readEvents(f, play).find((e) => e.type === "play.created")?.data.namesClients ?? []) as unknown;
   const clients = Array.isArray(said) ? listClients(f).filter((id) => id !== play.client && said.includes(id)) : [];
-  const to = clients.length === 1 ? clients[0]! : "<client>";
-  const why = clients.length === 1 ? `meant for ${to}` : "meant for another client";
-  const flag = findSecrets(play.idea).length ? ` ${NOT_A_SECRET}` : "";
-  return { ref, clients, run: `gw run ${ref}`, move: `gw stop ${ref} --force --comment "${why}" && tail -n +3 ${shellArg(join(playDir(f, play), "idea.md"))} | gw idea ${to} -${flag}` };
+  return { ref, clients, run: `gw run ${ref}`, move: `gw idea ${clients.length === 1 ? `${clients[0]} ` : ""}--from ${ref}` };
 }
 
 /** Every held play, oldest first: what a command that starts ready plays leaves alone and says so. */

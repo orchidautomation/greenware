@@ -248,7 +248,7 @@ next: gw answer acme/lookalikes-01 Q1 "<the same words>" --not-a-secret
 
 ### "The idea names …, another client here, so it is saved and not started"
 
-The text you gave one client names another, and nobody was at a terminal to say which it is for. The play is saved and nothing has run. The line has both commands: `gw run <client>/<play>` when it is for the client you typed, or the one that stops it and starts the same words for the other client.
+The text you gave one client names another, and nobody was at a terminal to say which it is for. The play is saved and nothing has run. The line has both commands: `gw run <client>/<play>` when it is for the client you typed, or `gw idea <other client> --from <client>/<play>`, which starts the same words for the other client and stops this play.
 
 Until then the play waits on you. `gw run` with no play named, a cron job and Herdr start the other plays and leave this one, and `gw status`, `gw inbox` and the board list it. `gw show <client>/<play>` prints both commands again. Naming the play is what starts it, so say which client it is for first: `gw retry` never does, even after `gw stop`.
 
@@ -259,6 +259,10 @@ Until then the play waits on you. `gw run` with no play named, a cron job and He
 ### "… waits for a person to say which client it is for, so a play stage can't start it"
 
 A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ran `gw run` on a play whose idea names another client. Only a person says whose it is: run the command from your own terminal.
+
+### "--from takes a play that waits for you to say which client it is for"
+
+`gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, it was stopped, or its idea was moved before (`gw show <client>/<play>` then reads `Moved to …`). Nothing was started. To start the same words for another client anyway, paste them into `gw idea <client> -`.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 

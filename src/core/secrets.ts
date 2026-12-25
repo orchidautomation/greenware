@@ -425,6 +425,8 @@ export interface Vouched {
   /** `--not-a-secret`: they read the line, and it holds none. */
   notASecret?: boolean;
   goOn?: string;
+  /** Told which words `--not-a-secret` let through ("--comment"), for the play's record. Never the words. */
+  used?: (what: string) => void;
 }
 
 /** Refused because the text holds a secret. The message never repeats it. */
@@ -439,7 +441,8 @@ export class SecretError extends FactoryError {
 export function refuseSecrets(text: string | null | undefined, what: string, opts: Vouched = {}): void {
   const found = text ? findSecrets(text) : [];
   const certain = found.filter((x) => x.certain);
-  if (!found.length || (opts.notASecret && !certain.length)) return;
+  if (!found.length) return;
+  if (opts.notASecret && !certain.length) return opts.used?.(what);
   const told = opts.notASecret ? certain : found;
   // In one line of text its number says nothing, except where the person is asked to read it again.
   const holds = certain.length && !plain(text!).includes("\n") ? inWords([...new Set(told.map((x) => x.kind))]) : whatAndWhere(told);
@@ -454,17 +457,33 @@ export function shownBack(typed: string, max = 80): string {
   return line.length > max ? `${line.slice(0, max)}…` : line;
 }
 
-/** The arguments of a command to show back, null for each that holds a secret, or some of one when they are read together. */
+const FLAG = /^--[a-z][a-z-]*(?=$|=)/;
+
+/** What was typed around the flag names of a command. */
+const typedWords = (args: readonly string[]) => args.map((a) => a.replace(FLAG, "").replace(/^=/, "")).filter(Boolean);
+
+/**
+ * Refuses a command whose words hold a secret only when they are read together: "password:" in its --note and the
+ * password in its value. `texts` are its words as they are saved, each refused by name where it is saved.
+ */
+export function refuseSplitSecret(args: readonly string[], texts: readonly (string | undefined)[], opts: Vouched): void {
+  if (!texts.some((t) => t && findSecrets(t).length)) refuseSecrets(typedWords(args).join(" "), "This command", opts);
+}
+
+/** Whether the arguments of a command hold a secret, each by itself or together, also with a flag typed in between. */
+export function holdsSecret(args: readonly string[]): boolean {
+  const words = typedWords(args);
+  return [args.join(" "), words.join(" "), ...words].some((text) => findSecrets(text).length > 0);
+}
+
+/**
+ * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong
+ * to it is a guess: only flag names, a gate, and the command with the client or play it starts with are kept.
+ */
 export function hideSecrets(args: readonly string[]): (string | null)[] {
-  const parts = args.map(plain);
-  const found = findSecrets(parts.join(" "));
-  // Each by itself too: what follows it on the command line can make "password: …" read like a sentence.
-  const alone = parts.map((part) => findSecrets(part).length > 0);
-  if (!found.length && !alone.includes(true)) return [...args];
-  let at = 0;
-  return parts.map((part, i) => {
-    const [start, end] = [at, at + part.length];
-    at = end + 1;
-    return alone[i] || found.length >= MOST || found.some((x) => x.start < end && start < x.end) ? null : args[i]!;
-  });
+  if (!holdsSecret(args)) return [...args];
+  const start = args.findIndex((a, i) => i > 2 || !/^[a-z][a-z0-9-]*(?:\/[a-z0-9-]+)?$/.test(a) || (i === 2 && !a.includes("/")));
+  const first = start < 0 ? args.length : start;
+  const safe = holdsSecret(args.slice(0, first)) ? 0 : first;
+  return args.map((a, i) => (i < safe || a.replace(FLAG, "") === "" || /^[AB]$/.test(a) ? a : null));
 }

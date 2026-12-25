@@ -2,7 +2,7 @@ import { writeArtifact } from "./artifacts.ts";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
-import { refuseSecrets, type Vouched } from "./secrets.ts";
+import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import { pipelineFor } from "./pipeline.ts";
@@ -281,7 +281,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     const q = loadQuestions(f, ref);
     if (!q) throw new FactoryError("This play has no questions.");
     const item = q.questions.find((x) => x.id === id);
-    if (!item) throw new FactoryError(`No question ${id}`);
+    if (!item) throw new FactoryError(`No question ${shownBack(id)}`);
     if (!answerWindow(play)) {
       const state = item.status === "open" ? `${id} wasn't answered: answers are taken while Clarify waits for them, and ${refString(play)} is at ${play.stage} · ${play.status}` : `${id} is already ${item.status}`;
       throw new FactoryError(`${state}. ${changeCommand(play, words, { answers: true })}`);

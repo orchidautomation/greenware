@@ -21,7 +21,7 @@
  */
 import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
-import { hideSecrets, shownBack } from "../core/secrets.ts";
+import { holdsSecret, shownBack } from "../core/secrets.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -81,7 +81,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
   "client list": { boolean: ["json"], positionals: [] },
 
-  idea: { value: ["id"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
+  idea: { value: ["id", "from"], boolean: ["not-a-secret", ...ADVANCE], positionals: ["<client>", "<raw idea>"], rest: true },
   run: { boolean: ["json", "detach"], positionals: ["<client>/<play>"] },
   status: { boolean: ["json", "watch", "full"], positionals: ["<client>"] },
   recheck: { boolean: ["json"], positionals: [] },
@@ -167,9 +167,9 @@ function allFlags(spec: CommandSpec): string[] {
   return [...(spec.boolean ?? []), ...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])];
 }
 
-function positiveInt(flag: string, v: string, command: string): number {
+function positiveInt(flag: string, v: string, command: string, shown = shownBack(v)): number {
   if (!/^[0-9]+$/.test(v) || Number(v) < 1 || !Number.isSafeInteger(Number(v))) {
-    throw new UsageError(`${flag} must be a positive whole number, got "${shownBack(v)}" (gw ${command})`);
+    throw new UsageError(`${flag} must be a positive whole number, got "${shown}" (gw ${command})`);
   }
   return Number(v);
 }
@@ -178,7 +178,7 @@ const LONG_DASH = /^[\u2010-\u2015\u2212]+-?([A-Za-z][A-Za-z0-9_-]*)(=.*)?$/s;
 const OPENS_CURLY = /^[“”„‟«]/;
 const CLOSES_CURLY = /[“”‟»]$/;
 /** Flags whose value is the person's own sentence: curly quotes there are theirs to use. */
-const PROSE = new Set(["comment", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
+export const PROSE: ReadonlySet<string> = new Set(["comment", "reason", "note", "rule", "impl", "name", "golden", "value", "fix", "waive-gold", "waive-field-map", "waive-field-budget", "accept-unverified", "accept-failed", "requires-input", "requires-input-regex", "precedes", "write-switch"]);
 
 /** A command as typed, with the dashes and quotes a shell reads: `—gate “A”` becomes `--gate A`. Only ever printed. */
 function straightened(command: string, spec: CommandSpec, argv: readonly string[]): string {
@@ -212,8 +212,11 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   const maxPos = spec.rest ? Infinity : spec.positionals.length;
   const inRest = () => spec.rest === true && positional.length >= spec.positionals.length - 1;
 
+  /** An argument to name in an error. Not when a secret was typed: which words belong to it is a guess. */
+  const show = (typed: string) => (holdsSecret(argv) ? '"…"' : printable(typed));
+
   const curly = (shown: string) =>
-    new UsageError(`${printable(shown)} has curly quotes, which the shell reads as letters; type straight ones (").\n${straightened(command, spec, argv)}`);
+    new UsageError(`${show(shown)} has curly quotes, which the shell reads as letters; type straight ones (").\n${straightened(command, spec, argv)}`);
 
   const set = (name: string, display: string, value: string | undefined) => {
     const kind = kindOf(spec, name)!;
@@ -224,7 +227,7 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
       return;
     }
     if (value === undefined) throw new UsageError(`${display} needs a value (gw ${command})`);
-    if (kind === "int") positiveInt(display, value, command);
+    if (kind === "int") positiveInt(display, value, command, show(shownBack(value)));
     // An empty value is no value: `--workspace-id ""` used to pin the client to workspace "", `--model ""` reached the agent.
     else if (!value.trim()) throw new UsageError(`${display} needs a value, got an empty one (gw ${command})`);
     const had = values.get(name) ?? [];
@@ -236,7 +239,7 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
     const names = allFlags(spec);
     const near = closest(typed, names);
     const hint = near ? ` (did you mean --${near}?)` : names.length ? ` (it takes ${names.map((n) => `--${n}`).join(", ")})` : " (it takes no flags)";
-    return new UsageError(`unknown flag ${display} for gw ${command}${hint}`);
+    return new UsageError(`unknown flag ${show(display)} for gw ${command}${hint}`);
   };
 
   const addPositional = (a: string) => {
@@ -299,7 +302,7 @@ export function parseArgs(command: string, spec: CommandSpec, argv: readonly str
   }
   // --comment “looks good”: the shell split the sentence at its spaces, so its end is left over here.
   if (positional.length > maxPos && argv.some((a) => OPENS_CURLY.test(a.replace(/^--[a-z-]+=/, "")))) throw curly(positional.slice(maxPos).join(" "));
-  if (positional.length > maxPos) throw extraPositionals(command, spec, hideSecrets(positional).slice(maxPos));
+  if (positional.length > maxPos) throw extraPositionals(command, spec, holdsSecret(argv) ? [null] : positional.slice(maxPos));
 
   const check = (name: string, kinds: string[]) => {
     const k = kindOf(spec, name);

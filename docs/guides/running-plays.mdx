@@ -71,8 +71,10 @@ next: answer each one with gw answer acme/lookalikes-01 Qn "…" (- takes its de
 `idea:` is what was saved: check it. In double quotes the shell reads `$50M` as `0M`, so paste anything with a `$` or quotes in it through stdin instead, where nothing changes it: `gw idea acme -`, then paste, Enter and Ctrl-D. Leave out passwords and API keys: gw refuses an idea that holds one. If it warns that the idea repeats a play, the same line has the command that undoes it. If the idea names another client, gw asks which one it's for, or, with nobody at the terminal, saves it without starting it and prints both commands: run it here, or move it to that client. Until you choose, `gw run` starts the other plays and says so:
 
 ```txt
-acme/p-01 was not started: its idea names globex too. If it is for acme: gw run acme/p-01. If it is for globex: gw stop acme/p-01 --force --comment "meant for globex" && tail -n +3 /home/you/factory/plays/acme/p-01/idea.md | gw idea globex -
+acme/p-01 was not started: its idea names globex too. If it is for acme: gw run acme/p-01. If it is for globex: gw idea globex --from acme/p-01
 ```
+
+`--from` starts the saved words for globex, unchanged, and stops `acme/p-01`. If the new play can't be created, `acme/p-01` keeps waiting.
 
 The `·` lines are the stage agents' progress, on stderr. The last two lines are where the play landed and what's next, on stdout.
 

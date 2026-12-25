@@ -6,9 +6,10 @@
 import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
+import { assertHeld, moveHeld } from "../core/engine.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { heldPlay, heldStep, waysOn } from "../core/hold.ts";
-import { checkIdea, createPlay, listPlays, playDir, type PlayRef, refString } from "../core/play.ts";
+import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
 import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, shownBack } from "../core/secrets.ts";
@@ -27,13 +28,14 @@ const ASK = '"<raw idea>"';
 const SHOWN_WIDTHS = 2;
 
 /** The `gw idea` command. `opts.asker` is the person at the keyboard; without a terminal nothing is asked. */
-export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?: boolean; detach?: boolean; id?: string; asker?: () => Asker } = {}): Promise<number> {
+export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?: boolean; detach?: boolean; id?: string; from?: PlayRef; asker?: () => Asker } = {}): Promise<number> {
+  if (opts.from) return moveCommand(f, p, io, opts.from, opts);
   const [first] = p.positional;
   const named = first ? findClient(f, first) : null;
   let notASecret = p.bool("not-a-secret");
   const id = p.str("id");
-  const flags = [...(id ? ["--id", id] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
-  const goOn = `gw idea ${named ?? "<client>"} -${gwCommand(flags).slice("gw".length)} ${NOT_A_SECRET}   # and the same idea again`;
+  const flags = [...(id ? ['--id "<the same id>"'] : []), ...(["no-run", "detach", "json"] as const).filter((x) => p.bool(x)).map((x) => `--${x}`)];
+  const goOn = `gw idea ${named ?? "<client>"} -${flags.map((x) => ` ${x}`).join("")} ${NOT_A_SECRET}   # and the same idea again`;
   const atTerminal = !io.json && process.stdin.isTTY === true && process.stdout.isTTY === true;
   // Before anything else: an error below may show the idea back in the command to run.
   if (!named || !atTerminal) refuseSecrets(p.positional.join(" "), "This idea", { notASecret, goOn });
@@ -97,22 +99,66 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   if (settle) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. ${waysOn(settle)}`);
 
   const notOnboarded = readinessWarning(f, client);
-  const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...notes.map((n) => yellow(`! ${n}`))];
-  if (notOnboarded) {
-    // The full warning stays in --json; a person gets the gist, what's missing, and where the detail is.
-    const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
-    lines.push(
-      yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
-      dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
-      dim(`  gw client status ${client} lists what to do`),
-    );
-  }
+  const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
   const extra = { idea, ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
   // An agent does what `next` says, so there it asks the person first instead of running the play.
   const asks: Io = { ...io, emit: (o) => io.emit({ ...(o as object), next: heldStep(f, play) }) };
   return carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
+}
+
+/** `gw idea globex --from acme/p-01`: the words of a held play start for the client a person names, and it stops. */
+async function moveCommand(f: Factory, p: Parsed, io: Io, from: PlayRef, opts: { noRun?: boolean; detach?: boolean; id?: string; asker?: () => Asker }): Promise<number> {
+  const move = `--from ${refString(from)}`;
+  const [first, ...words] = p.positional;
+  const typed = first === undefined ? null : findClient(f, first);
+  if (words.length) throw new UsageError(`--from takes the play's own words, so leave the idea out.\nnext: gw idea ${typed ? `${typed} ` : ""}${move}`);
+  assertHeld(loadPlay(f, from));
+  const client = first === undefined ? await targetClient(f, from, io, opts.asker ?? ttyAsker) : clientArg(f, first, ["idea", first, "--from", refString(from)]);
+  if (!client) {
+    io.print("Nothing was started.");
+    return 1;
+  }
+  const t0 = nowIso();
+  const play = moveHeld(f, from, client, { id: opts.id });
+  const notOnboarded = readinessWarning(f, client);
+  const lines = [`${green("✓")} Created ${refString(play)} from ${refString(from)}, which is stopped`, ...savedIdea(f, play, play.idea), ...notOnboardedLines(f, client, notOnboarded)];
+  const extra = { idea: play.idea, movedFrom: refString(from), ...(notOnboarded ? { warnings: [notOnboarded] } : {}) };
+  return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
+}
+
+/** Which of the clients a held play's idea names it is for. Asked at a terminal; elsewhere refused with one command for each. */
+async function targetClient(f: Factory, from: PlayRef, io: Io, asker: () => Asker): Promise<string | null> {
+  const { ref, clients } = heldPlay(f, loadPlay(f, from));
+  const all = clients.length ? clients : listClients(f).filter((id) => id !== from.client);
+  if (io.json || process.stdin.isTTY !== true || process.stdout.isTTY !== true) {
+    const each = all.slice(0, 10).map((id) => `gw idea ${id} --from ${ref}`);
+    throw new UsageError(`Name the client the idea is for: ${all.length ? clientsInWords(all) : "there is no other one yet"}.\nnext: ${each.join("\n  or: ") || "gw client add <id> --domain <company.com>"}`);
+  }
+  const r = asker();
+  try {
+    for (;;) {
+      const answer = (await r.question(`Which client is the play for: ${clientsInWords(all)}? (blank = leave it waiting) › `))?.trim();
+      if (!answer) return null;
+      const id = findClient(f, answer);
+      if (id) return id;
+      console.log(`That isn't a client here. Type ${listed(all, "or")}.`);
+    }
+  } finally {
+    r.close();
+  }
+}
+
+/** The full warning stays in --json; a person gets the gist, what's missing, and where the detail is. */
+function notOnboardedLines(f: Factory, client: string, warning: string | null): string[] {
+  if (!warning) return [];
+  const todo = clientReadiness(f, client).items.filter((i) => i.required && i.state !== "done").map((i) => i.title);
+  return [
+    yellow(`! ${client} isn't onboarded: its plays won't know who not to contact`),
+    dim(`  missing: ${truncate(todo.join(", "), termWidth() - 11)}`),
+    dim(`  gw client status ${client} lists what to do`),
+  ];
 }
 
 /** The saved idea, read back: whole when it is short, else its start and the file that has every word. */
