@@ -14,13 +14,14 @@ import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { inspectRun } from "./lease.ts";
+import { cutShort, inspectRun } from "./lease.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
+import { waitOf } from "./waits.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
 export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
@@ -75,8 +76,13 @@ function damagedItem(d: PlayDamage): InboxItem {
 
 /** Items from plays that haven't finished: questions, gates and suppression lists waiting on a person, and stopped plays. */
 export function playItems(f: Factory, play: PlayState): InboxItem[] {
+  const items = unfinishedItems(f, play);
+  return items.length ? items.map((x) => ({ ...x, since: waitOf(f, play).since })) : [];
+}
+
+function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
-  const base = { client: play.client, play: ref, since: play.updatedAt };
+  const base = { client: play.client, play: ref };
   const step = nextStep(f, play);
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
@@ -105,6 +111,8 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
       const run = inspectRun(f, play);
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
+    case "ready":
+      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
     default:
       return [];
   }
