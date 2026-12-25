@@ -13,7 +13,7 @@ import { ideaCommand } from "../src/cli/idea-input.ts";
 import { addClient, addMissingIgnores, type Factory, FACTORY_GITIGNORE, initFactory, loginFolder, missingIgnores } from "../src/core/factory.ts";
 import { createPlay, listPlays, playDir } from "../src/core/play.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
-import { findSecrets, refuseSecrets, SecretError, secretKinds } from "../src/core/secrets.ts";
+import { findSecrets, refuseSecrets, SecretError, secretKinds, secretsIn } from "../src/core/secrets.ts";
 
 setDefaultTimeout(60_000);
 
@@ -328,6 +328,41 @@ describe("passwords as chat apps and documents write them", () => {
       "password: <password>", "password: <your password>", "password: <password1>", "password: “<the password>”", "password: <PASSWORD_2>", "password: <new-password-2>", "password: [redacted]", "password: <12-character>",
       "password: {{password1}}", "password: {{contact.password1}}", "password: {{hs_token22abc}}", "api key: <your-api-key-2>", "api key: {{HUBSPOT_TOKEN_2026}}", "passwords (SOC2, 2FA) are the hook", "password: <SSO/2FA>", "token: [audseg_0t8xk2m4n6p8q0r2s4t6]", "password: <abc123>", "password: <min8chars>", "password: <min-12-characters>", "password: <xxxx1234>", "api key: <xxxxxxxxxxxx1234>", "ops@acme.com <Q3 2026>", "login: <user1>",
     ]) expect([text, secretKinds(text)]).toEqual([text, []]);
+  });
+
+  test("reading past brackets never finds less than reading them as part of the text", () => {
+    let seed = 7;
+    const pick = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) % n;
+    };
+    const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz0123456789!@#$%^&*?~-_.+/=";
+    const places: ((v: string) => string)[] = [
+      (v) => `password: ${v}`, (v) => `pwd=${v}, user: ops`, (v) => `api key: ${v}`, (v) => `token ${v} thanks`, (v) => `creds: ops ${v}`, (v) => `ops@acme.com / ${v}`,
+      (v) => `Passwort: "${v}"`, (v) => `(password ${v})`, (v) => `password (tool7) ${v}`, (v) => `| tool | password |\n|---|---|\n| crm | ${v} |`, (v) => `login: ops:${v}`,
+    ];
+    let hidden = 0;
+    const lost: string[] = [];
+    for (let n = 0; n < 8_000; n++) {
+      let v = Array.from({ length: 8 + pick(32) }, () => letters[pick(letters.length)]).join("");
+      for (let k = 1 + pick(3); k--; ) {
+        const from = pick(v.length);
+        const to = from + pick(v.length - from + 1);
+        const [open, close] = ["<>", "[]", "{}", "()"][pick(4)]!.split("");
+        v = v.slice(0, from) + open + v.slice(from, to) + close + v.slice(to);
+      }
+      const text = places[pick(places.length)]!(v);
+      const found = findSecrets(text);
+      for (const x of secretsIn(text)) {
+        hidden++;
+        // All of it, or a command would show the rest.
+        if (!found.some((y) => y.start <= x.start && y.end >= x.end)) lost.push(text);
+      }
+    }
+    expect(hidden).toBeGreaterThan(3_000);
+    expect(lost).toEqual([]);
   });
 
   test("the saved idea keeps the characters the check reads past", () => {

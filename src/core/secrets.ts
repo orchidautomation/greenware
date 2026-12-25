@@ -187,8 +187,8 @@ const PLACEHOLDER = /^(?:[<[{(].*|[*•x.…_-]+|\$.*|%.*%|redacted|your[_-].*)$
 /** Stand-ins in a copied command: `user:password`, `USER:API_TOKEN`. */
 const STAND_IN = /^(?:(?:my|your|the)?[-_]?(?:pass(?:word|wd)?|pwd|secret|token|api[-_]?key)|[A-Z]+(?:_[A-Z]+)+)$/i;
 
-/** One word in brackets, with or without space around it: `<hunter2>`, `<<hunter2>>`, `< hunter2 >`, `([hunter2])`. */
-const IN_BRACKETS = /(["'“‘«„]?)([<[{(]{1,3})([ \t]{0,3})([^\s<>[\]{}()"'“”‘’`]{4,400})([ \t]{0,3})([>\]})]{1,3})(?![ \t]*[:=])/g;
+/** A whole value in brackets, with or without space around it: `<hunter2>`, `<<hunter2>>`, `< hunter2 >`, `([hunter2])`. Brackets inside a value are part of it. */
+const IN_BRACKETS = /(?<![^\s"'“‘«„:=|,;])(["'“‘«„]?)([<[{(]{1,3})([ \t]{0,3})([^\s<>[\]{}()"'“”‘’`]{4,400})([ \t]{0,3})([>\]})]{1,3})(?![^\s"'”’»|,;.!?])(?![ \t]*[:=])/g;
 /** A stand-in with a digit in it: `<password1>`, `<api_key_2>`, `<abc123>`, `<min8chars>`, `<xxxx1234>`. */
 const STANDS_IN = [
   /(?:^|[-_])(?:pass(?:word|wd|phrase|code)?|pwd|secret|token|key|value|field|string|text|name|user(?:name)?|login|account|client|option|step|version|var|variable|param|placeholder|example|sample|column|input|output|node|line|number|code|chars?)[-_]?\d{1,2}$/i,
@@ -344,9 +344,20 @@ function* inColumns(text: string): Generator<{ kind: string; start: number; end:
 /** Enough to refuse a text and to blank a command; a paste with more is one big secret. */
 const MOST = 100;
 
-/** Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. */
+/**
+ * Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. Read as it is
+ * written first, so reading past brackets can only find more.
+ */
 export function findSecrets(pasted: string): Finding[] {
-  const text = withoutBrackets(plain(pasted));
+  const text = plain(pasted);
+  const bare = withoutBrackets(text);
+  const found = secretsIn(text);
+  if (bare !== text) for (const x of secretsIn(bare)) if (found.length < MOST && !found.some((y) => y.start < x.end && x.start < y.end)) found.push(x);
+  return found;
+}
+
+/** The same, with every bracket read as part of the text. */
+export function secretsIn(text: string): Finding[] {
   const lower = text.toLowerCase();
   const has = (...cues: readonly string[]) => cues.some((cue) => lower.includes(cue));
   const found: Finding[] = [];

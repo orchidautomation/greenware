@@ -239,14 +239,21 @@ export const ProposedStandards = z.object({
 /** A rule as a list shows it. One that may hold a password or key is only named: it is in the file. */
 export const shownRule = (rule: string): string => (findSecrets(rule).length ? "(not shown: it looks like it holds a password or key)" : rule);
 
+/** What a person is asked to accept, and the standards it would replace. An acceptance given `seen` takes only that. */
+export function standardsSeen(f: Factory, clientId: string): string {
+  const files = [join(clientDir(f, clientId), "standards.proposed.json"), path(f, clientId)];
+  return JSON.stringify(files.map((x) => (existsSync(x) ? readFile(x) : null)));
+}
+
 /** Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like it holds a secret stops all of them. */
-export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
+export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }, seen?: string): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
     const proposed = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
     const inFile = `It is still in that file, where research wrote it, and gw doesn't change it. A person has to edit it out of the file, and replace it in the tool it is for if it is a real one; then accept the standards again.`;
     for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, { ...vouched, inFile });
+    if (seen !== undefined && seen !== standardsSeen(f, clientId)) throw new FactoryError(`${clientId}'s standards or the proposal changed while this question was open, so nothing was accepted. Read what is there now.\nnext: gw client standards ${clientId}`);
     const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched }));
     rmSync(p);
     return out;

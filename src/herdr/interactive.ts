@@ -17,7 +17,7 @@ import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, wha
 import { loadPrereqs, pendingBuildTodos } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
@@ -140,6 +140,12 @@ async function wordsTaken<T>(r: Asker, prompt: string, typed: string, take: (wor
 const recordVouched = (f: Factory, play: PlayState, vouched: Vouched, what: string) => {
   if (vouched.notASecret) appendEvent(f, play, "note", { notASecret: { in: [what], by: process.env.USER ?? "human" } });
 };
+
+/** What a person was asked about was settled or replaced while they typed: theirs doesn't overwrite it. */
+class Meanwhile extends FactoryError {}
+
+/** Words that were not saved, to use again. A secret isn't printed: it is still on the line they typed. */
+const unsent = (words: string) => say(holdsSecret([words]) ? "Your words were not saved. They are on the line above." : `Your words, not saved: "${oneLine(words)}"`, dim);
 
 /** What a decision's words have to pass before anything else is asked about them. An approval refuses a plain `1: <your ruling>` itself: it names the question. */
 const readWords = (rejecting: boolean) => (words: string, vouched: Vouched) => {
@@ -322,6 +328,8 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
     for (const play of plays) {
       // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
       const reading = loadReading(f, play);
+      const readingNow = () => JSON.stringify([loadReading(f, play), (loadQuestions(f, play)?.questions ?? []).filter((x) => x.question === READING_QUESTION).map((x) => x.answer)]);
+      const readingShown = readingNow();
       if (reading) {
         console.log("");
         header(refString(play), play.idea);
@@ -333,8 +341,13 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (isSkip(fix)) say("Skipped: the reading stays as it is.", dim);
         else if (fix.trim() && !said) say("You didn't say what is wrong, so the reading stays as it is.", dim);
         if (said) {
+          let last = said;
           try {
-            const fixed = await wordsTaken(r, "what should it be? › ", said, (words, vouched) => correctReading(f, play, words, vouched));
+            const fixed = await wordsTaken(r, "what should it be? › ", said, (words, vouched) => {
+              last = words;
+              if (readingNow() !== readingShown) throw new Meanwhile(`the reading of ${refString(play)} changed while this popup was open. Open the inbox again to read it.`);
+              correctReading(f, play, words, vouched);
+            });
             if (!fixed) {
               say("Nothing was recorded: the reading stays as it is.", dim);
               continue;
@@ -347,7 +360,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             if (e instanceof ReadingConfirmed) say(`${green("✓")} Reading confirmed.`);
             else {
               say(`Not recorded: ${e.message}`, red);
-              say(`Your words: "${oneLine(said)}"`, dim);
+              unsent(last);
               refused = true;
               continue;
             }
@@ -369,31 +382,46 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         }
         // The popup can sit open while the maestro, gw answer or another popup records answers and the play
         // moves on: answer only what is still open, so Enter never replaces someone's answer with the default.
-        const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
-        if (now && now.status !== "open") {
-          say(`${q.id} was answered meanwhile (${now.answer ?? now.status}); left as it is.`, dim);
-          continue;
-        }
+        // Asked again each time words come back to the person, because that waits for them too.
+        const assertOpen = () => {
+          const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
+          if (now && now.question !== q.question) throw new Meanwhile(`${q.id} is another question now; left as it is.`);
+          if (now && now.status !== "open") throw new Meanwhile(`${q.id} was answered meanwhile (${oneLine(now.answer ?? now.status)}); left as it is.`);
+        };
+        let last = a;
         try {
           const report = (line: string) => say(line);
-          const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, (words, vouched) => answerQuestion(f, play, q.id, words, { report, vouched })) : null;
+          const save = (words: string | null, vouched?: Vouched) => {
+            last = words ?? "";
+            assertOpen();
+            answerQuestion(f, play, q.id, words, { report, vouched });
+          };
+          const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, save) : null;
           if (a && !given) {
+            last = "";
+            assertOpen();
             say(`Skipped ${q.id}: it stays open.`, dim);
             continue;
           }
           if (given) recordVouched(f, play, given.vouched, "This answer");
-          else answerQuestion(f, play, q.id, null, { report });
+          else save(null);
           answered++;
           console.log(`${green("✓")} Answered ${q.id}${!given || takesDefault(given.words) ? " (its default)" : ""}`);
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
+          if (e instanceof Meanwhile) {
+            say(e.message, dim);
+            if (last) unsent(last);
+            refused ||= last !== "";
+            continue;
+          }
           refused = true;
           if (e instanceof AnswerLeftOpen) {
             say(e.message);
             continue;
           }
           say(`Not recorded: ${e.message}`, red);
-          if (a) say(`Your words: "${oneLine(a)}"`, dim);
+          if (last) unsent(last);
           break; // this play has moved on; its other questions are no longer asked here
         }
       }
@@ -833,15 +861,16 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     const fns = await shortlistFunctions(f, id, { log: (l) => console.log(l) });
     console.log(`  ${fns.path} (${fns.functions} functions)`);
     const { proposedStandards, recommendedIdeas } = await import("../cli/client-setup.ts");
+    const { acceptProposedStandards, standardsSeen } = await import("../core/standards.ts");
+    const seen = standardsSeen(f, id);
     const proposed = proposedStandards(f, id);
     if (proposed.length) {
       console.log(bold("\nProposed standards (rules every play for this client follows):"));
       for (const s of proposed) console.log(`  · ${s}`);
       const ok = ((await r.question("Accept them? [Y/n] › ")) ?? "n").trim().toLowerCase();
       if (ok === "" || ok.startsWith("y")) {
-        const { acceptProposedStandards } = await import("../core/standards.ts");
         try {
-          acceptProposedStandards(f, id);
+          acceptProposedStandards(f, id, undefined, undefined, seen);
           console.log("✓ Standards accepted");
         } catch (e) {
           console.log(red(`Not accepted: ${(e as Error).message}`)); // the client is set up all the same

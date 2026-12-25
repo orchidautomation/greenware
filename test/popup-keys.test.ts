@@ -374,6 +374,30 @@ test("gates: a window made small while a review is open shows what is approved a
   expect(loadPlay(t.f, REF).stage).toBe("gate_b");
 });
 
+test("inbox: an answer given elsewhere while the popup waits for a person is kept, and theirs is shown", async () => {
+  const ref = await withQuestions();
+  const answers = () => loadQuestions(t.f, ref)!.questions.map((q) => q.answer);
+  // While it asks whether the words are safe, and while refused words are on the line again.
+  const p = popup("inbox");
+  await toAnswers(p, ref);
+  p.type("The subject line is password: goodbye\r");
+  await p.says("Is it safe to save as it is? [y/N] › ");
+  answerQuestion(t.f, ref, "Q1", "EU only");
+  p.type("y\r");
+  await p.says("Q1 was answered meanwhile (EU only); left as it is.");
+  await p.says("Your words");
+  await p.says(ANSWER);
+  p.type("<the segment>\r");
+  await p.says("answer Q2 › <the segment>");
+  answerQuestion(t.f, ref, "Q2", "Fintech");
+  p.type(`${"\u007f".repeat("<the segment>".length)}Health care\r`);
+  await p.says("Q2 was answered meanwhile (Fintech); left as it is.");
+  await p.says('Your words, not saved: "Health care"');
+  p.type("\u001b");
+  await p.ended();
+  expect(answers().slice(0, 2)).toEqual(["EU only", "Fintech"]);
+});
+
 test("gates: closing the last question of a rejection rejects nothing, and neither does a blank", async () => {
   t = await factoryAtGateA();
   for (const answers of [["r", "only the US"], ["r", "1: <your ruling>", "n"]]) await gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
