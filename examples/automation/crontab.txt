@@ -3,15 +3,24 @@
 # The machine must hold the factory folder itself (its .greenware/secret signs play state), the client
 # Clay logins, and a signed-in Claude Code (headless stages run `claude -p` as this user).
 
+# Your Slack incoming webhook, for Greenware's notices and the digest. Keep it on a line of its own: cron writes a job's
+# whole line to the system log.
+GW_SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ
+
 # Weekdays 06:00: advance every ready play, so overnight ideas have their questions waiting by morning.
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 
 # Every 2 hours in working hours: pick up plays you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 
-# Every hour: check everything live in Clay (read-only, no credits). Prints only when a live play needs you.
+# Every hour: check everything live in Clay (read-only, no credits), so the notices below and gw inbox are current.
+# Without the notices, drop "> /dev/null": it prints only when a live play needs you, and cron mails that to you.
 # cron's PATH is minimal, so gw is named by its full path.
-15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --quiet
+15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --quiet > /dev/null
+
+# Every 15 minutes: one Slack notice for each play that starts to wait for you and each live play that needs you, and
+# reminders after 4 and 24 hours.
+*/15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw inbox --notify > /dev/null
 
 # Weekdays 09:00: what's waiting on a human, posted to your own Slack incoming webhook.
-0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh
+0 9 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/inbox-digest.sh

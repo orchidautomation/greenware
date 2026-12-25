@@ -259,6 +259,9 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
     "Nothing was approved: an audience cut has become empty since you were shown the counts: source x: 0 records.",
     "Approving a gate is a person's to decide, so nothing was changed: it requires a person at the terminal.",
     "acme/p may already be published: Publish was sent to Clay.",
+    "only published.json says which workflow acme/p runs, because it has no signed snapshot. Nothing was changed.",
+    "published.json names wf_a, but Publish's receipt names wf_b, so Greenware can't tell which one is live.",
+    "acme/p can't be resumed: acme/p: an opt-out list changed since it went live. Nothing was started",
     `"not quite right" doesn't say what to change.`,
     'The comment needs more than an acknowledgement (got "ok"): say what you decide.',
     "--waive-gold must be real text, so nothing was recorded. Replace <the user's reason> with your reason.",
@@ -283,5 +286,7 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
   expect(docsFor(`Everything after the # would be lost, so nothing was done: "x".`, "usage")).toBe(`${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`);
   expect(anchors.has("everything-after-the--would-be-lost-so-nothing-was-done")).toBe(true);
   expect(anchors.has("a-mistyped-command-or-flag")).toBe(true);
+  expect(docsFor("No gw command removes a client. Taking one out …", "usage")).toBe(`${DOCS_BASE}#no-gw-command-removes-a-client`);
+  expect(anchors.has("no-gw-command-removes-a-client")).toBe(true);
   expect(docsFor("something with no entry")).toBe(DOCS_BASE);
 });

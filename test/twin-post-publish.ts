@@ -5,6 +5,7 @@ import type { Factory } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { liveSiblingsAtGateB } from "../src/core/live-workflows.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import type { Machine } from "../src/core/notice-channels.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { SnapshotRecord } from "../src/core/schemas.ts";
@@ -89,6 +90,8 @@ export function republishEdited(f: Factory, workflowId: string): string {
     s.seq += 1;
     id = `snap_twin${s.seq}`;
     w.snapshots.unshift({ id, hash: "edited-in-clay", createdAt: new Date().toISOString(), nodeCount: 9, edgeCount: 8 });
+    const kept = (w as unknown as FullWorkflow).publishedGraphs;
+    kept[id] = structuredClone(kept[w.publishedSnapshotId!]!);
     w.publishedSnapshotId = id;
   });
   return id;
@@ -106,6 +109,11 @@ export function signSnapshot(f: Factory, ref: PlayRef, fn: (s: SnapshotRecord) =
   const { mac: _mac, ...snap } = snapshotOf(f, ref)!;
   fn(snap);
   writeFileSync(join(playDir(f, ref), "snapshot.json"), JSON.stringify(signRecord(f.root, snap)));
+}
+
+/** The signed snapshot Gate B binds a published workflow play to, for a play a test put live by hand. */
+export function liveSnapshot(f: Factory, ref: PlayRef, workflowId: string, snapshotId: string): void {
+  writeFileSync(join(playDir(f, ref), "snapshot.json"), JSON.stringify(signRecord(f.root, { play: `${ref.client}/${ref.id}`, workflowId, snapshotId, triggerSettings: {}, workflowSettings: {}, suppressionHashes: {} })));
 }
 
 type TwinTrigger = { id: string; nodeId?: string; triggerType: string; status: string; settings: Record<string, unknown> };
@@ -182,4 +190,14 @@ export function clonePlay(f: Factory, of: PlayRef, id: string, after = 1000): { 
   signSnapshot(f, ref, (s) => Object.assign(s, JSON.parse(JSON.stringify({ ...s, play: `${ref.client}/${id}`, workflowId }).replaceAll("trg_twin", `trg_${id}`))));
   writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...from, workflowId, publishedAt: new Date(Date.parse(from.publishedAt) + after).toISOString() }));
   return { ref, workflowId };
+}
+
+/** A Mac with somebody at the screen, whose notifier only writes down what it was asked to show. */
+export function fakeNotices(): { machine: Machine; shown: { title: string; body: string }[] } {
+  const shown: { title: string; body: string }[] = [];
+  const run: Machine["run"] = async (argv) => {
+    shown.push({ body: argv.at(-3)!, title: argv.at(-1)! });
+    return 0;
+  };
+  return { shown, machine: { env: {}, platform: "darwin", run, post: async () => 200, which: () => null, atScreen: () => true } };
 }

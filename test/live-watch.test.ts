@@ -10,15 +10,16 @@ import { checkAll, checkClient } from "../src/core/check.ts";
 import { creditEstimate } from "../src/core/credits.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { notifyWaiting } from "../src/core/notices.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { writesOf } from "../src/core/live-overlap.ts";
-import { oldLists } from "../src/core/opt-outs.ts";
+import { listsNow, oldLists } from "../src/core/opt-outs.ts";
 import { pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import type { PlayStatus, SnapshotRecord } from "../src/core/schemas.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
-import { addRuns, clonePlay, editPublished, editTwin, publishedPlay, republishWith, schedule, sendStep, signSnapshot, twinState, unpublish } from "./twin-post-publish.ts";
+import { addRuns, clonePlay, editPublished, editTwin, fakeNotices, publishedPlay, republishWith, schedule, sendStep, signSnapshot, twinState, unpublish } from "./twin-post-publish.ts";
 
 // What Greenware keeps watching once a play is live (ORCHID-762), on the twin.
 
@@ -108,19 +109,39 @@ test("saving the same list again is not a new list", () => {
   expect(items()).toEqual([]);
 });
 
-test("a play that is off in Clay, or retired, contacts nobody: it isn't an opt-out item", () => {
+test("whether an old list still reaches people is read from Clay when a list is saved, never remembered", async () => {
   holdsList();
   save(["b@optedout.example"]);
-  expect(items().map((x) => x[0])).toEqual(["opt-out"]);
-  unpublish(f, wf);
+  const said = () => liveListLines("customers", listsNow(f, "acme"), 400, false).join("\n");
+  const set = (status: string) => editTwin(f, (s) => { for (const t of [...s.workflows[wf]!.triggers, ...s.workflows[wf]!.publishedGraphs[s.workflows[wf]!.publishedSnapshotId!]!.triggers]) t.status = status; });
+  // Off at the last check, and paused by gw pause: both true a moment ago.
+  set("paused");
   check();
-  expect(items().map((x) => x[0])).toEqual(["off"]);
-  expect(liveListLines("customers", oldLists(f, "acme"), 200, false).join("\n")).toContain("off in Clay when gw check last looked");
-  expect(sendingNow("customers", oldLists(f, "acme"))).toEqual([]);
+  expect(items().map((x) => x[1])).toContainEqual(expect.stringMatching(/^still holds the old "customers" list; off when gw check last looked \(.*\)$/));
+  set("live");
+  expect(said()).toContain("contacting people on the new list");
+  expect(sendingNow("customers", listsNow(f, "acme")).map((x) => x.ref)).toEqual(["acme/lookalikes"]);
+  await pausePlay(f, ref);
+  expect(said()).toContain("stopped: Clay shows nothing that can start it now");
+  expect(sendingNow("customers", listsNow(f, "acme"))).toEqual([]);
+  expect(listInbox(f)).toContainEqual(expect.objectContaining({ kind: "opt-out", stopped: true, title: expect.stringContaining("paused when Clay was last read") }));
+  set("live");
+  expect(said()).toContain("contacting people on the new list");
+  // Not read counts as sending.
+  set("paused");
+  injectFault(f.root, { command: "workflows triggers list", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 20 });
+  expect(said()).toMatch(/contacting people on the new list\n +Greenware can't say it is stopped: .*couldn't/);
+  expect(sendingNow("customers", listsNow(f, "acme"))).toHaveLength(1);
+});
+
+test("a retired play holds an old list only while something can start it", () => {
+  holdsList();
+  save(["b@optedout.example"]);
+  unpublish(f, wf);
   savePlay(f, { ...loadPlay(f, ref), status: "retired" });
   check();
   expect(items()).toEqual([]);
-  expect(oldLists(f, "acme")).toEqual([]);
+  expect(listsNow(f, "acme")).toEqual([]);
 });
 
 test("a play that sends nothing outside Clay isn't said to contact anyone", () => {
@@ -128,7 +149,7 @@ test("a play that sends nothing outside Clay isn't said to contact anyone", () =
   signSnapshot(f, ref, insideOnly);
   save(["b@optedout.example"]);
   expect(items()).toEqual([["opt-out", expect.stringContaining("it sends nothing outside Clay")]]);
-  expect(sendingNow("customers", oldLists(f, "acme"))).toEqual([]);
+  expect(sendingNow("customers", listsNow(f, "acme"))).toEqual([]);
 });
 
 test("saving a list names each live play, what it does, the update command, and offers to pause the ones that send", async () => {
@@ -139,7 +160,7 @@ test("saving a list names each live play, what it does, the update command, and 
     insideOnly(s);
   });
   save(["b@optedout.example"]);
-  const old = oldLists(f, "acme");
+  const old = listsNow(f, "acme");
   const out = liveListLines("customers", old, 200, false).join("\n");
   expect(out).toContain('2 live plays still hold the old "customers" list');
   expect(out).toMatch(/acme\/lookalikes {2}contacting people on the new list\n {4}stop it now: gw pause acme\/lookalikes\n {4}update it: gw idea acme "change acme\/lookalikes/);
@@ -152,10 +173,9 @@ test("saving a list names each live play, what it does, the update command, and 
   expect(live()).toBe("live");
   expect(await say("y")).toBe(0);
   expect(live()).toBe("paused");
-  // Paused, it contacts nobody: out of the inbox, and resuming it warns.
-  expect(listInbox(f).map((x) => x.play)).toEqual(["acme/second"]);
-  expect(previewResume(f, ref).staleLists).toEqual(["customers"]);
-  expect(liveListLines("customers", oldLists(f, "acme"), 200, false).join("\n")).toContain("paused: it contacts nobody");
+  // Paused, it is still listed (only a read made now says it is stopped), and resuming it is refused.
+  expect(listInbox(f).map((x) => [x.play, x.stopped])).toEqual(expect.arrayContaining([["acme/second", undefined], ["acme/lookalikes", true]]));
+  expect((await previewResume(f, ref)).blocked).toEqual([expect.objectContaining({ ref: "acme/lookalikes", next: 'gw idea acme "change acme/lookalikes: use the updated customers suppression list"' })]);
 });
 
 test("a play built before Greenware recorded lists is named as unknown, not as fine", () => {
@@ -163,7 +183,9 @@ test("a play built before Greenware recorded lists is named as unknown, not as f
   save(["b@optedout.example"]);
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   expect(oldLists(f, "acme")).toEqual([expect.objectContaining({ unknown: ["customers"], lists: [] })]);
-  expect(liveListLines("customers", oldLists(f, "acme"), 300, false).join("\n")).toContain("treat it as holding the old one");
+  expect(liveListLines("customers", listsNow(f, "acme"), 300, false).join("\n")).toContain("treat it as holding an old one");
+  expect(items()).toEqual([["opt-out", expect.stringContaining('may be contacting people on the new list: no record says which version of "customers" it holds')]]);
+  expect(quietLines(f, undefined, checkAll(f), 200).join("\n")).toContain("no record says which version");
 });
 
 // ---------- health ----------
@@ -242,8 +264,17 @@ test("drift: every part of the live workflow is compared with what was approved"
     g.nodes.push(sendStep("nd_new", "Post to Slack", { channel: "C1" }));
   });
   const [step] = check().items;
+  const versions = Object.keys(twinState(f).workflows[wf]!.publishedGraphs);
   expect(step!.title).toContain('edited in Clay since Gate B: "Find similar companies" changed (tools) and 1 more change');
   expect(step!.detail).toContain('"Post to Slack" was added');
+  // A trigger left on another version runs that one, whatever the published version is.
+  reset();
+  editTwin(f, (s) => {
+    const w = s.workflows[wf]!;
+    w.publishedGraphs.snap_old = structuredClone(w.publishedGraphs[versions[0]!]!);
+    (w.publishedGraphs[w.publishedSnapshotId!]!.triggers[0] as { pinnedSnapshotId?: string }).pinnedSnapshotId = "snap_old";
+  });
+  expect(drift()).toEqual([expect.stringContaining("trigger runs another version of the workflow (snap_old); nobody approved that")]);
 });
 
 test("drift: a trigger moved to another audience, and an approved audience whose filter was changed", () => {
@@ -260,11 +291,18 @@ test("drift: a trigger moved to another audience, and an approved audience whose
   expect(check().items.map((x) => x.title)).toEqual([expect.stringMatching(/changed its audience: .* → "audseg_closedwon45d"/)]);
 });
 
-test("an approval that can't be read is a note, never 'nothing changed'", () => {
+test("an approval that can't be read is an error, a missing one an item: never 'nothing changed'", () => {
   const path = join(playDir(f, ref), "snapshot.json");
   writeFileSync(path, readFileSync(path, "utf8").replace("trg_twin", "trg_other"));
-  expect(check().notes?.join()).toContain("can't be compared with what Gate B approved");
-});
+  expect(check().unread).toEqual([expect.stringContaining("snapshot.json isn't as this factory signed it")]);
+  expect(cron()).toMatchObject({ code: 1, out: expect.stringContaining("couldn't check acme/lookalikes: snapshot.json isn't as this factory signed it") });
+  rmSync(path);
+  expect(check().items).toEqual([expect.objectContaining({ key: "drift:acme/lookalikes:uncompared", title: expect.stringContaining("it has no signed snapshot") })]);
+  expect(cron()).toMatchObject({ code: 0, out: expect.stringContaining("can't be compared with what Gate B approved") });
+  // Known, it stops shouting.
+  acknowledge(f, listInbox(f).find((x) => x.key.endsWith(":uncompared"))!, "an old play");
+  expect(cron()).toEqual({ code: 0, out: "" });
+}, 60_000);
 
 // ---------- paused by gw pause ----------
 
@@ -275,16 +313,20 @@ test("a play gw pause stopped raises nothing, until something starts it again", 
   editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "live"));
   expect(check().items.map((x) => x.kind).sort()).toEqual(["broken", "drift"]);
   expect(check().items.map((x) => x.title)).toContainEqual(expect.stringContaining("running again in Clay, though gw pause stopped it"));
-  await resumePlay(f, ref, previewResume(f, ref));
+  await resumePlay(f, ref, await previewResume(f, ref));
   expect(check().items.map((x) => x.kind)).toEqual(["broken"]);
 });
 
-test("a pause that wasn't proven stays in the inbox", async () => {
+test("a paused play something could still start stays in the inbox, by what Clay shows now", async () => {
   injectFault(f.root, { command: "workflows triggers update", kind: "error", exitCode: 2, code: "validation_error", message: "no", times: 5 });
   await pausePlay(f, ref);
   expect(check().items.map((x) => x.key)).toContain("drift:acme/lookalikes:unpaused");
+  // Paused by hand since: read now, nothing starts it.
   editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "paused"));
-  expect(check().items).toEqual([expect.objectContaining({ key: "drift:acme/lookalikes:unproven", next: "gw pause acme/lookalikes" })]);
+  expect(check()).toMatchObject({ items: [], paused: expect.stringContaining("paused by") });
+  // Registered as a routine: Clay has no switch for that.
+  editTwin(f, (s) => void (s.routines[`workflow:${wf}`] = { id: `workflow:${wf}`, type: "workflow", name: "From the API", description: null }));
+  expect(check().items).toEqual([expect.objectContaining({ key: "drift:acme/lookalikes:unproven", next: "gw pause acme/lookalikes", detail: expect.stringContaining("Clay routine") })]);
 });
 
 // ---------- on a schedule ----------
@@ -313,10 +355,85 @@ test("gw check --all --quiet: a healthy factory prints nothing; it speaks when a
   expect(cron("--json").code).toBe(2);
 }, 30_000);
 
-test("quiet still speaks for a play it couldn't check", () => {
-  injectFault(f.root, { command: "workflows get", kind: "error", exitCode: 1, code: "internal", message: "Clay is down", times: 5 });
-  const lines = quietLines(f, undefined, checkAll(f), 80).join("\n");
-  expect(lines).toContain("gw: 1 live play needs you");
-  expect(lines).toContain("couldn't check acme/lookalikes");
-  expect(existsSync(join(f.root, ".greenware", "check", "acme.json"))).toBe(true);
+test("quiet speaks for every read that failed, and exits 1", () => {
+  const second = clonePlay(f, ref, "second");
+  editPublished(f, second.workflowId, (g) => void (g.nodes = g.nodes.filter((n) => !JSON.stringify(n).includes("upsert-audiences-record"))));
+  expect(cron()).toEqual({ code: 0, out: "" });
+  const state = join(f.root, ".greenware", "twin", "config.json");
+  for (const [command, said] of [["workflows get", "Clay is down"], ["workflows graph get", "couldn't read"], ["workflows snapshots get", "couldn't compare where it writes"], ["functions get", "couldn't compare the function"]] as const) {
+    injectFault(f.root, { command, kind: "error", exitCode: 1, code: "internal", message: "Clay is down", times: 50 });
+    expect(cron()).toMatchObject({ code: 1, out: expect.stringContaining(said) });
+    expect(listInbox(f)).toEqual([]); // not an item to acknowledge: it shows until it can be read
+    rmSync(state);
+  }
+  expect(cron()).toEqual({ code: 0, out: "" });
+}, 120_000);
+
+test("quiet speaks for a finished play with no publish record, and for one published in the future", () => {
+  const path = join(playDir(f, ref), "published.json");
+  const good = readFileSync(path, "utf8");
+  rmSync(path);
+  for (const status of ["done", "manual"] as const) {
+    savePlay(f, { ...loadPlay(f, ref), stage: "document", status });
+    expect(cron()).toMatchObject({ code: 1, out: expect.stringContaining("its publish record (published.json) is missing") });
+  }
+  writeFileSync(path, JSON.stringify({ ...(JSON.parse(good) as object), publishedAt: new Date(Date.now() + 3 * DAY).toISOString() }));
+  addRuns(f, wf, [{ status: "failed" }]);
+  expect(cron()).toMatchObject({ code: 1, out: expect.stringContaining("which is still to come") });
+  writeFileSync(path, good);
+  expect(check().error).toBeUndefined();
+}, 60_000);
+
+test("an old list in a play this check found stopped is not worth a mail; one that runs again is", async () => {
+  holdsList();
+  save(["b@optedout.example"]);
+  await pausePlay(f, ref);
+  expect(cron()).toEqual({ code: 0, out: "" });
+  editTwin(f, (s) => void (s.workflows[wf]!.triggers[0]!.status = "live"));
+  expect(cron().out).toContain("contacting people on the new list");
+}, 60_000);
+
+// ---------- notices: the route #356 made for waiting plays ----------
+
+test("a live play that needs someone gets one notice, by the same route, whatever fails again", async () => {
+  f.config.notices = { desktop: true, slack: true };
+  const { machine, shown } = fakeNotices();
+  const HOUR = 3_600_000;
+  const at = (h: number) => new Date(Date.now() + h * HOUR);
+  const notify = async (h = 0) => {
+    shown.length = 0;
+    const r = await notifyWaiting(f, { machine, now: () => at(h) });
+    return { ...r, shown: shown.map((x) => `${x.title}: ${x.body}`) };
+  };
+  expect((await notify()).sent).toEqual([]);
+  addRuns(f, wf, [{ status: "failed" }]);
+  check();
+  expect((await notify()).shown).toEqual(["acme/lookalikes needs you: It is live, and its latest runs in Clay failed. Run: gw inbox --client acme"]);
+  // Another run fails: the same trouble, not another notice. Four hours on, one reminder.
+  addRuns(f, wf, [{ status: "failed" }]);
+  check(at(1));
+  expect((await notify(1)).shown).toEqual([]);
+  check(at(5));
+  expect((await notify(5)).shown).toEqual([expect.stringContaining("Waiting for 5 hours.")]);
+  // An old opt-out list is a second thing, with the command that stops it, and the first one's notice isn't sent again.
+  holdsList();
+  save(["b@optedout.example"]);
+  expect((await notify()).shown).toEqual(["acme/lookalikes needs you: It is live and may contact people on the opt-out list you saved. Run: gw pause acme/lookalikes"]);
+  expect((await notify(30)).shown.length).toBeGreaterThan(0);
+  expect((await notify(30)).shown).toEqual([]);
+  // Acknowledged: quiet. Fixed: quiet.
+  for (const x of listInbox(f)) acknowledge(f, x, "known");
+  expect((await notify(80)).shown).toEqual([]);
+});
+
+test("a notice says a live play couldn't be checked once per client, and never quotes Clay", async () => {
+  f.config.notices = { desktop: true, slack: true };
+  clonePlay(f, ref, "second");
+  const { machine, shown } = fakeNotices();
+  injectFault(f.root, { command: "workflows get", kind: "error", exitCode: 1, code: "internal", message: "Clay is down", times: 50 });
+  checkClient(f, "acme");
+  await notifyWaiting(f, { machine });
+  checkClient(f, "acme");
+  await notifyWaiting(f, { machine });
+  expect(shown.map((x) => `${x.title}: ${x.body}`)).toEqual(["acme needs you: 2 live plays couldn't be checked in Clay, so nobody knows whether they are fine. Run: gw check acme"]);
 });

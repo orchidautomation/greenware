@@ -17,11 +17,15 @@ import { currentFunction, loadFunctionRecord, type RecordedFunction, recordedCha
 import { type Factory, listClients } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
+import { activeAck, itemFacts, loadAcks } from "./inbox-acks.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
 import { isUnread, type LivePlay, livePlays } from "./live-plays.ts";
+import { clean, sharedMap, startName, startsNow } from "./live-starts.ts";
 import { approvedState, graphChanges, liveReader, type ReadJson, readLiveState, readSnapshotGraph, stateChanges } from "./live-state.ts";
-import { type LiveState, loadPause, provenPause } from "./pause-record.ts";
+import { type LiveState, loadPause, type PauseRecord, provenPause } from "./pause-record.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
+import { quoted, shellArg } from "./printable.ts";
+import { visible } from "./reasons.ts";
 import { loadSetup } from "./setup.ts";
 
 /** Pages of the workspace's runs read for their credits (100 runs each). Past that, a play's other runs are priced at the mean of its own. */
@@ -42,6 +46,8 @@ export interface PlayCheck {
   error?: string;
   /** What the check couldn't compare (a called function's contract, say), so silence is never read as "fine". */
   notes?: string[];
+  /** The notes that are a read that failed: it is said on a schedule too, and `gw check` exits 1. */
+  unread?: string[];
   /** Who stopped it with gw pause, and when. It raises nothing while it stays stopped. */
   paused?: string;
   /** The function ids the play's live graph calls, for `gw client callers`. */
@@ -52,13 +58,22 @@ export interface ClientCheck {
   client: string;
   checkedAt: string;
   plays: PlayCheck[];
+  /** When a check first found each item it still finds, by key: how long it has waited for a person. */
+  found?: Record<string, string>;
+  /** Since when some play of the client couldn't be checked, without a check in between that could. */
+  unreadSince?: string;
 }
 
 const CacheFile = z.object({
   client: z.string(),
   checkedAt: z.string(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional() })),
+  found: z.record(z.string(), z.string()).optional(),
+  unreadSince: z.string().optional(),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional() })),
 });
+
+/** Everything of one play that couldn't be read: the whole check, or a part of it. */
+export const couldNotCheck = (p: PlayCheck): string[] => [...(p.error ? [p.error] : []), ...(p.unread ?? [])];
 
 export const checkCachePath = (f: Factory, client: string) => join(f.root, ".greenware", "check", `${client}.json`);
 
@@ -202,14 +217,39 @@ interface Reads {
   read: ReadJson;
   tryRead: ReadJson;
   credits: RunCredits;
+  /** The client's live workflows and what each calls, read once and only when a paused play needs it. */
+  map: ReturnType<typeof sharedMap>;
 }
 
 /** What one play's check found, with the version it serves when it is running (what the overlap check reads). */
 interface Checked {
   items: InboxItem[];
   notes: string[];
+  /** The ones of `notes` that are a failed read. */
+  unread: string[];
   running: string | null;
   paused?: string;
+}
+
+/**
+ * A play `gw pause` stopped, against everything that can start it, read now: its own triggers, the live workflows that
+ * call it and the schedules that name it. Only that read says "paused"; what couldn't be read is an error.
+ */
+function pausedItem(f: Factory, live: LivePlay, record: PauseRecord, map: Reads["map"]): { item?: InboxItem; paused?: string } {
+  const { ref, play } = live;
+  const base = { client: play.client, play: ref, kind: "drift" as const, next: `gw pause ${ref}` };
+  const now = startsNow(f, live, map, "gw check");
+  if (now.live.length) {
+    const back = now.live.some((x) => x.own || record.starts.some((y) => y.id === x.id && y.ours));
+    return { item: {
+      ...base, key: `drift:${ref}:unpaused`, facts: now.live.map((x) => x.id).sort().join(","),
+      title: back ? `running again in Clay, though gw pause stopped it on ${day(record.pausedAt)}` : `still started by something else, though gw pause stopped its own triggers on ${day(record.pausedAt)}`,
+      detail: `Live now: ${now.live.map(startName).join("; ")}. ${back ? `To keep it running, gw resume ${ref} clears the pause.` : "gw pause names each and asks before it stops one."}`,
+    } };
+  }
+  if (now.unread.length) throw new Error(`gw pause stopped it, and whether it is still stopped couldn't be read: ${now.unread[0]}`);
+  if (now.problems.length) return { item: { ...base, key: `drift:${ref}:unproven`, facts: now.problems.join("|"), title: `not proven stopped: ${plural(now.problems.length, "thing")} could still start it`, detail: now.problems.join("; ") } };
+  return { paused: `paused by ${record.by} on ${day(record.pausedAt)}; gw resume ${ref} starts it again` };
 }
 
 /** Check one live play: what's wrong with what runs in Clay, worst first. Throws when Clay can't be read. */
@@ -217,10 +257,11 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   const { play, ref, workflowId: wf } = live;
   const own = reads ? null : liveReader(f, play.client);
   const { read, tryRead, credits } = reads ?? { read: own!.read, tryRead: own!.tryRead, credits: runCredits(own!.read, windowStart(live, now)) };
+  const map = reads?.map ?? sharedMap(f, play, "gw check");
   const clay = `gw clay --client ${play.client}`;
   const base = { client: play.client, play: ref };
   const items: InboxItem[] = [];
-  const done = (running: string | null, notes: string[] = []): Checked => ({ items, notes, running });
+  const done = (running: string | null, notes: string[] = [], unread: string[] = []): Checked => ({ items, notes, unread, running });
 
   const record = loadPause(f, play);
   if (!tryRead(["workflows", "get", wf])) {
@@ -234,15 +275,10 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   const pausedAll = triggers.length > 0 && paused.length === triggers.length;
 
   if (record) {
-    const back = record.starts.filter((x) => x.workflowId === wf && x.kind === "trigger" && state.triggers.find((t) => t.id === x.id)?.status === "live");
-    if (back.length || (!pausedAll && triggers.some((t) => t.status === "live"))) {
-      items.push({ ...base, key: `drift:${ref}:unpaused`, kind: "drift", facts: triggers.filter((t) => t.status === "live").map((t) => t.id).sort().join(","),
-        title: `running again in Clay, though gw pause stopped it on ${day(record.pausedAt)}`, next: `gw pause ${ref}`, detail: `Live now: ${triggers.filter((t) => t.status === "live").map((t) => `${t.type} trigger ${t.id}`).join(", ")}. To keep it running, gw resume ${ref} clears the pause.` });
-    } else if (!record.proven) {
-      items.push({ ...base, key: `drift:${ref}:unproven`, kind: "drift", facts: record.problems.join("|") || "unfinished",
-        title: `not proven stopped: gw pause ${record.problems.length ? `left ${plural(record.problems.length, "thing")} that could start it` : "or gw resume was cut short"}`, next: `gw pause ${ref}`, ...(record.problems.length ? { detail: record.problems.join("; ") } : {}) });
-      return done(null);
-    } else return { ...done(null), paused: `paused by ${record.by} on ${day(record.pausedAt)}; gw resume ${ref} starts it again` };
+    const { item, paused: stopped } = pausedItem(f, live, record, map);
+    if (stopped) return { ...done(null), paused: stopped };
+    items.push(item!);
+    if (item!.key.endsWith(":unproven")) return done(null);
   }
 
   // off: nothing published, or every trigger paused. A workflow that's off can't be broken, quiet or overspending.
@@ -252,7 +288,8 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
       next: `gw inbox ack off:${ref} --reason "<why it is off>"`, detail: "Confirm it was meant to be turned off, or publish it again in Clay." });
     return done(null);
   }
-  if (pausedAll) {
+  // A paused play a caller still starts does run: what its runs do is still checked.
+  if (pausedAll && !record) {
     if (play.status === "retired") return done(null);
     items.push({ ...base, key: `off:${ref}`, kind: "off", title: `off in Clay: ${paused.length === 1 ? "its trigger is" : `all ${paused.length} triggers are`} paused`, facts: `paused:${paused.map((t) => t.id).sort().join(",")}`,
       next: `gw inbox ack off:${ref} --reason "<why it is paused>"`, detail: "Confirm it was meant to be paused, or resume the trigger in Clay." });
@@ -269,10 +306,10 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   const failed = settled.filter((r) => r.status === "failed");
   if (settled.length && (settled[0]!.status === "failed" || failed.length * 2 >= settled.length) && failed.length) {
     items.push({ ...base, key: `broken:${ref}`, kind: "broken", since: failed.at(-1)?.createdAt, facts: `${failed.length}/${settled.length}:${failed[0]!.runId}`,
-      title: `${failed.length} of the last ${plural(settled.length, "run")} failed`, next: `${clay} workflows runs get ${failed[0]!.runId}` });
+      title: `${failed.length} of the last ${plural(settled.length, "run")} failed`, next: `${clay} workflows runs get ${shellArg(failed[0]!.runId)}` });
   }
 
-  const drift = driftItems(f, live, state, read);
+  const drift = driftItems(f, live, state, read, new Set(record?.starts.map((x) => x.id)));
   items.push(...drift.items);
 
   const spend = spendItem(f, read, live, runs, credits, now);
@@ -280,7 +317,7 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
 
   const quiet = quietItem(live, state, runs, now);
   if (quiet) items.push({ ...base, ...quiet, key: `quiet:${ref}`, kind: "quiet", next: `${clay} workflows triggers list --workflow-id ${wf}` });
-  return done(state.publishedSnapshotId, drift.notes);
+  return done(state.publishedSnapshotId, [...drift.notes, ...drift.unread], drift.unread);
 }
 
 /** A schedule that should have run and didn't, or one that has ended. */
@@ -308,11 +345,11 @@ function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pi
  * The whole live workflow against what Gate B approved: its steps (another published version), its triggers and their
  * settings, the filters of the audiences it runs on, its budget and failure handling. What no record covers is a note.
  */
-function driftItems(f: Factory, live: LivePlay, state: LiveState, read: ReadJson): { items: InboxItem[]; notes: string[] } {
+function driftItems(f: Factory, live: LivePlay, state: LiveState, read: ReadJson, byPause: ReadonlySet<string>): { items: InboxItem[]; notes: string[]; unread: string[] } {
   const { play, ref } = live;
   const base = { client: play.client, play: ref, kind: "drift" as const, next: `gw idea ${play.client} "change ${ref}: bring in what was edited in Clay"` };
   const items: InboxItem[] = [];
-  const notes: string[] = [];
+  const unread: string[] = [];
   if (state.publishedSnapshotId !== live.publishedSnapshotId) {
     let steps: string[] = [];
     let detail: string;
@@ -322,21 +359,28 @@ function driftItems(f: Factory, live: LivePlay, state: LiveState, read: ReadJson
       detail = steps.length ? `${steps.join("; ")}.` : "No step differs between the two versions.";
     } catch (e) {
       detail = `What changed in it couldn't be read: ${(e as Error).message}.`;
+      unread.push(`what changed in the version Clay runs now couldn't be read: ${(e as Error).message}`);
     }
     items.push({ ...base, key: `drift:${ref}`, facts: state.publishedSnapshotId!,
       title: `edited in Clay since Gate B${steps.length ? `: ${steps[0]}${steps.length > 1 ? ` and ${plural(steps.length - 1, "more change")}` : ""}` : ""}; its contract no longer covers it`,
       detail: `${detail} published.json names ${live.publishedSnapshotId ?? "no version"}; Clay runs ${state.publishedSnapshotId}.` });
   }
   // A function has no approved triggers of its own: its steps are what was approved.
-  if (live.kind === "function") return { items, notes };
+  if (live.kind === "function") return { items, notes: [], unread };
+  // A setting Clay didn't show is not a setting that stayed the same.
+  for (const t of state.triggers) if (t.unread) unread.push(`Clay didn't show ${t.unread.join(" and ")} of its ${t.type} trigger ${t.id}, so a change to it can't be seen`);
   const approved = approvedState(f, live);
-  if (typeof approved === "string") return { items, notes: [approved] };
-  notes.push(...approved.gaps);
+  const gaps = "state" in approved ? approved.gaps : "gap" in approved ? [approved.gap] : [];
+  if (gaps.length) {
+    items.push({ ...base, key: `drift:${ref}:uncompared`, facts: gaps.join("|"), title: `${gaps.length === 1 ? "part of it" : `${gaps.length} parts of it`} can't be compared with what Gate B approved: ${gaps[0]}`, detail: `${gaps.join("; ")}.`,
+      next: `gw inbox ack drift:${ref}:uncompared --reason "<why that is fine>"` });
+  }
+  if (!("state" in approved)) return { items, notes: [], unread: "broken" in approved ? [...unread, approved.broken] : unread };
   for (const x of stateChanges(approved.state, state)) items.push({ ...base, key: `drift:${ref}:${x.key}`, facts: x.facts, title: `${x.text}; nobody approved that` });
   for (const t of state.triggers) {
-    if (t.status === "paused" && approved.state.triggers.some((x) => x.id === t.id)) items.push({ ...base, key: `drift:${ref}:paused:${t.id}`, facts: "paused", title: `its ${t.type} trigger is paused in Clay while the others run`, next: `gw inbox ack drift:${ref}:paused:${t.id} --reason "<why it is paused>"` });
+    if (t.status === "paused" && !byPause.has(t.id) && approved.state.triggers.some((x) => x.id === t.id)) items.push({ ...base, key: `drift:${ref}:paused:${t.id}`, facts: "paused", title: `its ${t.type} trigger is paused in Clay while the others run`, next: `gw inbox ack drift:${ref}:paused:${t.id} --reason "<why it is paused>"` });
   }
-  return { items, notes };
+  return { items, notes: [], unread };
 }
 
 /**
@@ -344,18 +388,24 @@ function driftItems(f: Factory, live: LivePlay, state: LiveState, read: ReadJson
  * matches what its workflow returns (ORCHID-293); for every function, whether its contract or version changed since
  * Gate B recorded it (ORCHID-294). Each finding is a `drift` item; what can't be compared is a note, never a pass.
  */
-export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): { items: InboxItem[]; notes: string[]; functions: string[] } {
+export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): { items: InboxItem[]; notes: string[]; unread: string[]; functions: string[] } {
   const ref = refString(play);
   const { read } = liveReader(f, play.client);
   let graph: unknown;
   try {
     graph = read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
   } catch (e) {
-    return { items: [], notes: [`couldn't read ${workflowId}'s graph to compare the functions it calls: ${(e as Error).message}`], functions: [] };
+    const why = `couldn't read ${workflowId}'s graph to compare the functions it calls: ${(e as Error).message}`;
+    return { items: [], notes: [why], unread: [why], functions: [] };
   }
   const called = calledFunctions(graph);
   const items: InboxItem[] = [];
   const notes: string[] = [];
+  const unread: string[] = [];
+  const couldNot = (why: string) => {
+    notes.push(why);
+    unread.push(why);
+  };
   const record = loadFunctionRecord(f, play);
   if (called.length && !record) {
     notes.push(`no recorded contract for the ${called.length === 1 ? "function" : `${called.length} functions`} it calls (${called.map((x) => x.id).join(", ")}): it passed Gate B before Greenware recorded them, so a re-published function can't be detected`);
@@ -367,7 +417,7 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
     try {
       now = currentFunction(read, fn);
     } catch (e) {
-      notes.push(`couldn't compare the function ${fn.id} (node "${fn.node}"): it couldn't be read: ${(e as Error).message}`);
+      couldNot(`couldn't compare the function ${fn.id} (node "${fn.node}"): it couldn't be read: ${(e as Error).message}`);
       continue;
     }
     const was = record?.functions.find((x) => x.id === fn.id);
@@ -377,13 +427,13 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
         client: play.client, play: ref, key: `drift:${ref}:fn-changed:${fn.id}`, kind: "drift",
         title: `calls ${now.name}, which changed since Gate B: ${change.summary}; re-run Verify`,
         facts: change.facts,
-        next: `gw idea ${play.client} "re-verify ${ref} against ${now.name}'s new version"`,
+        next: `gw idea ${play.client} ${quoted(visible(`re-verify ${ref} against ${now.name}'s new version`))}`,
         detail: `A function call always runs the latest published version, so this play now runs it. Gate B recorded it on ${day(record!.recordedAt)}; see it now with gw clay --client ${play.client} functions get ${fn.kind === "workflow_function" ? "workflow:" : ""}${fn.id}.`,
       });
     }
     if (fn.kind !== "workflow_function") continue;
     const c = checkWorkflowFunction(read, fn.id, now.outputs);
-    if (c.status === "unknown") notes.push(`couldn't compare the function ${now.name} (${fn.id}) with its workflow: ${c.reason}`);
+    if (c.status === "unknown") couldNot(`couldn't compare the function ${now.name} (${fn.id}) with its workflow: ${c.reason}`);
     if (c.status !== "drift") continue;
     items.push({
       client: play.client, play: ref, key: `drift:${ref}:fn:${fn.id}`, kind: "drift",
@@ -393,7 +443,7 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
       detail: `A play can only map outputs the contract lists, and Clay won't update it on publish. Compared with ${c.comparedWith}.`,
     });
   }
-  return { items, notes, functions: called.map((x) => x.id) };
+  return { items, notes, unread, functions: called.map((x) => x.id) };
 }
 
 /** Check everything one client has live and cache the result. A play that can't be read is recorded with why. */
@@ -403,7 +453,7 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
   const lives = livePlays(f, client);
   const { read, tryRead } = liveReader(f, client);
   const since = Math.min(now.getTime(), ...lives.flatMap((x) => (isUnread(x) ? [] : [windowStart(x, now)])));
-  const reads: Reads = { read, tryRead, credits: runCredits(read, since) };
+  const reads: Reads = { read, tryRead, credits: runCredits(read, since), map: sharedMap(f, { client, id: lives[0]?.ref.split("/")[1] ?? "" }, "gw check") };
   const running: Array<{ live: LivePlay; snapshotId: string; check: PlayCheck }> = [];
   for (const live of lives) {
     if (isUnread(live)) {
@@ -413,9 +463,10 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
     try {
       const got = checkPlay(f, live, now, reads);
       // A workflow that's off runs nothing, so what its functions return doesn't matter until it's back on.
-      const fns = got.running ? checkPlayFunctions(f, live) : { items: [], notes: [], functions: [] };
+      const fns = got.running ? checkPlayFunctions(f, live) : { items: [], notes: [], unread: [], functions: [] };
       const notes = [...got.notes, ...fns.notes];
-      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}) };
+      const unread = [...got.unread, ...fns.unread];
+      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}) };
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {
@@ -427,9 +478,28 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
     if (existsSync(join(playDir(f, ref), "published.json"))) plays.push({ play: refString(ref), workflowId: "", items: [], error: "its state.json can't be read, and it published to Clay: run gw doctor" });
   }
   addOverlaps(f, read, running);
-  const result = { client, checkedAt: now.toISOString(), plays };
+  // Names, steps and errors come from Clay, and all of this is printed: nothing in it may act on a terminal.
+  const result: ClientCheck = { client, checkedAt: now.toISOString(), ...clean({ plays }), ...waiting(f, client, clean(plays), now) };
   writeJson(checkCachePath(f, client), result);
   return result;
+}
+
+/**
+ * Since when each item, and a play that can't be checked, has waited. An item keeps its time while every check still
+ * finds it; a new edit in Clay, or new facts on one a person had acknowledged, is a new one.
+ */
+function waiting(f: Factory, client: string, plays: PlayCheck[], now: Date): Pick<ClientCheck, "found" | "unreadSince"> {
+  const before = loadCheck(f, client);
+  const was = new Map(before?.plays.flatMap((p) => p.items.map((x) => [x.key, x] as const)));
+  const acks = loadAcks(f, client);
+  const found: Record<string, string> = {};
+  for (const x of plays.flatMap((p) => p.items)) {
+    const old = was.get(x.key);
+    const same = old && (itemFacts(old) === itemFacts(x) || (x.kind !== "drift" && !activeAck(acks, old, now)));
+    found[x.key] = (same && before?.found?.[x.key]) || now.toISOString();
+  }
+  const cannot = plays.some((p) => couldNotCheck(p).length > 0);
+  return { ...(Object.keys(found).length ? { found } : {}), ...(cannot ? { unreadSince: before?.unreadSince ?? now.toISOString() } : {}) };
 }
 
 /** Compare where the plays that are running write. One alone has nothing to overlap with, so nothing is read for it. */
@@ -441,7 +511,9 @@ function addOverlaps(f: Factory, read: ReadJson, running: Array<{ live: LivePlay
     try {
       writes.push({ ref: live.ref, publishedAt: live.publishedAt, to: writesOf(readSnapshotGraph(read, live.workflowId, snapshotId).nodes, fields) });
     } catch (e) {
-      check.notes = [...(check.notes ?? []), `couldn't compare where it writes with the client's other live plays: ${(e as Error).message}`];
+      const why = `couldn't compare where it writes with the client's other live plays: ${(e as Error).message}`;
+      check.notes = [...(check.notes ?? []), why];
+      check.unread = [...(check.unread ?? []), why];
     }
   }
   for (const item of overlapItems(writes)) running.find((x) => x.live.ref === item.play)!.check.items.push(item);
@@ -471,9 +543,15 @@ export function checkedItems(f: Factory, client?: string): InboxItem[] {
   });
 }
 
+/** Since when each item of the last check has waited, and since when a play of the client couldn't be checked. */
+export const checkWaits = (f: Factory, client: string): { found: Record<string, string>; unreadSince?: string } => {
+  const last = loadCheck(f, client);
+  return { found: last?.found ?? {}, ...(last?.unreadSince ? { unreadSince: last.unreadSince } : {}) };
+};
+
 /** What the last check could not read, so the inbox never reads silence as "all clear". */
 export function checkProblems(f: Factory, client?: string): Array<{ play: string; error: string }> {
-  return (client ? [client] : listClients(f)).flatMap((c) => loadCheck(f, c)?.plays.flatMap((p) => (p.error ? [{ play: p.play, error: p.error }] : [])) ?? []);
+  return (client ? [client] : listClients(f)).flatMap((c) => loadCheck(f, c)?.plays.flatMap((p) => couldNotCheck(p).map((error) => ({ play: p.play, error }))) ?? []);
 }
 
 /** Published workflows the inbox can't speak for: never checked. */

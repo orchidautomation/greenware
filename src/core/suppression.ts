@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
@@ -224,6 +224,15 @@ export function suppressionListHash(f: Factory, clientId: string, name: string):
   const csv = join(dir, `${name}.csv`);
   if (existsSync(csv)) return sha256([readFileSync(csv, "utf8")]);
   return null;
+}
+
+/** When a saved list last changed, or undefined when it isn't there: the same list saved again leaves its code as it was. */
+export function suppressionListSince(f: Factory, clientId: string, name: string): string | undefined {
+  try {
+    return statSync(join(clientDir(f, clientId), "suppression", `${name}.py`)).mtime.toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Current hashes of every factory suppression list a play's plan applies (empty when it uses none). */

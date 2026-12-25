@@ -8,7 +8,7 @@ import { contractHash, FUNCTION_RECORD, type FunctionRecord, functionCallers, lo
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
-import { publishedPlay } from "./twin-post-publish.ts";
+import { liveSnapshot, publishedPlay } from "./twin-post-publish.ts";
 
 // What Gate B recorded about the functions a play calls, and gw check's warning when one changes (ORCHID-294, GitHub
 // #148). The sample play publishes on the twin once; each test starts from a copy. Its workflow calls the twin's
@@ -145,6 +145,8 @@ test("a re-published workflow function is a warning even when its contract is un
     const play = createPlay(tf.f, "acme", "route accounts", { id: "route-01" });
     savePlay(tf.f, { ...play, status: "done" });
     writeFileSync(join(playDir(tf.f, play), "published.json"), JSON.stringify({ workflowId: "wf_play", publishedSnapshotId: "snap_1", publishedAt: new Date().toISOString() }));
+    // Gate B binds a workflow play to its signed snapshot, so a published one always has it.
+    liveSnapshot(tf.f, play, "wf_play", "snap_1");
     const rec: FunctionRecord = {
       workflowId: "wf_play", recordedAt: "2026-12-01T00:00:00Z",
       functions: [{ id: "wf_fn", kind: "workflow_function", name: "route_to_owner", inputs: [], outputs: ["a"], hash: contractHash([], ["a"]), version: "snap_a" }],

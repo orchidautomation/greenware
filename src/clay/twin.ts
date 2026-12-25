@@ -50,6 +50,8 @@ const Trigger = z.object({
   id: z.string(), nodeId: z.string(), triggerType: z.string(),
   settings: z.record(z.string(), z.unknown()).default({}), status: z.string().default("draft"),
   testRows: z.array(Row).default([]), seeded: z.boolean().default(false), drawn: z.number().default(0),
+  // The version a live trigger runs, when it isn't the published one.
+  pinnedSnapshotId: z.string().optional(),
 });
 const Run = z.object({ id: z.string(), workflowId: z.string(), rowId: z.string(), snapshotId: z.string(), startedAt: z.string().optional(), status: z.string(), queuedAt: z.number().optional(), readyAt: z.number().optional(), error: z.string().optional(), dataCreditsUsed: z.number(), actionCreditsUsed: z.number(), triggerId: z.string().optional(), batchId: z.string().optional() });
 /** What a run did, in a file of its own beside the state: step payloads would make every later twin call read them. */
@@ -61,6 +63,8 @@ const Workflow = z.object({
   name: z.string(),
   createdAt: z.string(),
   publishedSnapshotId: z.string().nullable().default(null),
+  // Clay may leave publishedSnapshotId out when the server doesn't know it: in the list only, or wherever it is asked.
+  publicationUnknown: z.enum(["list", "everywhere"]).optional(),
   versions: z.number().default(0),
   budgetId: z.string().nullable().default(null),
   onNodeFailure: z.string().nullable().default(null),
@@ -437,10 +441,11 @@ function keepPublished(wf: Wf): void {
 }
 
 /** `triggers list --scope live`: published settings, draft-deleted triggers included, draft-only ones left out. */
-function liveTriggers(wf: Wf): Array<z.infer<typeof Trigger> & { edited: boolean }> {
+function liveTriggers(wf: Wf): Array<z.infer<typeof Trigger> & { edited: boolean }> | null {
   if (!wf.publishedSnapshotId) return [];
   const kept = wf.publishedGraphs[wf.publishedSnapshotId];
-  if (!kept) return wf.triggers.filter((t) => t.status !== "draft").map((t) => ({ ...t, edited: false }));
+  // What that version holds was never kept: the draft may differ, so there is no answer to give.
+  if (!kept) return null;
   return kept.triggers.map((t) => {
     const draft = wf.triggers.find((x) => x.id === t.id);
     return { ...t, status: draft?.status ?? t.status, edited: !draft || JSON.stringify(draft.settings) !== JSON.stringify(t.settings) };
@@ -671,7 +676,7 @@ export class ClayTwin {
     for (const run of Object.values(s.runs)) {
       if (run.triggerId === triggerId && run.rowId === "live" && !this.runView(s, run).settled) s.runs[run.id] = { ...run, status: "paused", readyAt: undefined };
     }
-    if (liveTriggers(w).some((t) => t.status === "live")) return;
+    if (liveTriggers(w)?.some((t) => t.status === "live") ?? true) return;
     const graph = JSON.stringify(w.publishedGraphs[w.publishedSnapshotId ?? ""]?.nodes ?? []);
     for (const seq of Object.values(s.sequences)) if (seq.status === "active" && graph.includes(JSON.stringify(seq.id))) seq.status = "paused";
   }
@@ -1466,7 +1471,7 @@ export class ClayTwin {
     const confirmingFunction = key === "approvals approve" && approval;
     switch (confirmingFunction ? "workflows groups publish-as-function" : key) {
       case "workflows list":
-        return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, publishedSnapshotId: w.publishedSnapshotId })) });
+        return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, ...(w.publicationUnknown ? {} : { publishedSnapshotId: w.publishedSnapshotId }) })) });
       case "workflows create": {
         const name = flag(args, "name");
         if (name === undefined) return bad("required option '--name <name>' not specified");
@@ -1499,7 +1504,7 @@ export class ClayTwin {
       case "workflows get": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ id: w.id, name: w.name, type: w.type, publishedSnapshotId: w.publishedSnapshotId, budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
+        return ok({ id: w.id, name: w.name, type: w.type, ...(w.publicationUnknown === "everywhere" ? {} : { publishedSnapshotId: w.publishedSnapshotId }), budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
       }
       case "workflows update": {
         const budget = flag(args, "budget-id");
@@ -1579,13 +1584,15 @@ export class ClayTwin {
       case "workflows triggers list": {
         const id = flag(args, "workflow-id");
         if (flag(args, "scope") === "live") {
-          if (!id || args.length !== path.length + 4) return null;
-          const w = getWf(id);
-          if ("exitCode" in w) return w;
-          return ok({ scope: "live", data: liveTriggers(w).map((t) => ({
-            id: t.id, triggerType: t.triggerType, status: t.status, settings: { triggerType: t.triggerType, ...t.settings }, reactionSettings: { workflowId: w.id },
+          if (args.length !== path.length + (id ? 4 : 2)) return null;
+          const one = id ? getWf(id) : null;
+          if (one && "exitCode" in one) return one;
+          const each = (one ? [one] : Object.values(s.workflows)).map((w) => ({ w, live: liveTriggers(w) }));
+          if (each.some((x) => !x.live)) return null;
+          return ok({ scope: "live", data: each.flatMap(({ w, live }) => live!.map((t) => ({
+            id: t.id, triggerType: t.triggerType, status: t.status, settings: { triggerType: t.triggerType, ...t.settings }, reactionSettings: { workflowId: w.id, ...(t.pinnedSnapshotId ? { snapshotId: t.pinnedSnapshotId } : {}) },
             hasUnpublishedChanges: t.edited, liveVersionId: w.publishedSnapshotId, isSystemGenerated: false,
-          })) });
+          }))) });
         }
         const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
         return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({

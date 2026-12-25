@@ -19,7 +19,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^(GW_CLAY|GW_RUNNER) must be one of\b/, "gw_clay-must-be-one-of-live-twin-exit-2"],
   [/^the disk is full\b/, "the-disk-is-full-couldnt-write-in-"],
   [/^no permission to use\b|is on a read-only disk/, "no-permission-to-use-"],
-  [/can't be hidden while it is damaged|clients\/\S+ (is not valid|doesn't match its schema)/, "a-play-or-a-client-is-damaged"],
+  [/can't be hidden while it is damaged|(plays|clients)\/\S+ (is not valid|doesn't match its schema)|is missing, though the rest of the|is a folder where a file should be|is a link to a file that isn't there/, "a-play-or-a-client-is-damaged"],
+  [/^The notice about \S+ did not reach\b/, "the-notice-about--did-not-reach-slack-or-the-desktop"],
   [/^Clay unavailable\b/, "a-stage-is-blocked-with-clay-unavailable"],
   [/^workspace_unpinned\b/, "workspace_unpinned"],
   [/workspace check failed|workspace_mismatch/, "workspace-check-failed--workspace_mismatch-exit-78"],
@@ -30,7 +31,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "--from--would-undo-an-approved-gate"],
   [/^--from takes a play that waits for you/, "--from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],
-  [/^The move of \S+ to \S+ was (cut short|dropped)/, "the-move-of--was-cut-short-only-finishing-it-goes-on"],
+  [/^The move of \S+ to \S+ was cut short/, "the-move-of--was-cut-short"],
   [/^Nothing was approved: (an audience cut has|audience cuts have) become empty/, "nothing-was-approved-an-audience-cut-has-become-empty-since-you-were-shown-the-counts"],
   [/is a person's to decide, so nothing was changed/, "-is-a-persons-to-decide-so-nothing-was-changed"],
   [/^Nothing was approved: --[a-z-]+ .* could mean a wait, a limit or a no/, "nothing-was-approved----could-mean-a-wait-a-limit-or-a-no"],
@@ -47,8 +48,10 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/changed in Clay while you were deciding/, "-changed-in-clay-while-you-were-deciding-so-nothing-was-started"],
   [/^the pause record of /, "the-pause-record-of--cant-be-trusted-or-cant-be-read"],
   [/so there is nothing to pause$/, "-hasnt-published-anything-that-runs-in-clay-so-there-is-nothing-to-pause"],
-  [/^published\.json names .* but the signed snapshot names/, "publishedjson-names--but-the-signed-snapshot-names-"],
-  [/its publish record (can't be read|names no live)/, "its-publish-record-cant-be-read-or-names-no-live-workflow-gw-check"],
+  [/^published\.json names .* but (the signed snapshot|Publish's receipt) names/, "publishedjson-names--but-the-signed-snapshot-names--or-publishs-receipt"],
+  [/^only published\.json says which workflow/, "only-publishedjson-says-which-workflow--runs-gw-pause"],
+  [/can't be resumed/, "-cant-be-resumed-yet-or-cant-be-resumed-gw-resume"],
+  [/its publish record (can't be read|names no live)/, "its-publish-record-cant-be-read-names-no-live-workflow-is-missing-or-is-still-to-come-gw-check"],
   [/reopen is for blocked, manual or stopped plays|hasn't passed Gate A yet/, "reopen-is-for-blocked-manual-or-stopped-plays-or-hasnt-passed-gate-a-yet"],
   [/This play is finished|is already published|may already be published/, "this-play-is-finished-or-is-already-published"],
   [/changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/, "publish-failed-the-draft-changed-after-gate-b"],
@@ -72,6 +75,7 @@ const ENTRIES: readonly [RegExp, string][] = [
 /** The troubleshooting URL for an error's message; a usage error goes to the typo entry. */
 export function docsFor(message: string, code?: string): string {
   if (/^Everything after the # would be lost/.test(message)) return `${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`;
+  if (/^No gw command removes a client\b/.test(message)) return `${DOCS_BASE}#no-gw-command-removes-a-client`;
   if (code === "usage") return `${DOCS_BASE}#a-mistyped-command-or-flag`;
   const hit = ENTRIES.find(([pattern]) => pattern.test(message));
   return hit ? `${DOCS_BASE}#${hit[1]}` : DOCS_BASE;

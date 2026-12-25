@@ -5,6 +5,7 @@ import { ensureShim, type Factory, shimExportCommand } from "../core/factory.ts"
 import { writeAtomic } from "../core/fsutil.ts";
 import { heldFor, heldPlay, isHeld } from "../core/hold.ts";
 import { nextStep, renderNext } from "../core/next.ts";
+import { SLACK_ENV } from "../core/notice-channels.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -201,7 +202,7 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   }
   // The maestro takes the left (the conversation the user lives in); the viewer moves to the right,
   // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
-  const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}`, PWD: playDir(f, play) } });
+  const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, [SLACK_ENV]: "", PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}`, PWD: playDir(f, play) } });
   try {
     h.paneSwap(viewerPaneId, paneId);
   } catch {
@@ -212,7 +213,7 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   } catch {
     /* cosmetic */
   }
-  // As for a stage's pane (runner/herdr.ts): the login shell's startup files may put another gw first on PATH.
+  // As for a stage's pane (runner/herdr.ts): the login shell's startup files may put another gw first on PATH, or the Slack address back.
   h.paneRun(paneId, shimExportCommand(f));
   try {
     await h.agentStart(name, "claude", paneId, maestroArgs(f, play), 60_000);

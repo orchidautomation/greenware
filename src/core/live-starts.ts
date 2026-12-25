@@ -104,7 +104,8 @@ export const publishedVersion = (w: { publishedSnapshotId?: unknown } | null | u
   typeof w?.publishedSnapshotId === "string" ? w.publishedSnapshotId : w?.publishedSnapshotId === null ? null : undefined;
 
 /** Every workflow and function that runs in the workspace, with the versions to read. */
-export function listLive(s: Reads): Listed[] {
+export function listLive(s: Reads): { live: Listed[]; unknown: Listed[]; whole: boolean } {
+  const before = s.unread.length;
   const all = new Map<string, { id: string; name: string; published: string | null | undefined; fn: boolean }>();
   for (const w of s.attempt("couldn't list the client's other workflows, so a caller may still start it", () => pages(s.clay.read, ["workflows", "list", "--limit", "200"]).rows) ?? []) {
     if (typeof w.id === "string") all.set(w.id, { id: w.id, name: String(w.name ?? w.id), published: publishedVersion(w), fn: false });
@@ -121,41 +122,55 @@ export function listLive(s: Reads): Listed[] {
   for (const t of s.attempt("couldn't list the workspace's live triggers, so one pinned to an older version may still start it", () => pages(s.clay.read, ["workflows", "triggers", "list", "--scope", "live"]).rows) ?? []) {
     const at = t.reactionSettings as { workflowId?: unknown; snapshotId?: unknown } | undefined;
     if (typeof at?.workflowId === "string" && typeof at.snapshotId === "string") pinned.set(at.workflowId, (pinned.get(at.workflowId) ?? new Set()).add(at.snapshotId));
+    if (typeof at?.workflowId === "string" && !all.has(at.workflowId)) all.set(at.workflowId, { id: at.workflowId, name: at.workflowId, published: undefined, fn: false });
   }
-  return [...all.values()].flatMap((w): Listed[] => {
+  const whole = s.unread.length === before;
+  const unknown: Listed[] = [];
+  const live = [...all.values()].flatMap((w): Listed[] => {
     let { published } = w;
     if (published === undefined) {
+      const failures = s.unread.length;
       const got = s.attempt(`couldn't read whether "${w.name}" (${w.id}) is live, and it may call this one`, () => s.clay.tryRead(["workflows", "get", w.id]) as { publishedSnapshotId?: unknown } | null);
       if (got) published = publishedVersion(got);
       if (got && published === undefined) s.failed(`Clay doesn't say whether "${w.name}" (${w.id}) is live, and it may call this one`);
+      if (s.unread.length > failures) unknown.push({ id: w.id, name: w.name, versions: [], fn: w.fn });
     }
     const versions = [...new Set([...(published ? [published] : []), ...(pinned.get(w.id) ?? [])])];
     return versions.length ? [{ id: w.id, name: w.name, versions, fn: w.fn }] : [];
   });
+  return { live, unknown, whole };
 }
 
 /** The live workflows with the graph of each version that runs. */
 export interface LiveMap {
   live: Listed[];
   graphs: ReadonlyMap<string, unknown[]>;
+  /** Live, or maybe live, with a version whose steps couldn't be read. */
+  unread: ReadonlySet<string>;
+  /** Clay listed every workflow, function and pinned trigger. */
+  whole: boolean;
 }
 const graphReads = (live: Listed[]) => live.flatMap((w) => w.versions.map((v) => ({ w, args: ["workflows", "snapshots", "get", w.id, v] })));
-function mapOf(s: Reads, live: Listed[], answers: ClayCallResult[]): LiveMap {
+function mapOf(s: Reads, { live, unknown, whole }: ReturnType<typeof listLive>, answers: ClayCallResult[]): LiveMap {
   const graphs = new Map<string, unknown[]>();
+  const unread = new Set(unknown.map((w) => w.id));
   graphReads(live).forEach(({ w }, i) => {
     const r = answers[i]!;
     if (r.exitCode === 0 && r.json) graphs.set(w.id, [...(graphs.get(w.id) ?? []), r.json]);
-    else s.failed(`couldn't read the live workflow "${w.name}" (${w.id}), which may call it: ${reason(r)}`);
+    else {
+      unread.add(w.id);
+      s.failed(`couldn't read the live workflow "${w.name}" (${w.id}), which may call it: ${reason(r)}`);
+    }
   });
-  return { live, graphs };
+  return { live: [...live, ...unknown.filter((w) => !live.some((x) => x.id === w.id))], graphs, unread, whole };
 }
 export async function readMap(s: Reads): Promise<LiveMap> {
-  const live = listLive(s);
-  return mapOf(s, live, await s.clay.readAll(graphReads(live).map((x) => x.args)));
+  const listed = listLive(s);
+  return mapOf(s, listed, await s.clay.readAll(graphReads(listed.live).map((x) => x.args)));
 }
 export function readMapSync(s: Reads): LiveMap {
-  const live = listLive(s);
-  return mapOf(s, live, graphReads(live).map((x) => s.clay.call(x.args)));
+  const listed = listLive(s);
+  return mapOf(s, listed, graphReads(listed.live).map((x) => s.clay.call(x.args)));
 }
 
 /** Every other live workflow and function that calls this one, directly or through another. */
@@ -180,9 +195,8 @@ export function reachedFrom(map: LiveMap, id: string): { ids: Set<string>; unrea
   const ids = new Set([id]);
   const unread: string[] = [];
   for (const at of ids) {
-    const graph = map.graphs.get(at);
-    if (!graph) unread.push(map.live.find((w) => w.id === at)?.name ?? at);
-    else for (const w of map.live) if (names(graph, w.id)) ids.add(w.id);
+    if (map.unread.has(at)) unread.push(map.live.find((w) => w.id === at)?.name ?? at);
+    for (const w of map.live) if (names(map.graphs.get(at), w.id)) ids.add(w.id);
   }
   return { ids, unread };
 }

@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { type ClayCallResult, clayx, clayxReads, notFound } from "../clay/clayx.ts";
 import { classify } from "../clay/classes.ts";
@@ -23,11 +25,19 @@ export type ReadJson = (args: string[]) => unknown;
 const failed = (args: readonly string[], r: Pick<ClayCallResult, "exitCode" | "stderr">) =>
   new FactoryError(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().split("\n").at(-1)?.slice(0, 160) ?? ""}`);
 
+export interface LiveReader {
+  /** The answer whatever it is, a failure included. */
+  call: (args: string[]) => ClayCallResult;
+  read: ReadJson;
+  /** The same, with null for what Clay says doesn't exist. Any other failure still throws. */
+  tryRead: ReadJson;
+  readAll: (argsList: string[][]) => Promise<ClayCallResult[]>;
+}
 /**
  * Clay's reads as a person's, failing loudly. Anything that is not a `read` is refused here, before clayx sees it. No
  * play is named on the call, so a check every few minutes never grows a play's event log.
  */
-export function liveReader(f: Factory, client: string, who = "gw check"): { read: ReadJson; tryRead: (args: string[]) => unknown | null; readAll: (argsList: string[][]) => Promise<ClayCallResult[]> } {
+export function liveReader(f: Factory, client: string, who = "gw check"): LiveReader {
   const o = { factory: f, client: loadClient(f, client), stage: "human" as const, mode: f.config.clay };
   const call = (args: string[]) => {
     const cls = classify(args).cls;
@@ -35,12 +45,12 @@ export function liveReader(f: Factory, client: string, who = "gw check"): { read
     return clayx(args, o);
   };
   return {
+    call,
     read: (args) => {
       const r = call(args);
       if (r.exitCode !== 0) throw failed(args, r);
       return r.json;
     },
-    /** The same, with null for what Clay says doesn't exist. Any other failure still throws. */
     tryRead: (args) => {
       const r = call(args);
       if (r.exitCode === 0) return r.json;
@@ -78,6 +88,8 @@ export interface ListedTrigger {
   unpublished: boolean;
   /** Settings Clay couldn't show, so nothing compares them. */
   unread?: string[];
+  /** The version it runs, when Clay names one: it can differ from the published one. */
+  pinned?: string;
 }
 
 function listed(raw: unknown, id: string): ListedTrigger[] {
@@ -85,7 +97,7 @@ function listed(raw: unknown, id: string): ListedTrigger[] {
   if (!Array.isArray(data)) throw new FactoryError(`Clay didn't list the triggers of ${id}`);
   return data.map((t: Record<string, unknown>) => {
     if (typeof t?.id !== "string" || typeof t.status !== "string") throw new FactoryError(`Clay listed a trigger of ${id} without an id or a status`);
-    return { id: t.id, triggerType: String(t.triggerType ?? "trigger"), status: t.status, settings: isObject(t.settings) ? t.settings : {}, unpublished: t.hasUnpublishedChanges === true };
+    return { id: t.id, triggerType: String(t.triggerType ?? "trigger"), status: t.status, settings: isObject(t.settings) ? t.settings : {}, unpublished: t.hasUnpublishedChanges === true, ...(isObject(t.reactionSettings) && typeof t.reactionSettings.snapshotId === "string" ? { pinned: t.reactionSettings.snapshotId } : {}) };
   });
 }
 
@@ -111,6 +123,8 @@ export function readTriggers(read: ReadJson, workflowId: string): ListedTrigger[
 export function readLiveState(read: ReadJson, tryRead: ReadJson, workflowId: string): LiveState {
   const wf = read(["workflows", "get", workflowId]) as Record<string, unknown> | undefined;
   if (wf?.id !== workflowId) throw new FactoryError(`Clay didn't return workflow ${workflowId}`);
+  // Clay's help: null means no publication is recorded, left out means the server doesn't know. Not knowing is not "off".
+  if (wf.publishedSnapshotId === undefined) throw new FactoryError(`Clay doesn't say whether workflow ${workflowId} is published`);
   const triggers = readTriggers(read, workflowId).map((t) => {
     const own = OWN_SETTINGS[t.triggerType];
     if (!own) return t;
@@ -128,7 +142,7 @@ export function readLiveState(read: ReadJson, tryRead: ReadJson, workflowId: str
     workflowId, name: String(wf.name ?? workflowId),
     publishedSnapshotId: typeof wf.publishedSnapshotId === "string" ? wf.publishedSnapshotId : null,
     settings: Object.fromEntries(WORKFLOW_SETTINGS.map((k) => [k, wf[k] ?? null])),
-    triggers: triggers.map((t) => ({ id: t.id, type: t.triggerType, status: t.status, settings: comparable(t.settings), ...(t.unread ? { unread: t.unread } : {}) })),
+    triggers: triggers.map((t) => ({ id: t.id, type: t.triggerType, status: t.status, settings: comparable(t.settings), ...(t.unread ? { unread: t.unread } : {}), ...(t.pinned ? { pinned: t.pinned } : {}) })),
     audiences,
   };
 }
@@ -172,6 +186,11 @@ export function stateChanges(before: LiveState, after: LiveState): StateChange[]
     const unread = new Set([...(was.unread ?? []), ...(t.unread ?? [])]);
     const keys = COMPARED.filter((k) => !unread.has(k) && !isDeepStrictEqual(a[k], b[k]));
     if (keys.length) out.push({ key: `trigger:${was.id}`, facts: canonical(b), text: `the ${t.type} trigger changed ${keys.map((k) => `${TRIGGER_WORDS[k] ?? k}: ${short(a[k])} → ${short(b[k])}`).join(", ")}` });
+  }
+  // A trigger can stay on an older version than the published one, or be moved to one.
+  for (const t of after.triggers) {
+    const was = before.triggers.find((x) => x.id === t.id)?.pinned ?? before.publishedSnapshotId;
+    if (t.pinned && t.pinned !== was && t.pinned !== after.publishedSnapshotId) out.push({ key: `pin:${t.id}`, facts: t.pinned, text: `the ${t.type} trigger runs another version of the workflow (${t.pinned})` });
   }
   const known = new Set(before.triggers.map((t) => t.id));
   // Clay keeps a companion next to a trigger that works by hand: nobody added it.
@@ -232,15 +251,18 @@ export function graphChanges(before: SnapshotGraph, after: SnapshotGraph): strin
 
 /**
  * The live workflow as Gate B approved it, in the shape Clay's live state is read in: the signed snapshot's triggers
- * with golive.md's edits applied, its settings, and the filters Gate A saved. `gaps` says what no record covers.
+ * with golive.md's edits applied, its settings, and the filters Gate A saved. `gaps` and `gap` say what no record covers,
+ * `broken` which record is there and can't be used.
  */
-export function approvedState(f: Factory, live: LivePlay): { state: LiveState; gaps: string[] } | string {
+export function approvedState(f: Factory, live: LivePlay): { state: LiveState; gaps: string[] } | { gap: string } | { broken: string } {
   const snap = snapshotOf(f, live.play);
-  if (!snap) return "snapshot.json is missing or isn't signed by this factory, so its triggers and settings can't be compared with what Gate B approved";
-  if (snap.workflowId !== live.workflowId) return `the signed snapshot names ${snap.workflowId}, not the published ${live.workflowId}, so it can't be compared with what Gate B approved`;
-  if (!snap.triggerSettings || !snap.workflowSettings) return "it was built before Greenware recorded trigger settings, so its triggers can't be compared with what Gate B approved";
+  const lost = "so its triggers and settings can't be compared with what Gate B approved";
+  if (!snap && existsSync(join(playDir(f, live.play), "snapshot.json"))) return { broken: `snapshot.json isn't as this factory signed it, ${lost}` };
+  if (!snap) return { gap: `it has no signed snapshot (snapshot.json), ${lost}` };
+  if (snap.workflowId !== live.workflowId) return { broken: `the signed snapshot names ${snap.workflowId}, not the published ${live.workflowId}, ${lost}` };
+  if (!snap.triggerSettings || !snap.workflowSettings) return { gap: `it was built before Greenware recorded trigger settings, ${lost}` };
   const edits = goLiveEdits(f, live.play);
-  if (typeof edits === "string") return `${edits}, so its triggers can't be compared with what Gate B approved`;
+  if (typeof edits === "string") return { broken: `${edits}, ${lost}` };
   const triggers = goLiveTriggers(snap, edits, signedTriggerNames(snap));
   const gaps: string[] = [];
   const setup = loadSetup(f, live.play);

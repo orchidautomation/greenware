@@ -25,6 +25,12 @@ test("play ids drop the lead-in and end on a whole word", () => {
   expect(playSlug("lookalikes off last 45 days of closed-won, routed to AEs")).toBe("lookalikes-off-last-45-days-of-closed");
   expect(playSlug("new hires at target accounts get a gift")).toBe("new-hires-at-target-accounts-get-a-gift"); // "new" kept: it's the idea
   expect(playSlug("!!!")).toBe("play");
+  // A name shows on screens, in Slack and in folder names (ORCHID-750).
+  expect(playSlug("Email jane.doe@acme.com about the renewal")).toBe("email-about-the-renewal");
+  expect(playSlug("notify jane @ acme.com and bob%40x.io daily")).toBe("notify-and-daily");
+  expect(playSlug("call +1 (415) 555-0134 when a deal closes")).toBe("call-when-a-deal-closes");
+  expect(playSlug("jane＠acme.com")).toBe("play");
+  expect(playSlug("companies with 51-200 employees that hired since Q3 2026")).toBe("companies-with-51-200-employees-that");
 });
 
 test("a play can't start for a client with no pinned Clay workspace", () => {

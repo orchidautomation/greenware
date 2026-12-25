@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
@@ -16,6 +16,8 @@ const PausedTrigger = z.object({
   id: z.string(), type: z.string(), status: z.string(), settings: z.record(z.string(), z.unknown()),
   /** Settings Clay couldn't show, so nothing compares them. */
   unread: z.array(z.string()).optional(),
+  /** The version it runs, when Clay names one. */
+  pinned: z.string().optional(),
 });
 
 /** A live workflow as Clay served it: what resume compares with, and what gw check compares with the approval. */
@@ -91,11 +93,11 @@ export function loadPause(f: Factory, ref: PlayRef): PauseRecord | null {
   try {
     raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
   } catch (e) {
-    throw new FactoryError(`the pause record of ${refString(ref)} can't be read (${path}): ${(e as Error).message}. Pause or resume its triggers in Clay; the troubleshooting page says how a person clears the record`);
+    throw new FactoryError(`the pause record of ${refString(ref)} can't be read (${path}): ${(e as Error).message}. gw pause ${refString(ref)} stops it again and starts a new record; what the old one stopped is started again in Clay`);
   }
-  if (!verifyRecord(f.root, raw)) throw new FactoryError(`the pause record of ${refString(ref)} can't be trusted: ${unverifiedRecordProblem(f.root, path)}. Pause or resume its triggers in Clay; the troubleshooting page says how a person clears the record`);
+  if (!verifyRecord(f.root, raw)) throw new FactoryError(`the pause record of ${refString(ref)} can't be trusted: ${unverifiedRecordProblem(f.root, path)}. gw pause ${refString(ref)} stops it again and starts a new record; what the old one stopped is started again in Clay`);
   const rec = PauseRecord.safeParse(raw);
-  if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). Pause or resume its triggers in Clay; the troubleshooting page says how a person clears the record`);
+  if (!rec.success || rec.data.play !== refString(ref)) throw new FactoryError(`the pause record of ${refString(ref)} isn't one this version of Greenware can read (${path}). gw pause ${refString(ref)} stops it again and starts a new record; what the old one stopped is started again in Clay`);
   return rec.data;
 }
 
@@ -103,6 +105,18 @@ export function savePause(f: Factory, ref: PlayRef, rec: PauseRecord): PauseReco
   const signed = signRecord(f.root, PauseRecord.parse(rec) as unknown as Record<string, unknown>) as unknown as PauseRecord;
   writeJson(pausePath(f, ref), signed);
   return signed;
+}
+
+/**
+ * Keep a pause record that can't be used next to where it was, so a new pause can start one. Pausing always works; what
+ * the old record stopped is no longer known to be this play's, so resume leaves it.
+ */
+export function setPauseAside(f: Factory, ref: PlayRef): string {
+  const path = pausePath(f, ref);
+  let to = "";
+  for (let i = 1; !to || existsSync(to); i++) to = `${path}.set-aside-${i}`;
+  renameSync(path, to);
+  return to;
 }
 
 /** Every other pause of the client's plays, for a start two paused plays share. */

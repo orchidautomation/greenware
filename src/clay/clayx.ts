@@ -1603,7 +1603,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       {
         retryable: false,
         hint: triggerStatus
-          ? "a person pauses a live play with gw pause <client>/<play> and starts it again with gw resume, or changes one trigger in Clay; a stage never changes a client's automation"
+          ? "a person pauses a live play with gw pause <client>/<play> and starts it again with gw resume, or changes one trigger in the Clay UI; a stage never changes a client's automation"
           : o.stage === "human" && command === "workflows nodes delete" && o.play
           ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
           : o.stage === "human" && classified.cls !== "never"
@@ -1820,7 +1820,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
   if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
 
-  if (functionPlay) {
+  // A person's pause or resume was checked against its signed record above (live-pause.ts), and builds nothing.
+  if (functionPlay && !o.livePause) {
     const key = classified.path.join(" ");
     // A trigger command names the trigger: its workflow is the one the scope check above resolved.
     const wf = triggerTarget ? workflowId : args[classified.path.length];

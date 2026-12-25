@@ -1,6 +1,7 @@
 import { checkProblems, lastChecked, uncheckedPlays } from "../core/check.ts";
 import type { Factory } from "../core/factory.ts";
 import type { InboxItem, InboxKind } from "../core/inbox.ts";
+import { waitedFor } from "../core/waits.ts";
 import { cyan, dim, red, truncate, wrapCommand, wrapHanging, yellow } from "./format.ts";
 
 /**
@@ -20,14 +21,16 @@ function ago(iso: string, now: Date): string {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} days ago`;
 }
 
-export function inboxItemLines(items: InboxItem[], width: number): string[] {
+export function inboxItemLines(items: InboxItem[], width: number, now = new Date()): string[] {
   const kindW = Math.max(...items.map((x) => x.kind.length));
   const whoW = Math.min(Math.max(...items.map((x) => (x.play ?? x.client).length)), Math.max(12, Math.floor(width / 3)));
   const lines: string[] = [];
   for (const x of items) {
     const who = truncate(x.play ?? x.client, whoW).padEnd(whoW);
     const room = width - kindW - whoW - 4;
-    const tag = x.ack ? ` (${x.ack.until ? "snoozed" : "acknowledged"})` : "";
+    // How long a play has waited. A published workflow's own line says when it broke.
+    const waited = x.since && (x.kind === "waiting" || x.kind === "stopped") ? ` · ${waitedFor(x.since, now)}` : "";
+    const tag = `${waited}${x.ack ? ` (${x.ack.until ? "snoozed" : "acknowledged"})` : ""}`;
     lines.push(`${kindTone(x.kind)(x.kind.padEnd(kindW))}  ${who}  ${truncate(x.title, room - tag.length)}${dim(tag)}`);
     if (x.ack) lines.push(dim(`  ${truncate(`${x.ack.by}: ${x.ack.reason}${x.ack.until ? ` · until ${x.ack.until.slice(0, 16).replace("T", " ")} UTC` : ""}`, width - 2)}`));
     if (x.next) {

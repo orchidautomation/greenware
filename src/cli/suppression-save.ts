@@ -1,6 +1,7 @@
 import type { ListRecheck } from "../core/engine.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { type OldList, updateListCommand } from "../core/opt-outs.ts";
+import { type ListNow, updateListCommand } from "../core/opt-outs.ts";
+import { visible } from "../core/reasons.ts";
 import { refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { green, nextCommand, playStatusWord, red, wrap, yellow } from "./format.ts";
@@ -45,26 +46,28 @@ export function renderListSaved(client: string, saved: SavedList, rechecks: List
 }
 
 /**
- * After a list is saved: every live play that still holds the old one, as contacting people on the new list until it is
- * updated, with the command that updates each and the one that stops each now. `ask`: a prompt to pause them follows, so
- * the pause commands aren't printed.
+ * After a list is saved: every live play that still holds the old one, with what Clay showed a moment ago, as contacting
+ * people on the new list unless nothing can start it, then the command that updates each and the one that stops each now.
+ * `ask`: a prompt to pause them follows, so the pause commands aren't printed.
  */
-export function liveListLines(name: string, old: readonly OldList[], width: number, ask: boolean): string[] {
+export function liveListLines(name: string, old: readonly ListNow[], width: number, ask: boolean): string[] {
   const holds = old.filter((x) => x.lists.includes(name));
   const unknown = old.filter((x) => x.unknown.includes(name));
   if (!holds.length && !unknown.length) return [];
   const n = holds.length;
   const out: string[] = [""];
   if (n) out.push(...wrap(`${n} live play${n === 1 ? "" : "s"} still hold${n === 1 ? "s" : ""} the old "${name}" list. Saving it changed nothing in Clay.`, width));
-  for (const x of holds) {
-    out.push(`  ${x.ref}  ${x.paused ? green("paused: it contacts nobody") : x.off ? yellow("off in Clay when gw check last looked") : x.sends ? red("contacting people on the new list") : yellow("sends nothing outside Clay")}`);
-    if (x.sends && !x.paused && !x.off && !ask) out.push(`    stop it now: gw pause ${x.ref}`);
+  if (unknown.length) out.push(...wrap(`${unknown.map((x) => x.ref).join(", ")} use${unknown.length === 1 ? "s" : ""} "${name}" too, and no record says which version: treat ${unknown.length === 1 ? "it" : "them"} as holding an old one.`, width));
+  for (const x of [...holds, ...unknown]) {
+    const state = x.stopped ? green("stopped: Clay shows nothing that can start it now. Runs already under way may still send") : x.sends ? red("contacting people on the new list") : yellow("sends nothing outside Clay");
+    out.push(`  ${x.ref}  ${state}`);
+    if (x.doubt && !x.stopped) out.push(...wrap(`Greenware can't say it is stopped: ${visible(x.doubt)}`, width - 4).map((l) => `    ${l}`));
+    if (x.sends && !x.stopped && !ask) out.push(`    stop it now: gw pause ${x.ref}`);
     // Whole, so it can be copied: the terminal wraps it, never a line break inside its quotes.
     out.push(`    update it: ${updateListCommand(x.live.play.client, x.ref, name)}`);
   }
-  for (const x of unknown) out.push(...wrap(`${x.ref} uses "${name}" too, but it was built before Greenware recorded which version: treat it as holding the old one.`, width - 2).map((l) => `  ${l}`));
   return out;
 }
 
-/** The ones worth stopping at once: live, sending, and not stopped yet. */
-export const sendingNow = (name: string, old: readonly OldList[]): OldList[] => old.filter((x) => x.sends && !x.paused && !x.off && (x.lists.includes(name) || x.unknown.includes(name)));
+/** The ones worth stopping at once: sending, unless Clay just showed that nothing can start it. */
+export const sendingNow = (name: string, old: readonly ListNow[]): ListNow[] => old.filter((x) => x.sends && !x.stopped && (x.lists.includes(name) || x.unknown.includes(name)));
