@@ -114,7 +114,8 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     return [part];
   });
   if (gate === "B" && deliverable === "workflow") {
-    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref))) {
+    // In the form the snapshot records them, so an approval made on an older snapshot still stands.
+    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref, snapshotOf(f, ref)?.suppressionHashes ?? {}))) {
       files[`suppression/${name}`] = hash;
       parts.push(`suppression/${name}\n${hash}`);
     }

@@ -1,12 +1,14 @@
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CLAY_SKILLS, CLAY_SKILLS_PATH } from "../clay/official.ts";
 import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
+import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
+import { holdsMarker } from "./private-data.ts";
 import { readWorkspaceFacts, workspaceRulesMarkdown } from "./workspace.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -66,7 +68,11 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     cpSync(join(src, name), join(dirs.client, name), { recursive: true, filter: (path) => !PROPOSED.test(basename(path)) });
   }
   writeJson(join(dirs.client, "gold-index.json"), { note: "The client's gold sets: names, entity types and record counts only. Holdout assertions name one as gold/<name>.jsonl; the rows are read by Verify alone.", sets: goldIndex(src) });
-  writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(readWorkspaceFacts(join(dirs.client, "workspace.json")), play.client));
+  // A stage compares filters, so it reads them as Clay has them. This folder is never committed.
+  const facts = readWorkspaceFacts(join(src, "workspace.json"));
+  if (facts && holdsMarker(readFileSync(join(src, "workspace.json"), "utf8"))) writeJson(join(dirs.client, "workspace.json"), facts);
+  writeRecipesContext(f, play.client, join(dirs.client, RECIPES_FILE));
+  writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(facts, play.client));
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });
   const skills = opts.officialSkills ?? CLAY_SKILLS;
   if (existsSync(skills)) cpSync(skills, dirs.claySkills, {

@@ -10,6 +10,7 @@ import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
@@ -744,6 +745,11 @@ export function applySetup(
     const r = clayx(["audiences", "get", id], o);
     return r.exitCode === 0 ? (r.json as { filter?: unknown } | undefined)?.filter : undefined;
   };
+  /** A filter in a message or the play's history: itself, or the file on this machine that has it when it lists opt-outs. */
+  const filterSaid = (filter: unknown): string => {
+    const kept = keepFilter(f.root, filter);
+    return kept.hash ? `the filter in ${keptAt(f.root, kept.hash)}` : JSON.stringify(filter);
+  };
   const undoAudienceUpdates = (): string | null => {
     const stuck = updated.splice(0).filter((c) => {
       // An update that failed may still have landed, and one Clay refused changed nothing: read before writing back.
@@ -757,13 +763,14 @@ export function applySetup(
       return !restored;
     });
     if (!stuck.length) return null;
-    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${JSON.stringify(c.saved)}, or approve Gate A again to finish the change.`).join(" ");
+    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${filterSaid(c.saved)}, or approve Gate A again to finish the change.`).join(" ");
   };
   const created: string[] = [];
   const fields: Record<string, string> = {};
   const audiences: Record<string, string> = {};
   const audienceCounts: Record<string, number | null> = {};
   const audienceFilters: Record<string, unknown> = {};
+  const audienceFilterHashes: Record<string, string> = {};
   const audienceKey = (a: Prereqs["audiences"][number]) =>
     prereqs.audiences.some((other) => other.entityType !== a.entityType && other.name === a.name) ? fieldKey(a.entityType, a.name) : a.name;
   try {
@@ -804,12 +811,13 @@ export function applySetup(
     // Consented updates come after every create, so the least can fail once a saved filter has changed.
     for (const c of changes) {
       // Written ahead, so the replaced filter is on record even if gw is stopped mid-approval.
-      appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: c.saved, to: c.reviewed, savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
+      const [from, to] = [keepFilter(f.root, c.saved), keepFilter(f.root, c.reviewed)];
+      appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: from.shown, to: to.shown, ...(from.hash ? { fromHash: from.hash } : {}), ...(to.hash ? { toHash: to.hash } : {}), savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
       updated.push(c);
       const { args, result } = updateFilter(c.id, c.reviewed);
       if (result.exitCode !== 0) failed(args, result);
       const live = readFilter(c.id);
-      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${JSON.stringify(live ?? null)}. Gate A is not approved.`);
+      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${filterSaid(live ?? null)}. Gate A is not approved.`);
     }
 
     // The real size of each audience, next to what Plan expected (counts are free reads).
@@ -818,7 +826,9 @@ export function applySetup(
       if (!id) continue;
       const savedAudience = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
       if (!savedAudience?.filter || typeof savedAudience.filter !== "object") throw new FactoryError(`Clay returned no filter for audience ${id} (${a.name}); Gate A is not approved.`);
-      audienceFilters[audienceKey(a)] = savedAudience.filter;
+      const kept = keepFilter(f.root, savedAudience.filter);
+      audienceFilters[audienceKey(a)] = kept.shown;
+      if (kept.hash) audienceFilterHashes[audienceKey(a)] = kept.hash;
       const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
       const n = (r.json as { count?: unknown } | undefined)?.count;
       audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
@@ -842,6 +852,7 @@ export function applySetup(
       fields,
       audiences,
       audienceFilters,
+      ...(Object.keys(audienceFilterHashes).length ? { audienceFilterHashes } : {}),
       existingAudiences,
       audienceCounts,
       records,

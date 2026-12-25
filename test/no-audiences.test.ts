@@ -144,6 +144,11 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   const built = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { nodes: Array<{ name: string }> };
   expect(built.nodes.map((n) => n.name)).toEqual(expect.arrayContaining(["[GREENWARE] suppress: customers", "[GREENWARE] result"]));
   expect(readFileSync(join(dir, "deliverables", "README.md"), "utf8")).toContain("gw export");
+  // The committed record of the build has the suppression node, and none of the companies on the list.
+  const graph = readFileSync(join(dir, "build", "graph.json"), "utf8");
+  expect(graph).toContain("[GREENWARE] suppress: customers");
+  expect(graph).toContain("[hidden-by-greenware: 2 suppression entries]");
+  expect(graph).not.toContain("northbeam.io");
   // No Audiences call was made by any stage after the refresh (the plan can't run them).
   const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { args?: string[]; play?: string | null });
   expect(ledger.filter((e) => e.play).length).toBeGreaterThan(10); // the stages did talk to Clay

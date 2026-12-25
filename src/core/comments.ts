@@ -34,6 +34,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
     "installs the pinned Clay CLI",
     "installs the pinned Clay CLI, then run gw start again",
     "adds the missing lines at the end and changes nothing else",
+    "takes the private data out of those event logs, then commit them",
     "finishes the Clay setup",
   ],
   start: ["in your own terminal", "sets up the rest", "set up your own factory and first client"],

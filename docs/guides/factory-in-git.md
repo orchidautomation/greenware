@@ -24,6 +24,9 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
 | `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
+| `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |
+| `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json` is the committed record of what was built |
+| Data files anywhere in a play: `*.csv`, `*.tsv`, `*.xls`, `*.xlsx`, `*.ndjson`, `*.parquet`, every `*.jsonl` but `events.jsonl`, and `*.json` files with results, rows, records, people, contacts, leads or accounts in their name | an agent may write what it found under any name |
 | `*.tmp` | half-written files |
 | `onboarding/`, `prereqs/`, `.env*` | raw web pages, Clay facts and scratch |
 
@@ -39,7 +42,16 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
 
-An ignore line doesn't take out a file git already tracks. To stop tracking one, run `git rm --cached <file>` and commit; it stays in the history until you rewrite that.
+An ignore line doesn't take out a file git already tracks. `gw doctor` names tracked files that hold a login, a key, client data or a list of contacts, and prints the command that stops tracking them. The files stay on your disk:
+
+```text
+  · factory .gitignore         git already has a file with private data in:
+                               plays/acme/lookalikes-01/out/people.csv (client data)
+                               → git -C ~/factory rm -r --cached -- plays/acme/lookalikes-01/out/people.csv &&
+                                 git -C ~/factory commit -m "stop tracking private data"
+```
+
+Greenware never rewrites git history, so what an earlier commit holds stays there. If a key was ever committed, revoke it where it was made.
 
 Commit everything else. In a factory with a few clients and plays, that's:
 
@@ -52,13 +64,33 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
-| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build/`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
+| `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build.*`, `build/graph.json`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
+
+### What the committed records leave out
+
+`events.jsonl` says what happened in a play, never the contents. This is what a stage's calls look like in it:
+
+```text
+agent.tool  {"name":"Write","input":{"file_path":"build/score.json","content":"[hidden-by-greenware: 2310 characters of content]"}}
+agent.tool  {"name":"Bash","input":{"command":"gw clay workflows nodes update wf_1 wfn_2 --input '[hidden-by-greenware: input]'"}}
+clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hidden-by-greenware: input]"],"class":"build","exitCode":0}
+```
+
+- **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
+- **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
+- **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. No stage can edit it. Go-live edits come later and are in `golive.md`.
+- **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, run `gw client refresh <id>` to read it again, or copy `.greenware/filters/` with the secret.
+- **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
+- **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
+- **Read before you commit:** the plan you approve (`plan.md`, `prereqs.json`) lists a filter in full, opt-outs included, because Gate A shows it to you. Documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
+
+An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.
 
 Three kinds of file are neither ignored nor ready to commit as they are:
 
 - **`*.proposed.*` files** (`CLAUDE.proposed.md`, `standards.proposed.json`). These are what Greenware would change, written next to your file for you to diff. Merge what you want into the real file and delete the proposal, then commit. For context and the function shortlist, `gw client research <id> --accept-proposal` replaces `CLAUDE.md` with its proposal and `--discard-proposal` drops it; the same flags on `gw client functions` do it for `functions.proposed.md`.
 - **`blueprints/<id>/blueprint.draft.md` and `scrub-report.md`**, from `gw blueprint promote --accept`. The scrub replaces a client's ids, names, domain, emails and answers, but a draft can still hold a detail it couldn't replace safely (the `check by hand` lines). Review it first ([Agency playbook](/guides/agency-playbook#5-review-the-draft-then-make-it-the-blueprint)). Then rename it to `blueprint.md`, delete `scrub-report.md`, and commit the blueprint. On a team, a branch and pull request with the draft is a good way to get it read.
-- **Anything you add by hand** to a client folder (a CRM export, a call transcript). Treat it as client data. Put holdouts in `gold/` and suppression lists in `suppression/`, which are ignored. If you need a file elsewhere, add its path to `.gitignore` yourself.
+- **Anything you add by hand** to a client folder (a CRM export, a call transcript). Treat it as client data. Put holdouts in `gold/` and suppression lists in `suppression/`, which are ignored. Data files are ignored wherever they are: CSV, TSV, Excel, Numbers, NDJSON and Parquet files, and JSON files whose name ends in `results`, `rows`, `records`, `people`, `contacts`, `leads` or `accounts`. For any other list, `gw doctor` names the file before you commit it and prints the line to add to `.gitignore`.
 
 To check one path, use `git check-ignore -v <path>`. It prints the rule that keeps the path out, or nothing if git would commit it.
 

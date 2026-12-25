@@ -1414,7 +1414,7 @@ gw board --client acme             # one client's board
 2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin25 · …"}
 ```
 
-Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way.
+Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way. The log leaves out file text, Clay inputs, contact details and keys, so you can commit it ([what it leaves out](/guides/factory-in-git#what-the-committed-records-leave-out)).
 
 ### Long runs: run in the background and wait
 

@@ -23,6 +23,7 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
+import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -51,7 +52,7 @@ import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFo
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
-import { gwClay } from "./gw-clay.ts";
+import { gwClay, shownAnswer } from "./gw-clay.ts";
 import { classify as classifyClayCommand } from "../clay/classes.ts";
 import { clayx } from "../clay/clayx.ts";
 
@@ -737,7 +738,7 @@ function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
       return entry.isDirectory() ? collect(path) : entry.isFile() ? [path] : [];
     });
   };
-  const candidates = [...collect("build"), ...collect("evidence")];
+  const candidates = [...collect("build"), ...collect("evidence")].filter((p) => p !== BUILT_GRAPH);
   if (!candidates.length) return [];
   const candidateSet = new Set(candidates);
   const otherFiles: string[] = [];
@@ -831,8 +832,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 77;
     }
     const result = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play: ref, mode: f.config.clay });
-    printRaw(result);
-    return result.exitCode;
+    const shown = shownAnswer(result);
+    printRaw(shown);
+    return shown.exitCode;
   }
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
@@ -875,7 +877,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     const r = manageTestData(f, ref, approvalId !== undefined ? { operation, approvalId, confirmed }
       : signalRows !== undefined ? { operation, rows: signalRows, trigger, confirmed, signalEvents: true }
       : { operation, rows: need(rows, "--rows or --signal-event"), trigger, confirmed });
-    printRaw(r);
+    printRaw(shownAnswer(r));
     return r.exitCode;
   }
 
@@ -1570,7 +1572,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const { runPersonAction } = await import("../core/actions.ts");
       const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
-      printRaw(r);
+      printRaw(shownAnswer(r));
       return r.exitCode;
     }
     case "approve":

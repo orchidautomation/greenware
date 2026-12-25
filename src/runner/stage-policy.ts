@@ -16,7 +16,7 @@ import type { StageContext } from "./types.ts";
  */
 export const ENGINE_OWNED_PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json",
+  "search-size.json", "segment-count.json", "segment-saved.json", "build/graph.json", "made-events.json",
 ] as const;
 
 /** Files that change what Bun runs when they sit in its working directory (or a folder above an import). */

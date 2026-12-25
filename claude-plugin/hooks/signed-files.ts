@@ -17,7 +17,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 /** Files in a play folder (plays/<client>/<play>/) only the engine writes. `dir/**` covers the folder. */
 export const PLAY_FILES = [
   "state.json", "approvals/**", "snapshot.json", "setup.json", "events.jsonl", "published.json", "function-contracts.json", "feedback/**", ".clay-recheck.json",
-  "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json",
+  "search-size.json", "segment-count.json", "segment-saved.json", "build/graph.json", "made-events.json",
 ];
 
 export interface Hit {
