@@ -636,7 +636,7 @@ describe("a client's Herdr workspace opens on its board", () => {
 test("an open board starts a dead run and a wait that is over again, each once; a wait still on is left alone (ORCHID-761)", async () => {
   t = tempFactory();
   const idea = (id: string) => createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id });
-  const wait = (until: number) => ({ kind: "network" as const, source: "clay" as const, stage: "decompose" as const, since: new Date().toISOString(), until: new Date(until).toISOString(), tries: 1, waitedMs: 60_000, resets: 0 });
+  const wait = (until: number) => ({ kind: "network" as const, source: "clay" as const, stage: "decompose" as const, since: new Date().toISOString(), until: new Date(until).toISOString(), tries: 1, waitedMs: 60_000, resets: 0, paid: 0 });
   idea("plain");
   savePlay(t.f, { ...idea("due"), wait: wait(Date.now() - 1000) });
   savePlay(t.f, { ...idea("later"), wait: wait(Date.now() + 3_600_000) });
