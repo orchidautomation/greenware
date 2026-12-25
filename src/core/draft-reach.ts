@@ -201,7 +201,7 @@ function getsOnly(body: Raw): string | undefined {
   return address === undefined || httpCall(plain, str(tool.actionKey)).does !== "reads" ? undefined : (lookupAddress(address, query) ?? undefined);
 }
 
-type Finding = Omit<WriteStep, "name" | "id">;
+export type Finding = Omit<WriteStep, "name" | "id">;
 
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
@@ -217,6 +217,16 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
     return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure", what: `a web address (${shown})` };
   }
   return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends", what } : { why: `may write or send${action ? ` (${action})` : ""}: Greenware can't prove it only reads`, kind: "unsure", what };
+}
+
+/**
+ * What an action may do once live, by its key alone, for a plan that names it before a draft exists: judged as a draft's
+ * step with it is, by every package that has the key. Null when nobody knows the key; empty when it only reads.
+ */
+export function namedAction(key: string, twin = false): Finding[] | null {
+  const listed = packagesWith(key, twin);
+  if (!listed.length && !WRITE_WORDS.test(key) && !/(?:^|-)http(?:-|$)/.test(key)) return null;
+  return (listed.length ? listed : [""]).flatMap((pkg) => actionWrites(`clay_action:${pkg}/${key}`, "tool", undefined) ?? []);
 }
 
 /** Everything one step may write, empty when it is proven to write nothing. `inputs` gives the values the draft fixes on it. */

@@ -490,9 +490,12 @@ function saidOf(s: GateStep, isFunction = false, published = false): string {
 /** Two steps with one name are told apart by the id Clay shows for each. */
 const nameIn = (steps: readonly GateStep[], s: GateStep) => `"${s.name}"${steps.filter((x) => x.name === s.name).length > 1 ? ` (${s.id})` : ""}`;
 
+/** One step of the list, with all there is to say of it. */
+export const stepLine = (d: DraftSteps, s: GateStep): string => `${nameIn(d.steps, s)}: ${saidOf(s, d.function)}`;
+
 /** Gate B's lines about those steps: each once, those known to send or write first. */
-export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; heading?: boolean }[] {
-  const lines: { text: string; warn: boolean; heading?: boolean }[] = [];
+export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; heading?: boolean; step?: GateStep }[] {
+  const lines: { text: string; warn: boolean; heading?: boolean; step?: GateStep }[] = [];
   const began = d.steps.filter((s) => s.began);
   if (began.length) lines.push({ text: `Changed since it was tested: ${began.map((s) => nameIn(d.steps, s)).join(", ")} now ${began.length === 1 ? "sends or writes" : "send or write"} outside Clay. Find out in Clay who changed ${began.length === 1 ? "it" : "them"} and why before you approve`, warn: true });
   if (d.notRead) lines.push({ text: "Greenware hasn't read this draft's steps for Gate B yet. Open the review with gw show: it reads them from Clay and lists what sends or writes", warn: true });
@@ -503,7 +506,7 @@ export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; he
     const live = d.steps.some((s) => s.why);
     lines.push({ text: `Not proven by a test: ${some(n, "step")} that ${n === 1 ? "sends or writes" : "send or write"}, or that Greenware can't judge. Check ${n === 1 ? "it" : "each"} before you approve${live ? "; after publishing, ops.md says how to try them on a few records first" : ""}:`, warn: true, heading: true });
   }
-  for (const s of d.steps) lines.push({ text: `  ${nameIn(d.steps, s)}: ${saidOf(s, d.function)}`, warn: true });
+  for (const s of d.steps) lines.push({ text: `  ${stepLine(d, s)}`, warn: true, step: s });
   if (d.unknownRuns) lines.push({ text: `  Greenware can't see all of ${some(d.unknownRuns, "test run")} (not finished, or Clay didn't show it), so ${d.steps.length === 1 ? "this step" : "these steps"} may have run there too`, warn: true });
   return lines;
 }

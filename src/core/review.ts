@@ -57,7 +57,7 @@ const MAX_EVIDENCE = 160;
  * findings in it: a line break in one would forge a line of its own ("Audit (audit.json): pass"), an escape code
  * would repaint the terminal, and a bidi control would reorder the words. Applied to whole lines, where they are put together.
  */
-function plainLine(text: string): string {
+export function plainLine(text: string): string {
   const flat = visible(text);
   // Long padding would push the words after it onto a screen line of their own. The review indents by 6 at most.
   const indent = /^ {0,6}/.exec(flat)![0];
@@ -69,7 +69,7 @@ export function plainText(text: string): string {
   return text.split(/\r\n|\n/).map((l) => visible(l.replace(/^\t+/, (tabs) => "  ".repeat(tabs.length)))).join("\n");
 }
 
-const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
+export const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
 
 /** The longest to-do Gate A shows whole. A condition at its end is what the person has to see, so a longer one says where the rest is. */
 const MAX_TODO = 1000;
@@ -79,7 +79,7 @@ export const todoText = (f: Factory, play: PlayRef) => (text: string): string =>
   return t.length <= MAX_TODO ? t : `${t.slice(0, MAX_TODO).trimEnd()}… (${t.length - MAX_TODO} more characters: read all of it before you approve, in ${relative(f.root, join(playDir(f, play), "prereqs.json"))} under "external")`;
 };
 
-function cut(text: string, max = MAX_EVIDENCE): string {
+export function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
@@ -102,21 +102,44 @@ export function gateReviewFiles(f: Factory, play: PlayState, gate: "A" | "B"): s
   return [...new Set([...bound, ...extra])].filter((x) => existsSync(join(dir, x)));
 }
 
+/** What approving Gate A creates in the client's Clay workspace, and what the plan leaves to the person, by subject. */
+export interface GateACreates {
+  /** prereqs.json is missing or can't be read. */
+  problem: ReviewLine[];
+  /** Fields, audiences and records. */
+  creates: ReviewLine[];
+  signals: ReviewLine[];
+  /** Signals of an earlier plan that are still in Clay. */
+  leftover: ReviewLine[];
+  reopened: ReviewLine[];
+  done: ReviewLine[];
+  /** To-dos the plan put too early, and all that are due later. */
+  moved: ReviewLine[];
+  later: ReviewLine[];
+  rows: ReviewLine[];
+  declarations: ReviewLine[];
+}
+
 /** Gate A: what approving creates in the client's Clay workspace, from prereqs.json. */
-function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
-  if (play.deliverable !== "workflow") return [];
+export function gateACreates(f: Factory, play: PlayState): GateACreates {
+  const out: GateACreates = { problem: [], creates: [], signals: [], leftover: [], reopened: [], done: [], moved: [], later: [], rows: [], declarations: [] };
+  if (play.deliverable !== "workflow") return out;
   let prereqs: ReturnType<typeof loadPrereqs>;
   try {
     prereqs = loadPrereqs(playDir(f, play));
   } catch (e) {
-    return [{ text: `prereqs.json is unreadable: ${cut((e as Error).message, 160)}`, tone: "bad" }];
+    out.problem.push({ text: `prereqs.json is unreadable: ${cut((e as Error).message, 160)}`, tone: "bad" });
+    return out;
   }
-  if (!prereqs) return [{ text: "prereqs.json is missing: Gate A cannot create anything until Plan writes it", tone: "bad" }];
+  if (!prereqs) {
+    out.problem.push({ text: "prereqs.json is missing: Gate A cannot create anything until Plan writes it", tone: "bad" });
+    return out;
+  }
   const names = (xs: { name: string }[]) => xs.map((x) => x.name).join(", ");
-  const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
-  lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
-  lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
-  if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
+  out.creates.push({ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" });
+  out.creates.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
+  out.creates.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
+  if (prereqs.records.length) out.creates.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   // What needs the person's yes (tables, duplicate fields, to-dos Build needs) is the list's (gate-asks.ts). Later to-dos
   // are listed here, so nothing a person owes comes as a surprise.
   const whole = todoText(f, play);
@@ -126,74 +149,74 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
     const ref = `${play.client}/${play.id}`;
     const states = new Map(prereqs.signals.map((s) => [s.key, signalNow(f, play, s)]));
     const creates = [...states.values()].filter((x) => x.state === "none").length;
-    lines.push({ text: creates ? `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : creates === prereqs.signals.length ? "these signals" : "the ones here that don't exist yet,"} paused, once, before Build (prereqs.json signals):` : "The signals this plan listens to (prereqs.json signals):", tone: "heading" });
+    out.signals.push({ text: creates ? `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : creates === prereqs.signals.length ? "these signals" : "the ones here that don't exist yet,"} paused, once, before Build (prereqs.json signals):` : "The signals this plan listens to (prereqs.json signals):", tone: "heading" });
     for (const s of prereqs.signals) {
       const now = states.get(s.key)!;
       const done = now.state === "same";
       const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
-      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "kept" ? " (not created: you kept another signal for it)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
+      out.signals.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "kept" ? " (not created: you kept another signal for it)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
       // Whole, never cut: this is exactly what approving authorizes (prereqs.json is hashed into the approval).
-      if (now.state === "none") lines.push({ text: `    ${signalCommand(s)}`, tone: "dim" });
-      if (now.state === "unconfirmed") lines.push({ text: `    An earlier create of it may have reached Clay and was never confirmed, so approving doesn't send it again. Look in gw clay signals list; if it's there: gw todo done ${ref} ${s.key} --value "<its sig_ id>"`, tone: "warn" });
-      if (now.state === "kept") lines.push({ text: `    The workflow listens to the one you kept, not to the one above. ${keptLine(f, play, s.key, now)}`, tone: "warn" });
+      if (now.state === "none") out.signals.push({ text: `    ${signalCommand(s)}`, tone: "dim" });
+      if (now.state === "unconfirmed") out.signals.push({ text: `    An earlier create of it may have reached Clay and was never confirmed, so approving doesn't send it again. Look in gw clay signals list; if it's there: gw todo done ${ref} ${s.key} --value "<its sig_ id>"`, tone: "warn" });
+      if (now.state === "kept") out.signals.push({ text: `    The workflow listens to the one you kept, not to the one above. ${keptLine(f, play, s.key, now)}`, tone: "warn" });
       if (now.state !== "changed" && now.state !== "unknown") continue;
       if (!now.id && !now.trigger) {
-        lines.push({ text: `    It is recorded done without a signal id, so gw can't tell whether you have one in Clay. If you don't, this clears that record, and approving creates it paused: ${recreateCommand(play, s.key)}`, tone: "warn" });
-        lines.push({ text: `    If you do, name it for this plan: ${settleSignal(play, s.key, now).keep}`, tone: "warn" });
+        out.signals.push({ text: `    It is recorded done without a signal id, so gw can't tell whether you have one in Clay. If you don't, this clears that record, and approving creates it paused: ${recreateCommand(play, s.key)}`, tone: "warn" });
+        out.signals.push({ text: `    If you do, name it for this plan: ${settleSignal(play, s.key, now).keep}`, tone: "warn" });
         continue;
       }
       const { keep, replace } = settleSignal(play, s.key, now);
-      lines.push({ text: `    was: ${now.was ? signalCommand(now.was) : "nothing on file says which config its signal was made with"}`, tone: "warn" });
-      lines.push({ text: `    now: ${signalCommand(s)}`, tone: "warn" });
-      lines.push({ text: `    The old signal${now.id || now.trigger ? ` (${[now.id, now.trigger].filter(Boolean).join(", trigger ")})` : ""} is still in Clay, unchanged: gw never updates or deletes one. Approving is refused until you settle it, so nothing is made twice:`, tone: "warn" });
-      lines.push({ text: `      keep the old one for this plan: ${keep}`, tone: "warn" });
-      lines.push({ text: `      or delete it, and approving creates the new one paused: ${replace}`, tone: "warn" });
+      out.signals.push({ text: `    was: ${now.was ? signalCommand(now.was) : "nothing on file says which config its signal was made with"}`, tone: "warn" });
+      out.signals.push({ text: `    now: ${signalCommand(s)}`, tone: "warn" });
+      out.signals.push({ text: `    The old signal${now.id || now.trigger ? ` (${[now.id, now.trigger].filter(Boolean).join(", trigger ")})` : ""} is still in Clay, unchanged: gw never updates or deletes one. Approving is refused until you settle it, so nothing is made twice:`, tone: "warn" });
+      out.signals.push({ text: `      keep the old one for this plan: ${keep}`, tone: "warn" });
+      out.signals.push({ text: `      or delete it, and approving creates the new one paused: ${replace}`, tone: "warn" });
     }
-    lines.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
-    lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
+    out.signals.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
+    out.signals.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
   }
   for (const x of leftoverSignals(f, play, prereqs.signals)) {
     const label = [x.id, x.trigger].filter(Boolean).join(", trigger ");
     const drop = `gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger ?? '"<its td_ id, from gw clay signals list>"'}`;
-    lines.push({ text: `  ${x.beside ? `Another signal for ${x.key} (${label}) was made or recorded for this play, and the workflow doesn't listen to it.` : `An earlier plan's signal for ${x.key} (${label}) is not in this plan.`} If you haven't deleted it, it is still in Clay and stays as it is: ${drop}`, tone: "warn" });
+    out.leftover.push({ text: `  ${x.beside ? `Another signal for ${x.key} (${label}) was made or recorded for this play, and the workflow doesn't listen to it.` : `An earlier plan's signal for ${x.key} (${label}) is not in this plan.`} If you haven't deleted it, it is still in Clay and stays as it is: ${drop}`, tone: "warn" });
   }
   const reopened = reopenedTodos(f, play);
   if (reopened.length) {
-    lines.push({ text: `You recorded ${reopened.length === 1 ? "this" : "these"} for an earlier plan, and what ${reopened.length === 1 ? "it asks" : "they ask"} has changed, so ${reopened.length === 1 ? "it is" : "they are"} open again:`, tone: "heading" });
+    out.reopened.push({ text: `You recorded ${reopened.length === 1 ? "this" : "these"} for an earlier plan, and what ${reopened.length === 1 ? "it asks" : "they ask"} has changed, so ${reopened.length === 1 ? "it is" : "they are"} open again:`, tone: "heading" });
     for (const x of reopened) {
-      lines.push({ text: `  ${x.key}: ${whole(x.what)}. Since then: ${whole(x.why)}`, tone: "warn" });
-      lines.push({ text: `    if what you recorded still holds: gw todo done ${play.client}/${play.id} ${x.key}${x.value === null ? "" : ` --value ${quoteArg(x.value)}`}`, tone: "dim" });
+      out.reopened.push({ text: `  ${x.key}: ${whole(x.what)}. Since then: ${whole(x.why)}`, tone: "warn" });
+      out.reopened.push({ text: `    if what you recorded still holds: gw todo done ${play.client}/${play.id} ${x.key}${x.value === null ? "" : ` --value ${quoteArg(x.value)}`}`, tone: "dim" });
     }
   }
-  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${whole(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) out.done.push({ text: `  done: ${x.key}: ${whole(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
   const moved = todos.filter((x) => x.readAsLaunch && !x.done);
-  if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
+  if (moved.length) out.moved.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
-  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${whole(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${whole(x.setting.where)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
-  for (const x of personRowUses(playDir(f, play))) lines.push({ text: `  ${x.text}`, tone: x.warn ? "warn" : "dim" });
+  for (const x of later) out.later.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${whole(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${whole(x.setting.where)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of personRowUses(playDir(f, play))) out.rows.push({ text: `  ${x.text}`, tone: x.warn ? "warn" : "dim" });
   // A suggestion, never a stop: undeclared, it counts as a write, and what needs a test through it reaches Gate B unproven.
   const open = openDeclarations(f, play);
   if (open.length) {
     const one = open.length === 1;
-    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Greenware can't see everything ${one ? "it does" : "they do"}, so it counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
+    out.declarations.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Greenware can't see everything ${one ? "it does" : "they do"}, so it counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
     for (const x of open) {
       // Until Clay was asked, it isn't known whether one play is all it can hold for.
       const every = x.shown?.whole === true;
-      lines.push(
+      out.declarations.push(
         ...(x.ended ? [{ text: `  ${x.name === x.id ? "" : `${x.name}: `}${x.ended}.`, tone: "warn" as const }] : []),
         { text: `  ${x.name === x.id ? "" : `${x.name}: `}you'd vouch that ${x.shown?.vouch ?? "nothing in it sends or changes anything, as it is set up now"}. It holds ${isAddress(x.id) ? `for every play of ${play.client}, for this address only` : every ? `for every play of ${play.client}, until it changes in Clay` : "for this play, until Clay shows a change"}:` },
         { text: `  ${readOnlyCommand(play.client, x.id, every ? undefined : play.id)}`, tone: "warn" as const },
       );
     }
   }
-  return lines;
+  return out;
 }
 
 /**
  * Gate A: a signal trigger's test dataset has no source of its own (GitHub #196), so say where its rows come from and
  * how a person adds their own.
  */
-function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
+export function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
   const dir = playDir(f, play);
   let prereqs: ReturnType<typeof loadPrereqs>;
@@ -231,14 +254,14 @@ const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}+]+/gu, " ").t
  * the two side by side, and a line that doesn't repeat their answer is flagged. The spec line is the agent's claim,
  * shown as such.
  */
-function answerLines(f: Factory, play: PlayState): ReviewLine[] {
+export function answerLines(f: Factory, play: PlayState): { heading: string; answers: ReviewLine[][] } | null {
   let answers;
   try {
     answers = (loadQuestions(f, play)?.questions ?? []).filter(humanAnswered);
   } catch {
-    return [];
+    return null;
   }
-  if (!answers.length) return [];
+  if (!answers.length) return null;
   const specPath = join(playDir(f, play), "spec.md");
   const spec = existsSync(specPath) ? readFileSync(specPath, "utf8").split("\n") : [];
   const at = spec.findIndex((l) => l.trim() === "## Assumptions");
@@ -250,20 +273,21 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   const ut = spec.findIndex((l) => l.trim() === ANSWERS_NOT_TESTED);
   const utEnd = spec.findIndex((l, i) => i > ut && /^## /.test(l));
   const untested = ut < 0 ? [] : spec.slice(ut + 1, utEnd < 0 ? undefined : utEnd);
-  const lines: ReviewLine[] = [{ text: plan ? "Your answers, and how spec.md and plan.md say they apply them:" : "Your answers, and how spec.md says it applies them:", tone: "heading" }];
-  for (const q of answers) {
+  const each = answers.map((q) => {
+    const lines: ReviewLine[] = [];
     const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
     const said = q.answer!.trim();
-    lines.push({ text: `  ${q.id} you: ${cut(said)}` });
+    lines.push({ text: `  ${q.id} you: ${oneLine(said)}` });
     if (!cites.length) lines.push({ text: "     spec.md: doesn't cite it", tone: "bad" });
     for (const c of cites) {
       const repeats = words(c).includes(words(said));
-      lines.push({ text: `     spec.md: ${cut(c)}${repeats ? "" : "  (doesn't repeat your answer: check it applies it)"}`, tone: repeats ? "dim" : "warn" });
+      lines.push({ text: `     spec.md: ${oneLine(c)}${repeats ? "" : "  (doesn't repeat your answer: check it applies it)"}`, tone: repeats ? "dim" : "warn" });
     }
     if (plan) lines.push(...planAnswerLines(plan, q.id));
     if (contract) lines.push(...contractAnswerLines(contract, untested, q.id));
-  }
-  return lines;
+    return lines;
+  });
+  return { heading: plan ? "Your answers, and how spec.md and plan.md say they apply them:" : "Your answers, and how spec.md says it applies them:", answers: each };
 }
 
 /**
@@ -273,9 +297,9 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
  */
 function contractAnswerLines(contract: Contract, untested: string[], id: string): ReviewLine[] {
   const bound = contract.assertions.filter((a) => a.answers?.includes(id));
-  if (bound.length) return bound.map((a): ReviewLine => ({ text: `     contract: ${a.id} [${a.kind}] ${cut(a.statement, 120)}`, tone: "dim" }));
+  if (bound.length) return bound.map((a): ReviewLine => ({ text: `     contract: ${a.id} [${a.kind}] ${oneLine(a.statement, 120)}`, tone: "dim" }));
   const reason = untested.find((l) => new RegExp(`\\b${id}\\b`).test(l));
-  if (reason) return [{ text: `     contract: not tested: ${cut(reason.trim().replace(/^[-*]\s*/, ""))}  (Verify won't check this answer: accept that, or reject to have it tested)`, tone: "warn" }];
+  if (reason) return [{ text: `     contract: not tested: ${oneLine(reason.trim().replace(/^[-*]\s*/, ""))}  (Verify won't check this answer: accept that, or reject to have it tested)`, tone: "warn" }];
   return [{ text: "     contract: no assertion tests it", tone: "bad" }];
 }
 
@@ -291,8 +315,8 @@ function planAnswerLines(plan: string[], id: string): ReviewLine[] {
   const cited = plan.flatMap((l, i) => (new RegExp(`\\b${id}\\b`).test(l) && !/^#/.test(l.trim()) ? [{ text: l.trim().replace(/^[-*|]\s*/, ""), i }] : []));
   if (!cited.length) return [{ text: "     plan.md: doesn't cite it", tone: "bad" }];
   return cited.map(({ text, i }): ReviewLine => (deviates(i)
-    ? { text: `     plan.md deviates: ${cut(text)}  (the plan doesn't follow your answer: your ruling decides)`, tone: "bad" }
-    : { text: `     plan.md: ${cut(text)}`, tone: "dim" }));
+    ? { text: `     plan.md deviates: ${oneLine(text)}  (the plan doesn't follow your answer: your ruling decides)`, tone: "bad" }
+    : { text: `     plan.md: ${oneLine(text)}`, tone: "dim" }));
 }
 
 export function clayTarget(f: Factory, play: PlayState): string {
@@ -302,7 +326,7 @@ export function clayTarget(f: Factory, play: PlayState): string {
 }
 
 /** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
-function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
+export function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
@@ -317,25 +341,12 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 
 /** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
 /** `answered` is a person's answer the query goes against, which stands near the top. */
-function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
+export function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
   if (play.deliverable !== "workflow") return { answered: [], rest: [] };
   const reads = salesforceReads(readLedger(f, play.client).calls, refString(play), f.config.clay);
   const { answered, ...rest } = inClientsWorkspace(f, play.client, () => planQueryNotes(playDir(f, play), f.config.clay, reads));
   const lines = (texts: string[]) => texts.map((text) => ({ text, tone: "warn" as const }));
   return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
-}
-
-/** What Gate A needs from the person: the one list every view and the refusal share (gate-asks.ts). */
-function listLines(f: Factory, play: PlayState): ReviewLine[] {
-  let lines: ReviewLine[];
-  try {
-    // The risks stand at the top of the review.
-    lines = askLines({ ...gateAList(f, play), risks: [] });
-  } catch (e) {
-    return [{ text: `What approving needs from you can't be listed: ${cut((e as Error).message, 200)}`, tone: "bad" }];
-  }
-  const own = ownNumbers(openDecisions(f, play));
-  return own ? [{ text: `${own.why}.`, tone: "warn" }, ...lines] : lines;
 }
 
 /** What the person chose at Gate A for after go-live, so it isn't forgotten once this version works. */
@@ -345,7 +356,7 @@ export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 /** Gate A of a play that went back to Plan by itself: why the person sees it again, and what they needn't say again. */
-function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
+export function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
   if (!play.replanned?.unseen) return [];
   const waiver = keptWaiver(f, play);
   const kept = [
@@ -354,25 +365,6 @@ function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
     ...keptTables(f, play).map((u) => `the table use ${u}`),
   ];
   return [{ text: play.replanned.why, tone: "warn" }, ...(kept.length ? [{ text: `Kept from your earlier approval: ${kept.join("; ")}` }] : [])];
-}
-
-/** `steps` is the list a review was just opened with (openGateReview); without it a pane shows the last one read. */
-export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): ReviewLine[] {
-  const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
-  const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
-  if (gate === "A") {
-    const notOnboarded = readinessWarning(f, play.client);
-    const noHoldouts = holdoutsCoveredByDecision(f, play);
-    // First of all: what leaves every row with nobody is never a footnote.
-    const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text, tone: "bad" }));
-    const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
-    const queries = queryLines(f, play);
-    return plainLines([...lead, ...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), ...reps, target, ...cost, ...queries.answered, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
-  }
-  const report = gateBReport(f, play, steps);
-  const trusts = trustsListLine(f, play);
-  const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
-  return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -515,10 +507,10 @@ const fileNamed = (name: string): string => {
 };
 const MAX_FILE_NAME = 60;
 
-const csvRowsLine = ({ rows, files }: { rows: number; files: string[] }): string =>
+export const csvRowsLine = ({ rows, files }: { rows: number; files: string[] }): string =>
   `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of ${files.length ? `${files.length === 1 ? "a CSV file" : `${files.length} CSV files`} that an agent named and uploaded (${files.slice(0, 3).map(fileNamed).join(", ")}${files.length > 3 ? `, and ${files.length - 3} more` : ""})` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list: check that you know ${rows === 1 ? "that row" : "those rows"}`;
-const ownRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of your own ${TEST_ROWS_DIR}/ CSV file, as you saved it`;
-const runRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed: check that you know ${rows === 1 ? "that row" : "those rows"}`;
+export const ownRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of your own ${TEST_ROWS_DIR}/ CSV file, as you saved it`;
+export const runRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed: check that you know ${rows === 1 ? "that row" : "those rows"}`;
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
 
@@ -636,77 +628,4 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   };
 }
 
-const MARK = { passed: "✓", failed: "✗", unverified: "?" } as const;
-const TONE = { passed: "good", failed: "bad", unverified: "warn" } as const;
-
-export function gateBLines(r: GateBReport): ReviewLine[] {
-  const lines: ReviewLine[] = [];
-  if (r.publishesSnapshotId) lines.push({ text: r.goLive?.edits.length ? `Approving publishes snapshot ${r.publishesSnapshotId} with golive.md's edits applied by Publish (draft sequences are never launched)` : `Approving publishes snapshot ${r.publishesSnapshotId} (draft sequences are never launched)` });
-  if (r.standards) {
-    lines.push(
-      r.standards.applied.length
-        ? { text: `Client standards: ${r.standards.applied.length} of ${r.standards.total} apply (${r.standards.applied.join(", ")})`, tone: "dim" }
-        : { text: `Client standards: 0${r.standards.total ? ` of ${r.standards.total}` : ""} apply — no client standards apply — approve with --ack-no-standards`, tone: "warn" },
-    );
-  }
-  if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
-  for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
-  for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
-  for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
-  if (r.assertions.length) {
-    lines.push({ text: `Verification (verification.json): ${r.counts.passed} passed · ${r.counts.failed} failed · ${r.counts.unverified} unverified${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
-    if (r.uncheckedRows) lines.push({ text: `  An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: ${r.uncheckedRows.fix}`, tone: "warn" });
-    if (r.csvRows) lines.push({ text: `  ${csvRowsLine(r.csvRows)}`, tone: "warn" });
-    if (r.runRows) lines.push({ text: `  ${runRowsLine(r.runRows)}`, tone: "warn" });
-    if (r.ownRows) lines.push({ text: `  ${ownRowsLine(r.ownRows)}` });
-    if (r.signalEventRows) lines.push({ text: `  ${r.signalEventRows.length} tested row${r.signalEventRows.length === 1 ? " is a signal event" : "s are signal events"} a person added (Clay lists them as manual): ${r.signalEventRows.join(", ")}`, tone: "warn" });
-    if (r.madeEvents) lines.push({ text: `  ${r.madeEvents.text}. They show what the workflow does with such an event; nobody observed one. They aren't counted as real records.` });
-    if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });
-    if (r.madeEventsNote?.fix) lines.push({ text: `  To have it tested before you publish: ${r.madeEventsNote.fix}`, tone: "dim" });
-    if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
-    if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
-    if (r.coverage?.requiresAcceptance) {
-      const why = [
-        r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
-        r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} was waived at Gate A and did not pass`,
-        r.coverage.unverifiedHoldouts.length && r.coverage.unverifiedHoldouts.map((h) => `holdout ${h.id} did not pass (${cut(h.evidence, 120)})`).join("; "),
-      ].filter(Boolean).join("; ");
-      lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
-    }
-    for (const a of r.assertions) {
-      const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";
-      const yours = a.answers.length ? ` (tests your answer${a.answers.length === 1 ? "" : "s"} ${a.answers.join(", ")})` : "";
-      const onMade = a.status === "passed" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (on events Greenware made)" : "";
-      lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${onMade}${yours}${disposition}`, tone: TONE[a.status] });
-      lines.push({ text: `      ${cut(a.evidence)}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, tone: "dim" });
-      if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
-    }
-  }
-  if (r.gateAComments.length) {
-    lines.push({ text: "What you said at Gate A, word for word (check the draft does it):", tone: "heading" });
-    for (const c of r.gateAComments) {
-      lines.push({ text: `  ${c.decision}${c.asIs ? " as is" : ""} ${c.at.slice(0, 10)}: "${c.text}"` });
-      lines.push(c.testedBy.length ? { text: `     ${c.testedBy.join(", ")} test${c.testedBy.length === 1 ? "s" : ""} your answers in it; no assertion tests anything else in it`, tone: "dim" } : { text: "     no assertion tests it", tone: "warn" });
-    }
-    if (r.builtSteps.length) lines.push({ text: `  What was built, to compare: ${r.builtSteps.join(" · ")}` });
-  }
-  if (r.audit) {
-    lines.push({ text: `Audit (audit.json): ${r.audit.verdict === "pass" ? "pass" : "changes requested"}${r.audit.findings.length ? `, ${r.audit.findings.length} finding${r.audit.findings.length === 1 ? "" : "s"}` : ""}`, tone: "heading" });
-    for (const x of r.audit.findings) lines.push({ text: `  ${x.severity === "blocker" ? "✗" : x.severity === "needs_human" ? "?" : "·"} ${x.id} ${x.severity} [${x.area}] ${cut(x.finding)}${x.fix ? ` → ${cut(x.fix, 100)}` : ""}`, tone: x.severity === "blocker" ? "bad" : x.severity === "needs_human" ? "warn" : "dim" });
-  }
-  for (const x of r.accepted) lines.push({ text: `accepted by a person: ${x.text}`, tone: "warn" });
-  for (const x of r.underRuling) lines.push({ text: `${x.finding} didn't stop the play: ${cut(x.text)}`, tone: "warn" }, { text: `    under your earlier ruling ${cut(x.ruling, 400)}`, tone: "warn" });
-  for (const x of r.sentToBuild) lines.push({ text: `sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${x.text}`, tone: "warn" });
-  for (const x of r.fixed) lines.push({ text: `fixed on a person's ruling, confirmed by a later passing run: ${x.text}`, tone: "good" });
-  if (r.otherRulings) lines.push({ text: `${r.otherRulings} earlier ruling${r.otherRulings === 1 ? "" : "s"} on other drafts of this play are not carried to this snapshot`, tone: "dim" });
-  if (r.planGraph) {
-    const n = r.planGraph.differences.length;
-    lines.push({
-      text: n ? `Plan vs built graph (plan.md's node table): ${n} recorded difference${n === 1 ? "" : "s"} Build made on purpose` : "Plan vs built graph (plan.md's node table): the draft builds the approved graph",
-      tone: "heading",
-    });
-    for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
-    if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
-  }
-  return plainLines(lines);
-}
+export { gateBLines, gateReviewLines } from "./gate-block.ts";
