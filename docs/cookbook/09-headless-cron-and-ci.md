@@ -69,13 +69,13 @@ Run `crontab -e` and add these lines. They're also in `~/.greenware/app/examples
 0 6 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 # Every 2 hours in working hours: pick up what you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
-# Every hour: check published workflows in Clay (read-only, no credits), so gw inbox is current.
-15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --json > /dev/null
+# Every hour: check everything live in Clay (read-only, no credits). Prints only when a live play needs you.
+15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --quiet
 # Weekdays 09:00: a digest of what's waiting on you.
 0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh
 ```
 
-`gw check --all` only reads: it never spends credits and logs each call in the client's ledger. It exits `1` when a workflow couldn't be read, so cron's mail tells you; `gw inbox` shows what it found (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
+`gw check --all --quiet` only reads: it never spends credits and logs each call in the client's ledger. While every live play is fine it prints nothing, so cron sends nothing. When one needs a person or couldn't be read (exit `1`), cron mails you what and the command to run; `gw inbox` shows the same (see [After publish: the inbox](/guides/running-plays#after-publish-the-inbox)).
 
 What `advance-plays.sh` takes care of:
 

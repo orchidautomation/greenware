@@ -9,9 +9,9 @@
 # Every 2 hours in working hours: pick up plays you answered or approved with --no-run.
 0 8-18/2 * * 1-5  GW_HOME=$HOME/factory bash $HOME/factory/tools/advance-plays.sh
 
-# Every hour: check published workflows in Clay (read-only, no credits), so gw inbox is current.
+# Every hour: check everything live in Clay (read-only, no credits). Prints only when a live play needs you.
 # cron's PATH is minimal, so gw is named by its full path.
-15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --json > /dev/null
+15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --quiet
 
 # Weekdays 09:00: what's waiting on a human, posted to your own Slack incoming webhook.
 0 9 * * 1-5  GW_HOME=$HOME/factory SLACK_WEBHOOK_URL=https://hooks.slack.com/services/XXX/YYY/ZZZ bash $HOME/factory/tools/inbox-digest.sh

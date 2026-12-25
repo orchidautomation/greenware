@@ -501,7 +501,9 @@ gw client suppression <id>                                          # list saved
 gw client suppression <id> <name> --csv <file> [--column <c>] [--yes]
 ```
 
-Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists and prints one line per play: the list names it still needs, or `ready for Gate A · next: gw show <ref>` once it has them all, then the exact command for each missing list, once. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists).
+Saves a suppression list of domains or emails for plays on a plan without Audiences. A person confirms at the terminal (`--yes` skips the question there and is refused without one). Saving re-checks plays waiting on that client's lists and prints one line per play: the list names it still needs, or `ready for Gate A · next: gw show <ref>` once it has them all, then the exact command for each missing list, once.
+
+A play that is already live keeps the list it was built with. Saving names each one, says whether it is `contacting people on the new list`, `sends nothing outside Clay` or is `paused`, and gives the command that updates it. At a terminal it then offers to pause the ones that send (Enter pauses none, and `--yes` doesn't answer this question); the exit code is `1` when one couldn't be proven stopped. Until then each is an `opt-out` item in `gw inbox`. Saving the same entries again changes nothing. See [Workspaces without Audiences](/guides/no-audiences#suppression-lists) and [When someone opts out](/guides/live-plays#when-someone-opts-out).
 
 ### gw client list
 
@@ -582,16 +584,18 @@ Everything that needs a person, across every client, worst first, each with its 
 
 | Kind | What it means | Where it comes from |
 | --- | --- | --- |
+| `opt-out` | a live play still holds an earlier copy of an opt-out list you saved again, so it can contact people on the new one | the saved lists |
 | `broken` | the published workflow's recent runs fail (the latest failed, or at least half of the last 5) | `gw check` |
 | `off` | unpublished in Clay, or every trigger paused | `gw check` |
-| `drift` | edited and republished in Clay since Gate B: the published snapshot isn't the one in `published.json` | `gw check` |
-| `spend` | recent runs average 1.5× or more of what the tests measured | `gw check` |
-| `quiet` | a scheduled trigger hasn't run for two of its periods | `gw check` |
+| `drift` | the live workflow isn't what Gate B approved: its steps, a trigger or its settings, an audience's filter, its budget. Or it runs again after `gw pause`, wasn't proven stopped, or is retired and still live | `gw check` |
+| `spend` | the runs since publish (at most the last 30 days) cost 1.5× or more of what the tests measured | `gw check` |
+| `overlap` | two live plays write to the same campaign, sequence, list or field | `gw check` |
+| `quiet` | a scheduled trigger hasn't run for two of its periods, or its schedule ended | `gw check` |
 | `stopped` | a play is manual or blocked, its run died partway, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
 | `waiting` | questions, a gate, a suppression list or which client the idea is for wait on you | the play |
 | `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
 
-`gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
+`gw inbox` never calls Clay: `broken` through `quiet` come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
 
 ### gw inbox ack, gw inbox snooze
 
@@ -605,10 +609,14 @@ Hides one item (a damaged play can't be hidden: nobody can see what it needs) (i
 ### gw check
 
 ```bash
-gw check --all | <client> [--json]
+gw check --all | <client> [--quiet | --json]
 ```
 
-Checks each published workflow in Clay and caches what it finds for `gw inbox`: failing runs, unpublished or paused, edited since Gate B, runs well over what the tests measured, a schedule that stopped running, a called workflow function whose published contract no longer matches what its workflow returns (a `drift` item keyed `drift:<client>/<play>:fn:<wf_ID>`, printed with the fields and the fix), and a called function whose contract or, for a workflow function, published version changed since Gate B recorded it in `function-contracts.json` (keyed `drift:<client>/<play>:fn-changed:<ID>`, "re-run Verify"). A play published before Greenware recorded its functions gets a "no recorded contract" note instead. It is read-only. Every call is a `read`-class Clay command (`workflows get`, `workflows triggers list`, `workflows runs list`, `workflows runs get`, `workflows graph get`, `functions get`), no credits are spent, and each call is recorded in the client's ledger. Run it from cron or launchd for a headless factory. It exits `1` when a workflow couldn't be read; that workflow shows as "couldn't check" in the inbox, never as fine. A called function it couldn't compare is printed as a note and never counted as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?, notes?, functions?}]}` per client, where `functions` lists the function ids the play's live graph calls.
+Checks everything that is live in Clay, whatever its play's status, and caches what it finds for `gw inbox`: failing runs, unpublished or paused, anything in the workflow that isn't what Gate B approved (its steps, triggers, schedules, audience filters, budget), runs well over what the tests measured, two live plays that write to one place, a schedule that stopped running or ended, a called workflow function whose published contract no longer matches what its workflow returns (a `drift` item keyed `drift:<client>/<play>:fn:<wf_ID>`, printed with the fields and the fix), and a called function whose contract or, for a workflow function, published version changed since Gate B recorded it in `function-contracts.json` (keyed `drift:<client>/<play>:fn-changed:<ID>`, "re-run Verify"). A play published before Greenware recorded its functions gets a "no recorded contract" note instead. It is read-only. Every call is a `read`-class Clay command (`workflows get`, `workflows triggers list`, `workflows triggers get`, `workflows snapshots get`, `audiences get`, `workflows runs list`, `workflows runs query run`, `workflows runs get`, `workflows graph get`, `functions get`), no credits are spent, and each call is recorded in the client's ledger.
+
+`--quiet` is for a schedule: it prints nothing while every live play is fine, and otherwise what needs a person, uncut, with its commands ([one cron line](/guides/live-plays#hear-about-it-only-when-youre-needed)). An acknowledged or snoozed item stays quiet. It can't be combined with `--json`, which always prints.
+
+A play stopped by [`gw pause`](#gw-pause) raises nothing and is listed as paused. A play whose publish record can't be read is an error, not a play to skip. It exits `1` when a workflow couldn't be read; that workflow shows as "couldn't check" in the inbox, never as fine. A called function it couldn't compare is printed as a note and never counted as fine. `--json`: one `{client, checkedAt, plays: [{play, workflowId, items, error?, notes?, paused?, functions?}]}` per client, where `paused` says who paused it and when, and `functions` lists the function ids the play's live graph calls.
 
 ### gw status
 
@@ -922,7 +930,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 
 `GW_STAGE` must match the engine's context for an active stage. `--` inside the Clay arguments is refused, since it can hide the real subcommand.
 
-Toggling a trigger's status is a person's decision, like publishing. `workflows triggers update` is classified `gated` when its `--input` names `status` (inline or in a file) or the call passes `--resume-paused-runs`, so neither a stage nor a terminal `gw clay` call can pause or resume a client's automation. The refusal points to the Clay UI, since there is no `gw action` for a trigger. Settings and graph edits (`scheduleConfig`, `batchProcessing`, an input schema) stay Build's.
+Toggling a trigger's status is a person's decision, like publishing. `workflows triggers update` is classified `gated` when its `--input` names `status` (inline or in a file) or the call passes `--resume-paused-runs`, so neither a stage nor a terminal `gw clay` call can pause or resume a client's automation. A person pauses a whole live play with [`gw pause`](#gw-pause), or one trigger in Clay. Settings and graph edits (`scheduleConfig`, `batchProcessing`, an input schema) stay Build's.
 
 ### gw clay-read
 
@@ -966,6 +974,29 @@ Every action is scoped to the play. Greenware looks up who owns the ID you name 
 A signal's `--input` (inline JSON or a readable file) may name only audiences this play created, or that its approved plan reuses as `existing` (recorded in the signed setup). An audience another play owns is refused; one no play owns needs `--acknowledge-unowned <id>`.
 
 Audience archive and field mutations take the play-owned ID immediately after the command; field IDs must be followed by `--entity-type people|companies`. They cannot touch a shared ledger field or an audience or field another play reuses (named in the refusal), including an `existing` audience that play's Gate A recorded. They get the same checks as `gw retire`: they stop while one of the play's workflows is published or has live triggers, or can't be verified. Every action takes the play's run lease and refuses while the play is running. Managed field names cannot be changed this way. Deleting a field also needs `audiences fields segments` (a read you can run yourself with `gw clay`) to come back empty: Clay drops a deleted field's clauses from saved audience filters, so Greenware refuses while any audience uses it, or when the read fails. Prefer hiding it.
+
+### gw pause
+
+```bash
+gw pause acme/lookalikes-01 [--json]
+```
+
+Stops a live play in Clay, now. It confirms the login's workspace is the client's pinned one, pauses every live trigger of the play's workflow, then those of each live workflow that calls it, and the Clay schedules that name one of them. It reads each back, and tries once more on one that is still live. [Stop it now](/guides/live-plays#stop-it-now) has an example and a table of what can and can't be paused.
+
+- **Exit `0`:** Clay shows everything that starts it as stopped. Pausing a paused play does the same check again.
+- **Exit `1`:** something could still start it, or couldn't be read. The output says `is not proven stopped` and names each: a trigger Clay refused to pause, a pause Clay holds for approval, a function, a routine, a workflow it couldn't read. What it could pause stays paused.
+
+It then lists what still runs (runs under way, an active sequence, what was sent to another tool, a signal that keeps checking) and how to stop each. What it stopped is saved, signed, in `.greenware/pause/<client>/<play>.json`, before the first change is sent. A person's: refused inside a stage. `--json`: `{ref, workflowId, name, url, proven, stopped, already, problems, still:[{what, stop}]}`.
+
+`gw stop` is another thing: it takes an unfinished play off the board and touches nothing in Clay.
+
+### gw resume
+
+```bash
+gw resume acme/lookalikes-01 [--yes] [--json]
+```
+
+Starts again what `gw pause` stopped, and nothing else. It first shows what changed in the workflow since, any opt-out list it no longer matches, what it would start, what it leaves and why, and what stays paused in Clay. Then it asks; Enter starts nothing. `--yes` answers the prompt, at a terminal only. Without a terminal it prints the same and exits `1`. If Clay changes between the question and your answer, nothing is started. A trigger that doesn't read back as live is named, the exit code is `1`, and running it again tries the rest. A person's: refused inside a stage. `--json` shows the plan and starts nothing without `--yes` (`needsPerson: true`); after a start it is `{ref, started, problems, finished}`.
 
 ### gw retire
 
