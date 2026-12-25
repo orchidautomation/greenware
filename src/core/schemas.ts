@@ -101,8 +101,10 @@ export const PlayWait = z.object({
   tries: z.number().int().positive(),
   /** The waiting planned so far. A usage limit's is not in it: that ends at a time the model names. */
   waitedMs: z.number().nonnegative(),
-  /** Usage limits waited out in this run of tries. */
-  resets: z.number().int().nonnegative().default(0),
+  /** Agent runs that ended this way. */
+  runs: z.number().int().nonnegative().default(0),
+  /** Failed looks since the last agent run: reads that found the service still away, and nothing started. */
+  checks: z.number().int().nonnegative().default(0),
   /** How often the stage starts over by itself after it had paid for test runs. */
   paid: z.number().int().nonnegative().default(0),
   /** The process that sits the wait out. Without a live one, the next `gw run`, the board or cron picks the play up. */
@@ -250,21 +252,22 @@ export const PlayState = z.object({
     triggers: z.record(z.string(), z.string()).optional(),
   }).optional(),
   /**
-   * Clay refused this draft while another publish of it could still go live (ORCHID-770): a request nobody decided, or a
-   * call without an answer. Once that is settled Publish goes on from here, and doesn't publish again to hear it twice.
+   * Clay refused this draft and the play couldn't leave Publish yet (ORCHID-770): another publish of it could still go
+   * live, or a read or the restore of golive.md's tested values failed. Publish goes on from here, and doesn't publish
+   * again to hear it twice; after a refusal about access it does, and this only keeps Clay's reasons for a reopening.
    */
   refusalWaits: z.object({
     snapshotId: z.string(),
     /** The Gate B approval it was published under. */
     approvedAt: z.string(),
     failure: z.string(),
-    about: z.enum(["draft", "unnamed", "argument"]),
+    about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
   /** Set after a failure that passes with time, until the stage ends another way. */
   wait: PlayWait.optional(),
-  /** How often gw died while running this stage, with no other outcome since. The first is carried on by itself. */
-  died: z.object({ stage: StageId, times: z.number().int().positive() }).optional(),
+  /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
+  died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
   autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),

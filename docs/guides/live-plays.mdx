@@ -131,8 +131,8 @@ At the end it reads every trigger and schedule back from Clay. If anything could
 |---|---|
 | Its own triggers: schedule, audience, signal, webhook, CSV, manual and the rest | Yes, each one, read back |
 | Another live workflow that calls it, directly or through others | If you say yes to that one. All of its triggers are paused |
-| A Clay schedule (an agent on a timer) that the play made | Yes, for schedules your Clay login made. Clay doesn't list anyone else's |
-| A Clay schedule that names it and isn't the play's | If you say yes to that one, with the same limit |
+| A Clay schedule (an agent on a timer) that the play made, and whose instructions name its workflow's id | Yes, for schedules your Clay login made. Clay doesn't list anyone else's |
+| Any other Clay schedule that names it, or that `resources.json` lists as the play's | If you say yes to that one, with the same limit |
 | A function that calls it, or a play that is itself a function | The live workflows that call the function, if you say yes to each. The function itself no: Clay has no command to pause one, and a table can call it. It is named and the exit code is `1` |
 | A Clay routine, which an API call or an agent starts | No. Clay has no command to pause one. It is named and the exit code is `1` |
 | A person pressing Run in Clay | No, and it says so |
@@ -176,7 +176,7 @@ It starts only what `gw pause` stopped, and leaves the rest alone, with the reas
 
 What changed since the pause is listed first: the steps, the triggers, the filters, and what each schedule tells its agent and when. If anything changes while you decide, nothing starts and you're asked to look again. Paused runs and sequences stay paused: start those in Clay.
 
-**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, and one it calls. There is no way around it, `--yes` included:
+**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, one it calls, and every play a schedule's instructions name now. There is no way around it, `--yes` included, and `gw action` refuses to start a schedule, a routine, a function or a signal that would run one:
 
 ```txt
 ✗ Nothing was started: acme/lookalikes-01 can't be resumed yet.
@@ -186,6 +186,17 @@ What changed since the pause is listed first: the steps, the triggers, the filte
 ```
 
 It refuses the same way when nobody can tell which list a play holds. Pausing always works.
+
+**What it can't check, it asks about.** A workflow no play here made may hold a list too, and a schedule's instructions are free text. Those are named under `Opt-out lists not checked:`, and you're asked even with `--yes`:
+
+```txt
+Opt-out lists not checked:
+  - the Clay schedule "Monday run" names wf_elsewhere, which no play here made
+
+Did you check those opt-out lists yourself, and start these 2 again? [y/N] ›
+```
+
+A play that is retired and unpublished doesn't hold up another workflow you paused with it. Its own trigger stays paused.
 
 The record of what was paused is signed and stays on the machine that paused it (`.greenware/pause/`, which git ignores). On another machine, `gw check` shows the play as `off` and you resume its triggers in Clay.
 

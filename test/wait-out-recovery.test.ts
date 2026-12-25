@@ -128,7 +128,7 @@ test("a run that died in the middle of a Clay write isn't carried on: the person
   expect(play.statusMessage).toContain('gw client resolve-call acme call-9');
 });
 
-const waiting = (over: Partial<PlayWait> = {}): PlayWait => ({ kind: "network", source: "clay", stage: "decompose", since: new Date().toISOString(), until: new Date(Date.now() - 1000).toISOString(), tries: 1, waitedMs: MIN, resets: 0, paid: 0, ...over });
+const waiting = (over: Partial<PlayWait> = {}): PlayWait => ({ kind: "network", source: "clay", stage: "decompose", since: new Date().toISOString(), until: new Date(Date.now() - 1000).toISOString(), tries: 1, waitedMs: MIN, runs: 1, checks: 0, paid: 0, ...over });
 const alive = (): PlayWait["by"] => ({ pid: process.pid, host: "another-computer" });
 
 const env = () => ({ ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", GW_WAIT_IDLE_MS: "200" });

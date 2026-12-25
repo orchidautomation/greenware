@@ -1351,15 +1351,20 @@ Clay refused the publish as invalid, but its answer names no step of the draft a
 - If it is about the draft: `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`.
 - If it isn't: fix that in Clay, then `gw retry <client>/<play>` publishes the same draft again.
 
-### "This is about the Clay plan, billing, an account or a permission, not the draft"
+### "This looks like the Clay plan, billing, an account, a permission or Clay itself, not the draft"
 
-Clay's reason names your plan or package, a seat, billing, an account that is disconnected or expired, or a right somebody lacks. No change of the draft helps. Fix it in Clay, then `gw retry <client>/<play>` publishes the same draft. Greenware goes by Clay's words, so read them: if it is the draft after all, the message ends with the `gw reopen … --gate B` command.
+Clay's reason names your plan or package, a seat, billing, credits, an account that is disconnected or expired, a right somebody lacks, or that Clay is unavailable for now. Fix it in Clay, then `gw retry <client>/<play>` publishes the same draft.
+
+Greenware goes by Clay's words, so read them. "Tool node … has no connected account selected" can be the step's own setting. When it is the draft after all, the message ends with the `gw reopen … --gate B` command. If an earlier publish of the draft may still go live, the message says first what to deny or record in Clay, for example "Deny aar_… in Clay". Do that, then reopen: Greenware checks Clay itself, and Build gets Clay's reason with your comment.
 
 ### "never got a clear answer from Clay, so it may still go live"
 
+Also "was recorded as happened, but Clay shows no version of it live, so it may still go live".
+
 A publish of this draft timed out or failed without an answer, or somebody approved a request that shows no result, and Clay has refused the draft since. If the open one lands, it publishes the draft as it is then, so Build doesn't get it, however long ago the publish was sent. Look at the workflow in Clay:
 
-- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. Build gets the draft with Clay's reason. With more than one open publish, the message has a command for each.
+- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. Build gets the draft with Clay's reason. With more than one open publish, the message has a command for each. An answer covers the one call it names: a later publish without an answer asks again, also when Clay held both on the same request.
+- You recorded `happened` and Clay shows nothing live: look again. The same command takes that answer back, once.
 - A version is live: `gw retry <client>/<play>` finds it and records it.
 
 ### "A version of this workflow is live in Clay, although Clay had refused to publish it"
@@ -1384,10 +1389,11 @@ Clay didn't answer the validation, which says nothing about the draft. `gw retry
 Clay didn't publish, for a reason other than the draft, or gw couldn't tell. The message ends with what Clay shows:
 
 - "Clay shows no published version": fix what the message names (the network, the login, the plan's limit, another edit that holds the draft) and `gw retry`. It reads the workflow before it publishes and records a version that is live already. Publishing the same draft again keeps the version Clay has.
-- "A version may be live": the workflow couldn't be read. `gw retry` reads it first, and records it when it is live.
+- "A version may be live": the workflow couldn't be read. `gw retry` reads it first, and records it when it is live. If Clay had refused the draft, the retry goes on from that refusal and publishes nothing.
+- "putting the tested values back failed": `golive.md`'s go-live values are still in the draft, and Build doesn't get it like that. `gw retry` tries again. You can also set them back in Clay yourself first.
 - "live at another snapshot": something else is published on this workflow. Look at it in Clay and unpublish it if it shouldn't run, then `gw retry`.
 - "Clay approval … is undecided": your workspace holds publishes for approval, and approving that request would still publish the refused draft. Deny it in Clay, then `gw retry`: the play goes back to Build with the refusal it has, and nothing is published again.
-- "Clay holds this publish on approval …, which is already denied": Clay answered with a request that runs nothing any more. `gw retry` asks again. If it ends here again, publish the workflow in Clay yourself, as it is; the next `gw retry` sees that and records it.
+- "Clay holds this publish on approval …, which is already denied" (or approved): Clay answered with a request that runs nothing any more, and does so again for the same draft. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`: Build makes another draft, and your approval of that one sends a new request. If the request was approved, the message first has the command that records that nothing went live.
 - "Clay approval … was denied, so nothing was converted" (a function or routine play): `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`. A new approval sends a new request.
 - "putting the tested values back failed": Clay shows nothing live, but the draft still holds `golive.md`'s values. The play stays here so that no test runs on a live draft; `gw retry` puts them back.
 
@@ -1652,7 +1658,7 @@ next: gw run acme/good --detach   # starts it in the background
 next: gw doctor   # 1 damaged play: which file, and how to put it back
 ```
 
-One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`, `ledger.jsonl`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
 
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
@@ -1670,24 +1676,23 @@ A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't
 acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse error: Unexpected EOF). To see how to put it back: gw doctor
 ```
 
-If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+`gw approve` refuses it before it reads or creates anything in Clay, and `gw show` prints the reason instead of the review:
 
-`gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
-
-### The board says "1 damaged play, not listed" or "Not opened"
-
-```text
- ✗ 1 damaged play, not listed: acme/p-02. next: gw doctor
+```txt
+gw: Gate A: nothing was approved, because acme/p-01 is damaged (clients/acme/ledger.jsonl: your user has no permission to read it). next: gw doctor
+gw: acme/p-01 is damaged: clients/acme/ledger.jsonl: your user has no permission to read it. next: gw doctor
 ```
 
-One of that play's files, or one of its client's, can't be read. The line stays for as long as that is so. The play has no row and can't be approved; the others go on updating, and you can approve them. `gw doctor` says how to put the file back, and the play then returns to the board by itself.
+`ledger.jsonl` is the record of what the client's Clay calls spent and of any call that was cut short, so while it can't be read none of that client's plays can be approved. You can still reject one. It is never in git, so `git checkout` can't bring it back: `gw doctor` gives the `chmod` for a missing permission, and otherwise put a backup of the file there. Starting a new, empty ledger forgets what the client's plays spent.
 
-`Not opened. Can't read …` names a file only the review needs: the play stays listed, but there is no whole review to approve. `Not opened. acme/p-01 changed just now: press a again.` means a file of that play was rewritten while its prompt opened. The panel already shows the new version: read it, then press `a` again.
+If a damaged play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+
+`gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
 
 ### A play says "Waiting until" and a time
 
 ```txt
-Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 try so far), and stops for you after 4 h of waiting (1 min so far)
+Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 of 4 agent runs used), and stops for you after 4 h of waiting (1 min so far)
 ```
 
 Nothing is wrong with the play. The network, Clay or Claude failed in a way that passes with time, and the stage starts again at the time shown. You don't need to do anything; `gw run <client>/<play>` tries at once. [When a play waits by itself](/guides/running-plays#when-a-play-waits-by-itself) lists the failures and how long each is waited for.
@@ -1696,7 +1701,17 @@ If `gw show` says "Nothing sits this wait out now", the process that waited is g
 
 ### "stopped waiting: …"
 
-The play waited as long as it may (4 hours in one stage, or 6 usage limits in a row) and the same kind of failure was still there. The message gives the reason and the error itself. Check the network, or Clay's or Claude's status page, then `gw retry <client>/<play>`: it starts the count again.
+The play waited as long as it may (4 hours in one stage) or started the stage's agent as often as it may (4 times: "ran 4 times without finishing"), and the same kind of failure was still there. The message gives the reason and the error itself. Check the network, or Clay's or Claude's status page, then `gw retry <client>/<play>`: it starts the count again.
+
+When the message names `factory.yaml` or a `client.yaml`, that file couldn't be read when the wait ended. Nothing was started, because the file may hold a limit you changed. Fix it (`gw doctor` says what is wrong), then `gw retry <client>/<play>`.
+
+### "is waiting to try again by itself, so nothing was changed"
+
+```txt
+acme/lookalikes-01 is waiting to try again by itself, so nothing was changed. Stop it first: gw stop acme/lookalikes-01 --comment "retrying it myself" && gw retry acme/lookalikes-01 --fresh-budget
+```
+
+`gw retry` with `--from`, `--fresh-budget` or `--clear-rows` was run while the play [waits by itself](/guides/running-plays#when-a-play-waits-by-itself). Run the two commands it prints. Without a flag, `gw retry <client>/<play>` tries at once.
 
 ### "needs you to sign in"
 
@@ -1709,15 +1724,33 @@ The Clay or Claude login is missing or has expired. Run the command in the messa
 
 The process that ran the stage died, Greenware started the stage again once, and that run died too. It doesn't try a third time, because something ends it each time: a job's time limit, too little memory, a computer that restarts. `gw logs <client>/<play>` shows what the stage was doing. Fix the cause, then `gw retry <client>/<play>`.
 
+### "is more than 24 hours ago, so it isn't started again by itself"
+
+The process that ran the stage died more than a day ago. The open board and `gw run` leave such a play alone. `gw retry <client>/<play>` goes on with it, or `gw stop <client>/<play> --comment "<why>"` takes it off the board.
+
+### "Clay holds the publish for approval"
+
+Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then `gw retry <client>/<play>`: Greenware reads the workflow first, and doesn't publish it again when it's live.
+
 ### "may or may not have reached Clay"
 
 A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`.
 
-Creates that Greenware can find again by name, test runs and Publish don't stop here: Greenware reads Clay before it sends them again.
+Test runs are paid for, so one without a clear answer stops here too: look for it in the workflow's runs in Clay. Creates that Greenware can find again by name, and publishing a workflow, don't stop here: Greenware reads Clay before it sends them again.
+
+### The board says "1 damaged play, not listed" or "Not opened"
+
+```text
+ ✗ 1 damaged play, not listed: acme/p-02. next: gw doctor
+```
+
+One of that play's files, or one of its client's, can't be read. The line stays for as long as that is so. The play has no row and can't be approved; the others go on updating, and you can approve them. The header's credit total leaves the play out and says so (`without the damaged plays:`). `gw doctor` says how to put the file back, and the play then returns to the board by itself.
+
+`Not opened. Can't read …` names a file only the review needs: the play stays listed, but there is no whole review to approve. `Not opened. acme/p-01 changed just now: press a again.` means a file of that play was rewritten while its prompt opened. The panel already shows the new version: read it, then press `a` again.
 
 ### A play says `interrupted` or "stopped partway"
 
-The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage; `gw retry <client>/<play>` does it now, and [`gw resume`](/reference/cli#gw-resume) does it for every play whose run died. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage and within 24 hours; `gw retry <client>/<play>` does it now, and [`gw resume`](/reference/cli#gw-resume) does it for every play whose run died. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
 ### `gw resume` left a play
 
@@ -1729,6 +1762,7 @@ It goes on only with runs that died, and prints why it left each other play:
 - "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now.
 - "ready, and no run of it died": nobody started it, or it was left for you to start. `gw run <client>/<play>`.
 - "damaged …": its `state.json` can't be read, or its signature doesn't verify. Restore the file from git, or move the play's folder aside; the command exits `1` until then.
+- "… stopped partway at …. That is more than 24 hours ago": it isn't started again by itself. `gw retry <client>/<play>`.
 - "stopped at … (blocked)" or "(manual)": the run ended by itself with something to fix. `gw show <client>/<play>`.
 
 ### A play is `blocked` with "stopped on an engine error"
@@ -2147,12 +2181,16 @@ A factory suppression list was re-saved after Build embedded the earlier list in
 
 ```txt
 Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
-Nothing was handed off in testing: none of the 3 real rows reached a step that uses the rep, so no check shows that a rep gets anything.
+Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
+Handed off in testing: 1 of 3 real rows. The others: 2: the record has no owner. The rep list is in gw client reps acme
+Greenware couldn't read who owns acme's deals while planning (…), so an owner who isn't on the rep list wasn't asked about, and what they own would be held.
 ```
 
 At Gate A, every row would be held or dropped until the thing named is done. For reps, answer the question or fill in [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). For a to-do, do it before go-live.
 
-At Gate B, every check can pass while every row was held. Each held row's run in Clay says why: its record has no owner, its owner isn't on the list, or the CRM says the rep is inactive. Fix that, then use the `gw reject … --to verify` command shown.
+When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
+
+At Gate B, every check can pass while every row was held. The line counts the rows and says why. A row counts as handed off when it had an active rep and reached the step that sends, or the live-run gate in front of it. Fix the reason, then use the `gw reject … --to verify` command shown.
 
 ### "This factory has no rep list for …"
 
@@ -2160,15 +2198,19 @@ The plan hands work to the client's reps, and the list isn't on this machine. Gi
 
 ### "reps.json was edited by hand or isn't this factory's"
 
-Greenware signs the rep list and doesn't use one that was changed outside `gw`, or that another factory signed. Undo the edit. If you can't, delete `reps.json` and confirm the reps again with `gw client reps <client>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
+Greenware signs the rep list and doesn't use one that was changed outside `gw`, or that another factory signed. Put back the file as Greenware last wrote it, from a backup or another machine.
+
+Deleting `reps.json` is the last resort, because it costs more than the file. Every confirmed rep is gone and has to be confirmed again with `gw client reps <client>`. Greenware also no longer knows who the plays already built hand work to, so each of them has to go back to Build before it can be published.
+
+Only plays that hand work to reps stop for this. Once it is right, use `gw retry <client>/<play>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
 
 ### Build is `flawed`: "hands off without asking the CRM whether the rep still works there"
 
-The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, and a held route unless that rep is active.
+The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Every step that may send or save counts when it comes after a step that reads the rep, also when a code step in between passes the rep on. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, and a held route unless that rep is active.
 
 ### "the draft still hands work to a rep who left after it was built"
 
-The rep list changed after Build, and the draft would still send to that person. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
+The rep list changed after Build, and the draft would still send to that person. The same goes for "still sends work to the earlier address of a rep corrected after it was built", and for "was built with a rep list that … has no record of", which is what deleting the list leads to. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
 
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 
@@ -2220,9 +2262,25 @@ The workflow, its triggers or an opt-out list changed between what `gw resume` s
 
 An opt-out list changed since a play that would start again went live, so starting it could contact someone who opted out. The line names the play, and `fix it:` is the command that starts its update. There is no override, and `--yes` doesn't skip it.
 
-- **`isn't as this factory signed it`**: restore the play's `snapshot.json` from git.
+- **`isn't as this factory signed it`**, **`not its own`**, **`is of the workflow …`** or **`is of the version …`**: the play's `snapshot.json` was edited or replaced. Restore it from git.
 - **`no record says which version of … it holds`**: an older Greenware built it. Update it with the command.
 - **`couldn't be read`**: Clay didn't answer for a workflow that would run too. Try again in a minute.
+
+### "Opt-out lists not checked" (`gw resume`, `gw action`)
+
+Something that would start isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, answer `y` to `gw resume`, or repeat the `gw action` with the `--acknowledge-unowned <id>` it prints.
+
+### "still holds the old one … No action was performed" (`gw action`)
+
+The schedule, routine, function or signal would run a play built with an opt-out list you have saved again since. Start the play that updates it with the command in the message. There is no override. "nobody can tell which opt-out lists would be used" means Clay couldn't be read: try again in a minute.
+
+### "unpublished; not confirmed that its live trigger can't start it" (`gw check`, `gw client suppression`)
+
+Clay says the workflow isn't published, and still shows a trigger of it as live. Whether that starts anything hasn't been confirmed, so the play isn't called stopped. `gw pause <client>/<play>` pauses the trigger and settles it. `not confirmed that nothing can start it` is the same for a routine or another workflow, named in the detail.
+
+### "Couldn't check whether … holds the old … list" (`gw client suppression`)
+
+The play published something, and its record of it is damaged. Treat it as contacting people on the new list, restore `published.json` or `state.json` from git, then run `gw check <client>`.
 
 ### "only published.json says which workflow … runs" (`gw pause`)
 
@@ -2396,7 +2454,11 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
 
-"may already be published" means Publish was sent to Clay and `gw` has no record that it went through. `gw retry <client>/<play>` checks Clay first and never publishes twice. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+
+### "can't be reopened yet: golive.md's go-live values are still in the draft"
+
+Publish had put `golive.md`'s values into the draft, and `gw reopen` puts the tested ones back before Build or Plan gets it. Clay didn't take that change or couldn't be read, so nothing moved. Run the same `gw reopen` again, or set the values back in Clay yourself first.
 
 ### "That row is gone" or "was answered meanwhile" (the board)
 

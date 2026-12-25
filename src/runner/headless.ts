@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { connect } from "node:net";
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
@@ -9,7 +10,7 @@ import { writeAtomic } from "../core/fsutil.ts";
 import { anyCase, BUN_PATH_CONFIGS, type Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
 import { SLACK_ENV } from "../core/notice-channels.ts";
-import { type ModelError, modelPassing } from "../core/passing.ts";
+import { type ModelError, modelPassing, type Passing } from "../core/passing.ts";
 import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -583,10 +584,51 @@ export function runClaude(run: ClaudeRun): Promise<StageRunResult> {
   });
 }
 
+/** Whether a connection to this address opens. Nothing is sent. An address that can't be read counts as reachable. */
+function reachable(url: string): Promise<boolean> {
+  let at: URL;
+  try {
+    at = new URL(url);
+  } catch {
+    return Promise.resolve(true);
+  }
+  return new Promise((done) => {
+    const socket = connect({ host: at.hostname.replace(/^\[|\]$/g, ""), port: Number(at.port) || (at.protocol === "http:" ? 80 : 443) });
+    const end = (open: boolean) => {
+      socket.destroy();
+      done(open);
+    };
+    socket.setTimeout(10_000, () => end(false));
+    socket.once("connect", () => end(true));
+    socket.once("error", () => end(false));
+  });
+}
+
 /** Runs one stage as a `claude -p` subprocess using the user's own Claude Code login. */
 export class HeadlessRunner implements Runner {
   readonly name = "headless";
   constructor(private readonly bin = process.env.GW_CLAUDE_BIN ?? "claude") {}
+
+  async stillAway(kind: Passing["kind"]): Promise<boolean> {
+    const user = userAuthSettings();
+    const env: NodeJS.ProcessEnv = { ...process.env, ...(user.env as Record<string, string> | undefined) };
+    if (kind === "network") {
+      // A provider or a proxy reaches the model another way: only a direct connection is tried.
+      if (Object.entries(env).some(([k, v]) => v && /^(CLAUDE_CODE_USE_\w+|(HTTPS?|ALL)_PROXY)$/i.test(k))) return false;
+      return !(await reachable(env.ANTHROPIC_BASE_URL || "https://api.anthropic.com"));
+    }
+    if (kind === "login") {
+      if (AUTH_SETTING_KEYS.some((k) => user[k]) || env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN) return false;
+      const r = spawnSync(this.bin, ["auth", "status"], { encoding: "utf8", timeout: 15_000, env, stdio: ["ignore", "pipe", "ignore"] });
+      try {
+        const said = JSON.parse(r.stdout) as { loggedIn?: unknown; authMethod?: unknown };
+        return said.loggedIn === false && said.authMethod === "none";
+      } catch {
+        return false; // an older Claude Code has no such command
+      }
+    }
+    return false;
+  }
 
   async runStage(ctx: StageContext): Promise<StageRunResult> {
     try {

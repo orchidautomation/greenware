@@ -60,6 +60,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "client functions --accept-proposal": [START, "function shortlist"],
   "client standards --accept": [START, "every play follows them from then on", "after reviewing the proposal", "standards"],
   "client suppression --csv": [START, "suppression lists", "save the suppression list it needs"],
+  "client reps --accept --expect": ["save the names Clay gave, as active"],
   "client gold --audience": [START, "holdouts"],
   "client gold --csv": [START, "holdouts"],
   "client precedent --forget": DOCTOR,

@@ -127,6 +127,8 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
+  /** With engineGoLive: `gw reopen` puts the tested values back while Publish is stopped, before Gate B's approval ends (ORCHID-770). */
+  restoresTested?: true;
   /**
    * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
    * `signals create` with exactly the arguments the Gate A-approved prereqs.json gives for this to-do key, for a
@@ -720,7 +722,6 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
   // Only a line that keeps the call's arguments can say later what the request holds.
   const heldRequest = r.exitCode !== 0 && !o.personConfirmed && !r.classified.help ? heldApproval(r.stderr) : undefined;
-  const heldPublish = r.classified.path.join(" ") === "workflows publish" && r.exitCode !== 0 ? heldApproval(r.stderr) : undefined;
   const signal = human ? signalRowEvidence(o, args, r, human) : {};
   const code = r.exitCode === 0 ? undefined : errorOf(r.stderr).code;
   const passing = clayPassing(r);
@@ -744,10 +745,9 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest ? { heldTestId: heldTest } : {}),
-    ...(heldRequest ? { heldRequest } : {}),
-    ...(heldPublish ? { heldPublish } : {}),
     ...(callId && r.exitCode !== 0 && !definitelyNotAccepted(r) ? { unanswered: mayStillLand(r) } : {}),
     ...(o.stage === "publish" && r.exitCode === 0 && r.classified.path.join(" ") === "approvals approve" && refusedOnApproval((r.json as { result?: unknown } | undefined)?.result) ? { refused: true } : {}),
+    ...(heldRequest ? { heldRequest } : {}),
     ...signal,
   };
   // A signal add that Clay accepted but whose rows can't be identified would otherwise fail silently at Verify.
@@ -1164,6 +1164,13 @@ const PERSON_CONFIRMATION = new Set([
 const BULK_PAUSE_FLAGS = new Set(["--run-id", "--dry-run", "--submission-id", "--intent"]);
 
 /** Spend-class commands that only stop runs. */
+/** Whether this call starts runs or otherwise spends (an approval performs what Clay held). Stopping a run doesn't. */
+export function startsRuns(args: string[]): boolean {
+  const c = classify(args);
+  const command = c.path.join(" ");
+  return !c.help && (c.cls === "spend" ? !STOPS_RUNS.has(command) : command === "approvals approve");
+}
+
 const STOPS_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs bulk stop"]);
 
 /** Ends what a call holds. `unclear`: it may still reach Clay (`mayStillLand`). */
@@ -1330,12 +1337,14 @@ function heldTestOf(action: string, shown: Record<string, unknown>, mine: HeldRe
   const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
   // Typed inputs are judged by their names. Any that can't be read here may change what an AI step does.
   const own = mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
-  const inputs = mine.typed ? (own && (shown.inputs === undefined || object(shown.inputs)) ? { ...own, ...object(shown.inputs) } : "not known") : shown.inputs;
+  // One Clay shows as null is one it doesn't show, here too.
+  const told = shown.inputs ?? undefined;
+  const inputs = mine.typed ? (own && (told === undefined || object(told)) ? { ...own, ...object(told) } : "not known") : told;
   return {
     action,
     input: {
       ...shown, ...(inputs === undefined ? {} : { inputs }), ...(mine.sourceRun ? { sourceRunId: mine.sourceRun } : {}),
-      ...(node && shown.nodeId === undefined && shown.startingNodeId === undefined ? { nodeId: node } : {}),
+      ...(node && (shown.nodeId ?? shown.startingNodeId ?? undefined) === undefined ? { nodeId: node } : {}),
     },
   };
 }
@@ -2701,7 +2710,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
 function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
   if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
   const play = loadPlay(o.factory, o.play);
-  if (play.deliverable !== "workflow" || play.stage !== "publish" || play.status !== "running" || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
+  if (play.deliverable !== "workflow" || play.stage !== "publish" || !(play.status === "running" || (o.restoresTested && ["blocked", "manual", "stopped"].includes(play.status))) || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
   if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
   const snap = snapshotOf(o.factory, o.play);
   if (!snap) return "snapshot.json is missing or was not written by the engine";

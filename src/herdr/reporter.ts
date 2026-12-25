@@ -7,6 +7,7 @@
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { Changes, seePlays } from "../core/changes.ts";
+import { damagedPlays } from "../core/inbox.ts";
 import { listPlays } from "../core/play.ts";
 import { askingNow, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -103,7 +104,7 @@ export class ChromeReporter {
     if (ws && (changed || n % CLIENT_EVERY === 0)) {
       quietly(() => {
         if (!this.siblings!.due() && !changed) return;
-        const token = clientToken(listPlays(this.f, ws.client));
+        const token = clientToken(listPlays(this.f, ws.client), damagedPlays(this.f, ws.client).map((d) => d.ref));
         if (token !== this.client) {
           this.h.reportWorkspaceMetadata(ws.id, { source: SOURCE, tokens: { gw_client: token } });
           this.client = token;

@@ -2,10 +2,11 @@ import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, isKeyed } from "./integrity.ts";
-import { isPublishCall, type LedgerCall, readLedger, type ResolvedCall, resolveInterruptedCall, unanswered } from "./ledger.ts";
+import { heldPublish, isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, resolveInterruptedCall, unanswered } from "./ledger.ts";
 import { refString } from "./play.ts";
 import { hideClayText } from "./private-data.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
+import { snapshotOf } from "./snapshot.ts";
 
 /**
  * Whether Clay refused a publish because of the draft, which Build can fix, or for another reason, which only a retry
@@ -30,10 +31,15 @@ export const UNCLEAR = "It isn't clear whether the draft is the reason";
 export const SAME_REFUSAL = "Clay refused the rebuilt draft for the same reason as the one before it";
 
 /** How a stop says that the Clay plan, the bill, an account or a right is in the way (next.ts reads it). */
-export const NO_ACCESS = "This is about the Clay plan, billing, an account or a permission, not the draft";
+export const NO_ACCESS = "This looks like the Clay plan, billing, an account, a permission or Clay itself, not the draft";
 
-/** How a stop says that an earlier publish still has no known answer (next.ts reads it). */
-export const NO_ANSWER = "never got a clear answer from Clay, so it may still go live";
+/** How a stop says that nobody knows what became of an earlier publish (next.ts reads it). */
+export const MAY_LAND = "so it may still go live";
+const NO_ANSWER = `never got a clear answer from Clay, ${MAY_LAND}`;
+const NOT_SEEN = `was recorded as happened, but Clay shows no version of it live, ${MAY_LAND}`;
+
+/** How a stop starts when Clay answers a publish with a request that was decided before (next.ts reads it). */
+export const ALREADY_DECIDED = "Clay holds this publish on approval";
 
 /** How a stop says that Clay holds a publish nobody decided yet (next.ts reads it). */
 export const UNDECIDED = "is undecided, and approving it would still publish this draft";
@@ -41,7 +47,7 @@ export const UNDECIDED = "is undecided, and approving it would still publish thi
 /** What gw itself sent with the call. A refusal of one of these is about the command, not the draft. */
 const SENT = new Set(["workflowid", "name", "notes", "launchsequences", "nolaunchsequences", "nodegroupid", "groupid", "requestid", "approval"]);
 const ABOUT_ARGUMENTS = /unknown (option|command)|required (option|argument)|argument (missing|is required|is invalid)|too many arguments|\b(workflowId|nodeGroupId|requestId)\b|--[a-z]/i;
-/** The plan, the bill, an account, the login or a right somebody lacks: no change of the draft helps. */
+/** The plan, the bill, an account, the login, a right somebody lacks, or Clay being down: no change of the draft helps. */
 const ABOUT_ACCESS = new RegExp([
   String.raw`\byour (current )?(plan|subscription|tier|workspace|role)\b`,
   String.raw`\b(plan|subscription|tier)\b.{0,40}\b(include|allow|support|limit|upgrade)`,
@@ -50,9 +56,10 @@ const ABOUT_ACCESS = new RegExp([
   String.raw`\b(packages?|seats?|licen[cs]es?)\b`,
   String.raw`\b(free|starter|explorer|launch|growth|pro|enterprise) (plan|tier)\b`,
   String.raw`\bre-?connect\b|\bre-?authenticate\b|\bexpired\b`,
-  String.raw`\bupgrade\b|\bbilling\b|\bpayment\b|\binvoice\b|\btrial\b|\bquota\b|\b(out of|insufficient|enough) credits\b`,
+  String.raw`\bupgrade\b|\bbilling\b|\bpayment\b|\binvoice\b|\btrial\b|\bquota\b|\b(out of|insufficient|enough) (credits|balance|funds)\b|\bpremium\b`,
   String.raw`\bpermission|\bpermitted\b|\bnot allowed to\b|\bunauthori[sz]ed\b|\bforbidden\b|\baccess (is )?denied\b|\bhave access\b|\bno access\b`,
   String.raw`\brate limit|\btoo many requests\b|\b(log|sign) ?in\b|\bapi key\b`,
+  String.raw`\b(temporarily|currently) unavailable\b|\bservice (is )?unavailable\b|\btry again (later|in)\b`,
 ].join("|"), "i");
 /** What Clay's help says of a group it won't convert into a function: its members have validation errors, or aren't one connected component. */
 const ABOUT_GROUP = /\bvalidation errors?\b|\bconnected component\b/i;
@@ -172,14 +179,14 @@ export function changedSinceRefused(refused: NonNullable<PlayState["publishRefus
   return parts.length ? `since that draft, Build ${parts.join(", ")}` : "no step or trigger differs from that draft";
 }
 
-type PublishCall = LedgerCall | ResolvedCall | ReturnType<typeof readLedger>["interrupted"][number];
+type PublishCall = LedgerCall | (LedgerStart & { resolution?: LedgerResolution });
 
 /** A publish Clay held for approval: once somebody approves the request, Clay publishes. */
 export interface HeldPublish {
   id: string;
-  /** The call to record an answer under, when the request was approved and nothing is live. */
-  call: PublishCall;
-  /** A person recorded what became of it, or Clay refused what was approved. */
+  /** The calls to record an answer under, when the request was approved and nothing is live. */
+  ask: PublishCall[];
+  /** Every call on it is known not to have published: a person recorded that of each, or Clay refused what was approved. */
   settled: boolean;
 }
 
@@ -190,30 +197,50 @@ export interface EarlierPublishes {
   /** Calls without a known answer: only seeing the version live, or a person who looked in Clay, can settle one. */
   open: PublishCall[];
   held: HeldPublish[];
-  /** A person recorded that one went through. */
-  happened: boolean;
-  /** When the last one was sent, "" when there was none. */
-  last: string;
+  /** The workflow they publish, undefined when none was sent. */
+  workflowId?: string;
 }
 
 export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes {
   const ledger = readLedger(f, play.client);
   // Under every approval, not only the last: one from an earlier Gate B can land late too.
   const mine = (c: { ts: string; play: string | null; stage: string; mode: string; args: string[] }) => isPublishCall(c) && c.play === refString(play) && c.mode === f.config.clay && c.ts >= play.createdAt;
-  const sent: PublishCall[] = [...ledger.calls, ...ledger.interrupted, ...ledger.resolved].filter(mine);
+  const sent = [...ledger.calls, ...ledger.interrupted, ...ledger.resolved].filter(mine).sort((a: PublishCall, b: PublishCall) => a.ts.localeCompare(b.ts)) as PublishCall[];
   const running = ledger.inFlight.filter(mine);
-  const open: PublishCall[] = [];
-  const held = new Map<string, HeldPublish>();
+  const open = sent.filter(isOpen);
+  const held = new Map<string, PublishCall[]>();
   for (const c of sent) {
-    const answer = "resolution" in c ? c.resolution : undefined;
-    const isOpen = !answer && ("phase" in c || unanswered(c));
-    if (isOpen) open.push(c);
-    const id = "phase" in c || !c.heldPublish ? (c.args[0] === "approvals" ? c.args[2] : undefined) : c.heldPublish;
-    if (!id) continue;
-    const prior = held.get(id);
-    held.set(id, { id, call: isOpen || !prior ? c : prior.call, settled: Boolean(prior?.settled || answer || ("refused" in c && c.refused)) });
+    const request = "phase" in c ? undefined : heldPublish(c);
+    const id = request ?? (c.args[0] === "approvals" ? c.args[2] : undefined);
+    // A call Clay clearly refused runs nothing, so it says nothing about the request either.
+    if (id && (isOpen(c) || c.resolution || request || refusedOnce(c))) held.set(id, [...(held.get(id) ?? []), c]);
   }
-  return { running: running.length > 0, open, held: [...held.values()], happened: sent.some((c) => "resolution" in c && c.resolution?.outcome === "happened"), last: [...sent, ...running].map((c) => c.ts).sort().at(-1) ?? "" };
+  return {
+    running: running.length > 0,
+    open,
+    // An answer settles the call it was given for, never a later call on the same request: Clay can hold a second
+    // publish on the request it held the first on.
+    held: [...held].map(([id, calls]) => {
+      const waiting = calls.filter(isOpen);
+      const last = calls.at(-1)!;
+      return { id, ask: waiting.length ? waiting : [last], settled: !waiting.length && Boolean(last.resolution || refusedOnce(last)) };
+    }),
+    workflowId: sent.length || running.length ? (snapshotOf(f, play)?.workflowId ?? [...sent, ...running].filter((c) => c.args[0] === "workflows").at(-1)?.args[2]) : undefined,
+  };
+}
+
+const refusedOnce = (c: PublishCall): boolean => "refused" in c && Boolean(c.refused);
+
+/** Nobody knows what became of it. A person's word that it happened doesn't settle it either: this is only asked while Clay shows nothing live. */
+const isOpen = (c: PublishCall): boolean => (c.resolution ? c.resolution.outcome === "happened" && !c.resolution.seenLive : "phase" in c || unanswered(c));
+
+/** What a stop says of the publishes in `ask`, and what a person does about them. */
+export function openPublishes(play: PlayState, ask: PublishCall[], workflowId: string): { what: string; todo: string } {
+  const at = (calls: PublishCall[]) => calls.map((c) => `${c.ts.slice(0, 10)} ${c.ts.slice(11, 16)} UTC`).join(" and ");
+  const said = ask.filter((c) => c.resolution);
+  const silent = ask.filter((c) => !c.resolution);
+  const what = [silent.length && `A publish sent at ${at(silent)} ${NO_ANSWER}`, said.length && `A publish sent at ${at(said)} ${NOT_SEEN}`].filter(Boolean).join(". ");
+  return { what, todo: `Look at ${workflowId} in Clay. If no version of it went live${ask.some((c) => c.args[0] === "workflows") ? " and no request to publish it waits there" : ""}, record that: ${ask.map((c) => notLiveCommand(play, c)).join(" and ")}` };
 }
 
 /** Where a person says that a publish never went live, once they have looked in Clay. */
@@ -224,7 +251,7 @@ export const notLiveCommand = (play: PlayState, c: PublishCall): string => `gw c
  * play isn't finished (`only`), one of several is left for a person: which of them landed can't be told.
  */
 export function settleSeenLive(f: Factory, play: PlayState, snapshotId: string, only = false): void {
-  const open = earlierPublishes(f, play).open.filter((c) => only || !("exitCode" in c && c.exitCode === 0));
+  const open = earlierPublishes(f, play).open.filter((c) => !c.resolution && (only || !("exitCode" in c && c.exitCode === 0)));
   if (only && open.length !== 1) return;
-  for (const c of open) resolveInterruptedCall(f, play.client, c.callId!, "happened", { by: "greenware", note: `Greenware read snapshot ${snapshotId} live in Clay, which this call was sent to publish` });
+  for (const c of open) resolveInterruptedCall(f, play.client, c.callId!, "happened", { by: "greenware", seenLive: true, note: `Greenware read snapshot ${snapshotId} live in Clay, which this call was sent to publish` });
 }

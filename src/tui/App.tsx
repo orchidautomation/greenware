@@ -23,14 +23,14 @@ import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines, damagedFiles, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
+import { clientLines, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
 import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
-  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). */
-  kick(ref: { client: string; id: string }): void;
+  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). `byItself`: nobody asked, the play goes on after a wait or a dead run. */
+  kick(ref: { client: string; id: string }, byItself?: boolean): void;
   retry(ref: { client: string; id: string }): void;
   quit(): void;
 }
@@ -179,14 +179,25 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   /** Each play state the board started again by itself, so it starts one only once. */
   const carriedOn = new Set<string>();
-  /** Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died (wait-out.ts). */
+  /**
+   * Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died
+   * (wait-out.ts). None of them moves a file, so this looks every second. It draws nothing: the play's own change does.
+   */
   const carryOn = () => {
     for (const { ref, play } of model().rows) {
+      if (play.status !== "running" && !play.wait) continue;
       const key = `${ref} ${play.updatedAt}`;
-      if (carriedOn.has(key) || !goesOnByItself(f, play)) continue;
+      if (carriedOn.has(key)) continue;
+      let goes = false;
+      try {
+        goes = goesOnByItself(f, play);
+      } catch {
+        // A file went bad just now: the next look finds the play damaged and says so.
+      }
+      if (!goes) continue;
       carriedOn.add(key);
       try {
-        props.actions.kick(play);
+        props.actions.kick(play, true);
       } catch (e) {
         say(`✗ ${(e as Error).message}`);
       }
@@ -196,21 +207,22 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     setModel((was) => keepModel(was, loadBoard(f, Date.now(), props.client)));
     setTick((n) => n + 1);
     startCursors();
-    carryOn();
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
   // A run whose process died moves no file, and every view says that it stopped.
   const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
-  // Neither does the end of a wait, nor the death of a run the board carries on (carryOn).
-  const due = () => rows().filter(({ play }) => (play.status === "running" || pendingWait(play)) && goesOnByItself(f, play, inspectRun(f, play, { ps: false }))).map((r) => r.ref).join();
   // All of a damaged play too, so that it comes back once its file reads again.
   const seeAll = (see: See) => {
     seeBoard(see, f, props.client, inPanel());
     for (const d of model().damaged) seePlay(see, f, d);
   };
-  const changes = new Changes(seeAll, () => `${runs()} ${inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()} ${due()}`);
-  const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
+  const changes = new Changes(seeAll, () => `${runs()} ${inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
+  const look = () => {
+    carryOn();
+    if (changes.due()) refresh();
+  };
+  const timer = setInterval(look, props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
@@ -628,7 +640,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <text fg={C.dim} wrapMode="none">{header().credits}</text>
       </box>
       <Show when={model().damaged.length}>
-        <text fg={C.bad} wrapMode="word" flexShrink={0}>{` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. ${damagedFiles(f, model().damaged)}next: gw doctor`}</text>
+        <text fg={C.bad} wrapMode="word" flexShrink={0}>{` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. next: gw doctor`}</text>
       </Show>
       <box flexDirection="row" height={1}>
         <For each={tabBar(view())}>{(t) => <text fg={t.on ? C.fg : C.dim} attributes={t.on ? BADGE : 0}>{t.label}</text>}</For>

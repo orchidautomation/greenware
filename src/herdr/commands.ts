@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { diskRunner, type Factory, FactoryError, PACKAGE_ROOT, setDiskRunner } from "../core/factory.ts";
+import { damagedPlays } from "../core/inbox.ts";
 import { listPlays, loadPlay, parseRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { UsageError } from "../cli/args.ts";
@@ -386,7 +387,9 @@ export async function herdrCommand(f: Factory, sub: string, args: string[], flag
       // Herdr is all it takes to see and drive your plays. A play tab drives its play, so only a factory that
       // runs on Herdr gets them (as with `gw herdr open`); any other factory drives its plays itself.
       if (usingHerdr(f) && h.available()) {
-        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired")) {
+        // Not a damaged one, as with gw run: gw status and the inbox say what it needs.
+        const damaged = new Set(damagedPlays(f).map((d) => d.ref));
+        for (const p of listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !damaged.has(refString(x)))) {
           try {
             ensurePlayTab(f, h, p);
           } catch {

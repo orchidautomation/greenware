@@ -89,6 +89,8 @@ function needOf(f: Factory, play: PlayState): Said {
       return stops(`${title} was interrupted, and nothing is running it.`, step.action === "run" ? `gw run ${ref}` : ((step.action === "open_tab" || step.action === "login") && step.command) || show);
     }
     default:
+      // Its command is gw's own (loginCommand), and the play goes on once the person has signed in.
+      if (play.wait?.kind === "login") return waits(`${title}: sign in to ${play.wait.source === "clay" ? "Clay" : "Claude"} again, then the play goes on by itself.`, nextStep(f, play).command ?? show);
       return nextStep(f, play).action === "accept_or_reopen" ? stops(`${title} stopped: it needs your ruling.`) : stops(`${title} stopped and can't go on by itself.`);
   }
 }
@@ -105,7 +107,7 @@ function sayNow(f: Factory, ref: PlayRef, id: string, damaged: boolean): Said | 
   if (lease && !leaseExpiry(lease)) return null;
   if (!damaged) {
     const play = loadPlay(f, ref);
-    return waitOf(f, play).id === id ? needOf(f, play) : null;
+    return waitOf(f, play).id === id && !playDamage(f, play) ? needOf(f, play) : null; // damaged since: the next pass says so
   }
   const unread: Said = { need: "One of its files can't be read.", command: "gw doctor", stopped: true };
   try {

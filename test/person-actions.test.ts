@@ -53,9 +53,11 @@ test("a person separately confirms each supported action; no agent or Publish ca
   expect(JSON.stringify(entry)).not.toContain("audseg_demo");
   const file = join(t.f.root, "spec.json");
   writeFileSync(file, "{}");
+  const schedule = join(t.f.root, "schedule.json");
+  writeFileSync(schedule, '{"prompt":"Say what ran"}');
   for (const cmd of [
     ["signals", "update", "td_demo", "--name", "Watch"], ["signals", "pause", "td_demo"], ["signals", "resume", "td_demo"], ["signals", "delete", "td_demo"],
-    ["schedules", "create", "--input", file], ["schedules", "update", "schedule_demo", "--input", '{"status":"paused"}'], ["schedules", "delete", "schedule_demo"],
+    ["schedules", "create", "--input", schedule], ["schedules", "update", "schedule_demo", "--input", '{"status":"paused"}'], ["schedules", "delete", "schedule_demo"],
     ["workflows", "alerts", "create", "wf_demo", "--input", file], ["workflows", "alerts", "update", "wf_demo", "war_demo", "--input", '{"enabled":false}'],
     ["workflows", "alerts", "subscribe", "wf_demo"], ["workflows", "alerts", "delete", "wf_demo", "war_demo"],
     ["routines", "create", "workflow", "wf_demo", "--name", "Watch a company"], ["routines", "update", "workflow:wf_demo", "--name", "Updated watch"],

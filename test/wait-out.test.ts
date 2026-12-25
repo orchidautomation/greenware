@@ -13,7 +13,7 @@ import { clayPassing, modelPassing } from "../src/core/passing.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { BACKOFF_MS, type Clock, goesOnByItself, MAX_WAIT_MS, unknownWrite, pendingWait } from "../src/core/wait-out.ts";
+import { AGENT_WAITS_MS, type Clock, goesOnByItself, unknownWrite, pendingWait } from "../src/core/wait-out.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -68,6 +68,7 @@ function fakeClaude(root: string, kind: keyof typeof CLAUDE, times: number): Hea
   writeFileSync(
     bin,
     `#!/usr/bin/env bash
+if [ "$1" = auth ]; then echo '{"loggedIn":true,"authMethod":"claude.ai"}'; exit 0; fi
 cat > /dev/null
 echo x >> "${root}/claude-runs"
 if [ "$(wc -l < "${root}/claude-runs")" -le ${times} ]; then
@@ -126,12 +127,12 @@ describe("what passes with time is read from exit codes and error fields", () =>
 
 describe("the model's failures", () => {
   for (const kind of ["network", "server", "overloaded", "rate_limit"] as const) {
-    test(`${kind}: waits 1, 2 and 5 minutes, then goes on without using a retry`, async () => {
+    test(`${kind}: waits 1, 15 and 90 minutes, then goes on without using a retry`, async () => {
       t = tempFactory();
       const ref = newPlay();
       const clock = fakeClock();
       const play = await runHere(t.f, ref, { runner: decomposeWith(fakeClaude(t.f.root, kind, 3)), clock, say: () => {} });
-      expect(clock.waits).toEqual([1 * MIN, 2 * MIN, 5 * MIN]);
+      expect(clock.waits).toEqual([1 * MIN, 15 * MIN, 90 * MIN]);
       expect(play.status).toBe("waiting_human"); // Clarify's questions: the first thing only a person can do
       expect(outcomes(ref, "decompose")).toEqual(["interrupted", "interrupted", "interrupted", "success"]);
       expect(play.wait).toBeUndefined();
@@ -159,24 +160,24 @@ describe("the model's failures", () => {
     expect(play.statusMessage).toContain("stops for you after 4 h of waiting");
     expect(nextStep(t.f, play)).toMatchObject({ action: "run", needsHuman: false });
     expect(goesOnByItself(t.f, play)).toBe(false);
-    expect(goesOnByItself(t.f, play, undefined, Date.now() + 2 * MIN)).toBe(true);
+    expect(goesOnByItself(t.f, play, Date.now() + 2 * MIN)).toBe(true);
   });
 
-  test("a wait that never helps ends after four hours, with the reason", async () => {
+  test("a service that answers and keeps failing is paid for four times, then a person is asked, with the reason", async () => {
     t = tempFactory();
     const ref = newPlay();
     const clock = fakeClock();
-    const play = await runHere(t.f, ref, { runner: fakeClaude(t.f.root, "network", 999), clock, say: () => {} });
-    expect(clock.waits.slice(0, 7)).toEqual([...BACKOFF_MS, BACKOFF_MS.at(-1)!]);
-    expect(clock.waits.reduce((a, b) => a + b, 0)).toBe(MAX_WAIT_MS);
+    const play = await runHere(t.f, ref, { runner: fakeClaude(t.f.root, "server", 999), clock, say: () => {} });
+    expect(claudeRuns()).toBe(4);
+    expect(clock.waits).toEqual(AGENT_WAITS_MS);
     expect(play).toMatchObject({ status: "blocked", stage: "decompose" });
-    expect(play.statusMessage).toContain("no answer from Claude (network)");
-    expect(play.statusMessage).toContain("4 h of waiting");
+    expect(play.statusMessage).toContain("Claude had a server error");
+    expect(play.statusMessage).toContain("ran 4 times without finishing, over 1 h 46 min of waiting");
     expect(play.statusMessage).toContain("gw retry acme/p1");
     expect(nextStep(t.f, play)).toMatchObject({ action: "retry", needsHuman: true });
     // gw retry starts afresh, with a whole wait of its own.
     resetForRetry(t.f, ref);
-    expect((await advance(t.f, ref, { runner: fakeClaude(t.f.root, "network", 999) })).wait?.waitedMs).toBe(MIN);
+    expect((await advance(t.f, ref, { runner: fakeClaude(t.f.root, "server", 999) })).wait).toMatchObject({ waitedMs: MIN, runs: 1 });
   });
 
   test("a usage limit reached again and again without the stage finishing stops for a person", async () => {
@@ -186,9 +187,9 @@ describe("the model's failures", () => {
     const clock = fakeClock();
     const runner: Runner = { name: "headless", runStage: async () => ({ ok: false, error: "limit", passing: { kind: "usage_limit", source: "model", resetsAt: new Date((resets += 5 * 3600) * 1000).toISOString() } }) };
     const play = await runHere(t.f, ref, { runner, clock, say: () => {} });
-    expect(clock.waits).toHaveLength(5);
+    expect(clock.waits).toHaveLength(3);
     expect(play).toMatchObject({ status: "blocked" });
-    expect(play.statusMessage).toContain("reached 6 times");
+    expect(play.statusMessage).toContain("ran 4 times without finishing");
   });
 
   for (const kind of ["credits", "bad_request", "words"] as const) {
@@ -363,18 +364,20 @@ describe("Clay's failures", () => {
   test("a play at its credit limit never waits: the refusal isn't temporary, and it blocks", async () => {
     const ref = await atBuild();
     t.f.config.maxCreditsPerPlay = 0;
+    const refusals: string[] = [];
     const runner: Runner = {
       name: "scripted",
       async runStage(ctx) {
         const made = clayx(["workflows", "create", "--name", "draft"], callOptions(ref, "build"));
         const wf = (made.json as { id: string }).id;
-        const r = clayx(["workflows", "test-data", "run", wf, "--rows", "r1"], callOptions(ref, "build"));
-        expect(r.exitCode).toBe(79);
+        const r = clayx(["workflows", "nodes", "test", wf, "n1", "--inputs", "{}"], callOptions(ref, "build"));
+        refusals.push((JSON.parse(r.stderr) as { error: { code: string } }).error.code);
         writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({ blocked: true, kind: "environment", blockedReason: "no credits left" }));
         return { ok: true };
       },
     };
     const play = await advance(t.f, ref, { runner, maxSteps: 1 });
+    expect(refusals).toEqual(["budget_exhausted"]);
     expect(play.status).toBe("blocked");
     expect(play.wait).toBeUndefined();
   });
@@ -420,7 +423,7 @@ describe("a call whose result nobody knows is never repeated", () => {
     expect(list.data.filter((w) => w.name === "draft")).toHaveLength(1);
   });
 
-  test("a call cut off before Clay answered: a test run is listed before the next one, anything else is a person's", () => {
+  test("a call cut off before Clay answered: a test run only counts when the agent that made it would start over", () => {
     t = tempFactory();
     const ref = newPlay();
     const start = (args: string[], cls: string, callId: string) =>
@@ -428,9 +431,10 @@ describe("a call whose result nobody knows is never repeated", () => {
     mkdirSync(join(t.f.root, "clients", "acme"), { recursive: true });
     const since = new Date(Date.now() - 1000).toISOString();
     start(["workflows", "test-data", "run", "wf", "--rows", "r1"], "spend", "c1");
-    expect(unknownWrite(t.f, loadPlay(t.f, ref), since)).toBeNull();
+    expect(unknownWrite(t.f, loadPlay(t.f, ref), since)).toMatchObject({ callId: "c1" });
+    expect(unknownWrite(t.f, loadPlay(t.f, ref), since, false)).toBeNull(); // only gw's own checks run again
     start(["workflows", "create", "--name", "draft"], "build", "c2");
-    expect(unknownWrite(t.f, loadPlay(t.f, ref), since)).toMatchObject({ callId: "c2" });
+    expect(unknownWrite(t.f, loadPlay(t.f, ref), since, false)).toMatchObject({ callId: "c2" });
   });
 });
 
@@ -531,7 +535,7 @@ describe("an expired Clay login", () => {
         },
       };
       const clock = fakeClock();
-      let play = await runHere(t.f, ref, { runner, clock, keep: true });
+      let play = await runHere(t.f, ref, { runner, clock });
       expect(clock.waits).toEqual([]);
       expect(play).toMatchObject({ stage: "spec", status: "blocked", wait: { kind: "login", source: "clay" } });
       expect(nextStep(t.f, play)).toMatchObject({ action: "login", command: "gw client login acme", needsHuman: true });

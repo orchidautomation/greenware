@@ -1220,7 +1220,7 @@ What happens depends on why:
 | The draft, with no build loop left | Stops `manual` at Build with the reason. `gw retry <client>/<play> --from build` starts a fresh loop budget |
 | Only `golive.md`'s edits (Clay passes the tested draft) | Stops `manual`: Build has nothing to fix. `gw reopen <client>/<play> --gate A --comment "<what golive.md should change instead>"` |
 | The rebuilt draft, for the same reason as before | Stops `blocked` at Publish instead of using up the rebuilds. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` gives Build your words with Clay's reason |
-| Your Clay plan, billing, a seat, an expired account or a permission | Stops `blocked` at Publish. Fix that in Clay first, then `gw retry` publishes the same draft |
+| Your Clay plan, billing, a seat, credits, an expired account, a permission, or Clay being unavailable | Stops `blocked` at Publish. Fix that in Clay first, then `gw retry` publishes the same draft. If it is the draft after all, `gw reopen … --gate B` |
 | It isn't clear whether the draft is at fault (an answer that names no step) | Stops `blocked` at Publish and asks you. If it is the draft, the same `gw reopen … --gate B`; if not, fix that and `gw retry` |
 | Something else: the network, a login, a lock | Stays `blocked` at Publish. `gw retry` reads the workflow in Clay before it publishes, and records a version that is live already |
 | The draft, but an earlier publish of it may still go live: Clay never answered it, or holds it for an approval nobody decided | Stops `blocked` at Publish and says what to do in Clay ([below](#a-publish-without-an-answer)). Build doesn't get the draft until that is known |
@@ -1247,20 +1247,33 @@ acme/p-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin36
 
 A publish can time out and still go live later, with the draft as it is by then. So while any publish of the play has no known answer, however old it is:
 
-- Build doesn't get the draft, the tested values aren't put back, and `gw reopen` is refused. Nothing changes the draft Clay may still publish.
+- Build doesn't get the draft, the tested values aren't put back, and `gw reopen` is refused with what to do in Clay. Nothing changes the draft Clay may still publish. Once you have done it, `gw reopen` works: it checks Clay itself.
 - `gw retry` may publish again, but only while the draft is exactly the one you approved. That can't double anything: Clay keeps the live version when an unchanged draft is published again, and Greenware never launches sequences.
-- Once Clay has refused the draft, `gw retry` doesn't publish it again. It waits for the open publish to be settled, then goes back to Build with the refusal it already has.
+- Once Clay has refused the draft, `gw retry` doesn't publish it again. It waits for the open publish to be settled, then goes back to Build with the refusal it already has. A read that fails on the way doesn't lose that refusal.
+- `gw stop` says which publish may still go live, so you can deny or check it.
 
 If the version turns out to be live, `gw retry` records it and nobody has to do anything. Otherwise look at the workflow in Clay and record that it never went live, with the command in the play's message:
 
 ```text
 Publish: publish failed: Cannot publish: Node "Find similar companies": input "limit" is not valid. A publish
 sent at 2026-12-25 17:35 UTC never got a clear answer from Clay, so it may still go live, and Build doesn't get
-the draft until that is known. Look at wf_twin1 in Clay. If no version of it went live, record that: gw client
-resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then, or if one is live, gw retry acme/p-01
+the draft until that is known. Look at wf_twin1 in Clay. If no version of it went live and no request to publish it
+waits there, record that: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then, or
+if one is live, gw retry acme/p-01
 ```
 
 In a workspace that holds publishes for approval, a request nobody decided works the same way: approving it would still publish the refused draft. Deny it in Clay, then `gw retry`.
+
+Clay's reason can be about an account and still be the draft. Then you decide, and the message has both ways on:
+
+```text
+Publish: publish needs Clay approval aar_held1, and approving it failed: Tool node "Find similar companies" has
+no connected account selected. Clay shows no published version. This looks like the Clay plan, billing, an
+account, a permission or Clay itself, not the draft: fix that in Clay, then gw retry acme/p-01 publishes the same
+draft. If it's the draft after all: Clay approval aar_held1 is undecided, and approving it would still publish
+this draft. Deny aar_held1 in Clay. Then gw reopen acme/p-01 --gate B --comment "<what Build should change in
+the draft>"
+```
 
 ### Changing a published workflow
 
@@ -1285,15 +1298,17 @@ Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet,
 | `manual` or `blocked` elsewhere | `gw logs <client>/<play> --errors`, fix the cause, then `gw retry` |
 | `manual`: "failed validation 2 times: `<file>` is missing" | The stage agent didn't write its artifact twice. Read `gw logs <client>/<play> --json` for what it did, then `gw retry`; `--from <stage>` re-runs an earlier stage on purpose |
 | `manual`: "failed validation 2 times: attempt 2 failed with the same errors as attempt 1, so another attempt on the same inputs can't pass" | The retry was shown the errors and changed nothing they check, so the engine stopped instead of spending another attempt (even when `maxStageAttempts` allows more). The cause is usually outside the agent's output: read every error with `gw logs <client>/<play> --errors`, fix it (the client's files or settings, a decision in the plan), then `gw retry` |
-| `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it, and [`gw resume`](#after-a-reboot) with every such play at once |
+| `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it, and [`gw resume`](#after-a-reboot) with every such play at once. After 24 hours, only `gw retry` does |
 | `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's reason in the message, then the command it ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "never got a clear answer from Clay, so it may still go live" | Look at the workflow in Clay. If no version went live, run the `gw client resolve-call … did-not-happen` command in the message, then `gw retry`; if one is live, only `gw retry` ([details](#a-publish-without-an-answer)) |
-| `blocked` at Publish: "This is about the Clay plan, billing, an account or a permission" | Fix that in Clay, then `gw retry <client>/<play>` |
+| `blocked` at Publish: "This looks like the Clay plan, billing, an account, a permission or Clay itself" | Fix that in Clay, then `gw retry <client>/<play>`. If it is the draft after all, do what the message says about an earlier publish, then `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` |
+| `blocked` at Publish: "Clay holds this publish on approval …, which is already denied" | Clay gives the same request for the same draft, so `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"` ([details](#when-clay-refuses-to-publish)) |
 | `blocked`: "A version of this workflow is live in Clay, although Clay had refused to publish it" | Unpublish it in Clay, then `gw retry <client>/<play>`; or keep it and `gw stop` the play |
 | `blocked`: "needs you to sign in" | Run the command it names (`gw client login <client>` or `claude auth login`), as the user that runs `gw` (for cron, the cron user). The play [goes on by itself](#when-a-login-expires) |
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
 | `blocked`: "was cut off 2 times" | Its run [died twice](#when-the-run-itself-died) in one stage. Read `gw logs <client>/<play>`, then `gw retry` |
+| `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
 | `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
@@ -1309,26 +1324,30 @@ $ gw show acme/lookalikes-01
 acme/lookalikes-01 is ready to run Decompose
 …
 detail:
-  Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 try
-  so far), and stops for you after 4 h of waiting (1 min so far)
+  Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 of
+  4 agent runs used), and stops for you after 4 h of waiting (1 min so far)
 …
 next: gw wait acme/lookalikes-01   # still running
 ```
 
 | What failed | How long it waits | When it stops for you |
 | --- | --- | --- |
-| The network, or a server error from Clay or Claude | 1, 2, 5, 10 and 20 minutes, then every 30 | After 4 hours of waiting in one stage |
-| Clay or Claude limits requests | The same, or longer when the service says how long | After 4 hours of waiting in one stage |
-| Another test call of the same play holds the spending lock | The same | After 4 hours of waiting in one stage |
-| Your Claude usage limit is reached | Until a minute after it resets | When it's reached 6 times without the stage finishing, or resets more than 8 days away |
+| The network, or a server error from Clay or Claude | 1 minute after the first agent run, 15 after the second, 90 after the third | After 4 agent runs, or 4 hours of waiting in one stage |
+| Clay or Claude limits requests | The same, or longer when the service says how long | The same |
+| Another test call of the same play holds the spending lock | The same | The same |
+| Your Claude usage limit is reached | Until a minute after it resets | After 4 agent runs, or when it resets more than 8 days away |
+
+An agent run costs, so an outage uses up as few as possible. Before Greenware starts the agent again, it looks whether the service is back: it asks Clay who it is, opens a connection to Claude, or asks Claude Code whether you are signed in. None of these uses credits or a model. While the answer is no, no agent starts, and it looks again after 2, 5, 10 and 20 minutes, then every 30, for up to 4 hours. Greenware's own steps cost no agent run either (its checks after an agent has finished, and Publish), so they are tried again after 1, 2, 5, 10 and 20 minutes, then every 30, also for up to 4 hours. Behind a proxy, or with Claude through Bedrock or Vertex, it can't look at the connection first and starts the agent.
+
+When the wait ends, Greenware reads `factory.yaml` and the client's settings again, so a credit limit you lowered meanwhile holds. If it can't read them, the play stops and names the file. Plays that waited for the same usage limit go on one at a time, 2 minutes apart.
 
 A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call.
 
-A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
+A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. If a test run got no clear answer, it doesn't start over at all: the play stops and names the call. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
 
 Greenware decides from exit codes and error fields, never from what an agent wrote. A bad or missing file is never treated as temporary: the stage gets its one retry, then the play stops for you.
 
-While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.
+While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.
 
 ### When the run itself died
 
@@ -1336,6 +1355,12 @@ After a reboot, a crash or a killed job, a play still says `running` with nothin
 
 ```txt
 Build was cut off 2 times without finishing, so it isn't started again by itself: …. gw logs acme/lookalikes-01 has what it was doing; then gw retry acme/lookalikes-01
+```
+
+A run that died more than 24 hours ago isn't started by itself, because nobody expects it any more. `gw run` and `gw show` name it, with the command to go on:
+
+```txt
+acme/lookalikes-01: Build stopped partway at 14:05 on 3 Dec: the gw process that ran it is gone. That is more than 24 hours ago, so it isn't started again by itself. To go on: gw retry acme/lookalikes-01
 ```
 
 A run that is alive is never taken over. Nor is one on another computer that has shown a sign of life in the last few minutes.
@@ -1354,7 +1379,7 @@ Build needs you to sign in: the Clay login is missing or has expired. Run gw cli
 ✓ acme/lookalikes-01 goes on with Build · gw wait acme/lookalikes-01
 ```
 
-For Claude, run `claude auth login`. The play tries again on the schedule above, for up to 4 hours; `gw retry` tries at once.
+For Claude, run `claude auth login`. Greenware looks for the login on the schedule above, for up to 4 hours, and the play goes on once it's there; `gw retry` tries at once.
 
 ### Accept what Verify or Audit stopped on
 
@@ -1462,7 +1487,7 @@ gw resume            # go on with every play whose run died, one after another
 gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume
@@ -1562,7 +1587,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
-| Stopped partway (its tab or terminal was closed mid-stage) | `Research stopped partway: …`, that nothing is running it, `r` runs the stage again (opening its tab again does too). The header counts it as stopped and the inbox lists it | red |
+| Stopped partway (its tab or terminal was closed mid-stage) | `Research stopped partway: …`, that it no longer runs, `r` runs the stage again (opening its tab again does too). The header counts it as stopped and the inbox lists it | red |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
 | Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, overlap, quiet), an old opt-out list or stale briefs, each with its command | green |
@@ -1739,6 +1764,7 @@ It names the play, what it needs and the one command to run:
 | is at Gate B | `Gate B: review what was built and tested, then publish or reject. Run: gw show acme/lookalikes-01` |
 | is at a gate that needs a [replan](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed) | `Gate A: it can't be approved as it is, and needs a replan. Run: gw show acme/lookalikes-01` |
 | is at a gate and the Clay login expired | `Gate A: sign in to Clay again, then review and decide. Run: gw client login acme` |
+| stopped because [a login expired](#when-a-login-expires) | `Build: sign in to Clay again, then the play goes on by itself. Run: gw client login acme` (for Claude: `claude auth login`) |
 | needs a suppression list | `The plan needs a suppression list that only you can save. Run: gw show acme/lookalikes-01` |
 | names another client in its idea | `Its idea may be for another client: say which one it is for. Run: gw show acme/lookalikes-01` |
 | needs a ruling on a finding | `Verify stopped: it needs your ruling. Run: gw show acme/lookalikes-01` |
@@ -1755,7 +1781,7 @@ A live play that is off, overspends, stopped running or writes to the same place
 
 A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.
 
-A play that comes back to the same gate with a new plan is a new wait, so you get a new notice. A play that is running, or whose approval is being applied, sends none until that ends. Nor does one that is ready and waiting its turn. A play you stopped yourself, or one you acknowledged in the inbox, sends none. A machine without a desktop shows none, and that is no error.
+A play that comes back to the same gate with a new plan is a new wait, so you get a new notice. A play that is running, or whose approval is being applied, sends none until that ends. Nor does one that is ready and waiting its turn, or one that [waits by itself](#when-a-play-waits-by-itself) for something to pass. When such a wait gives up, that is a stop, and you get one notice. A play you stopped yourself, or one you acknowledged in the inbox, sends none. A machine without a desktop shows none, and that is no error.
 
 ### In Slack too
 

@@ -7,8 +7,10 @@ import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
-import { repsRuling } from "./play-reps.ts";
-import { earlierPublishes } from "./publish-refusal.ts";
+import { repsReadBack, repsRuling } from "./play-reps.ts";
+import { clayList } from "./fix-list.ts";
+import { revertGoLive } from "./golive-publish.ts";
+import { refusedDraft } from "./publish-refusal.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { type AcceptedByYes, Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
@@ -22,9 +24,11 @@ import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeComman
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+export { setAside } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
+import { playDamage } from "./inbox.ts";
 import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
@@ -37,7 +41,7 @@ import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { type DraftSteps, draftStepLines, type Covered, comparedSteps, lastReviewHash, openSteps } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
-import { liveAfterRefusal, liveWaysOn } from "./live-version.ts";
+import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
@@ -791,7 +795,7 @@ const fresh = (lines: readonly string[], known: string): string[] => lines.filte
 export function holdWords(e: WordsRefused, before?: HeldWords): HeldWords {
   const { settled, means, asked, open } = e.parts;
   // The approval that was refused already had the record of what was set aside. `before` holds those words themselves.
-  const typed = (lines: string[]) => lines.filter((l) => !before || !l.startsWith(SET_ASIDE));
+  const typed = (lines: string[]) => lines.filter((l) => !before || !isSetAside(l));
   const left = typed(e.parts.left);
   const earlier = fresh(before?.aside ?? [], e.words);
   return { answers: joinWords(...settled, ...asked), settled, means, replaced: fresh(before?.replaced ?? [], e.words), aside: [...earlier, ...left.filter((l) => !asked.includes(l))], waiting: [...earlier, ...left], said: joinWords(...earlier, before ? typed(linesOf(e.words)).join("\n") : e.words), canStand: e.canStand, needed: e.isReason, open };
@@ -1454,7 +1458,11 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const toConfirm = sorted.refused.every((x) => sorted.confirm.some((c) => c.line === x));
   const shown = new Set(sorted.confirm.flatMap((c) => c.names));
   const back = ruledOn({ ...withAsIs, open: open.filter((d) => shown.has(d.name)) });
+  // Who a rep is gets saved, so the person sees what gw makes of it, and the command says it in full.
+  const reps = gate === "A" ? repsReadBack(f, state, withAsIs) : null;
+  const inFull = (line: string) => (reps ? line.replaceAll(reps.answer, reps.inFull) : line);
   const told = back.map((x) => {
+    if (reps && x.name === reps.name) return `${x.question} ${reps.reads}`;
     const pick = withAsIs.picked.get(x.name);
     if (!pick) return `${x.question} → "${x.ruling}"`;
     const which = pick.recommended ? "the recommended option" : pick.action === "later" ? "for after go-live" : "not the recommended option";
@@ -1471,7 +1479,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest]))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words, flags)}.`,
+    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest])))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words, flags)}.`,
     words,
     canStand,
     { ...settled, left: sorted.refused },
@@ -1673,9 +1681,6 @@ export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typ
   }
 }
 
-const SET_ASIDE = "Typed at the gate and set aside before approving: ";
-/** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
-export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(" / ")}`;
 
 /** Why approving Gate A would be refused on the play's artifacts alone (see gateAArtifactProblem). */
 export interface GateAArtifactProblem {
@@ -1798,6 +1803,15 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 
 const reportRulings = (rulings: AnswerRuling[], say: ((line: string) => void) | undefined) => rulings.forEach((r) => r.message.split("\n").forEach((line) => say?.(line)));
 
+/**
+ * No approval of a play with a file that can't be read, its client's ledger included: what was spent, and whether a call
+ * was cut short, must be on record. Asked before anything is read from Clay or created there.
+ */
+function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
+  const damage = playDamage(f, play);
+  if (damage) throw new FactoryError(`Gate ${gate}: nothing was approved, because ${refString(play)} is damaged (${damage.problem}). next: gw doctor`);
+}
+
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholder(d.comment, "--comment");
@@ -1821,6 +1835,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const instead = d.decision === "rejected" || state.status === "done" ? ` ${changeCommand(state, d.comment?.trim() || undefined, { answers: rulingAnswers(d.comment ?? "").answers.length > 0, typed: d.vouched?.typed })}` : "";
     throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.${instead}`);
   }
+  if (d.decision === "approved") refuseDamaged(f, state, d.gate);
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }
@@ -1931,7 +1946,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   // Who a client's reps are is saved on the client's own private list. From here on the approval says only that the list is used.
   const typed = d.comment;
-  const repsSaid = d.gate === "A" && read && state.deliverable === "workflow" ? repsRuling(f, ref, read, d.comment, d.by ?? process.env.USER ?? "human") : null;
+  const repsSaid = d.gate === "A" && read && state.deliverable === "workflow" ? repsRuling(f, state, read, d.comment, d.by ?? process.env.USER ?? "human", Array.isArray(d.asIs) ? d.asIs : [], (text, name) => answersFor(readerOf(state, pending, read!.open)(text), read!.open).includes(name)) : null;
   if (repsSaid && read && repsSaid.comment !== d.comment) {
     d = { ...d, comment: repsSaid.comment };
     read = { ...sortWords(state, repsSaid.comment, pending, read.open, true), open: read.open, live: read.live };
@@ -2332,8 +2347,8 @@ const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z
 
 /**
  * Whether Publish put this play's workflow live, or may have. `published`: it left a record, or the play got past it.
- * `maybe`: Clay was sent the publish and didn't clearly refuse it. `unconfirmed`: a function conversion with no answer,
- * whose way on is the person looking in Clay and reopening Gate B with what it shows.
+ * `maybe`: Clay was sent the conversion into a function. `unconfirmed`: one with no answer, whose way on is the person
+ * looking in Clay and reopening Gate B with what it shows. A workflow's publish is asked of Clay itself (leftByPublish).
  */
 function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
   if (state.stage === "document" || existsSync(join(playDir(f, state), "published.json"))) return "published";
@@ -2345,13 +2360,20 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
     if (sent.refused) return null; // Clay refused the conversion it had held, or a person denied it
     return sent.receipt || sent.requestId ? "maybe" : "unconfirmed";
   }
-  if (state.deliverable !== "workflow") return null;
-  // Publish still has to settle an earlier publish, and to put golive.md's tested values back.
-  if (state.refusalWaits) return "maybe";
-  const sent = earlierPublishes(f, state);
-  // Publish settled every one of these before it put Clay's refusal on record, and nothing was live.
-  if (state.publishRefused && !sent.running && sent.last <= state.publishRefused.at) return null;
-  return sent.running || sent.open.length || sent.held.length || sent.happened ? "maybe" : null;
+  return null;
+}
+
+/**
+ * Before a person's reopening takes the draft from Publish, golive.md's tested values go back into it: Build, Verify and
+ * the next plan get the draft that was tested, never one switched to live. The approval it was changed under still stands.
+ */
+function restoreTested(f: Factory, state: PlayState): void {
+  const approval = state.stage === "publish" && state.deliverable === "workflow" ? loadApproval(f, state, "B") : null;
+  const snap = snapshotOf(f, state);
+  const edits = goLiveEdits(f, state);
+  if (approval?.decision !== "approved" || !snap || typeof edits === "string" || !edits.length) return;
+  const why = revertGoLive(f, state, snap, approval.artifactHash, edits, true);
+  if (why) throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values are still in the draft, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
 }
 
 /** Who a voided approval names when no person took it back. */
@@ -2387,9 +2409,11 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const sent = state.status === "done" ? null : publishSent(f, state);
   const asNew = changeCommand({ ...state, status: "done" }, words, { typed: d.vouched?.typed });
   if (sent === "published") throw new FactoryError(`${ref.client}/${ref.id} is already published. ${asNew}`);
-  if (sent === "maybe") {
+  // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
+  const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : state.status === "done" ? null : leftByPublish(f, state);
+  if (left) {
     throw new FactoryError(
-      `${ref.client}/${ref.id} may already be published: Publish was sent to Clay and gw has no record that it went through, so reopening could build a second workflow next to a live one. gw retry ${refString(ref)} checks Clay and finishes it. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
+      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}gw retry ${refString(ref)} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
     );
   }
   if (sent === "unconfirmed" && d.gate === "A") {
@@ -2411,6 +2435,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     }
   }
   const standing = d.approve ? standingApproval(f, state, d.comment, d.asIs, "reopen", d.vouched?.typed) : undefined;
+  restoreTested(f, state);
   const voided = Approval.parse({
     gate: d.gate,
     decision: "rejected",
@@ -2432,8 +2457,12 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
+  // A refusal Publish couldn't act on yet goes along: Build gets Clay's reasons beside the person's words.
+  const waits = state.refusalWaits;
+  const refused = waits && snapshotOf(f, state);
+  if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

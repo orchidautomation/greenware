@@ -34,7 +34,7 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
-import { damagedPlays } from "../core/inbox.ts";
+import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
@@ -49,7 +49,7 @@ import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
-import { awaitsClayLogin, goesOnByItself, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
+import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -376,15 +376,17 @@ Clients
       a column or a tool that writes. A wrong declaration could let a test
       send something real. Without an id, list the declared ones; --revoke
       takes one back
-  gw client reps <id> [--refresh] [--accept] [--rep "<owner-id> = ..."]...
-        [--json]
+  gw client reps <id> [--refresh] [--accept --expect <hash>]
+        [--rep "<owner-id> = ..."]... [--json]
       the client's sales reps: CRM owner ID, name, work email, whether they
       left and who takes over. Every play that hands work to a rep uses
       this list, and Gate A asks about an owner who isn't on it. The first
       run reads who owns the won and open deals, and names where Clay has
-      them (free, read-only); --refresh reads them again. --accept confirms
-      the names shown. --rep adds or corrects one: "005... = Riley Novak,
-      riley@acme.example", or "005... = left, Riley Novak takes over"
+      them (free, read-only); --refresh reads them again. --accept saves the
+      names shown as active, with the --expect printed beside them. --rep
+      adds or corrects one: "005... = Riley Novak, riley@acme.example,
+      active", or "005... = left, Riley Novak takes over". Words that don't
+      say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--not-a-secret] [--json]
       record what a Clay call that never answered did, once you have
@@ -633,6 +635,9 @@ const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => reading
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
+  // What it needs can't be told, and its gate can't be approved.
+  const damage = playDamage(f, play);
+  if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   if (io.json) {
     io.emit(showJson(f, play));
     return 0;
@@ -1184,7 +1189,11 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, c.exit);
         }
       }
-      for (const x of listPlays(f)) leaveWaiting(f, x);
+      for (const x of listPlays(f).filter(sound)) {
+        leaveWaiting(f, x);
+        const run = inspectRun(f, x);
+        if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
+      }
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;
@@ -2510,7 +2519,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "reps") {
     const { clientReps, renderReps, repsJson } = await import("./client-reps.ts");
-    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), rep: p.list("rep"), by: process.env.USER ?? "human" });
+    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), rep: p.list("rep"), by: process.env.USER ?? "human" });
     if (io.json) io.emit(repsJson(cid, view));
     else console.log(renderReps(cid, view));
     return 0;
@@ -2526,7 +2535,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
-    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...readLedger(f, cid).interrupted.map((c) => c.callId)] }) });
+    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
       io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });
@@ -2659,18 +2668,19 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const saved = saveSuppressionList(f, cid, list);
     const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
-    const { snapshotOf } = await import("../core/snapshot.ts");
+    const { playSnapshot } = await import("../core/snapshot.ts");
     const { suppressionListDrift } = await import("../core/suppression.ts");
-    const { liveListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
+    const { liveListLines, lostListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
     const { listsNow, oldLists } = await import("../core/opt-outs.ts");
+    const { lostPlays } = await import("../core/live-lists.ts");
     const live = new Set(oldLists(f, cid).map((x) => x.ref));
-    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, snapshotOf(f, pl)?.suppressionHashes).includes(list.name));
+    const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, playSnapshot(f, pl).snap?.suppressionHashes).includes(list.name));
     console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
     // Only what Clay shows now says whether one of them is stopped, never an earlier pause or check.
     const old = listsNow(f, cid);
     const sending = sendingNow(list.name, old);
     const ask = sending.length > 0 && process.stdin.isTTY === true;
-    for (const l of liveListLines(list.name, old, termWidth(), ask)) console.log(l);
+    for (const l of [...lostListLines(cid, list.name, lostPlays(f, cid), termWidth()), ...liveListLines(list.name, old, termWidth(), ask)]) console.log(l);
     if (ask) {
       const { pauseCommand, pauseThese } = await import("./pause.ts");
       const { ttyAsker } = await import("./tty.ts");

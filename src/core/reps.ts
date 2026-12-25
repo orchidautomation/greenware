@@ -63,8 +63,8 @@ export const RepsRecord = z.object({
   reps: z.array(Rep),
   /** What the last read of the client's deals found. Null before one worked. */
   found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean() }).nullable(),
-  /** Every version of reps.py, oldest first: which owners hand to someone in it, so a draft built on an older one can be judged. */
-  versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(OwnerId) })),
+  /** Every version of reps.py, oldest first, with who gets work in it and at which address, so a draft built on an older one can be judged. */
+  versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, email: z.string().min(3) })) })),
   mac: z.string().optional(),
 });
 export type RepsRecord = z.infer<typeof RepsRecord>;
@@ -83,7 +83,7 @@ export function loadReps(f: Factory, clientId: string): RepsRecord {
   } catch {
     /* not JSON: the same answer */
   }
-  throw new FactoryError(`clients/${clientId}/${REPS_DIR}/${REPS_FILE} was edited by hand or isn't this factory's, so it isn't used. Restore it, or delete it and confirm the reps again: gw client reps ${clientId}`);
+  throw new FactoryError(`clients/${clientId}/${REPS_DIR}/${REPS_FILE} was edited by hand or isn't this factory's, so it isn't used. Put back the file as Greenware last wrote it, from a backup. Deleting it instead loses every confirmed rep: each has to be confirmed again (gw client reps ${clientId}), and every play already built has to go back to Build before it can be published`);
 }
 
 /** One ID for one owner: Salesforce writes the same ID with 15 characters or with 18. */
@@ -106,8 +106,9 @@ export const heldReps = (reps: readonly Rep[]): { rep: Rep; why: string }[] => r
   return "held" in h ? [{ rep, why: h.held }] : [];
 });
 
-/** Owners of won or open deals that no entry covers, the busiest first. */
-export const unknownOwners = (r: RepsRecord): FoundOwner[] => (r.found?.owners ?? []).filter((o) => !repOf(r.reps, o.ownerId));
+/** Owners of won or open deals that no entry covers, the busiest first. What Clay calls one counts only when it reads as a name: "Sam Idris (left)" is a question for a person. */
+export const unknownOwners = (r: RepsRecord): FoundOwner[] => (r.found?.owners ?? []).filter((o) => !repOf(r.reps, o.ownerId))
+  .map((o) => (o.name && notAName(o.name) ? { ownerId: o.ownerId, won: o.won, open: o.open } : o));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The workflow step
@@ -155,8 +156,8 @@ function save(f: Factory, clientId: string, next: Omit<RepsRecord, "versions" | 
   const dir = dirOf(f, clientId);
   const code = repsCode(next.reps);
   const hash = codeHash(code);
-  const receives = next.reps.flatMap((r) => { const h = handsTo(next.reps, r); return "to" in h ? [h.to.ownerId] : []; });
-  const versions = currentRepsHash(before) === hash ? before.versions : [...before.versions, { hash, at: nowIso(), receives: [...new Set(receives)].sort() }];
+  const receives = next.reps.filter((r) => next.reps.some((x) => { const h = handsTo(next.reps, x); return "to" in h && h.to === r; })).map((r) => ({ ownerId: r.ownerId, email: r.email! }));
+  const versions = currentRepsHash(before) === hash ? before.versions : [...before.versions, { hash, at: nowIso(), receives }];
   // Written once, with the folder: a person who decides to commit the list deletes it, and it stays deleted.
   if (!existsSync(dir)) writeAtomic(join(dir, ".gitignore"), "*\n");
   const { mac: _, ...record } = writeSignedRecord(f, join(dir, REPS_FILE), "reps.json", { reps: next.reps, found: next.found, versions });
@@ -176,17 +177,40 @@ export interface RepSaid {
   next: string | null;
 }
 
-export const REP_FORM = '"Riley Novak, riley@acme.example", or for someone who left "left, Riley Novak takes over"';
+export const REP_FORM = '"Riley Novak, riley@acme.example, active", or for someone who left "left, Riley Novak takes over"';
 const LEFT = /^(?:(?:has|they|they've|she|he)\s+)*left(?:\s+(?:the\s+)?(?:company|team))?$/i;
 const TAKES_OVER = /^(?:(?:replaced|covered)\s+by\s+|now\s+)?(.+?)(?:\s+(?:takes?|taking|took)\s+over)?$/i;
+const NOBODY = /^(?:nobody|no[\s-]?one|none|hold(?:\s+(?:their|the|all))?(?:\s+(?:accounts?|work|rows|deals))?)$/i;
 const clean = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`.]+$/g, "").trim();
+
+/** Words that say someone is gone, or that nobody is sure. In a name they may still be a surname, which quotes settle. */
+const GONE_OR_UNSURE = /(?<![\p{L}\p{M}])(?:left|leav(?:e|es|ing)|gone|quit|resign(?:ed|s|ing)?|retir(?:ed|es|ing)|fired|former(?:ly)?|ex|inactive|disabled|deactivated|departed|terminated|vacant|vacancy|unsure|unknown|unclear|tb[acd]|maybe|perhaps|possibly|probably|ask|check|nobody|none|no|not|until|since|hold|held|longer|anymore|away|sabbatical|secondment|someone|whoever|unassigned|replaced|replacement|temp|temporary|interim)(?![\p{L}\p{M}])/iu;
+const NAME = /^\p{L}(?:[\p{L}\p{M}.'’·・]|[-–](?=\p{L})| (?=\p{L}))*$/u;
+/** Why this can't be a name whatever anybody says of it, or null. */
+const notNameLike = (name: string): string | null => (name.length > 80 ? "is too long for a name" : NAME.test(name) ? null : "holds more than a name (letters, spaces, hyphens and apostrophes)");
+/** Why this isn't taken for the name of someone who works there, or null. */
+const notAName = (name: string): string | null => notNameLike(name) ?? (GONE_OR_UNSURE.test(name) ? `says "${GONE_OR_UNSURE.exec(name)![0]}"` : null);
+
+/** What a person's words say in full: these words, and no others, save it as it reads. */
+export function repWords(s: RepSaid): string {
+  if (s.status === "active") return `${notAName(s.name!) ? `"${s.name}"` : s.name}, ${s.email}, active`;
+  return [s.name, s.email, "left", `${s.next ?? "nobody"} takes over`].filter(Boolean).join(", ");
+}
+const same = (a: string, b: string) => { const flat = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/\.$/, "").toLowerCase(); return flat(a) === flat(b); };
+/** Whether the words already say everything they save, so there is nothing to show back. */
+export const saysInFull = (s: RepSaid, words: string): boolean => same(repWords(s), words);
+/** What would be saved, as it is shown before anything is. */
+export const repReading = (s: RepSaid): string => `${s.ownerId} → ${repWords(s)}`;
 
 /** One rep in a person's words: a name and a work email, or that they left and who takes over. Never guesses at the rest. */
 export function readRep(ownerId: string, text: string): RepSaid {
   const bad = (why: string): never => { throw new FactoryError(`Owner ${ownerId}: ${why}. Write ${REP_FORM}.`); };
   if (!OwnerId.safeParse(ownerId).success) throw new FactoryError(`"${visible(ownerId).slice(0, 70)}" isn't a CRM owner ID (letters, digits, _ or -).`);
+  const blank = /<[^<>@]*>/.exec(text);
+  if (blank) bad(`${blank[0]} is a blank to fill in, so nothing was saved`);
   // "left; Riley" can't reach here from a gate, where a semicolon ends an answer, but "Name <address>" can.
-  const parts = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",").map(clean).filter(Boolean);
+  const typed = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",");
+  const parts = typed.map(clean).filter(Boolean);
   const at = parts.findIndex((p) => LEFT.test(p));
   const who = (at < 0 ? parts : parts.slice(0, at)).filter((p) => !/^active$/i.test(p));
   const emails = who.filter((p) => p.includes("@"));
@@ -195,15 +219,23 @@ export function readRep(ownerId: string, text: string): RepSaid {
   const email = emails[0] ? normalizeSuppressionEmail(emails[0]) : null;
   if (emails[0] && !email) bad(`"${emails[0]}" isn't an email address`);
   const name = names[0] ?? null;
-  if (name && (name.length > 80 || !/\p{L}/u.test(name))) bad(`"${name.slice(0, 80)}" isn't a name`);
+  const odd = name ? notNameLike(name) : null;
+  if (odd) bad(`"${name!.slice(0, 80)}" ${odd}`);
   if (at < 0) {
     if (!name || !email) bad(`${name ? "the work email" : email ? "the name" : "the name and work email"} is missing`);
-    return { ownerId, name, email, status: "active", next: null };
+    const said: RepSaid = { ownerId, name, email, status: "active", next: null };
+    const doubt = notAName(name!);
+    if (doubt && !typed.some((p) => same(p, `"${name}"`))) throw new FactoryError(`Owner ${ownerId}: "${name}" ${doubt}, and that would save them as active, so nothing was saved. If they left, write "left, Riley Novak takes over" or "left, nobody takes over". If it is the full name of someone who works there, put it in quotes: ${repReading(said)}`);
+    return said;
   }
   const after = parts.slice(at + 1);
   if (after.length > 1) bad("one person takes over");
-  return { ownerId, name, email, status: "left", next: after[0] ? TAKES_OVER.exec(after[0])![1]! : null };
+  const next = after[0] ? TAKES_OVER.exec(after[0])![1]! : null;
+  return { ownerId, name, email, status: "left", next: next && NOBODY.test(next) ? null : next };
 }
+
+/** What every surface shows before it saves words that don't say it in full. */
+export const readsAs = (said: readonly RepSaid[]): string => `${said.length === 1 ? "That reads" : "Those read"} as: ${said.map(repReading).join("; ")}`;
 
 /** The list with what a person said laid over it. Throws, changing nothing, when it can't be used as said. */
 function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: readonly RepSaid[], by: string): Rep[] {
@@ -223,7 +255,7 @@ function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: read
   for (const s of said) {
     if (!s.next) continue;
     const typed = s.next.toLowerCase();
-    const fits = out.filter((r) => ownerKey(r.ownerId).toLowerCase() === ownerKey(s.next!).toLowerCase() || r.email === typed || r.name?.toLowerCase() === typed);
+    const fits = out.filter((r) => sameOwner(r.ownerId, s.next!) || r.email === typed || r.name?.toLowerCase() === typed);
     const next = fits[0];
     if (fits.length > 1) throw new FactoryError(`"${s.next}" is the name of ${fits.length} reps on the list. Say who takes over by owner ID or email.`);
     if (!next) throw new FactoryError(`"${s.next}" isn't on the rep list, so nobody can take over from owner ${s.ownerId} yet. Add them first, with their owner ID, name and work email.`);
@@ -270,9 +302,10 @@ export function checkReps(f: Factory, clientId: string, said: readonly RepSaid[]
   withSaid(now.reps, now.found?.owners ?? [], said, "check");
 }
 
-/** The proposals a yes confirms: owners whose name and work email Clay gave. */
+/** The proposals a yes confirms: owners whose name and work email Clay gave. A yes counts only for the hash it was shown with. */
 export const proposedReps = (r: RepsRecord): RepSaid[] =>
   unknownOwners(r).flatMap((o) => (o.name && o.email ? [{ ownerId: o.ownerId, name: o.name, email: o.email, status: "active" as const, next: null }] : []));
+export const proposalsHash = (r: RepsRecord): string => sha256([canonical(proposedReps(r).map((p) => [p.ownerId, p.name, p.email]))]);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Reading the owners from Clay
@@ -417,8 +450,10 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   const keys = new Set([...r.reps.map((x) => x.ownerId), ...unknownOwners(r).map((x) => x.ownerId)]);
   const stray = Object.keys(corrections).filter((k) => !keys.has(k));
   if (stray.length) throw new FactoryError(`The rep list has no owner ${stray.join(", ")}. It has ${[...keys].join(", ") || "none"}.`);
-  const said = Object.entries(corrections).filter(([, v]) => v.trim().toLowerCase() !== HOLD_FOR_NOW).map(([k, v]) => readRep(k, v));
-  saveReps(f, clientId, [...proposedReps(r).filter((p) => !(p.ownerId in corrections)), ...said], by);
+  const said = Object.entries(corrections).filter(([, v]) => v.trim().toLowerCase() !== HOLD_FOR_NOW).map(([k, v]) => ({ rep: readRep(k, v), words: v }));
+  const unsaid = said.filter((x) => !saysInFull(x.rep, x.words)).map((x) => x.rep);
+  if (unsaid.length) throw new FactoryError(`Nothing was saved yet. ${readsAs(unsaid)}. To save exactly that, write what follows the arrow.`);
+  saveReps(f, clientId, [...proposedReps(r).filter((p) => !(p.ownerId in corrections)), ...said.map((x) => x.rep)], by);
 }
 
 export const repsPart: ClientPart = { id: "reps", collect, section, accept };
