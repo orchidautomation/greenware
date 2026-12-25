@@ -746,7 +746,7 @@ Never edit `setup.json` (or any other engine-signed file) by hand: the engine ig
 gw todo recreate <client>/<play> <key> [--detach] [--json]
 ```
 
-Has a signal you deleted in Clay created again, paused, from the plan you approved. `<key>` is the signal's to-do (`signal.news`). It reads Clay first and refuses while the signal is still there, or when Clay can't say. It creates nothing itself: where Build stopped on the missing signal, the play carries on and the engine creates it (`--detach` runs that in the background); at Gate A, approve next. It also clears an older record that holds no signal id. It works at Gate A and at Build, and only from your own terminal, never inside a play stage.
+Has a signal you deleted in Clay created again, paused, from the plan you approved. `<key>` is the signal's to-do (`signal.news`). It reads Clay first and refuses while the signal is still there, or when Clay can't say. It creates nothing itself: where Build stopped on the missing signal, the play carries on and the engine creates it (`--detach` runs that in the background); at Gate A, approve next. It also clears an older record that holds no signal id. It works at Gate A and at Build; later, what was built listens to the old signal, so it is refused with the command that sends the play back to Build first (`gw reject … --gate B --to build` at Gate B, `gw retry … --from build` at Verify or Audit, after a `gw stop` while the play is still going). It runs only from your own terminal, never inside a play stage.
 
 ### gw stop
 

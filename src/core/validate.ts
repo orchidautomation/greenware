@@ -152,7 +152,7 @@ function checkFunctionReuse(dir: string, errors: string[]): void {
     if (known.has(id)) continue;
     if (id.startsWith("wf_")) {
       errors.push(
-        `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Refresh the catalog with \`gw client functions <client>\`; if the workflow exists but isn't published as a function, publish it with \`clay workflows groups publish-as-function\` (a published workflow alone isn't callable)`,
+        `plan.md: "## Function reuse" names ${id}, which is not a callable workflow function in the client's function catalog (functions.json). Reuse one the catalog lists, or plan the step without it. A published workflow alone isn't callable: if it is new, a person publishes it as a function in Clay and refreshes the catalog with \`gw client functions <client>\`, then runs gw retry`,
       );
     } else errors.push(`plan.md: "## Function reuse" names ${id}, which is not in the client's function catalog (functions.json)`);
   }
@@ -463,7 +463,7 @@ const NEGATED = /\b(?:not|never|cannot|can't|won't|don't|doesn't|isn't|no|withou
 function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | null): void {
   const reviewed = new Set((prereqs?.audiences ?? []).map((a) => a.id));
   const texts: Array<[string, string]> = ["plan.md", "needs-ruling.md"].flatMap((file): Array<[string, string]> =>
-    existsSync(join(dir, file)) ? [[file, readFileSync(join(dir, file), "utf8")]] : []);
+    existsSync(join(dir, file)) ? [[file === "plan.md" ? file : 'prereqs.json "decisions"', readFileSync(join(dir, file), "utf8")]] : []);
   for (const todo of prereqs?.external ?? []) texts.push([`prereqs.json to-do "${todo.key}"`, todo.what]);
   for (const [where, text] of texts) {
     for (const line of text.split("\n")) {
@@ -794,7 +794,7 @@ function checkPlannedContract(dir: string, errors: string[]): void {
     }
     const id = typeof ids[Number(m[1])] === "string" ? (ids[Number(m[1])] as string) : `assertion ${Number(m[1]) + 1}`;
     errors.push(
-      `${e} (${id}). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending and say in needs-ruling.md that it needs a waiver`,
+      `${e} (${id}). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
     );
   }
 }
@@ -831,8 +831,8 @@ export const PLAN_DEVIATIONS = "## Deviations from your answers";
 
 /**
  * A person's Clarify answers bind Plan as they bind Spec (ORCHID-297): plan.md cites each answered question by id,
- * and an answer the plan doesn't follow is listed under PLAN_DEVIATIONS and put to the person in needs-ruling.md,
- * so Gate A stops for their ruling. A deviation a person already ruled on (a Gate A ruling in feedback/ naming the
+ * and an answer the plan doesn't follow is listed under PLAN_DEVIATIONS and put to the person in needs-ruling.md
+ * (through prereqs.json "decisions"), so Gate A stops for their ruling. A deviation a person already ruled on (a Gate A ruling in feedback/ naming the
  * question) needs no new ruling. Citation only: whether a cited line really applies the answer is the person's to
  * check at Gate A, where each answer is shown beside the plan lines that cite it.
  */
@@ -853,9 +853,9 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   for (const x of q.questions.filter(humanAnswered)) {
     const said = x.answer!.trim().slice(0, 60);
     if (!cites(plan, x.id) && !cites(asked, x.id)) {
-      errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in needs-ruling.md`);
+      errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in a prereqs.json "decisions" question that names ${x.id}`);
     } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
-      errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so needs-ruling.md must ask for the person's ruling on ${x.id} (they answered "${said}"): a plan never overrides a person's answer on its own`);
+      errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so a question in prereqs.json "decisions" must name ${x.id} and ask for the person's ruling (they answered "${said}"): a plan never overrides a person's answer on its own`);
     }
   }
 }

@@ -611,6 +611,16 @@ test("a signal deleted in Clay under an unchanged plan is created again on the p
   }
   expect(sent("signals create")).toHaveLength(4);
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("what was built listens to the old signal");
+  // Refused with the way on, and that way works.
+  const at = loadPlay(t.f, ref);
+  expect(at.stage).toBe("verify");
+  expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow('gw stop acme/sig-deleted --comment "the signal signal.news was deleted in Clay", then gw retry acme/sig-deleted --from build.');
+  savePlay(t.f, { ...at, stage: "audit", status: "manual" });
+  expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("Send it back first: gw retry acme/sig-deleted --from build.");
+  drop(ref, claim().triggerId!);
+  resetForRetry(t.f, ref, "build");
+  expect((await advance(t.f, ref, { runner: noBuild })).statusMessage).toContain(again);
+  recreateSignal(t.f, ref, "signal.news", "dana");
 });
 
 test("every signal the plan doesn't listen to is listed at Gate A, the person's own included, until Clay says it is gone", async () => {
