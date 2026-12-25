@@ -1652,7 +1652,7 @@ next: gw run acme/good --detach   # starts it in the background
 next: gw doctor   # 1 damaged play: which file, and how to put it back
 ```
 
-One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`, `ledger.jsonl`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
 
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
@@ -1670,7 +1670,16 @@ A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't
 acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse error: Unexpected EOF). To see how to put it back: gw doctor
 ```
 
-If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+`gw approve` refuses it before it reads or creates anything in Clay, and `gw show` prints the reason instead of the review:
+
+```txt
+gw: Gate A: nothing was approved, because acme/p-01 is damaged (clients/acme/ledger.jsonl: your user has no permission to read it). next: gw doctor
+gw: acme/p-01 is damaged: clients/acme/ledger.jsonl: your user has no permission to read it. next: gw doctor
+```
+
+`ledger.jsonl` is the record of what the client's Clay calls spent and of any call that was cut short, so while it can't be read none of that client's plays can be approved. You can still reject one. It is never in git, so `git checkout` can't bring it back: `gw doctor` gives the `chmod` for a missing permission, and otherwise put a backup of the file there. Starting a new, empty ledger forgets what the client's plays spent.
+
+If a damaged play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
 
 `gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
 

@@ -105,7 +105,7 @@ function sayNow(f: Factory, ref: PlayRef, id: string, damaged: boolean): Said | 
   if (lease && !leaseExpiry(lease)) return null;
   if (!damaged) {
     const play = loadPlay(f, ref);
-    return waitOf(f, play).id === id ? needOf(f, play) : null;
+    return waitOf(f, play).id === id && !playDamage(f, play) ? needOf(f, play) : null; // damaged since: the next pass says so
   }
   const unread: Said = { need: "One of its files can't be read.", command: "gw doctor", stopped: true };
   try {

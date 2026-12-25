@@ -278,14 +278,13 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
 /** What a scope covers, for a person: "" (everything), "acme", "acme/la-01". */
 const scopeName = (s: KeyScope) => (s.kind === "factory" ? "" : s.kind === "client" ? s.client : s.play);
 
-/** The inbox items and plays a scope covers: one play's, one client's, or every one. */
+/** The inbox items and plays a scope covers: one play's, one client's, or every one. A damaged play is an item only: it can't be decided or answered. */
 function scopedItems(f: Factory, scope: KeyScope) {
   const client = scopeClient(scope);
   const mine = (ref: string | undefined) => scope.kind !== "play" || ref === scope.play;
-  return {
-    items: listInbox(f, { client }).filter((x) => mine(x.play)),
-    plays: listPlays(f, client).filter((p) => mine(refString(p))),
-  };
+  const items = listInbox(f, { client }).filter((x) => mine(x.play));
+  const damaged = new Set(items.filter((x) => x.damaged).map((x) => x.play));
+  return { items, damaged, plays: listPlays(f, client).filter((p) => mine(refString(p)) && !damaged.has(refString(p))) };
 }
 
 /**
@@ -465,7 +464,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   if (!plays.length) {
     if (scope.kind === "play") {
       // The key was pressed in this play's tab: say what it does need instead, with the command for it.
-      console.log(`${scope.play} isn't waiting at a gate.`);
+      console.log(scoped.damaged.size ? `${scope.play} can't be decided on now: it is damaged.` : `${scope.play} isn't waiting at a gate.`);
       if (scoped.items.length) for (const l of inboxItemLines(scoped.items, termWidth())) console.log(l);
       else console.log(nextLine(`gw show ${scope.play}`, "nothing needs you there"));
     } else {
