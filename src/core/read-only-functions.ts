@@ -8,6 +8,7 @@ import { bareId } from "./function-contracts.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { refuseInStage } from "./questions.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { withClientLock } from "./standards.ts";
 
 /**
@@ -48,14 +49,17 @@ export type ReadOnlyFunction = z.infer<typeof ReadOnlyFunctions>["functions"][nu
 
 const pathOf = (f: Factory, clientId: string) => join(clientDir(f, clientId), READ_ONLY_FILE);
 
-/** The declared functions, or why the record can't be used. */
-export function loadReadOnly(f: Factory, clientId: string): { functions: ReadOnlyFunction[]; problem: string | null } {
+/** The declared functions, or why the record can't be used. `older`: it is Greenware's own, from before it kept all it needs, so a new declaration may replace it. */
+export function loadReadOnly(f: Factory, clientId: string): { functions: ReadOnlyFunction[]; problem: string | null; older?: true } {
   const p = pathOf(f, clientId);
   if (!existsSync(p)) return { functions: [], problem: null };
   try {
     const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
     const parsed = ReadOnlyFunctions.safeParse(raw);
-    if (parsed.success && verifyRecord(f.root, raw)) return { functions: parsed.data.functions, problem: null };
+    if (verifyRecord(f.root, raw)) {
+      if (parsed.success) return { functions: parsed.data.functions, problem: null };
+      return { functions: [], older: true, problem: `${READ_ONLY_FILE} was written by an earlier version of Greenware, which kept less of what Clay showed, so it declares nothing now. Declare each one again (gw client read-only ${clientId} <id>), which replaces the file` };
+    }
   } catch {
     /* not JSON: the same answer */
   }
@@ -100,6 +104,28 @@ function showsItself(column: Raw): boolean {
   return inputs && typeof settings.actionKey === "string" && !/subroutine|claygent|agent|routine|mcp|(?:^|[^A-Za-z0-9])(?:t|c|wf)_[A-Za-z0-9]{3}/i.test(JSON.stringify(settings));
 }
 
+/** What each read must hold to say anything: whatever it names is there, so without this Clay only failed to show it. */
+const HOLDS: [string, (body: Raw, id: string) => boolean][] = [
+  ["tables columns get", (body) => rowsOf(body) !== null],
+  ["claygents get", (body, id) => typeof body.id === "string" && bareId(body.id) === bareId(id)],
+  ["functions get", (body, id) => typeof body.id === "string" && bareId(body.id) === bareId(id)],
+  ["workflows graph get", (body) => isRecord(body.summary) || Array.isArray(body.nodes)],
+];
+/** The keys an error's own body has. A run that failed has an `error` too, beside everything else about it. */
+const ERROR_ONLY = new Set(["error", "message", "code", "status", "statusCode", "details", "hint", "retryable", "requestId", "ok", "success"]);
+
+/**
+ * What Clay answered to a read, or undefined when it answered nothing, whatever its exit code said: an empty body, an
+ * error in place of one, or a list that is never empty come back empty. Clay's own no, a text or null, is an answer.
+ */
+export function answered(args: readonly string[], answer: unknown): unknown {
+  if (!isRecord(answer)) return answer;
+  const keys = Object.keys(answer);
+  if (!keys.length || (answer.error && keys.every((k) => ERROR_ONLY.has(k)))) return undefined;
+  const must = HOLDS.find(([read]) => args.join(" ").startsWith(`${read} `));
+  return must && (answer.error || !must[1](answer, args[must[0].split(" ").length]!)) ? undefined : answer;
+}
+
 const rowsOf = (columns: unknown): Raw[] | null => (isRecord(columns) && Array.isArray(columns.data) && columns.data.length && columns.data.every(isRecord) ? (columns.data as Raw[]) : null);
 
 /** The reads that show what one is, by the name their answer is kept under. */
@@ -129,7 +155,8 @@ function inWords(part: string, answer: unknown): string {
 }
 
 /** Read what Clay shows of it. */
-export function whatClayShows(id: string, read: (args: string[]) => unknown): Shown {
+export function whatClayShows(id: string, readClay: (args: string[]) => unknown): Shown {
+  const read = (args: string[]) => answered(args, readClay(args));
   if (id.startsWith("c_")) {
     const agent = read(["claygents", "get", id]);
     const a = isRecord(agent) ? agent : {};
@@ -170,7 +197,8 @@ const differs = (x: ReadOnlyFunction, part: string, answer: unknown): boolean =>
  * standing and what isn't. It is written down at once: the next read may fail, or Clay may hide it again, and then
  * nothing would show the change any more.
  */
-export function endDeclarations(f: Factory, clientId: string, functions: ReadOnlyFunction[], args: readonly string[], answer: unknown): ReadOnlyFunction[] {
+export function endDeclarations(f: Factory, clientId: string, functions: ReadOnlyFunction[], args: readonly string[], given: unknown): ReadOnlyFunction[] {
+  const answer = answered(args, given);
   const part = partOf(args);
   const over = (x: ReadOnlyFunction) => x.id === args.at(-1) && differs(x, part, answer);
   if (!functions.some(over)) return functions;
@@ -178,7 +206,7 @@ export function endDeclarations(f: Factory, clientId: string, functions: ReadOnl
     const now = loadReadOnly(f, clientId);
     if (now.problem) return [];
     const shown = inWords(part, answer);
-    const next = now.functions.map((x) => (over(x) ? { ...x, ended: { at: nowIso(), shown: part !== "functions get" && shown === x.showed ? `${shown}, set up differently` : shown } } : x));
+    const next = now.functions.map((x) => (over(x) ? { ...x, ended: { at: nowIso(), shown: part === "functions get" || shown !== x.showed ? shown : shown.startsWith("none of its") ? `something else about it, though still ${shown}` : `${shown}, set up differently` } } : x));
     writeSignedRecord(f, pathOf(f, clientId), READ_ONLY_FILE, { functions: next });
     return next;
   });
@@ -218,15 +246,16 @@ export interface Declared { id: string; name?: string; changed: boolean; /** The
  * Record that a table function or a Claygent only reads, as Clay shows it now, or with `revoke` take back every answer
  * about it. `play` is the play it is for, needed only when Clay doesn't show it in full. Refused inside a stage.
  */
-export function declareReadOnly(f: Factory, clientId: string, given: string, o: { read: (args: string[]) => unknown; play?: string; note?: string; revoke?: boolean; by?: string }): Declared {
+export function declareReadOnly(f: Factory, clientId: string, given: string, o: { read: (args: string[]) => unknown; play?: string; note?: string; vouched?: Vouched; revoke?: boolean; by?: string }): Declared {
   refuseInStage("Saying that a function or an agent only reads");
+  refuseSecrets(o.note, "--note", o.vouched);
   loadClient(f, clientId);
   const id = bareId(given.trim());
   if (id.startsWith("wf_")) throw new FactoryError(`${id} is a workflow function: Greenware reads its steps itself, so there is nothing to declare`);
   if (!/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list)`);
   const usable = () => {
-    const { functions, problem } = loadReadOnly(f, clientId);
-    if (problem) throw new FactoryError(problem);
+    const { functions, problem, older } = loadReadOnly(f, clientId);
+    if (problem && !older) throw new FactoryError(problem);
     return functions;
   };
   let functions = usable();

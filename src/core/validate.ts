@@ -463,8 +463,9 @@ const NEGATED = /\b(?:not|never|cannot|can't|won't|don't|doesn't|isn't|no|withou
  */
 function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | null): void {
   const reviewed = new Set((prereqs?.audiences ?? []).map((a) => a.id));
+  // Not the quoted text: the planner can't take back what it wrote there, and the plan doesn't promise it.
   const texts: Array<[string, string]> = ["plan.md", "needs-ruling.md"].flatMap((file): Array<[string, string]> =>
-    existsSync(join(dir, file)) ? [[file === "plan.md" ? file : 'prereqs.json "decisions"', readFileSync(join(dir, file), "utf8")]] : []);
+    existsSync(join(dir, file)) ? [file === "plan.md" ? [file, readFileSync(join(dir, file), "utf8")] : ['prereqs.json "decisions"', readFileSync(join(dir, file), "utf8").replace(/^ *>.*$/gm, "")]] : []);
   for (const todo of prereqs?.external ?? []) texts.push([`prereqs.json to-do "${todo.key}"`, todo.what]);
   for (const [where, text] of texts) {
     for (const line of text.split("\n")) {
@@ -846,8 +847,8 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
   const listed = gateDecisions(dir, "workflow");
-  // The file, which Greenware writes, also has the planner's own questions that no decision asks.
-  const asked = [listed.length ? decisionsText(listed) : "", existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : ""].join("\n");
+  // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
+  const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
     ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(name, readFileSync(join(feedback, name), "utf8"))).join("\n")

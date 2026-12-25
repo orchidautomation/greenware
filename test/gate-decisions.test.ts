@@ -54,7 +54,7 @@ async function atGateA(...decisions: Raw[]): Promise<string> {
   const dir = playDir(t.f, REF);
   const p = join(dir, "prereqs.json");
   writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), decisions }));
-  renderDecisions(dir, "workflow", null);
+  renderDecisions(dir, "workflow");
   return dir;
 }
 const say = (comment?: string) => decideGate(t!.f, REF, { gate: "A", decision: "approved", comment });

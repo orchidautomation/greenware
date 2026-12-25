@@ -8,7 +8,13 @@ export const DOCS_BASE = "https://docs.greenware.sh/reference/troubleshooting";
 
 const ENTRIES: readonly [RegExp, string][] = [
   [/^No factory yet\b/, "no-factory-yet"],
+  [/^Your factory was at\b/, "your-factory-was-at--but-it-isnt-there-now"],
+  [/^HOME isn't set\b/, "home-isnt-set"],
   [/^Unknown client .*: that isn't a valid client id\b/, "unknown-client--that-isnt-a-valid-client-id"],
+  [/^(Unknown client|Name the client before the idea|The client goes first)\b/, "unknown-client--did-you-mean-"],
+  [/looks like it holds .* so nothing was saved/, "this-idea-looks-like-it-holds--so-nothing-was-saved"],
+  [/would put .* Clay login in .* where git would commit it/, "-would-put-s-clay-login-in--where-git-would-commit-it"],
+  [/(is|are) left from an earlier client\b/, "gw-client-add-says-an-id-still-has-an-earlier-clients-files"],
   [/^factory\.yaml in .* is invalid\b/, "factoryyaml--is-invalid"],
   [/^(GW_CLAY|GW_RUNNER) must be one of\b/, "gw_clay-must-be-one-of-live-twin-exit-2"],
   [/^the disk is full\b/, "the-disk-is-full-couldnt-write-in-"],
@@ -23,6 +29,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/has no standards\.proposed\.json/, "has-no-standardsproposedjson"],
   [/is not waiting at Gate [AB]/, "is-not-waiting-at-gate-a"],
   [/--from .* would undo an approved gate/, "--from--would-undo-an-approved-gate"],
+  [/^--from takes a play that waits for you/, "--from-takes-a-play-that-waits-for-you-to-say-which-client-it-is-for"],
+  [/^The move of \S+ to \S+ was (cut short|dropped)/, "the-move-of--was-cut-short-only-finishing-it-goes-on"],
   [/^Nothing was approved: (an audience cut has|audience cuts have) become empty/, "nothing-was-approved-an-audience-cut-has-become-empty-since-you-were-shown-the-counts"],
   [/is a person's to decide, so nothing was changed/, "-is-a-persons-to-decide-so-nothing-was-changed"],
   [/^Nothing was approved: --[a-z-]+ .* could mean a wait, a limit or a no/, "nothing-was-approved----could-mean-a-wait-a-limit-or-a-no"],
@@ -32,7 +40,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^Nothing was approved or sent back: --approve covers/, "nothing-was-approved-or-sent-back---approve-covers-the-plan-limit-line-only"],
   [/doesn't say what (to change|was read wrong)/, "-doesnt-say-what-to-change-or--doesnt-say-what-was-read-wrong"],
   [/needs more than an acknowledgement/, "-needs-more-than-an-acknowledgement"],
-  [/must be real text, so nothing was recorded/, "-must-be-real-text-so-nothing-was-recorded"],
+  [/must be real text, so nothing was recorded|is a blank to fill in, not an idea/, "-must-be-real-text-so-nothing-was-recorded"],
   [/^Q\d+ (stays open|keeps its answer)/, "q1-stays-open-or-q1-keeps-its-answer"],
   [/approvals\/[AB]\.json is empty, cut short or not JSON/, "approvalsajson-is-empty-cut-short-or-not-json"],
   [/reopen is for blocked, manual or stopped plays|hasn't passed Gate A yet/, "reopen-is-for-blocked-manual-or-stopped-plays-or-hasnt-passed-gate-a-yet"],
@@ -57,6 +65,7 @@ const ENTRIES: readonly [RegExp, string][] = [
 
 /** The troubleshooting URL for an error's message; a usage error goes to the typo entry. */
 export function docsFor(message: string, code?: string): string {
+  if (/^Everything after the # would be lost/.test(message)) return `${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`;
   if (code === "usage") return `${DOCS_BASE}#a-mistyped-command-or-flag`;
   const hit = ENTRIES.find(([pattern]) => pattern.test(message));
   return hit ? `${DOCS_BASE}#${hit[1]}` : DOCS_BASE;

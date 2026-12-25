@@ -74,6 +74,24 @@ describe("a person's Clarify answers bind Plan (ORCHID-297)", () => {
     expect(planErrors(ref)).toContain(`plan.md lists Q1 under "## Deviations from your answers", so a question in prereqs.json "decisions" must name Q1 and ask for the person's ruling (they answered "${ANSWER}")`);
   }, 120_000);
 
+  for (const [name, plan, error] of [
+    ["never cites the answer", uncited, "plan.md must cite Q1"],
+    ["deviates from the answer without asking", deviating, 'plan.md lists Q1 under "## Deviations from your answers"'],
+  ] as const) {
+    test(`the planner naming Q1 in a needs-ruling.md of its own isn't asking the person: a plan that ${name} fails`, async () => {
+      t = tempFactory();
+      const ref = await toPlan();
+      let attempts = 0;
+      await advance(t.f, ref, { maxSteps: 10, runner: planner((text, ctx) => {
+        if (attempts++) return plan(text);
+        writeFileSync(join(ctx.dir, "needs-ruling.md"), "Q1 is fine as it is.\n");
+        return text;
+      }) });
+      expect(loadPlay(t.f, ref).stage).toBe("plan");
+      expect(loadPlay(t.f, ref).attempts.filter((a) => a.stage === "plan").at(-1)!.errors.join(" ")).toContain(error);
+    }, 120_000);
+  }
+
   test("a declared deviation stops Gate A for the person's ruling; once they rule on it, a replan needs no new ruling", async () => {
     t = tempFactory();
     const ref = await toPlan();

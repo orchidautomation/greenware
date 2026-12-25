@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { addClient, type Factory, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, normalizeDomain, rememberFactory } from "../core/factory.ts";
+import { addClient, cleanClientId, type Factory, findFactoryRoot, homeDir, initFactory, listClients, loadClient, loadFactory, lostFactory, newIdProblem, parseDomain, rememberFactory } from "../core/factory.ts";
+import { FactoryError } from "../core/fsutil.ts";
+import { printable } from "../core/printable.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
 import { acceptProposedStandards } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
@@ -13,7 +15,8 @@ import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from
 import { runDemo } from "./demo.ts";
 import { gwProcess } from "./drive.ts";
 import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
-import { ttyAsker } from "./tty.ts";
+import { type TtyAsker, ttyAsker } from "./tty.ts";
+import { saidYes, yesOr } from "./yes.ts";
 
 type Log = (line: string) => void;
 
@@ -25,6 +28,38 @@ function has(bin: string): boolean {
     return spawnSync(bin, ["--version"], { encoding: "utf8", timeout: 20_000 }).status === 0;
   } catch {
     return false;
+  }
+}
+
+/**
+ * The new client's domain and id. A slip never ends setup: a domain that isn't one is asked for again, and an id is
+ * tidied ("Acme" is acme) or offered back in a form gw takes ("Beta Corp" as beta-corp). Null: the person stopped.
+ */
+async function askClient(ask: (q: string) => Promise<string | null>, log: Log): Promise<{ id: string; name: string; domain: string } | null> {
+  let typed: string;
+  let domain: string | null;
+  for (;;) {
+    const answer = await ask("  The client's company domain (e.g. acme.com; blank to stop here)");
+    if (!answer) return null;
+    typed = answer;
+    domain = parseDomain(answer);
+    if (domain) break;
+    log(`  "${printable(answer)}" isn't a web domain; one looks like acme.com.`);
+  }
+  // From what was typed, not from the web's own form of it: münchen.de suggests munchen, not xn--mnchen-3ya.
+  const label = typed.toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(".")[0]!;
+  const brand = cleanClientId(label) || cleanClientId(domain.split(".")[0]!);
+  let suggested = brand;
+  let question = "  A short id for it";
+  for (;;) {
+    const answer = await ask(`${question} [${suggested}]`);
+    if (answer === null) return null;
+    // Enter, or "ok" to an id just offered, takes the one in brackets.
+    const id = !answer || (suggested !== brand && saidYes(answer)) ? suggested : answer.toLowerCase();
+    if (!newIdProblem(id)) return { id, name: brand.charAt(0).toUpperCase() + brand.slice(1), domain };
+    suggested = cleanClientId(answer) || brand;
+    log(`  An id is lowercase letters, digits and single dashes, so "${printable(answer)}" can't be one.`);
+    question = "  Use this one, or type another";
   }
 }
 
@@ -55,12 +90,14 @@ export interface StartDeps {
  */
 export async function runStart(deps: StartDeps = {}): Promise<number> {
   const log = deps.log ?? console.log;
-  const r = deps.asker ?? ttyAsker();
-  const ask = async (q: string) => ((await r.question(`${q} › `)) ?? "").trim();
-  const yes = async (q: string, def = true) => {
-    const a = (await ask(`${q} ${def ? "[Y/n]" : "[y/N]"}`)).toLowerCase();
-    return a ? a.startsWith("y") : def;
+  const r: TtyAsker = deps.asker ?? ttyAsker();
+  // Null at the end of input (Ctrl-D): never a yes, and never a default the person didn't take.
+  const ask = async (q: string, opts?: { lines?: boolean }) => {
+    const a = await r.question(`${q} › `, opts);
+    if (a === null) log("");
+    return a?.trim() ?? null;
   };
+  const yes = async (q: string, def = true) => yesOr(await ask(`${q} ${def ? "[Y/n]" : "[y/N]"}`), def);
   try {
     log(bold("Greenware setup"));
     log(dim("Each step is skipped once it's done: run gw start again to pick up here.\n"));
@@ -127,9 +164,13 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     log(bold("\n3. Your factory"));
     if (root) log(done(root));
     else {
+      const was = lostFactory();
+      if (was) log(`  ${yellow("!")} Your factory was at ${printable(was)}, but it isn't there now. If you moved it, type its new folder here.`);
       log(dim("  One folder holds your clients and plays (a private git repo keeps history)."));
-      const fallback = deps.defaultDir ?? join(process.env.HOME ?? "~", "factory");
-      const dir = resolve((await ask(`  Where should it live? [${fallback}]`)).replace(/^~(?=$|\/)/, process.env.HOME ?? "~") || fallback);
+      const fallback = deps.defaultDir ?? join(homeDir(), "factory");
+      const where = await ask(`  Where should it live? [${fallback}]`);
+      if (where === null) return finish(log, "gw start", undefined, "sets up the rest");
+      const dir = resolve(where.replace(/^~(?=$|\/)/, () => homeDir()) || fallback);
       mkdirSync(dir, { recursive: true });
       const made = !existsSync(join(dir, "factory.yaml"));
       root = made ? initFactory(dir, { runner: herdr ? "herdr" : "headless", clay: "live" }).root : dir;
@@ -157,20 +198,27 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     if (unready) log(`  Continuing with ${unready}.`);
     else if (id) log(done(`${id} is ready`));
     else {
-      const domainIn = await ask("  The client's company domain (e.g. acme.com; blank to stop here)");
-      if (!domainIn) return finish(log, "gw client add <id> --domain <company.com>");
-      const domain = normalizeDomain(domainIn);
-      const suggested = domain.split(".")[0]!.replace(/[^a-z0-9-]/g, "");
-      id = (await ask(`  A short id for it [${suggested}]`)) || suggested;
-      addClient(f, { id, name: suggested.charAt(0).toUpperCase() + suggested.slice(1), domain });
-      log(done(`Added ${id}`));
+      while (!id) {
+        const client = await askClient(ask, log);
+        if (!client) return finish(log, "gw client add <id> --domain <company.com>");
+        try {
+          addClient(f, client);
+        } catch (e) {
+          // An id whose folders an earlier client left: say so and ask again.
+          if (!(e instanceof FactoryError)) throw e;
+          log(failed(e.message.split("\n")[0]!));
+          continue;
+        }
+        id = client.id;
+        log(done(`Added ${id}`));
+      }
     }
     const cid: string = id!;
     const missing = (key: string) => clientReadiness(f, cid).items.find((i) => i.key === key)?.state !== "done";
     if (missing("login")) {
       if (!clay && f.config.clay !== "twin") {
         log(failed("The Clay CLI is needed to sign in"));
-        return finish(log, "gw doctor --fix", cid, "installs the pinned Clay CLI; then gw start again");
+        return finish(log, "gw doctor --fix", cid, "installs the pinned Clay CLI, then run gw start again");
       }
       if (!(await yes(`  Sign in to ${cid}'s Clay workspace now?`))) return finish(log, `gw client login ${cid}`, cid);
       try {
@@ -197,7 +245,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       if (await yes("  Accept them?")) {
         acceptProposedStandards(f, cid);
         log(done("Standards accepted"));
-      } else return finish(log, `gw client standards ${cid} --accept`, cid, `after reviewing clients/${cid}/standards.proposed.json`);
+      } else return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {
@@ -217,20 +265,24 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       log("  Research recommends:");
       ideas.forEach((idea, n) => log(`   ${n + 1}. ${idea}`));
     }
-    const pick = await ask(`  ${ideas.length ? "Pick a number, or describe" : "Describe"} the play in your own words (blank to stop here)`);
+    const pick = await ask(`  ${ideas.length ? "Pick a number, or describe" : "Describe"} the play in your own words (blank to stop here)`, { lines: true });
     if (!pick) return finish(log, `gw idea ${cid} "<the raw ask>"`, cid);
     const idea = /^\d+$/.test(pick) && ideas[Number(pick) - 1] ? ideas[Number(pick) - 1]! : pick;
     (deps.startPlay ?? startPlay)(f, cid, idea);
-    return finish(log, `gw status ${cid}`, cid, "where the play is and what it's waiting on");
+    return finish(log, `gw status ${cid}`, cid, "where the play is and what it is waiting on");
   } finally {
     r.close();
   }
 }
 
+/** The most text a command line takes as one argument, with room to spare (Linux: 128 KiB). */
+const ARGUMENT_BYTES = 100_000;
+
 /** Start a play exactly as `gw idea` does (Herdr tab, or this terminal). */
 function startPlay(f: Factory, client: string, idea: string): void {
-  const { argv, cwd, env } = gwProcess(f, ["idea", client, idea]);
-  spawnSync(argv[0]!, argv.slice(1), { cwd, stdio: "inherit", env });
+  const long = Buffer.byteLength(idea) > ARGUMENT_BYTES;
+  const { argv, cwd, env } = gwProcess(f, long ? ["idea", client, "-"] : ["idea", client, "--", idea]);
+  spawnSync(argv[0]!, argv.slice(1), { cwd, stdio: [long ? "pipe" : "inherit", "inherit", "inherit"], env, ...(long ? { input: `${idea}\n` } : {}) });
 }
 
 /** The close of every run: the everyday commands (with the client filled in when there is one), then what to run next. */

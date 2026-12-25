@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { addClient, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
+import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
@@ -10,8 +10,10 @@ import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "..
 import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
+import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
+import { holdsSecret } from "../core/secrets.ts";
 import { loadPrereqs, pendingBuildTodos } from "../core/setup.ts";
 import { createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
@@ -90,10 +92,10 @@ async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise
   // What is still open is asked for on its own: the rulings that hold don't have to be typed again.
   const rule = open.length && !rejection ? [`type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended`] : [];
   const back = rejection ? "[r]eject and review the replan yourself" : "[r]eject with your words";
-  const stand = rejection ? "type as is to pre-approve the limit, your other words on record" : "type as is to approve what this gate shows, your words on record";
+  const stand = rejection ? "type as is to pre-approve the limit, your other words on record" : e.isReason ? "type as is to approve with exactly these words" : "type as is to approve what this gate shows, your words on record";
   const canSetAside = e.canStand && !e.isReason && !rejection;
   const keys = [
-    ...(e.canStand ? [rejection ? "as is: pre-approve the limit, your other words on record." : "as is: approve what this gate shows, your words on record."] : []),
+    ...(e.canStand ? [rejection ? "as is: pre-approve the limit, your other words on record." : e.isReason ? "as is: approve with exactly these words." : "as is: approve what this gate shows, your words on record."] : []),
     ...(canSetAside ? ["approve: approve it, your words set aside."] : []),
     rejection ? "r: send everything back and review the replan yourself." : "r: send the play back with your words.",
     "c: leave the gate open.",
@@ -107,8 +109,13 @@ async function chooseFor(r: Asker, e: WordsRefused, rejection: boolean): Promise
     if (canSetAside && reply === "approve") return "set-aside";
     // Nothing typed, or the end of the input, leaves the gate open; anything else is asked again.
     if (!reply || ["c", "cancel"].includes(reply) || isSkip(reply)) return "cancel";
+    // With the words before it: "use the password:" and then the password alone. Said once, and never shown.
+    if (holdsSecret([e.words, typed!])) {
+      say(`That looks like it holds a password or key, so nothing was saved. Take it out. ${keys}`);
+      continue;
+    }
     if (rule.length && !["approve", "yes", "y", "ok"].includes(reply) && !/^(approve )?as[ -]is$/.test(reply)) return { more: typed! };
-    say(`"${oneLine(typed!)}" isn't one of the choices, so nothing is decided yet. ${keys}`);
+    say(`That isn't one of the choices, so nothing is decided yet. ${keys}`);
   }
 }
 
@@ -136,7 +143,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   const where = scopeName(scope);
   const scoped = scopedItems(f, scope);
   const items = scoped.items;
-  const plays = scoped.plays.filter((p) => p.status === "waiting_human");
+  const plays = scoped.plays.filter((p) => p.status === "waiting_human" && !isHeld(p));
   // One play's tab shows that play alone; the client's unchecked or failing checks belong to the client's inbox.
   const footer = scope.kind === "play" ? [] : inboxFooter(f, scopeClient(scope), termWidth());
   if (!items.length) {
@@ -423,7 +430,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const { d } = reply;
       if (d === "s") leave();
       if (d === "?") {
-        leave(`"${reply.raw}" isn't approve, reject or skip. `);
+        leave("That isn't approve, reject or skip. ");
         refused = true;
       }
       if (d === "approve") {
@@ -545,7 +552,7 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
           client = chosen;
           break;
         }
-        say(`No client ${pick}. Pick 1-${clients.length} or type a client id.`);
+        say(`That isn't a client here. Pick 1-${clients.length} or type a client id.`);
       }
     }
     console.log(dim(`client: ${client}`));
@@ -585,7 +592,7 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     const domainIn = ((await r.question("company domain (e.g. acme.com) › ")) ?? "").trim();
     if (!domainIn) return 0;
     const domain = normalizeDomain(domainIn);
-    const suggested = domain.split(".")[0]!.replace(/[^a-z0-9-]/g, "");
+    const suggested = cleanClientId(domain.split(".")[0]!);
     const id = ((await r.question(`client id [${suggested}] › `)) ?? "").trim() || suggested;
     if (!listClients(f).includes(id)) {
       const name = ((await r.question(`company name [${suggested}] › `)) ?? "").trim() || suggested;

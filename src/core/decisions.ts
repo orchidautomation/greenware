@@ -5,6 +5,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { decideField, type FieldEntry } from "./fields.ts";
 import { appendJsonl, nowIso, writeAtomic, zodIssues } from "./fsutil.ts";
 import { requireSubstance } from "./reasons.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { ClientFileError, clientOfPlay, confirmSaved, parseClientLine, Precedes, RequiresInput, withClientLock, WriteSwitch } from "./standards.ts";
 
 /**
@@ -124,8 +125,10 @@ export function constraintDecisionsIn(dir: string): { decisions: Decision[]; pro
 export function decide(
   f: Factory,
   clientId: string,
-  d: { key: string; value: string; note?: string; by?: string; play?: string; entity?: string; writable?: boolean },
+  d: { key: string; value: string; note?: string; by?: string; play?: string; entity?: string; writable?: boolean; vouched?: Vouched },
 ): Decision & { field?: FieldEntry } {
+  refuseSecrets(d.value, "This decision", d.vouched);
+  refuseSecrets(d.note, "--note", d.vouched);
   loadClient(f, clientId);
   if (!KEY.test(d.key)) throw new FactoryError(`decision key ${JSON.stringify(d.key)} must be dotted lowercase, like outreach.sequencer or reach.company.cooldown`);
   if (!d.value.trim()) throw new FactoryError("a decision needs a value");

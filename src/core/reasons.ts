@@ -53,14 +53,14 @@ export function isBareAcknowledgement(text: string): boolean {
   return isYes(text) || text.split(/[.,;:!?\n—–]+| - /).every((clause) => isYes(clause) || EMPTY_WORDS.test(phrase(clause)));
 }
 
-/** Text that is one `<…>` placeholder and nothing else: gw's own printed command, pasted without filling it in. */
+/** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else: a printed command pasted without filling it in. */
 export function isPlaceholder(text: string): boolean {
-  return /^\s*<[^<>]*>\s*$/.test(text);
+  return /^\s*(?:<[^<>]*>|…|\.{3})\s*$/.test(text);
 }
 
-/** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message. */
-export function rejectPlaceholder(text: string | undefined, what: string): void {
-  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${text.trim()} with your reason.`);
+/** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */
+export function rejectPlaceholder(text: string | undefined, what: string, by = "your reason"): void {
+  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
 }
 
 /** Refuses a person's justification that is only an acknowledgement or an unfilled placeholder. `what` names the flag or field for the message. */

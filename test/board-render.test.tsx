@@ -11,7 +11,7 @@ import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { loadApproval, setAside } from "../src/core/gates.ts";
-import { createPlay, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
+import { createPlay, type PlayRef, playDir, loadPlay, readEvents, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -338,7 +338,7 @@ test("a plan changed while the board's approve prompt is open is not approved (O
 });
 
 /** The live board at a play's Gate A, with `words` typed after approve and refused. */
-async function refusedOnBoard(words: string, needsRuling?: string, shown = words) {
+async function refusedOnBoard(words: string, needsRuling?: string, shown = words, aside?: string) {
   t = tempFactory({ gold: true });
   const runner = new ScriptedRunner("lookalikes");
   const ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "a-01" });
@@ -346,6 +346,7 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   if (needsRuling) writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), needsRuling);
+  if (aside) savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside } });
   const { s, press, until } = await liveBoard();
   const say = async (text: string) => {
     await s.mockInput.typeText(text);
@@ -356,7 +357,7 @@ async function refusedOnBoard(words: string, needsRuling?: string, shown = words
   await say(`approve, ${words}`);
   const frame = (await until("Nothing was approved")).replace(/\s+/g, " ");
   expect(frame).toContain(shown);
-  expect(frame).toContain(needsRuling ? "reject · cancel" : "as is · approve · reject · cancel");
+  expect(frame).toContain(needsRuling ? "reject · cancel" : aside ? "as is · reject · cancel" : "as is · approve · reject · cancel");
   expect(frame.includes("as is ·")).toBe(!needsRuling);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
   return { ref, say, until };
@@ -393,6 +394,16 @@ test("a ruling that decides nothing can't be approved past on the board, with as
   await say("approve");
   await until("Approved");
   expect(loadApproval(t.f, ref, "A")!.comment).toStartWith("1: 25\nTyped at the gate and set aside before approving: 1: ?");
+});
+
+test("an answer about the planner's text is shown back on the board, and counts only with as is (ORCHID-775)", async () => {
+  const { ref, say, until } = await refusedOnBoard("1: none of it", undefined, undefined, "People who opted out are in the list.");
+  await say("approve");
+  await until("nothing else answers that");
+  expect(loadApproval(t.f, ref, "A")).toBeNull();
+  await say("as is");
+  await until("Approved");
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: "1: none of it" });
 });
 
 test("a changed answer to a repeated number is the ruling on the board, not set aside (ORCHID-756)", async () => {

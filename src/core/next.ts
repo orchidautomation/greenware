@@ -9,6 +9,7 @@ import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
+import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
 import { inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
@@ -187,6 +188,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `running ${title} since ${since}${who}` };
     }
     case "waiting_human": {
+      if (isHeld(play)) return heldStep(f, play);
       if (play.stage === "plan") {
         const names = planListsMissing(f, play).missing;
         const name = names[0] ?? "<name>";
@@ -560,6 +562,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       };
     }
     case "stopped": {
+      if (unfinishedMove(f, play)) return heldStep(f, play);
       const open = play.stage === "clarify" ? openQuestions(loadQuestions(f, play)).length : 0;
       const questions = play.stage !== "clarify" || !loadQuestions(f, play) ? "" : open ? `; ${open} Clarify question${open === 1 ? " is" : "s are"} still open (gw questions ${ref}), and retry goes back to waiting on them` : "; every Clarify question is answered, so retry continues the play";
       return { action: "resume", command: `gw retry ${ref}`, needsHuman: true, reason: `a person stopped it (${cut(msg.replace(/^Stopped by [^:]+: /, ""), 200)})${questions}; resume only with their OK` };

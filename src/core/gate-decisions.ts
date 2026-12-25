@@ -3,17 +3,17 @@ import { join } from "node:path";
 import { z } from "zod";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { askedIn, followable, openInSpec, plain, short } from "./open-decisions.ts";
+import { followable, openInSpec, plain, short } from "./open-decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { asksToWait, isYes, oneLine } from "./reasons.ts";
+import { asksToWait, isYes, oneLine, visible } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
 import type { Deliverable, PlayState } from "./schemas.ts";
 
 /**
  * The decisions a plan leaves to the person at Gate A, as data (ORCHID-775): `decisions` in a workflow's prereqs.json, or
  * in a function's or routine's contract.json. Gate A asks these and reads nothing back out of prose; only a play planned
- * before they existed is read by open-decisions.ts. The approval is bound to the file they are in. A question the planner
- * wrote into needs-ruling.md itself, and that no decision asks, follows them: the engine keeps it in the signed state.json.
+ * before they existed is read by open-decisions.ts. The approval is bound to the file they are in. What the planner wrote
+ * into needs-ruling.md itself follows them as one question, word for word: the engine keeps it in the signed state.json.
  *
  * What they say is the planner's and trusted for nothing: every text is one clean line, text that could pass for
  * Greenware's own is quoted, and the numbers, labels and headings around it are written here.
@@ -39,12 +39,9 @@ const DecisionShape = z.object({
   })).min(1),
   recommended: z.string().trim().min(1),
   settles: z.string().trim().min(1).optional(),
-  /** The planner's own questions it now asks, by the ids Greenware gave them (moveToDecisions). */
-  asked: z.array(z.string()).optional(),
 });
 
 type PlanAsks = NonNullable<PlayState["planAsks"]>;
-type Asked = PlanAsks["asked"][number];
 
 export interface DecisionOption {
   /** What the person can type to pick it, or null when the id can't be told from their own words. */
@@ -68,10 +65,8 @@ export interface GateDecision {
   follow: boolean;
   /** The blocked requirement its answer settles. Null when it names none, or another decision claims it too. */
   settles: { key: string; need: string } | null;
-  /** What the planner asked first, by hand, where this decision words it differently. */
-  first?: string[];
-  /** The planner's own question, which none of the plan's decisions asks. */
-  byHand?: true;
+  /** It is about all the planner wrote itself (`planAsks.aside`), which is shown whole and never read for questions. */
+  planners?: true;
 }
 
 /** Text that could pass for what Greenware writes around it: a number, a heading, one of its labels, a command. */
@@ -107,31 +102,14 @@ function rawDecisions(dir: string, kind: Deliverable): unknown {
   }
 }
 
-const sameWords = (a: string, b: string) => {
-  const words = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  return words(a) === words(b);
-};
-const readable = (dir: string, kind: Deliverable) => {
-  const raw = rawDecisions(dir, kind);
-  return (Array.isArray(raw) ? raw : []).flatMap((d) => DecisionShape.safeParse(d).data ?? []);
-};
-
-/** The planner's own questions that no decision of this plan asks: none names one (`asked`), and none has its words. */
-export function leftOut(dir: string, kind: Deliverable, asked: readonly Asked[]): Asked[] {
-  const all = asked.length ? readable(dir, kind) : [];
-  return asked.filter((q) => !all.some((d) => d.asked?.includes(q.id) || sameWords(d.question, q.question)));
+/** Every decision the plan lists, in its order, then one about what the planner wrote itself (`aside`). One that can't be read is still asked: none is ever dropped. */
+export function gateDecisions(dir: string, kind: Deliverable, aside?: string): GateDecision[] {
+  const listed = planned(dir, kind);
+  if (!aside) return listed;
+  return [...listed, { name: String(listed.length + 1), id: null, typed: false, question: `The planner also wrote what is in ${PLANNER_FILE}. ${asideAsks(listed.length)}`, options: [], pick: null, follow: false, settles: null, planners: true }];
 }
 
-/** Every decision the plan lists, in its order, then the planner's own questions that none of them asks (`own`: planAsks). One that can't be read is still asked: none is ever dropped. */
-export function gateDecisions(dir: string, kind: Deliverable, own: readonly Asked[] = []): GateDecision[] {
-  const listed = planned(dir, kind, own);
-  return [...listed, ...leftOut(dir, kind, own).map((q, i): GateDecision => {
-    const pick: DecisionOption | null = q.recommendation === null ? null : { id: null, action: "approve", what: plannerText(q.recommendation) };
-    return { name: String(listed.length + i + 1), id: null, typed: false, question: plannerText(q.question), options: pick ? [pick] : [], pick, follow: pick !== null && followable(plain(oneLine(q.recommendation!)), !!q.quoted || /\brecommend/i.test(q.recommendation!)), settles: null, byHand: true };
-  })];
-}
-
-function planned(dir: string, kind: Deliverable, own: readonly Asked[]): GateDecision[] {
+function planned(dir: string, kind: Deliverable): GateDecision[] {
   const raw = rawDecisions(dir, kind);
   if (raw === undefined || raw === null) return [];
   const entries: unknown[] = Array.isArray(raw) ? raw : [raw];
@@ -141,13 +119,12 @@ function planned(dir: string, kind: Deliverable, own: readonly Asked[]): GateDec
   return parsed.map((p, i): GateDecision => {
     const name = String(i + 1);
     if (!p.success) return { name, id: null, typed: false, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
-    const { id, question, options, recommended, settles, asked } = p.data;
-    const first = own.filter((q) => asked?.includes(q.id) && !sameWords(question, q.question)).map((q) => plain(oneLine(q.question)).replaceAll('"', "'"));
+    const { id, question, options, recommended, settles } = p.data;
     const once = (x: string) => options.filter((o) => o.id === x).length === 1;
     const clean = options.map((o): DecisionOption => ({ id: once(o.id) && isOptionId(o.id) ? o.id : null, action: o.action, what: plannerText(o.what) }));
     const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
     const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
-    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow: at >= 0 && worksNow(options[at]!), settles: need ? { key: need.key, need: plannerText(need.need) } : null, ...(first.length ? { first } : {}) };
+    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow: at >= 0 && worksNow(options[at]!), settles: need ? { key: need.key, need: plannerText(need.need) } : null };
   });
 }
 
@@ -194,78 +171,93 @@ const NEEDS_RULING = "needs-ruling.md";
 /** Where the engine puts what the planner wrote to needs-ruling.md itself. */
 export const PLANNER_FILE = "planner-questions.md";
 
-/** The decisions as the person reads them, on every surface. Written from the data each time it is shown. */
-export function decisionsText(all: readonly GateDecision[]): string {
+const ASIDE = "The planner also wrote this.";
+const asideAsks = (listed: number) => `Is everything in it settled by ${listed ? "the decisions above" : "the plan as it stands"}, or what should happen?`;
+/** More than a person reads at a gate; the rest stays in PLANNER_FILE. */
+const ASIDE_CHARS = 10_000;
+const ASIDE_LINES = 300;
+
+/** The planner's own text as a quote: with every line marked, nothing in it can add a heading, a number or a ruling to what it stands in. */
+export function quotedAside(aside: string, indent = ""): string {
+  const shown = aside.split("\n").slice(0, ASIDE_LINES).join("\n").slice(0, ASIDE_CHARS).replace(/[\uD800-\uDBFF]$/, "");
+  const left = aside.length - shown.length;
+  return [...shown.split("\n").map((l) => `${indent}> ${l}`.trimEnd()), ...(left > 0 ? [`${indent}Cut here: ${left} more characters. All of it is in ${PLANNER_FILE}.`] : [])].join("\n");
+}
+
+/** The decisions as the person reads them, on every surface, with the planner's own text (`aside`) under its question. Written from the data each time it is shown. */
+export function decisionsText(all: readonly GateDecision[], aside?: string): string {
   const option = (o: DecisionOption, label: string) => `   - ${label}: ${o.id ? `\`${o.id}\` ` : ""}${o.what}`;
   const example = all.find((d) => d.pick?.id && d.follow);
   const lines = all.map((d) =>
-    [
+    d.planners ? `${d.name}. ${ASIDE} ${asideAsks(all.length - 1)}\n${quotedAside(aside ?? "", "   ")}` : [
       `${d.name}. ${d.question}${d.id && d.typed ? ` (\`${d.id}\`)` : ""}`,
-      ...(d.byHand ? [`   - The planner asked this in ${PLANNER_FILE}, and none of the plan's decisions does`] : []),
-      ...(d.first ?? []).map((q) => `   - The planner first asked: "${q}"`),
       ...(d.settles ? [`   - Settles the blocked requirement \`${d.settles.key}\`: ${d.settles.need}`] : []),
       ...(d.pick ? [option(d.pick, d.follow ? "Recommended" : "Recommended, but it needs your own answer")] : []),
       ...d.options.filter((o) => o !== d.pick).map((o) => option(o, LABEL[o.action])),
     ].join("\n"));
-  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with an option's name or your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
+  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with ${all.some((d) => d.options.length) ? "an option's name or " : ""}your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
 }
 
 /** needs-ruling.md as the decisions make it, for a person who opens the play's folder, or null when there are none. Nothing reads it back while the plan has the data. */
-export function rulingText(dir: string, kind: Deliverable, own: readonly Asked[] = []): string | null {
-  const all = gateDecisions(dir, kind, own);
+export function rulingText(dir: string, kind: Deliverable, aside?: string): string | null {
+  const all = gateDecisions(dir, kind, aside);
   // A tag in a viewer that renders Markdown could hide what follows it.
-  return all.length ? decisionsText(all).replace(/<(?=[a-z/!?])/gi, "\\<") : null;
+  return all.length ? decisionsText(all, aside).replace(/<(?=[a-z/!?])/gi, "\\<") : null;
 }
 
-/** Its paragraphs, each without its number and Greenware's title. */
-const paragraphs = (text: string): string[] => text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/).map((x) => x.replace(/^\s+|\s+$/g, "")).filter((x) => x && x !== DECISIONS_TITLE);
-const hashOf = (paragraph: string) => sha256([paragraph.replace(/^\d+\. /, "")]);
-/** A file that only says there is nothing to ask. */
-const ASKS_NOTHING = /^(?:#[^\n]*\n+)?\W*(?:none|nothing|n\/a|no (?:open |further )?(?:questions?|decisions?|rulings?)(?: (?:needed|required|open|to make|for (?:you|the person)))*)\W*$/i;
+/** Its paragraphs, each without its number. */
+const paragraphs = (text: string): string[] => text.replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/);
+const hashOf = (paragraph: string) => sha256([paragraph.trim().replace(/^\d+\. /, "")]);
+/** Safe to print, with every line and word where the planner put it; only runs of blank lines are shortened. */
+const printable = (text: string) => text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).map((l) => visible(l.replaceAll("\t", "  ")).trimEnd()).join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+/** Nothing is judged from what the planner's text says, except that it is empty or this one line. */
+const NOTHING = /^\s*(?:none|nothing to rule on)\.?\s*$/i;
+const wrote = (text: string) => (NOTHING.test(printable(text)) ? "" : printable(text));
 
-/** What the file holds that Greenware didn't write, or "" when all of it is Greenware's. */
+/** What needs-ruling.md holds that Greenware didn't write: all of a file with nothing of Greenware's in it, else each paragraph Greenware didn't write as it stands. */
 function plannersOwn(dir: string, kind: Deliverable, text: string, kept: PlanAsks | null | undefined): string {
-  const known = new Set([...(kept?.wrote ?? []), ...paragraphs(rulingText(dir, kind, kept?.asked) ?? "").map(hashOf)]);
-  // A play from before gw kept what it wrote: Greenware's own shape, about a decision the plan still has.
-  const ids = kept || !text.startsWith(`${DECISIONS_TITLE}\n`) ? [] : readable(dir, kind).map((d) => d.id);
-  const own = paragraphs(text).filter((x) => !known.has(hashOf(x)) && !ids.some((id) => /^\d+\. /.test(x) && x.split("\n")[0]!.endsWith(` (\`${id}\`)`))).join("\n\n");
-  return ASKS_NOTHING.test(own) ? "" : own;
+  const title = hashOf(DECISIONS_TITLE);
+  const known = new Set([...(kept?.wrote ?? []), ...paragraphs(rulingText(dir, kind, kept?.aside) ?? "").map(hashOf)]);
+  known.delete(title);
+  const all = paragraphs(text);
+  const own = all.filter((x) => !known.has(hashOf(x)));
+  return own.length === all.length ? wrote(text) : printable(own.filter((x) => hashOf(x) !== title).join("\n\n"));
 }
 
 /**
- * Write needs-ruling.md from the plan's decisions, so the person reads exactly what the engine checked. `kept` says what
- * Greenware wrote there last: that text is always replaced, however the plan has changed since. Any other text is the
- * planner's own and may ask what no decision does. No agent can delete a file, so the engine puts it in PLANNER_FILE and
- * keeps its questions: Gate A asks each until a decision does. `found` are the ones that are new.
+ * All the planner has written for the person outside `decisions`, in needs-ruling.md or PLANNER_FILE, with what was put
+ * aside before; undefined when it wrote nothing. It only reads: the caller signs the answer into the state first, so a
+ * run killed before the files are written loses nothing.
  */
-export function renderDecisions(dir: string, kind: Deliverable, kept?: PlanAsks | null): { kept: PlanAsks; found: Asked[] } {
-  const file = join(dir, NEEDS_RULING);
-  const now = existsSync(file) ? readFileSync(file, "utf8") : null;
-  const own = now === null ? "" : plannersOwn(dir, kind, now, kept);
-  const asked = [...(kept?.asked ?? [])];
-  const found: Asked[] = [];
-  if (own) {
-    const aside = join(dir, PLANNER_FILE);
-    writeAtomic(aside, `${existsSync(aside) ? `${readFileSync(aside, "utf8").trimEnd()}\n\n---\n\n` : ""}${now!.trim()}\n`);
-    const all = readable(dir, kind);
-    for (const q of askedIn(own)) {
-      const question = all.some((d) => sameWords(d.question, q.title)) ? q.title : q.question;
-      if (asked.some((x) => sameWords(x.question, question))) continue;
-      const one = { id: `own-${asked.length + 1}`, question, recommendation: q.recommendation, ...(q.quoted ? { quoted: true as const } : {}) };
-      asked.push(one);
-      found.push(one);
-    }
+export function putAside(dir: string, kind: Deliverable, kept?: PlanAsks | null): string | undefined {
+  const read = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "");
+  const holds = (a: string, b: string) => `\n${a}\n`.includes(`\n${b}\n`);
+  let aside = kept?.aside ?? "";
+  for (const text of [wrote(read(PLANNER_FILE)), plannersOwn(dir, kind, read(NEEDS_RULING), kept)]) {
+    if (!text || holds(aside, text)) continue;
+    aside = !aside || holds(text, aside) ? text : `${aside}\n\n---\n\n${text}`;
   }
-  const text = rulingText(dir, kind, asked);
-  if (text !== null) writeAtomic(file, text);
-  else if (now !== null) rmSync(file);
-  return { kept: { wrote: paragraphs(text ?? "").map(hashOf), asked }, found };
+  return aside || undefined;
 }
 
-export const PLANNER_WROTE = "you wrote needs-ruling.md yourself";
-/** What the planner is told about questions it wrote to needs-ruling.md itself. There is nothing for it to delete or undo. */
-export const moveToDecisions = (asked: readonly Asked[], file: string): string =>
-  `${PLANNER_WROTE}. Greenware writes that file from ${file} "decisions", and has already put yours aside, so leave the file alone. Ask each of these in "decisions", with its id in "asked" and a recommended answer that works if the person approves: ${asked.map((q) => `${q.id}: ${JSON.stringify(q.question)}${q.recommendation === null ? "" : ` (${q.quoted ? "you wrote" : "you recommended"}: ${JSON.stringify(q.recommendation)})`}`).join("; ")}. One that no decision asks goes to the person at Gate A in these words. Example: ${EXAMPLE.replace('"question"', `"asked":["${asked[0]?.id ?? "own-1"}"],"question"`)}`;
+/**
+ * Write needs-ruling.md from the plan's decisions, so the person reads exactly what the engine checked, and last, word
+ * for word, what the planner wrote itself. `wrote` says what Greenware wrote there last: that is always replaced,
+ * however the plan has changed since.
+ */
+export function renderDecisions(dir: string, kind: Deliverable, aside?: string): PlanAsks {
+  const put = (name: string, text: string | null) => (text ? writeAtomic(join(dir, name), text) : rmSync(join(dir, name), { force: true }));
+  const text = rulingText(dir, kind, aside);
+  put(PLANNER_FILE, aside ? `${aside}\n` : null);
+  put(NEEDS_RULING, text);
+  return { wrote: paragraphs(text ?? "").filter((x) => x.trim() !== DECISIONS_TITLE).map(hashOf), ...(aside ? { aside } : {}) };
+}
+
+const askThem = (kind: Deliverable) => `Put every question in it into ${decisionsFile(kind)} "decisions", each with a recommended answer that works if the person approves. Leave both files alone. The person is shown the text at Gate A as well, and asked whether your decisions settle all of it. Example of a decision: ${EXAMPLE}`;
+/** What an attempt that wrote the file is told. There is nothing for it to delete or undo. */
+export const plannerWrote = (kind: Deliverable): string => `you wrote ${NEEDS_RULING} yourself. Greenware writes that file, and has put your text in ${PLANNER_FILE}. ${askThem(kind)}`;
+/** The planner's own text, for the next attempt of the stage that writes the decisions. */
+export const asidePrompt = (kind: Deliverable, aside: string | undefined): string => (aside ? `\n\n## What an earlier attempt wrote to ${NEEDS_RULING} itself\n\nGreenware writes that file, and keeps this text in ${PLANNER_FILE}. ${askThem(kind)}\n\n${quotedAside(aside)}\n` : "");
 
 /** A spec without the unknowns (`U1: …`) that say which of these decisions asks for them. */
 const namedAway = (spec: string, ids: ReadonlySet<string>): string =>

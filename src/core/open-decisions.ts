@@ -34,14 +34,21 @@ const isId = (mark: string | null): boolean => /^[QU]/.test(mark ?? "");
 
 /** Heads the planner's questions in a gate's feedback file, under the person's rulings. */
 export const QUESTIONS_HEADING = "## Which question each number is";
+/** Heads what the planner wrote itself, after everything else in the file. */
+export const PLANNER_HEADING = "## What the planner wrote itself";
+const before = (heading: string, text: string): string => {
+  const at = text.lastIndexOf(`\n${heading}\n`);
+  return at < 0 ? text : text.slice(0, at);
+};
+/** A feedback file without what the planner wrote itself. */
+export const withoutPlanners = (feedback: string): string => before(PLANNER_HEADING, feedback);
 /**
- * A feedback file without the planner's questions, for a check on what the person themselves named. Only the file an
- * approval's rulings go in has them; in any other, the same heading is something the person wrote.
+ * A feedback file without the planner's questions and text, for a check on what the person themselves named. Only the
+ * file an approval's rulings go in has the questions; in any other, the same heading is something the person wrote.
  */
 export const personsWords = (name: string, feedback: string): string => {
-  if (!name.startsWith("gate-A-rulings-")) return feedback;
-  const at = feedback.lastIndexOf(`\n${QUESTIONS_HEADING}\n`);
-  return at < 0 ? feedback : feedback.slice(0, at);
+  const theirs = withoutPlanners(feedback);
+  return name.startsWith("gate-A-rulings-") ? before(QUESTIONS_HEADING, theirs) : theirs;
 };
 
 /** Every kind of line break as one: a file saved on Windows, or with a U+2028 in it, has the same lines. */

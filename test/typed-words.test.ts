@@ -589,7 +589,7 @@ test("as-is: the popup keeps refused words on screen, and the person chooses wha
   // A reply that isn't a choice is asked again, with what each one does; it never decides.
   const again = await popup(gatesPopup, [hold, "yes", "y", "cancel"]);
   expect(again.asked).toHaveLength(4);
-  expect(again.out).toContain('"yes" isn\'t one of the choices, so nothing is decided yet. as is: approve what this gate shows, your words on record. approve: approve it, your words set aside. r: send the play back with your words. c: leave the gate open.');
+  expect(again.out).toContain('That isn\'t one of the choices, so nothing is decided yet. as is: approve what this gate shows, your words on record. approve: approve it, your words set aside. r: send the play back with your words. c: leave the gate open.');
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
   await popup(gatesPopup, [hold, "yes", "as is"]);
   expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", comment: hold });

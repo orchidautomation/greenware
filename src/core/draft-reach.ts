@@ -5,7 +5,7 @@ import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
+import { answered, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 
 /**
@@ -79,7 +79,7 @@ export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFact
   const once: ReadJson = (args) => {
     const key = args.join(" ");
     if (!answers.has(key)) {
-      const answer = read(args);
+      const answer = answered(args, read(args));
       answers.set(key, answer);
       // Whatever the rest of the draft decides, a word this answer contradicts is over.
       const now = endDeclarations(f, play.client, readOnly, args, answer);
@@ -189,6 +189,8 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   const versions = facts.read(["workflows", "snapshots", "list", id]);
   if (wf === undefined || versions === undefined) return failed;
   const published = isRecord(wf) ? str(wf.publishedSnapshotId) : "";
+  // A published function has a version: an empty list is Clay failing to show it.
+  if (published && isRecord(versions) && !list(versions.data).length) return failed;
   if (!published || !isRecord(versions) || list(versions.data)[0]?.id !== published) return unread;
   const graph = facts.read(["workflows", "graph", "get", id, "--mode", "full"]);
   if (graph === undefined) return failed;

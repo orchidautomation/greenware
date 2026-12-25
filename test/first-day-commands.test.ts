@@ -11,7 +11,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
 import ts from "typescript";
-import { parseCommand, SPECS, SUBCOMMANDS, UsageError } from "../src/cli/args.ts";
+import { type Parsed, parseCommand, SPECS, SUBCOMMANDS, UsageError } from "../src/cli/args.ts";
+import { canFollow } from "../src/core/comments.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -176,8 +177,8 @@ function shell(line: string): string[][] {
   return commands.filter((x) => x.length);
 }
 
-/** Why a suggestion fails when pasted, or null. */
-function broken(text: string): string | null {
+/** Why a suggestion fails when pasted, or null. `each` sees what gw makes of every command in it. */
+function broken(text: string, each: (p: Parsed) => void = () => {}): string | null {
   try {
     for (const [program, command, ...args] of shell(text)) {
       if (program !== "gw") continue;
@@ -186,7 +187,7 @@ function broken(text: string): string | null {
       if (SUBCOMMANDS.includes(command) && args[0] === VALUE) continue; // "gw client ${sub} …": known only at run time
       // `gw action … -- clay …` hands on what follows the `--`.
       const own = command === "action" && args.includes("--") ? args.slice(0, args.indexOf("--")) : args;
-      parseCommand(command, own, (sub) => new UsageError(`gw ${command} has no "${sub ?? ""}"`));
+      each(parseCommand(command, own, (sub) => new UsageError(`gw ${command} has no "${sub ?? ""}"`)));
     }
     return null;
   } catch (e) {
@@ -230,4 +231,52 @@ test("every command gw prints as a next step is one gw accepts as pasted", () =>
     return why ? [`${at}  ${text}\n    ${why}`] : [];
   });
   expect(failures).toEqual([]);
+});
+
+test("what gw says after a command (`# why`) is on the list its parser reads, so it pastes back and is never left off", () => {
+  const WITH: Record<string, [command: number, comment: number]> = { nextLine: [0, 1], nextCommand: [0, 1], commented: [0, 1], finish: [1, 3] };
+  const seen: string[] = [];
+  const failures: string[] = [];
+  const check = (sf: ts.SourceFile, n: ts.Node, command?: ts.Expression, comment?: ts.Expression) => {
+    if (!command || !comment) return;
+    const at = `${sf.fileName}:${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}`;
+    // A comment only known at run time (the name of a readiness step) is left off when it isn't on the list.
+    for (const why of variants(comment).filter((x) => x && x !== VALUE)) {
+      seen.push(why);
+      for (const line of variants(command)) if (!canFollow(line, why)) failures.push(`${at}  ${line}   # ${why}`);
+    }
+  };
+  for (const sf of sources) {
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && Object.hasOwn(WITH, n.expression.text)) {
+        const [command, comment] = WITH[n.expression.text]!;
+        check(sf, n, n.arguments[command], n.arguments[comment]);
+      }
+      if (ts.isObjectLiteralExpression(n)) {
+        const of = (name: string) => n.properties.find((p): p is ts.PropertyAssignment => ts.isPropertyAssignment(p) && p.name.getText() === name)?.initializer;
+        check(sf, n, of("command"), of("hint"));
+      }
+      // Written into the command itself, a comment would pass neither the list nor this test.
+      if ((ts.isStringLiteralLike(n) || ts.isTemplateExpression(n)) && variants(n).some((v) => /^gw .* # /.test(v))) failures.push(`${sf.fileName}: ${n.getText()}`);
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+  }
+  expect(seen.length).toBeGreaterThan(50);
+  expect(failures).toEqual([]);
+});
+
+test("a blank gw prints for a person to fill in, pasted as it is, is refused before the command does anything", () => {
+  const taken: string[] = [];
+  let blanks = 0;
+  for (const { at, text } of suggestions()) {
+    // A play that has to exist says so itself, and what follows gw clay, gw help or a -- is not gw's to read.
+    const own = text.replace(/ -- .*/, "").replace(/<client>\/<play>|\/<play>/g, "");
+    if (!/<[^<>]*>|…|\.\.\./.test(own) || /^gw (clay|help) /.test(own)) continue;
+    blanks++;
+    const why = broken(text, (p) => p.refuseBlanks());
+    if (!why?.includes("must be real text")) taken.push(`${at.replace(`${ROOT}/`, "")}  ${text}    ${why}`);
+  }
+  expect(blanks).toBeGreaterThan(60);
+  expect(taken).toEqual([]);
 });

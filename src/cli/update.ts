@@ -150,7 +150,8 @@ export function runUpdate(tag?: string, dir: string = PACKAGE_ROOT, plan: Update
     const first = running[0]!.split(" (")[0]!;
     console.error(`gw update: not while plays are running (the update replaces the code they run on)`);
     for (const r of running) console.error(dim(`  ${r}`));
-    console.error(nextLine(`gw wait ${first}`, `then update again; or gw stop ${first} --force --comment "<why>"`));
+    console.error(nextLine(`gw wait ${first}`, "then update again"));
+    console.error(dim(`  or gw stop ${first} --force --comment "<why>"`));
     return 1;
   }
   if (!plan.ok) {
