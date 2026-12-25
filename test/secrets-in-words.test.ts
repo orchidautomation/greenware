@@ -222,6 +222,7 @@ test("a secret in any position and form of any command that takes words is in no
     [["stop", "acme/p-01"], ["comment"]],
     [["todo", "done", "acme/p-01", "slack"], ["value"]],
     [["client", "decide", "acme", "outreach.sequencer", "Outreach"], ["note"]],
+    [["client", "read-only", "acme", "t_suppress", "--play", "p-01"], ["note"]],
   ];
   const commands: string[][] = [];
   const split = ["password:", "--json", PASSWORD];

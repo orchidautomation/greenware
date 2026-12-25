@@ -314,7 +314,7 @@ Clients
   gw client decisions <id>
       the decisions in force
   gw client read-only <id> [<function-or-agent-id>] [--play <play>]
-        [--note "..."] [--revoke] [--json]
+        [--note "..."] [--not-a-secret] [--revoke] [--json]
       say that a table function (t_...) or a saved Claygent (c_...) only
       reads, as it is now. It holds for every play of the client until it
       changes in Clay; when Clay doesn't show it in full, for the --play
@@ -2255,7 +2255,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const play = named === undefined ? undefined : loadPlay(f, parseRef(named.includes("/") ? named : `${cid}/${named}`));
     if (play && play.client !== cid) throw new UsageError(`${named} isn't a play of ${cid}`);
     const { readToDeclare } = await import("../core/declarations.ts");
-    const r = declareReadOnly(f, cid, given, { read: readToDeclare(f, cid, given, play), note: p.str("note"), revoke, ...(play ? { play: play.id } : {}) });
+    const r = declareReadOnly(f, cid, given, { read: readToDeclare(f, cid, given, play), note: p.str("note"), vouched: vouchedWords(p, argv.slice(2), { subject: cid }), revoke, ...(play ? { play: play.id } : {}) });
     if (io.json) {
       io.emit({ command: "client read-only", client: cid, id: r.id, readOnly: !revoke, changed: r.changed, ...(revoke ? {} : { play: r.play ?? null, vouched: r.vouch }) });
       return 0;

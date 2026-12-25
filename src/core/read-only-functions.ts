@@ -8,6 +8,7 @@ import { bareId } from "./function-contracts.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { refuseInStage } from "./questions.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { withClientLock } from "./standards.ts";
 
 /**
@@ -245,8 +246,9 @@ export interface Declared { id: string; name?: string; changed: boolean; /** The
  * Record that a table function or a Claygent only reads, as Clay shows it now, or with `revoke` take back every answer
  * about it. `play` is the play it is for, needed only when Clay doesn't show it in full. Refused inside a stage.
  */
-export function declareReadOnly(f: Factory, clientId: string, given: string, o: { read: (args: string[]) => unknown; play?: string; note?: string; revoke?: boolean; by?: string }): Declared {
+export function declareReadOnly(f: Factory, clientId: string, given: string, o: { read: (args: string[]) => unknown; play?: string; note?: string; vouched?: Vouched; revoke?: boolean; by?: string }): Declared {
   refuseInStage("Saying that a function or an agent only reads");
+  refuseSecrets(o.note, "--note", o.vouched);
   loadClient(f, clientId);
   const id = bareId(given.trim());
   if (id.startsWith("wf_")) throw new FactoryError(`${id} is a workflow function: Greenware reads its steps itself, so there is nothing to declare`);
