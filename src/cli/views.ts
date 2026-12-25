@@ -8,14 +8,14 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
-import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { boundTo, type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
@@ -160,17 +160,19 @@ export function showJson(f: Factory, play: PlayState) {
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
   let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let now: ReturnType<typeof gateReview> = null;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
+    now = gateReview(f, play, gate);
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
-      hash: recordGatePreview(f, play, gate),
+      hash: now?.hash ?? null,
       creditWarning: gateCreditWarning(f, play, gate),
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
-      summary: gateReviewLines(f, play, gate).map((l) => l.text),
+      summary: gateReviewLines(f, play, gate, now?.list).map((l) => l.text),
       ...(gate === "B" ? { report: gateBReport(f, play) } : {}),
       replan: replanJson(f, play),
     };
@@ -199,7 +201,7 @@ export function showJson(f: Factory, play: PlayState) {
     credits: credits(f, play),
     interruptedClayCalls: interruptedClayCalls(f, play).map(({ callId, ts, stage, args, class: cls }) => ({ callId, ts, stage, args, class: cls })),
     buildLoops: play.buildLoops,
-    next: nextStep(f, play, r),
+    next: boundTo(nextStep(f, play, r), now?.hash),
   };
 }
 

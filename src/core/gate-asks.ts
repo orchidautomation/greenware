@@ -8,23 +8,25 @@ import { type Factory, loadClient } from "./factory.ts";
 import { type GateDecision, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { planFieldBudget } from "./field-budget.ts";
 import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
-import { verifyRecord } from "./integrity.ts";
+import { sha256 } from "./fsutil.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
 import { holdsEveryRow, openTodos, rawPrereqs } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { planRisks } from "./plan-risks.ts";
+import { NAMES_NO_RISK, planRisks, RISKS_UNSAID, risksSaid } from "./plan-risks.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { changeCommand } from "./questions.ts";
-import { oneLine } from "./reasons.ts";
+import { oneLine, visible } from "./reasons.ts";
 import { todoText } from "./review.ts";
-import type { AcceptedByYes, PlayState } from "./schemas.ts";
-import { applySetup, loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
+import type { AcceptedByYes, Covered, PlayState } from "./schemas.ts";
+import { applySetup, loadPrereqs, pendingBuildTodos, personTodos, type SavedAudienceChange } from "./setup.ts";
 
 /**
  * Everything Gate A needs from the person, in one place (ORCHID-739). A real play took six visits, because each
  * approval was refused for the next thing missing. `gw show`, the refusal of an approval, `next`, the popup and the
  * board all read this list, so the person sees all of it at once and one command answers all of it.
  *
- * Nothing here decides: `decideGate` does, and it asks for each consent by its own flag.
+ * Nothing here decides: `decideGate` does, and it asks for each consent by its own flag. What a yes covers with no flag
+ * (`Covered`) goes into the hash the person approves with, so a yes never covers something they weren't shown.
  */
 
 export type ConsentFlag = "--ack-todo" | "--allow-table" | "--waive-field-map" | "--update-audience";
@@ -37,11 +39,18 @@ export interface GateAsk {
   decision?: { name: string; recommended: boolean };
   /** A consent: the flag that gives it, and nothing else does. */
   flag?: { name: ConsentFlag; value: string };
+  /** A saved audience: which filter the person was shown, and the one it is replaced with. The approval replaces no other. */
+  change?: { saved: string; reviewed: string };
 }
 
+/** Something the person allowed before the play went back to Plan by itself, which their next approval gives again. */
+export interface KeptConsent { kind: "gold" | "todo" | "table"; key: string; text: string }
+
 export interface GateAList {
-  /** What the plan itself says could leave the person with nothing: Build stopping, nothing sent, nothing found. */
+  /** What the plan itself says could leave the person with nothing: Build stopping, nothing sent, nothing found. One line saying so when the plan doesn't say. */
   risks: string[];
+  /** Whether the plan names those risks, names none, or doesn't say. Absent for a kind of play that has none to name. */
+  risksSaid?: ReturnType<typeof risksSaid>;
   /** To-dos that hold every row until the person does them. Shown first; approving doesn't wait for them. */
   waits: { key: string; text: string }[];
   /** What the approval must answer, one by one. */
@@ -50,10 +59,24 @@ export interface GateAList {
   accepts: AcceptedByYes[];
   /** What the plan says they decided in Clarify, so it isn't asked: each with their answer, and how to change them. */
   settled: { lines: string[]; change: string } | null;
+  /** What they allowed before the play went back to Plan by itself, and approving gives again. */
+  kept: KeptConsent[];
 }
+
+export const coveredBy = (list: GateAList): Covered => ({
+  risks: list.risks,
+  settled: list.settled?.lines ?? [],
+  accepts: list.accepts,
+  kept: list.kept,
+  audiences: list.asks.flatMap((a) => (a.change ? [{ id: a.flag!.value, ...a.change }] : [])),
+});
+export const coversNothing = (c: Covered): boolean => Object.values(c).every((x) => !x.length);
 
 // Nothing the person says yes to is cut short: a condition at its end is what they have to see.
 const stop = (s: string) => oneLine(s).replace(/[.\s]+$/, "");
+
+/** The planner's words reach a terminal from here, in a view or a refusal, so no line on the list can carry a control character. */
+const clean = <T extends object>(items: readonly T[], key: keyof T): T[] => items.map((x) => ({ ...x, [key]: visible(String(x[key])) }));
 
 /**
  * What each consent the plan needs says yes to: to-dos Build needs, tables, duplicate fields, saved audiences. One the
@@ -66,12 +89,12 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
   const whole = todoText(f, play);
   const todos = pendingBuildTodos(f, play);
   const [seen, allowed] = [keptTodos(play, todos), keptTables(f, play)];
-  return [
+  return clean<GateAsk>([
     ...todos.filter((x) => !seen.includes(x.key)).map((x): GateAsk => ({ kind: "todo", flag: { name: "--ack-todo", value: x.key }, text: `${x.key}: Build stops until you do this: ${whole(x.what)}` })),
     ...(prereqs?.existingTables ?? []).filter((use) => !allowed.includes(use)).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
     ...(map.length ? [{ kind: "field_map", flag: { name: "--waive-field-map", value: fieldMapToken(f, play, gateHash(f, play, "A"), map) }, text: `approving creates new fields that duplicate ones the client has: ${map.map((r) => `"${oneLine(r.field)}" (fields.${r.concept}: ${stop(r.reason)})`).join("; ")}` } satisfies GateAsk] : []),
-    ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
-  ];
+    ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, change: { saved: c.saved, reviewed: c.reviewed }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
+  ], "text");
 }
 
 const decisionAsk = (d: OpenDecision): GateAsk => ({ kind: "decision", decision: { name: d.name, recommended: d.follow }, text: `${decisionLine(d)}${d.earlier ? `. ${d.earlier}` : ""}` });
@@ -106,6 +129,17 @@ export function acceptedByYes(f: Factory, play: PlayState): AcceptedByYes[] {
   return out;
 }
 
+/** What the person's earlier approval still gives. Each is on the list, because the next yes gives it again. */
+function keptConsents(f: Factory, play: PlayState): KeptConsent[] {
+  if (play.deliverable !== "workflow") return [];
+  const waiver = keptWaiver(f, play);
+  return [
+    ...(waiver ? [{ kind: "gold" as const, key: "gold", text: `no gold data (your reason: ${oneLine(waiver)})` }] : []),
+    ...keptTodos(play, pendingBuildTodos(f, play)).map((key) => ({ kind: "todo" as const, key, text: `you have seen the to-do ${key}` })),
+    ...keptTables(f, play).map((key) => ({ kind: "table" as const, key, text: `the table use ${key}` })),
+  ];
+}
+
 export function gateAList(f: Factory, play: PlayState): GateAList {
   const asks = [...openDecisions(f, play).filter((d) => d.asked).map(decisionAsk), ...consentAsks(f, play)];
   const named = new Set(asks.flatMap((a) => (a.kind === "todo" ? [a.flag!.value] : [])));
@@ -117,24 +151,48 @@ export function gateAList(f: Factory, play: PlayState): GateAList {
   });
   const kept = settledInClarify(playDir(f, play), play.deliverable);
   const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true }) } : null;
-  return { risks: planRisks(playDir(f, play)), waits, asks, accepts: acceptedByYes(f, play), settled };
+  const dir = playDir(f, play);
+  return {
+    ...(play.deliverable === "workflow" ? { risks: planRisks(dir).map(visible), risksSaid: risksSaid(dir) } : { risks: [] }),
+    waits: clean(waits, "text"), asks: clean(asks, "text"), accepts: clean(acceptedByYes(f, play), "what"), kept: clean(keptConsents(f, play), "text"),
+    settled: settled && { ...settled, lines: settled.lines.map(visible) },
+  };
 }
+
+const NEEDS_NOTHING = "Gate A needs nothing from you but your approval.";
 
 export interface AskLine { text: string; tone?: "heading" | "warn" | "dim" }
 
 /** The plan's own risks, for the top of the review. */
-export const riskLines = (risks: readonly string[]): AskLine[] => (risks.length ? [{ text: "Before you approve, the plan itself says:", tone: "heading" }, ...risks.map((x): AskLine => ({ text: `  ${x}`, tone: "warn" }))] : []);
+export function riskLines({ risks, risksSaid }: Pick<GateAList, "risks" | "risksSaid">): AskLine[] {
+  if (risksSaid === "none") return [{ text: NAMES_NO_RISK, tone: "dim" }];
+  if (risksSaid === "unsaid") return [{ text: `${RISKS_UNSAID}.`, tone: "warn" }];
+  return risks.length ? [{ text: "Before you approve, the plan itself says:", tone: "heading" }, ...risks.map((x): AskLine => ({ text: `  ${x}`, tone: "warn" }))] : [];
+}
 
-/** The list as every view shows it. */
-export function askLines({ risks, waits, asks, accepts, settled }: GateAList): AskLine[] {
-  const lines: AskLine[] = riskLines(risks);
+const keptLine = (kept: readonly KeptConsent[]): AskLine[] => (kept.length ? [{ text: `Kept from your earlier approval: ${kept.map((x) => x.text).join("; ")}` }] : []);
+
+/** The list as every view shows it. `below`: the risks stand at the top of the review, so they aren't said twice. */
+export function askLines(list: GateAList, below = false): AskLine[] {
+  const { waits, asks, accepts, settled, kept } = list;
+  const lines: AskLine[] = below ? [] : riskLines(list);
   const n = asks.length;
   if (waits.length) lines.push({ text: `Nothing gets through this play until you do ${waits.length === 1 ? "this" : "these"}. You can approve first:`, tone: "heading" }, ...waits.map((x): AskLine => ({ text: `  ${x.text}`, tone: "warn" })));
-  lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : "Gate A needs nothing from you but your approval.", tone: "heading" });
+  lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : NEEDS_NOTHING, tone: "heading" });
   for (const a of asks) lines.push({ text: `  ${a.text}`, tone: a.kind === "decision" ? undefined : "warn" });
   if (settled) lines.push({ text: "Not asked, because the plan keeps your answer from Clarify:", tone: "heading" }, ...settled.lines.map((x): AskLine => ({ text: `  ${x}` })), { text: `  ${settled.change}`, tone: "dim" });
+  lines.push(...keptLine(kept));
   if (accepts.length) lines.push({ text: "Approving also accepts:", tone: "heading" }, ...accepts.map((x): AskLine => ({ text: `  ${x.what}` })));
   return lines;
+}
+
+/** What a yes would cover that the person hasn't said themselves, as lines for a refusal: the same words as the list. */
+export function coveredLines(list: GateAList, given: { waiveGold?: string; waiveFieldBudget?: string; ackTodos?: string[]; allowTables?: string[] }): string[] {
+  const said = (xs: string[] | undefined, key: string) => Boolean(xs?.some((x) => x.trim() === key));
+  const kept = list.kept.filter((x) => !(x.kind === "gold" ? given.waiveGold?.trim() : said(x.kind === "todo" ? given.ackTodos : given.allowTables, x.key)));
+  const accepts = list.accepts.filter((x) => !(x.kind === "gold" ? given.waiveGold?.trim() : x.kind === "field_budget" && given.waiveFieldBudget));
+  if (!list.risks.length && !list.settled && !kept.length && !accepts.length) return [];
+  return askLines({ risks: list.risks, risksSaid: list.risks.length ? list.risksSaid : undefined, waits: [], asks: [], settled: list.settled, kept, accepts }).filter((l) => l.text !== NEEDS_NOTHING).map((l) => l.text);
 }
 
 /** The --comment that answers every decision: their recommendation, or a place for the person's own ruling where there is none. */
@@ -171,9 +229,17 @@ export const AUDIENCE_CHANGES = "audience-changes.json";
 export const AudienceChanges = z.object({
   /** The reviewed artifacts these were read for: a changed plan has none until the gate reads them again. */
   hash: z.string(),
-  changes: z.array(z.object({ id: z.string(), lines: z.array(z.string()) })),
+  changes: z.array(z.object({ id: z.string(), lines: z.array(z.string()), /** Fingerprints of the saved filter these lines show, and of the one that replaces it. */ saved: z.string(), reviewed: z.string() })),
   mac: z.string().optional(),
 });
+
+/** What a filter is, for telling whether it is still the one the person was shown. */
+export const filterMark = (filter: unknown): string => sha256([canonical(filter ?? null)]);
+
+/** Keep what approving would change in saved audiences, read just now, for the list to show. */
+export function noteAudienceChanges(f: Factory, play: PlayState, changes: readonly SavedAudienceChange[]): void {
+  writeSignedRecord(f, join(playDir(f, play), AUDIENCE_CHANGES), AUDIENCE_CHANGES, { hash: gateHash(f, play, "A"), changes: changes.map(({ id, lines, saved, reviewed }) => ({ id, lines, saved: filterMark(saved), reviewed: filterMark(reviewed) })) });
+}
 
 /** Signed, because the person says yes to what it says. The approval reads Clay again before it changes anything. */
 function loadAudienceChanges(f: Factory, play: PlayState): z.infer<typeof AudienceChanges>["changes"] {
@@ -203,7 +269,7 @@ export function previewAudienceChanges(f: Factory, play: PlayState & PlayRef): v
     const hash = gateHash(f, play, "A");
     applySetup(f, play, hash, undefined, [], {
       preview: (changes) => {
-        if (changes.length) writeSignedRecord(f, join(dir, AUDIENCE_CHANGES), AUDIENCE_CHANGES, { hash, changes });
+        if (changes.length) noteAudienceChanges(f, play, changes);
       },
     });
   } catch {

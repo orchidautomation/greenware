@@ -3,7 +3,7 @@ import { WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
-import { asksOtherwise, lookupAddress } from "./lookup-address.ts";
+import { lookupAddress } from "./lookup-address.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import { answered, covers, endDeclarations, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, showsFormula, whatClayShows, whyEnded } from "./read-only-functions.ts";
@@ -127,7 +127,7 @@ const nothing = (v: unknown) => v === null || v === undefined || (isRecord(v) &&
 /**
  * The one address a step only GETs, when the draft fixes all of it: method, address and headers, with only values of
  * query fields coming from a record. Undefined for anything else, a body or a setting it doesn't know included. The
- * address holds every query field, so it is all there is to vouch for.
+ * address holds every query field and every header, so it is all there is to vouch for.
  */
 function getsOnly(body: Raw): string | undefined {
   const { nodeType, tools = [] } = nodeFacts(body);
@@ -141,6 +141,7 @@ function getsOnly(body: Raw): string | undefined {
   const fixed = (v: unknown): string | undefined => (typeof v === "string" ? (isTemplate(v) ? undefined : v) : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
   let address: string | undefined;
   const query: [string, string | null][] = [];
+  const headers: [string, string][] = [];
   for (const [key, set] of Object.entries(config)) {
     if (nothing(set)) continue;
     const name = key.split("|").slice(1).join("|");
@@ -151,14 +152,15 @@ function getsOnly(body: Raw): string | undefined {
       if (address !== undefined || fixed(value) === undefined) return undefined;
       address = fixed(value);
     } else if (/^headers?$/i.test(group(key))) {
-      if (!fields?.every(([k, v]) => fixed(v) !== undefined && !asksOtherwise(k))) return undefined;
+      if (!fields?.every(([, v]) => fixed(v) !== undefined)) return undefined;
+      headers.push(...fields.map(([k, v]): [string, string] => [k, fixed(v)!]));
     } else if (/^(?:params?|query.*)$/i.test(group(key))) {
       if (name && isRecord(set) && set.type === "reference") query.push([name, null]);
       else if (!fields?.every(([, v]) => fixed(v) !== undefined)) return undefined;
       else query.push(...fields.map(([k, v]): [string, string] => [k, fixed(v)!]));
     } else if (!SENDING.test(key) || (typeof value !== "boolean" && typeof value !== "number")) return undefined;
   }
-  return address === undefined ? undefined : (lookupAddress(address, query) ?? undefined);
+  return address === undefined ? undefined : (lookupAddress(address, query, headers) ?? undefined);
 }
 
 type Finding = Omit<WriteStep, "name" | "id">;

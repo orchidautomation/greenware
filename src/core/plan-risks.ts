@@ -21,23 +21,35 @@ const Risk = z.object({
 
 const EXAMPLE = '{"effect":"build_stops","what":"The first lookup may fail in this workspace. Build tests Find won deals first and stops if it fails","youCan":"Open Find won deals in Clay and run it once before you approve"}';
 
-const entries = (dir: string): unknown[] => {
+/** What the plan holds under `risks`, or null when it says nothing about them, as an older plan may. */
+const entries = (dir: string): unknown[] | null => {
   const raw = (rawPrereqs(dir) as { risks?: unknown } | null)?.risks;
-  return raw === undefined || raw === null ? [] : Array.isArray(raw) ? raw : [raw];
+  return raw === undefined || raw === null ? null : Array.isArray(raw) ? raw : [raw];
+};
+
+/** A plan with no `risks` at all: that isn't the same as naming none, so the person is told, and pointed at the plan's own words. */
+export const RISKS_UNSAID = 'This plan doesn\'t say whether Build may stop, or whether nothing may be sent or found. Read "## Risks" in plan.md before you approve';
+/** A plan that lists none. */
+export const NAMES_NO_RISK = "The plan names no risk that Build stops, or that nothing is sent or found.";
+
+/** Whether the plan names risks, names none, or doesn't say. */
+export const risksSaid = (dir: string): "named" | "none" | "unsaid" => {
+  const all = entries(dir);
+  return all === null ? "unsaid" : all.length ? "named" : "none";
 };
 
 const stop = (s: string) => s.replace(/[.\s]+$/, "");
 
-/** Each risk on one line, in the planner's words. One that can't be read is still named. */
+/** Each risk on one line, in the planner's words. One that can't be read is still named, and so is a plan that doesn't say. */
 export const planRisks = (dir: string): string[] =>
-  entries(dir).map((x, i) => {
+  entries(dir)?.map((x, i) => {
     const r = Risk.safeParse(x);
     return r.success ? `${RISK_EFFECTS[r.data.effect]}: ${stop(plannerText(r.data.what))}. What you can do: ${stop(plannerText(r.data.youCan))}` : `The plan names a risk that can't be read (prereqs.json risks[${i}])`;
-  });
+  }) ?? [RISKS_UNSAID];
 
-/** What a new plan must get right about its risks. */
+/** What a new plan must get right about its risks: it lists them, or says there are none with an empty list. */
 export const riskErrors = (dir: string): string[] =>
-  entries(dir).flatMap((x, i) => {
+  entries(dir)?.flatMap((x, i) => {
     const r = Risk.safeParse(x);
     return r.success ? [] : [`prereqs.json: risks[${i}]: ${r.error.issues.map((e) => `${e.path.join(".") || "entry"}: ${e.message}`).join("; ")}. Example: ${EXAMPLE}`];
-  });
+  }) ?? (rawPrereqs(dir) ? [`prereqs.json: "risks" is missing: list each thing that could stop Build, or leave nothing sent or nothing found, or write "risks": [] when there is none. Example: ${EXAMPLE}`] : []);

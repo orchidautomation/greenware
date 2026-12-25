@@ -7,7 +7,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { bareId } from "./function-contracts.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
-import { isAddress, lookupAddress } from "./lookup-address.ts";
+import { isAddress, lookupAddress, vouchForAddress } from "./lookup-address.ts";
 import { refuseInStage } from "./questions.ts";
 import { quoteArg } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
@@ -28,7 +28,7 @@ import { withClientLock } from "./standards.ts";
  * declared on it, and nothing declared earlier counts while it lasts.
  *
  * A web address is the third thing they can vouch for: that a GET to it only looks something up. The address is all of
- * it, with every query field (lookup-address.ts), so a step that asks for another one isn't covered. There is nothing
+ * it, with every query field and every fixed header (lookup-address.ts), so a step that sends another one isn't covered. There is nothing
  * to read in Clay, and nothing there that could change, so it holds for every play of the client. There is no list of
  * safe hosts. Whether a step really is a GET to that address, with its headers fixed, is read in the draft
  * (draft-reach.ts).
@@ -164,7 +164,7 @@ function inWords(part: string, answer: unknown): string {
 
 /** Read what Clay shows of it. */
 export function whatClayShows(id: string, readClay: (args: string[]) => unknown): Shown {
-  if (isAddress(id)) return { unread: false, seen: {}, showed: "a web address", whole: true, vouch: `asking for ${id} only looks something up, and sends and changes nothing there${id.includes("{row}") ? ". {row} is a value from the record" : ""}` };
+  if (isAddress(id)) return { unread: false, seen: {}, showed: "a web address", whole: true, vouch: vouchForAddress(id) };
   const read = (args: string[]) => answered(args, readClay(args));
   if (id.startsWith("c_")) {
     const agent = read(["claygents", "get", id]);
@@ -260,7 +260,7 @@ export function declareReadOnly(f: Factory, clientId: string, given: string, o: 
   refuseSecrets(o.note, "--note", o.vouched);
   loadClient(f, clientId);
   const id = lookupAddress(given) ?? bareId(given.trim());
-  if (/^(?:https?:)?\/\//i.test(id) && lookupAddress(id) !== id) throw new FactoryError(`"${given.trim().slice(0, 300)}" isn't an address a person can vouch for. Write it as https://host/path, with every query field the step sends and {row} for a value from the record: "https://api.example.com/v1/company?domain={row}". It can't hold a login, a key, a #part, the same field twice, or a field that changes the method`);
+  if (/^(?:https?:)?\/\//i.test(id) && lookupAddress(id) !== id) throw new FactoryError(`"${given.trim().slice(0, 300)}" isn't an address a person can vouch for. Write it as https://host/path, with every query field the step sends and {row} for a value from the record: "https://api.example.com/v1/company?domain={row}". A header the step fixes follows it: [accept: application/json]. It can't be on this machine or a private network, and can't hold a login, a key, token or secret (the connection holds it), a #part, the same field twice, or a field that changes the method`);
   if (id.startsWith("wf_")) throw new FactoryError(`${id} is a workflow function: Greenware reads its steps itself, so there is nothing to declare`);
   if (!isAddress(id) && !/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list), or a web address a step looks something up at (https://host/path)`);
   const usable = () => {

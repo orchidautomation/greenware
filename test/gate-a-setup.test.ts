@@ -14,7 +14,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { applySetup, loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { approveShown, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -217,8 +217,8 @@ test("GREE-13 #2: a partial failure lists what it created, and the retry still r
   expect(loadSetup(t.f, ref)).toBeNull();
 
   rmSync(join(t.f.root, "fail-audience-create"));
-  // Without the flag: the gate lists the fields, so approving accepts exactly those.
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  // Without the flag: the gate lists the fields, so approving that list accepts exactly those.
+  approveShown(t.f, ref);
   expect(loadApproval(t.f, ref, "A")?.acceptedByYes?.map((x) => x.kind)).toEqual(["field_budget"]);
   expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver).toMatchObject({ limit: 5, token });
   expect(loadApproval(t.f, ref, "A")?.fieldBudgetWaiver?.playFields).toHaveLength(6);

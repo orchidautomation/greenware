@@ -790,7 +790,7 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
 /** Without what stands in quotes: a step's or a column's own name. The address in Greenware's own command stays. */
 const unquoted = (why: string) => why.replace(/(gw client read-only [\w-]+ )?"[^"]*"/g, (whole, command?: string) => (command ? whole : '""'));
 /** The command that declares what stood in the way. A step's or a column's own name is never read as one. */
-const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"https:\/\/[^"\s]+")(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
+const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"https:\/\/[^"]+")(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
 /** How to have Greenware test what it couldn't, for the person at Gate B. */
 export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
 

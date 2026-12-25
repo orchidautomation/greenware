@@ -1,11 +1,14 @@
 import { type RGBA, type ScrollBoxRenderable, SyntaxStyle } from "@opentui/core";
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid";
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, recordGatePreview, WordsRefused } from "../core/gates.ts";
-import { askLines, type Consents, type GateAList, gateAList, withConsents } from "../core/gate-asks.ts";
+import { approvalWords, approveWith, decideGate, type GateReview, type HeldWords, holdRulings, holdWords, reviewGate, WordsRefused } from "../core/gates.ts";
+import { askLines, type Consents, withConsents } from "../core/gate-asks.ts";
+import { ListChanged } from "../core/setup.ts";
+import { wrapColumns } from "../cli/format.ts";
+import { pageOf, rowsOf } from "../cli/read-to-end.ts";
 import { gateSummary, plainText } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
@@ -104,8 +107,11 @@ function createCursor(keys: () => string[]) {
 
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
+/** Fewer rows than this and the panels say nothing. */
+const LEAST_PANEL = 8;
+
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -124,6 +130,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const [flash, setFlash] = createSignal("");
   /** What a person must read in full (a refusal and its command, which answers changed): it stays until the next key. */
   const [notice, setNotice] = createSignal("");
+  /** The first row on screen of what approving does, and whether its last row has been on screen: approve isn't taken before that. */
+  const [top, setTop] = createSignal(0);
+  const [readAll, setReadAll] = createSignal(false);
   const dims = useTerminalDimensions();
   const renderer = useRenderer();
   /** How the document tabs draw markdown: accents and weights only, so any terminal theme stays readable. */
@@ -303,16 +312,20 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
+      if (!readAll()) {
+        setMode(m);
+        return setNotice(rowsShown() ? "Not approved yet: what approving does goes on below what you see. Press ↓ or PgDn to its end, then type approve." : `Not approved: this terminal is too small to show what approving does. Make it larger, or read it with gw show ${m.ref}, which ends with the command that approves it.`);
+      }
       // Bound to the review shown when the confirm step opened, as the popup's approval is.
       const { comment, asIs } = approveWith(held, stands ? "as is" : "approve");
       let refused: WordsRefused | undefined;
       act((report) => {
-        if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
         try {
           decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs, ...m.consents, expectedArtifactHash: m.hash, report });
         } catch (e) {
           if (e instanceof WordsRefused) refused = e;
-          throw e;
+          // The whole new list doesn't fit a notice: the confirm step shows it, from its start.
+          throw e instanceof ListChanged ? new Error(`${e.why} Nothing was approved. Press a again to read what Gate ${m.gate} needs now.`) : e;
         }
         props.actions.kick({ client, id });
       }, `Approved Gate ${m.gate} for ${m.ref}`);
@@ -346,6 +359,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         setMode({ kind: "normal" });
         setDraft("");
       } else if (key.name === "return" || key.name === "enter") submit(draft());
+      else if (key.name === "down" || key.name === "up") scrollSummary(key.name === "down" ? 1 : -1);
+      else if (key.name === "pagedown" || key.name === "pageup") scrollSummary((key.name === "pagedown" ? 1 : -1) * Math.max(1, rowsShown() - 1));
       else if (key.name === "backspace") setDraft((d) => d.slice(0, -1));
       else if (!key.ctrl && !key.meta && /^[^\p{Cc}]+$/u.test(key.sequence)) setDraft((d) => d + key.sequence);
       return;
@@ -395,14 +410,16 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
-      let list: GateAList | null = null;
+      let now: GateReview;
       try {
-        list = gate === "A" ? gateAList(f, row.play) : null;
+        now = reviewGate(f, row.play, gate);
       } catch (e) {
-        return say(`Gate A can't be approved here: ${(e as Error).message}`);
+        return say(`Gate ${gate} can't be approved here: ${(e as Error).message}`);
       }
-      const summary = [gateSummary(f, row.play, gate), ...(list && (list.asks.length || list.accepts.length || list.waits.length || list.risks.length || list.settled) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
-      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: recordGatePreview(f, row.play, gate), consents: list ? withConsents(list.asks) : {} });
+      const summary = [gateSummary(f, row.play, gate), ...(now.list ? askLines(now.list).map((l) => plainText(l.text)) : [])];
+      setTop(0);
+      setReadAll(false);
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, consents: now.list ? withConsents(now.list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
@@ -455,6 +472,27 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     return "";
   };
 
+  // The confirm step draws what approving does row by row, so it always knows which rows are on screen.
+  const summaryRows = createMemo((): string[] => {
+    const m = mode();
+    return m.kind === "approve" ? rowsOf(m.summary.map((text) => ({ text, style: (row) => ` ${row}` })), dims().width - 2) : [];
+  });
+  const damagedLine = () => (model().damaged.length ? ` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. next: gw doctor` : "");
+  const height = (text: string) => (text ? text.split("\n").reduce((n, line) => n + wrapColumns(line, dims().width).length, 0) : 0);
+  /** Rows left for it beside the header, the tabs, a notice, the line that says where you are in it, and the prompt. The panels above it give way first. */
+  const room = () => dims().height - 3 - height(damagedLine()) - height(notice()) - height(`${prompt()} ${draft()}▏`);
+  /** How many of its rows are on screen: none when so few fit that nobody could read it. */
+  const page = () => pageOf(summaryRows(), summaryRows().length <= room() ? room() : room() - 1, top());
+  const rowsShown = () => page().rows.length;
+  const scrollSummary = (by: number) => setTop((at) => Math.max(0, Math.min(summaryRows().length - rowsShown(), at + by)));
+  /** The panels stay only where all of it fits under them. */
+  const panels = () => mode().kind !== "approve" || room() - summaryRows().length >= LEAST_PANEL;
+  // A new width wraps it anew, so a place in it means nothing any more: what isn't read to its end starts over.
+  createEffect(on(() => [dims().width, dims().height], () => setTop((at) => (readAll() ? Math.max(0, Math.min(summaryRows().length - rowsShown(), at)) : 0)), { defer: true }));
+  createEffect(() => {
+    if (mode().kind === "approve" && page().end) setReadAll(true);
+  });
+
   const tabBar = (active: View) =>
     (props.client ? (["board", "inbox", "gates", "client"] as const) : (["board", "inbox", "gates"] as const)).map((v, i) => ({
       label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length})` : v === "gates" ? `Gates (${gates().length})` : "Client"} `,
@@ -490,8 +528,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <box flexGrow={1} />
         <text fg={C.dim} wrapMode="none">{header().credits}</text>
       </box>
-      <Show when={model().damaged.length}>
-        <text fg={C.bad} wrapMode="word" flexShrink={0}>{` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. next: gw doctor`}</text>
+      <Show when={damagedLine()}>
+        <text fg={C.bad} wrapMode="word" flexShrink={0}>{damagedLine()}</text>
       </Show>
       <box flexDirection="row" height={1}>
         <For each={tabBar(view())}>{(t) => <text fg={t.on ? C.fg : C.dim} attributes={t.on ? BADGE : 0}>{t.label}</text>}</For>
@@ -501,7 +539,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         </Show>
       </box>
 
-      <box flexDirection="row" flexGrow={1}>
+      <box flexDirection="row" flexGrow={1} visible={panels()}>
         <box flexDirection="column" width={leftWidth()} border borderStyle="rounded" borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
             <Show when={inbox().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
@@ -604,7 +642,15 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <text fg={C.warn} wrapMode="word" flexShrink={0}>{notice()}</text>
       </Show>
       <Show when={mode().kind === "approve"}>
-        <text fg={C.warn} wrapMode="word">{` ${(mode() as Extract<Mode, { kind: "approve" }>).summary}`}</text>
+        <box flexDirection="column" flexShrink={0}>
+          <For each={page().rows}>{(row) => <text fg={C.warn} wrapMode="none" height={1}>{row || " "}</text>}</For>
+          <Show when={rowsShown() < summaryRows().length}>
+            <text fg={C.dim} wrapMode="none" height={1}>{fit(rowsShown() ? ` rows ${page().from + 1}-${page().from + rowsShown()} of ${summaryRows().length} · ↓ ↑ PgDn PgUp${readAll() ? "" : " · read to the end to approve"}` : ` too small to show it: gw show ${(mode() as Extract<Mode, { kind: "approve" }>).ref}`, dims().width)}</text>
+          </Show>
+        </box>
+        <Show when={!panels()}>
+          <box flexGrow={1} />
+        </Show>
       </Show>
       <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate flexShrink={0 /* a long inbox must not squeeze the footer off the screen */}>{footer()}</text>}>
         <box flexDirection="row" height={1}>

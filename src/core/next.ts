@@ -4,6 +4,7 @@ import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, sto
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
+import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -92,7 +93,8 @@ function exportsResults(f: Factory, play: PlayState): boolean {
 }
 
 function cut(text: string, max = 300): string {
-  const t = text.replace(/\s+/g, " ").trim();
+  // Often an agent's words, on their way to a terminal.
+  const t = oneLine(text);
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
@@ -105,7 +107,8 @@ function firstError(play: PlayState): string {
 /** What a plain approval accepts, for the agent to say before the person approves. */
 const acceptsNote = (list: GateAList | null): string =>
   [
-    list?.risks.length ? `; tell the user first what the plan itself says: ${list.risks.join("; ")}` : "",
+    list?.risks.length ? (list.risksSaid === "unsaid" ? `; tell the user first: ${list.risks.join("; ")}` : `; tell the user first what the plan itself says: ${list.risks.join("; ")}`) : "",
+    list?.kept.length ? `; kept from the user's earlier approval, and given again by the next one, so tell them: ${list.kept.map((x) => x.text).join("; ")}` : "",
     list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
     list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",
   ].join("");
@@ -605,6 +608,13 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       return { action: "none", command: null, needsHuman: false, reason: `done; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
   }
 }
+
+/** A step printed beside what the gate shows: its approval names the hash of exactly that, so it approves nothing the reader didn't see. */
+export const boundTo = (n: Next, hash: string | null | undefined): Next => ({
+  ...n,
+  command: hash && n.command?.startsWith("gw approve ") && !n.command.includes(" --expect ") ? `${n.command} --expect ${hash}` : n.command,
+  ...(n.alternatives ? { alternatives: n.alternatives.map((a) => boundTo(a, hash)) } : {}),
+});
 
 /** `next: <reason> → <command> · or <command> (<reason>)`, one line. */
 export function renderNext(n: Next): string {

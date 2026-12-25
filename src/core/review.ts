@@ -2,9 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { askLines, gateAList, riskLines } from "./gate-asks.ts";
-import { planRisks } from "./plan-risks.ts";
-import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
@@ -15,7 +14,7 @@ import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
-import { loadPrereqs, pendingBuildTodos, personTodos, reopenedTodos } from "./setup.ts";
+import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
@@ -312,14 +311,10 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 /** What Gate A needs from the person: the one list every view and the refusal share (gate-asks.ts). */
-function listLines(f: Factory, play: PlayState): ReviewLine[] {
-  let lines: ReviewLine[];
-  try {
-    // The risks stand at the top of the review.
-    lines = askLines({ ...gateAList(f, play), risks: [] });
-  } catch (e) {
-    return [{ text: `What approving needs from you can't be listed: ${cut((e as Error).message, 200)}`, tone: "bad" }];
-  }
+function listLines(f: Factory, play: PlayState, list: GateAList | string): ReviewLine[] {
+  if (typeof list === "string") return [{ text: `What approving needs from you can't be listed: ${list}`, tone: "bad" }];
+  // The risks stand at the top of the review.
+  const lines = askLines(list, true);
   const own = ownNumbers(openDecisions(f, play));
   return own ? [{ text: `${own.why}.`, tone: "warn" }, ...lines] : lines;
 }
@@ -330,25 +325,23 @@ export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
   return later.length ? [{ text: "You chose these at Gate A for after go-live. This version doesn't do them:", tone: "heading" }, ...later.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
-/** Gate A of a play that went back to Plan by itself: why the person sees it again, and what they needn't say again. */
-function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
-  if (!play.replanned?.unseen) return [];
-  const waiver = keptWaiver(f, play);
-  const kept = [
-    ...(waiver ? [`no gold data (your reason: ${oneLine(waiver)})`] : []),
-    ...keptTodos(play, pendingBuildTodos(f, play)).map((k) => `you have seen the to-do ${k}`),
-    ...keptTables(f, play).map((u) => `the table use ${u}`),
-  ];
-  return [{ text: play.replanned.why, tone: "warn" }, ...(kept.length ? [{ text: `Kept from your earlier approval: ${kept.join("; ")}` }] : [])];
-}
+/** Gate A of a play that went back to Plan by itself: why the person sees it again. What was kept of their earlier approval is on the list. */
+const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unseen ? [{ text: play.replanned.why, tone: "warn" }] : []);
 
-export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+/** What a gate shows. `list` is Gate A's, from the review whose hash the same screen prints: read once, so both say the same. */
+export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", list?: GateAList | null): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
+    let shown: GateAList | string;
+    try {
+      shown = list ?? gateAList(f, play);
+    } catch (e) {
+      shown = cut((e as Error).message, 200);
+    }
+    return plainLines([...replannedLines(play), ...(typeof shown === "string" ? [] : riskLines(shown)), target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];
