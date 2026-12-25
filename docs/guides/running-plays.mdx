@@ -860,7 +860,7 @@ A new play never replaces a published workflow. It builds a second workflow and 
 Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name). Unpublish in Clay, or approve with --ack-live wf_twin1
 ```
 
-Unpublish the old workflow in Clay, then approve. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
+Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet, `gw pause` stops it, but it stays published, so Gate B still names it. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
 
 ## When a play stops for you
 
@@ -1064,7 +1064,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Gate B | the verdicts, the unverified count, what publishing does; `next: gw approve <ref> --gate B` | amber |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
-| Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, quiet) or stale briefs, each with its command | green |
+| Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, overlap, quiet), an old opt-out list or stale briefs, each with its command | green |
 
 A factory with a play someone stopped, one running and one finished opens on the running play, listed first. Press `j` to the stopped one and every tab starts by saying who stopped it, why, and what is running instead; here on its Contract tab, in a 110 × 32 pane:
 
@@ -1245,6 +1245,12 @@ It names the play, what it needs and the one command to run:
 | lost the process that ran it | `Build stopped partway: the gw process that ran it is gone. Run: gw retry acme/lookalikes-01` |
 | was interrupted, and nothing is running it | `Build was interrupted, and nothing is running it. Run: gw run acme/lookalikes-01` (with Herdr: `gw herdr open acme/lookalikes-01`) |
 | has a file gw can't read | `One of its files can't be read. Run: gw doctor` |
+| is live and holds an old opt-out list | `It is live and may contact people on the opt-out list you saved. Run: gw pause acme/lookalikes-01` |
+| was paused, and something can still start it | `Something can still start it, though gw pause stopped it. Run: gw pause acme/lookalikes-01` |
+| is live and failing | `It is live, and its latest runs in Clay failed. Run: gw inbox --client acme` |
+| is live and changed in Clay | `It is live, and what runs in Clay isn't what was approved. Run: gw inbox --client acme` |
+
+A live play that is off, overspends, stopped running or writes to the same place as another gets one like the last two. If a client's live plays couldn't be checked, one notice says so for the client. Greenware learns about live plays when [`gw check`](#after-publish-the-inbox) runs, so put that on a schedule too.
 
 A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.
 
@@ -1290,7 +1296,7 @@ notices:
 
 ## After publish: the inbox
 
-A published workflow can still go wrong: runs start failing, someone pauses or edits it in Clay, it spends more than Gate A said, or its schedule stops firing. `gw check` looks, and `gw inbox` shows everything that needs a person, worst first:
+A published workflow can still go wrong: runs start failing, someone pauses or edits it in Clay, it spends more than Gate A said, or its schedule stops firing. `gw check` looks at every play that is live, whatever its status, and `gw inbox` shows everything that needs a person, worst first:
 
 ```bash
 gw check --all          # read each published workflow in Clay; or: gw check acme
@@ -1309,17 +1315,19 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 
 | Kind | Means |
 |---|---|
+| `opt-out` | a live play holds an earlier copy of an opt-out list, so it can contact people who just opted out |
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
-| `off` | the workflow is unpublished, or every trigger is paused |
-| `drift` | someone edited it in Clay: the live published snapshot isn't the one Gate B approved; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
-| `spend` | actual credits are 1.5× or more over what the tests measured |
-| `quiet` | a scheduled trigger has missed 2 of its periods |
+| `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it |
+| `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
+| `spend` | the runs of the last 30 days cost 1.5× or more over what the tests measured |
+| `overlap` | another live play writes to the same campaign, list or field |
+| `quiet` | a scheduled trigger has missed 2 of its periods, or its schedule ended |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |
 
 A play in progress shows how long it has waited, and the oldest comes first within its kind. `gw` also [tells you when a play starts to wait](#notices-when-a-play-needs-you).
 
-`gw check` only reads: every call is checked to be a read before it is sent, spends no credits, and goes in the client's ledger. It caches what it found in `.greenware/check/`, so `gw inbox` is instant and never calls Clay; it says "not checked yet" or how old the check is. A workflow it couldn't read shows as "couldn't check", never as fine. Run `gw check --all` from cron to keep it current (see [Headless, cron and CI](/cookbook/headless-cron-and-ci)).
+`gw check` only reads: every call is checked to be a read before it is sent, spends no credits, and goes in the client's ledger. It caches what it found in `.greenware/check/`, so `gw inbox` is instant and never calls Clay; it says "not checked yet" or how old the check is. A workflow it couldn't read shows as "couldn't check", never as fine. Run `gw check --all --quiet` from cron to keep it current: it prints only when a live play needs you ([one cron line](/guides/live-plays#hear-about-it-only-when-youre-needed)). To stop a live play at once, `gw pause <client>/<play>` ([Live plays](/guides/live-plays#stop-it-now)).
 
 When you know about an item, acknowledge it so it stops shouting:
 

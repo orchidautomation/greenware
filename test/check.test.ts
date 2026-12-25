@@ -91,7 +91,13 @@ test("off: unpublished in Clay", () => {
   checkClient(t.f, "acme");
   const items = listInbox(t.f);
   expect(items).toHaveLength(1); // off says it all: a workflow that's off isn't also "broken"
-  expect(items[0]).toMatchObject({ kind: "off", title: `off in Clay: unpublished since Greenware published it on ${publishedAt.slice(0, 10)}` });
+  // Clay still shows its trigger live, and nobody has tried whether that starts an unpublished workflow.
+  const title = `off in Clay: unpublished since Greenware published it on ${publishedAt.slice(0, 10)}`;
+  expect(items[0]).toMatchObject({ kind: "off", title: `${title}; not confirmed that nothing can start it`, next: "gw pause acme/lookalikes", detail: expect.stringContaining("unpublished; not confirmed that its live trigger can't start it") });
+  pauseTriggers(t.f, wf);
+  checkClient(t.f, "acme");
+  items.splice(0, 1, ...listInbox(t.f));
+  expect(items).toEqual([expect.objectContaining({ kind: "off", title })]);
   expect(items[0]!.next).toBe('gw inbox ack off:acme/lookalikes --reason "<why it is off>"');
 });
 

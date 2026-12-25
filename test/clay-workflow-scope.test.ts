@@ -120,6 +120,7 @@ test("no stage or terminal call can pause or resume a trigger through a status c
     const r = clayx(args, opts);
     expect(r.exitCode).toBe(EXIT_DENIED);
     expect(r.stderr).toContain("stage_permission_denied");
+    expect(r.stderr).toContain("gw pause <client>/<play>");
     expect(r.stderr).toContain("Clay UI");
     return r;
   };

@@ -166,7 +166,11 @@ Research's structured requirements reach the stages that must honour them: Plan,
 
 ## Inbox
 
-One list, across every client, of what needs a person, worst first, each with its next command: plays waiting on you or stopped, and published workflows that are broken, off, edited in Clay (drift), overspending or quiet, plus briefs gone stale. `gw check` reads the published workflows (read-only, no credits) and caches the results; `gw inbox` reads the cache. When a play starts to wait for you or stops, you also get one [notice](/guides/running-plays#notices-when-a-play-needs-you), on your desktop and in Slack if you set it up. See [After publish: the inbox](/guides/running-plays#after-publish-the-inbox).
+One list, across every client, of what needs a person, worst first, each with its next command: plays waiting on you or stopped, and live plays that hold an old opt-out list or are broken, off, changed in Clay (drift), overspending, overlapping or quiet, plus briefs gone stale. `gw check` reads everything live (read-only, no credits) and caches the results; `gw inbox` reads the cache. When a play starts to wait for you or stops, or a live one needs you, you also get one [notice](/guides/running-plays#notices-when-a-play-needs-you), on your desktop and in Slack if you set it up. See [After publish: the inbox](/guides/running-plays#after-publish-the-inbox).
+
+## Live plays
+
+A play is **live** when it has a publish record, whatever its status: what it published runs in Clay until someone stops it there. `gw pause` stops one in a single step: it pauses the play's own triggers and schedules, asks before it stops another live workflow that calls it, and reads everything back. `gw resume` starts only what that pause stopped, after showing what changed, and refuses while an opt-out list is out of date. Any other change to a live workflow is a new play with its own gates. See [Live plays](/guides/live-plays).
 
 ## clayx
 

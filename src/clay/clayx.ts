@@ -27,6 +27,7 @@ import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGN
 import { ClayTwin } from "./twin.ts";
 import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
+import { type LivePause, livePauseDenial } from "./live-pause.ts";
 import { loadSetup } from "../core/setup.ts";
 import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES, FACTORY_FILE } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
@@ -123,6 +124,8 @@ export interface ClayCallOptions {
    * Never --activate, and no other signal verb. In-process only: `gw clay` never sets it.
    */
   engineSignalCreate?: { key: string; nonce: string };
+  /** `gw pause` / `gw resume`: one status change of one start in the play's signed pause record (live-pause.ts). In-process only: `gw clay` never sets it. */
+  livePause?: LivePause;
   /**
    * A person's consented Gate A audience update (`gw approve --gate A --update-audience <id>`), and putting the saved
    * filter back when the approval can't be recorded: only `audiences update <id> --filter <filter>` with exactly
@@ -436,7 +439,7 @@ function parseJson(text: string): unknown {
 }
 
 /** The `error.code` from a Clay CLI error envelope on stderr, when there is one. */
-function clayErrorCode(stderr: string): string | undefined {
+export function clayErrorCode(stderr: string): string | undefined {
   const err = parseJson(stderr) as { error?: { code?: unknown } } | undefined;
   return typeof err?.error?.code === "string" ? err.error.code : undefined;
 }
@@ -565,7 +568,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
   const approvalRuns = rowRuns(extractTestRuns(receiptJson));
   const receiptRuns = approvalRuns.length ? approvalRuns : rowRuns(extractTestRuns(r.json));
-  const confirmation = o.consentedAudienceUpdate ? { confirmedBy: userInfo().username, targetId: o.consentedAudienceUpdate.id } : o.personConfirmed ? {
+  const confirmation = o.consentedAudienceUpdate ? { confirmedBy: userInfo().username, targetId: o.consentedAudienceUpdate.id } : o.livePause ? { confirmedBy: userInfo().username } : o.personConfirmed ? {
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
     ...(typeof created === "string" ? { createdId: created } : {}),
@@ -1575,7 +1578,10 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     const why = audienceUpdateDenial(o, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "audience_update_denied", why, { retryable: false, hint: "A person approves it at Gate A: gw approve <client>/<play> --gate A --update-audience <id>." });
   }
-  if (o.engineSignalCreate) {
+  if (o.livePause) {
+    const why = livePauseDenial(o, command, args, classified.help === true);
+    if (why) return deny(EXIT_DENIED, "live_pause_denied", why, { retryable: false, hint: "A person runs gw pause or gw resume <client>/<play> at the terminal." });
+  } else if (o.engineSignalCreate) {
     const why = engineSignalDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
   } else if (o.personConfirmed) {
@@ -1597,7 +1603,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
       {
         retryable: false,
         hint: triggerStatus
-          ? "a person pauses or resumes a trigger in the Clay UI; there is no gw action for it, and a stage never changes a client's automation"
+          ? "a person pauses a live play with gw pause <client>/<play> and starts it again with gw resume, or changes one trigger in the Clay UI; a stage never changes a client's automation"
           : o.stage === "human" && command === "workflows nodes delete" && o.play
           ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
           : o.stage === "human" && classified.cls !== "never"
@@ -1814,7 +1820,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
   if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
 
-  if (functionPlay) {
+  // A person's pause or resume was checked against its signed record above (live-pause.ts), and builds nothing.
+  if (functionPlay && !o.livePause) {
     const key = classified.path.join(" ");
     // A trigger command names the trigger: its workflow is the one the scope check above resolved.
     const wf = triggerTarget ? workflowId : args[classified.path.length];

@@ -10,7 +10,7 @@ import { cyan, dim, red, truncate, wrapCommand, wrapHanging, yellow } from "./fo
  * person, cyan for commands; the words stand alone without color.
  */
 
-const STOPPED: InboxKind[] = ["broken", "off", "stopped"];
+const STOPPED: InboxKind[] = ["opt-out", "broken", "off", "stopped"];
 export const kindTone = (k: InboxKind) => (STOPPED.includes(k) ? red : yellow);
 
 function ago(iso: string, now: Date): string {
