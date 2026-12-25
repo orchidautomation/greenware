@@ -275,9 +275,10 @@ describe("the planner's text", () => {
 });
 
 describe("what a new plan is held to", () => {
-  test("a blocked requirement needs exactly one decision, named in a field", () => {
+  test("at most one decision settles a blocked requirement, and it says so in a field", () => {
     const errors = (...all: Raw[]) => decisionErrors(folder(all, blocked("consent.eu")), "workflow").join("\n");
-    expect(errors({ ...scope, question: "consent.eu: who is watched?" })).toContain("consent.eu is blocked in requirements.json and no decision settles it");
+    // With none, Plan passes: Gate A asks for the requirement itself, by its key.
+    expect(errors({ ...scope, question: "consent.eu: who is watched?" })).toBe("");
     expect(errors({ ...scope, settles: "consent.eu" })).toBe("");
     expect(errors({ ...scope, settles: "consent.eu" }, { ...mail, settles: "consent.eu" })).toContain("both settle consent.eu: ask it once");
     expect(errors({ ...scope, settles: "geo.us" })).toContain("isn't a blocked requirement");

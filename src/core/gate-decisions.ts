@@ -218,7 +218,6 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
     else if (pick.action !== "approve") errors.push(`${at} recommends "${recommended}", whose action is ${pick.action} (${DECISION_ACTIONS[pick.action]}). The recommended answer must work when the person approves this version: plan a workable default, recommend that option with action "approve", and keep "${recommended}" as an option with action "later"`);
     else if (saysOtherwise(pick.what)) errors.push(`${at} recommends "${recommended}" with action "approve", but its text reads as a no, a wait or a condition: "${short(oneLine(pick.what))}". Say what this version does once it is approved ("Hold them for review"). What has to happen first goes in another option, with action "later"`);
   });
-  if (kind === "workflow") for (const key of blocked) if (!settled.has(key) && !errors.length) errors.push(`${file}: ${key} is blocked in requirements.json and no decision settles it. Add one with "settles":"${key}", and recommend what this version does without the answer`);
   if (kind === "workflow" && !entries.length && existsSync(join(dir, "needs-ruling.md"))) {
     errors.push(`needs-ruling.md is written by Greenware from ${file} "decisions". Delete it and put each question there, with a recommended answer that works if the person approves: ${EXAMPLE}`);
   }
