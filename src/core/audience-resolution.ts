@@ -167,6 +167,19 @@ function setAsideError(map: AudienceMap | null, role: string, id: string): strin
   return a ? `${role} candidate ${id} ("${a.name}") is set aside in the client's audience map: ${a.why}. Choose another, or "new"` : null;
 }
 
+/**
+ * An entry can name others that are never contacted from it (lost deals leave customers out). A source taken from it needs
+ * a suppression role that covers each: that entry's own audience, or another one with the reason in whyNotMap.
+ */
+function leaveOutErrors(map: AudienceMap | null, roles: readonly AudienceRole[]): string[] {
+  const usable = new Set(usableEntries(map).map((e) => e.key));
+  return roles
+    .filter((r) => r.role === "source" && r.mapEntry)
+    .flatMap((r) => (map?.entries.find((e) => e.key === r.mapEntry)?.leaveOut ?? []).map((x) => x.entry))
+    .filter((key) => usable.has(key) && !roles.some((r) => r.role !== "source" && (r.mapEntry === key || (r.role.startsWith("suppression") && r.whyNotMap))))
+    .map((key) => `${AUDIENCES_FILE}: source comes from the audience map's ${roles.find((r) => r.role === "source")!.mapEntry}, which always leaves out ${key}: add a suppression role with the map's ${key} entry, or another audience that covers them and whyNotMap`);
+}
+
 /** What a role owes the client's audience map: the entry its choice came from, or the reason none fits (ORCHID-746). */
 function mapDebt(map: AudienceMap | null, r: { entityType: string; target?: unknown; chosen?: string; whyNotMap?: string }): { mapEntry?: string; owes?: string } {
   const entry = entryOf(map, r.entityType, r.target, r.chosen ?? "");
@@ -322,6 +335,7 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   if (new Set(roles).size !== roles.length) errors.push(`${AUDIENCES_FILE}: each role has one resolution block`);
   if (!roles.includes("source")) errors.push(NO_SOURCE);
   for (const r of res.roles) errors.push(...checkRole(facts, standards, r, map));
+  errors.push(...leaveOutErrors(map, res.roles));
   if (errors.length) return errors;
   const research = join(dir, "research.md");
   const text = existsSync(research) ? readFileSync(research, "utf8") : "";
@@ -617,6 +631,7 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   for (const name of twice) errors.push(`${AUDIENCES_FILE} has more than one block for the ${name} role: each role has one`);
   if (!names.includes("source")) errors.push(NO_SOURCE);
   const roles = list.map((r, i) => completeRole(facts, standards, r, i, errors, map)).filter((r) => r !== null);
+  errors.push(...leaveOutErrors(map, roles));
   if (errors.length) return errors;
   const parsed = AudienceResolutionSchema.safeParse({ roles });
   if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);

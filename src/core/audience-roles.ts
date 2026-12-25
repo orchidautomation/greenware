@@ -142,6 +142,8 @@ const OPS: Record<string, string> = {
   True: "is true", False: "is false", Before: "is before", After: "is after", WithinLast: "is in the last", NotWithinLast: "isn't in the last", WithinNext: "is in the next", NotWithinNext: "isn't in the next",
 };
 
+const DEAL = "a deal's ";
+
 /** A condition as a person would say it. One it has no words for is shown as Clay stores it, so nothing is hidden. */
 export function inWords(n: Node, entity: string, names: FieldNames): string {
   if (isGroup(n)) {
@@ -163,7 +165,7 @@ export function inWords(n: Node, entity: string, names: FieldNames): string {
   const window = n.timeUnit === undefined ? "" : ` ${String(n.timeUnit).replace(/s$/, "")}${Number(n.value) === 1 ? "" : "s"}`;
   const raw = n.values ?? n.value;
   const value = raw === undefined || op === "True" || op === "False" ? "" : ` ${Array.isArray(raw) ? raw.map((v) => JSON.stringify(v)).join(", ") : typeof raw === "string" && !window ? JSON.stringify(raw) : String(raw)}${window}`;
-  return `${deal ? "a deal's " : ""}${name} ${said}${value}`;
+  return `${deal ? DEAL : ""}${name} ${said}${value}`;
 }
 
 /** What a filter is for: one role, or none when it says nothing gw knows, or says two things at once. */
@@ -171,7 +173,9 @@ export function readFilter(filter: unknown, entity: string, names: FieldNames): 
   const nodes = conjuncts(filter);
   const leaves = nodes.map((n) => ({ n, ...read(n, entity, names) }));
   const has = (t: Tag) => leaves.some((l) => l.tags.includes(t));
-  const says = nodes.length ? nodes.map((n) => inWords(n, entity, names)).join(" and ") : "every record";
+  // One And group's deal conditions hold on the same deal, so the second one is about "its" field.
+  const said = nodes.map((n) => inWords(n, entity, names)).map((x, i, xs) => (!x.startsWith(DEAL) || !xs.slice(0, i).some((y) => y.startsWith(DEAL)) ? x : x.replace(DEAL, xs[i - 1]!.startsWith(DEAL) ? "its " : "that deal's ")));
+  const says = said.length ? said.join(" and ") : "every record";
   const found: Array<[Role, Tag[], Reading["basis"]]> = [];
   if (has("customer")) found.push(["customers", ["customer"], "field"]);
   if (has("never")) found.push(["never_contact", ["never"], "field"]);

@@ -336,18 +336,21 @@ next: gw client audience forget acme <key>   # drop a recipe no play should reus
 ### gw client audience map
 
 ```bash
-gw client audience map <id> [--refresh] [--json]
+gw client audience map <id> [--refresh] [--details] [--json]
 gw client audience map <id> --accept [--set "<entry>=<answer>"]...
 ```
 
-Shows the client's audience map: what each audience a play needs is for this client. Its entries are `customers`, `open_deals`, `recent_wins`, `lost_deals`, `fits_profile`, `never_contact` and `contacted_recently`, plus one for each cut an approved play ran on that is none of those. Each line says who that is, by its filter, with the live count, the date it was counted, where it came from, and whether a person confirmed it: `✓` confirmed, `?` to confirm, `!` not known. The first run reads Clay and proposes the map. Later runs show what is saved. It never changes an audience in Clay.
+Shows the client's audience map: what each audience a play needs is for this client. Its entries are `customers`, `open_deals`, `recent_wins`, `lost_deals`, `fits_profile`, `never_contact` and `contacted_recently`, plus one for each cut an approved play ran on that is none of those. Each line says who that is, by its filter, and how many. `?` is a question only you can answer: lists disagree, the evidence is weak, or something changed since you agreed. `•` is settled: one filter says it plainly and nothing disagrees, so Greenware will use it. `!` is not known, and `✓` you confirmed. The heading counts the questions, which come first. One `--accept` covers questions and settled entries alike, and `--set` corrects any of them. The first run reads Clay and proposes the map. Later runs show what is saved. It never changes an audience in Clay.
 
 | Flag | What it does |
 |---|---|
 | `--refresh` | reads Clay again. Your answers stay; anything that changed since is flagged |
-| `--accept` | confirms the map, taking the recommended answer to each question |
+| `--details` | adds the ids, the dates counted, where each entry came from, what was compared, and each company on its own line |
+| `--accept` | confirms the map, taking the recommended answer to each question. It names the plays waiting at Gate A that need planning again |
 | `--set "<entry>=<answer>"` | with `--accept`, corrects one entry. Repeatable |
-| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], unread}`. With no map and Clay unreadable it exits 1 |
+| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], other, unread}`. Only a fact with an `ask` is a question. With no map and Clay unreadable it exits 1 |
+
+`recent_wins` counts new business apart from renewals and expansions, from the client's own deal types: lookalikes built on renewals find the wrong companies. When an audience mixes them, the new business alone is the recommended choice. When the deals have no type field, the entry says so. `lost_deals` always leaves out customers, since a company that lost one deal may have signed another: a play whose source is that entry needs them as its suppression audience.
 
 An answer in `--set` is one of these:
 
@@ -356,21 +359,30 @@ An answer in `--set` is one of these:
 - for `set_aside`: the ids of audiences to bring back. One with an empty or unreadable filter can't be
 
 ```txt
-acme's audience map: 15 to confirm, 1 confirmed
+acme's audience map: 2 questions
 
-? Customers: companies where Active Customer is true (8).
-    customers: the saved audience "Customers" (audseg_cust); counted 2026-12-25;
-    Customers EU (audseg_custeu) is a smaller cut: it also asks that Region is
-    "EU"
-    Which one is "Customers"? Greenware would use "Customers", where Active
-    Customer is true (8). "All customers", where a deal's Is Won is true (10),
-    holds 2 (Example 9, Example 10) more.
-    - Customers (audseg_cust) (recommended)
-    - All customers (audseg_custwon)
-    - none of these
+? Customers: Greenware would use "Customers", the 8 companies where Active
+  Customer is true.
+    Which one is right? "All customers" (a deal's Is Won is true) holds 2 more
+    than "Customers", like Example 9 and Example 10.
+    customers: Customers (recommended) · All customers · none of these
+? Recent wins: Greenware would use the 2 companies where a deal's Is Won is true
+  and its Close Date is in the last 30 days and its Deal Type is "New Business".
+    Start from new business only? That is 2 of the 4 companies in "Fresh logos";
+    the rest renewed, expanded or have no known deal type.
+    recent_wins: new business only (recommended) · Fresh logos · none of these
+• Open deals: Greenware will use the 3 companies where a deal's Is Closed is
+  false.
+• Lost deals: Greenware will use the 4 companies where a deal's Is Closed is
+  true and its Is Won is false. Customers are always left out: 1 of these today.
 …
+One yes takes every recommendation. To choose another:
+  gw client audience map acme --accept --set "customers=All customers"
+--details adds ids, dates and what was compared.
 next: gw client audience map acme --accept
 ```
+
+When customers or never contact can't be established, the command lists the saved audiences you could name for it, with their ids.
 
 ### gw client audience forget
 

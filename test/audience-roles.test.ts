@@ -98,7 +98,7 @@ const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** A play folder after Research's agent wrote `source`, with the client's files as its snapshot. */
-function research(source: Record<string, unknown>, map: AudienceMap | null = MAP) {
+function research(source: Record<string, unknown>, map: AudienceMap | null = MAP, others: Record<string, unknown>[] = []) {
   const dir = mkdtempSync(join(tmpdir(), "gw-map-"));
   dirs.push(dir);
   const client = join(dir, ".greenware", "context", "client");
@@ -106,7 +106,7 @@ function research(source: Record<string, unknown>, map: AudienceMap | null = MAP
   writeFileSync(join(client, "workspace.json"), JSON.stringify(inventory));
   if (map) writeFileSync(join(client, "audience-map.json"), JSON.stringify(map));
   writeFileSync(join(dir, "research.md"), "# Research\n\n## Existing data\n\nWhat I found.\n");
-  writeFileSync(join(dir, "audiences.json"), JSON.stringify({ roles: [{ role: "source", entityType: "companies", expected: 12, reason: "because", ...source }] }));
+  writeFileSync(join(dir, "audiences.json"), JSON.stringify({ roles: [{ role: "source", entityType: "companies", expected: 12, reason: "because", ...source }, ...others] }));
   const inputs = audienceResolutionInputs(dir);
   return { dir, inputs, errors: completeAudienceResolution(...inputs), role: () => JSON.parse(readFileSync(join(dir, "audiences.json"), "utf8")).roles[0], md: () => readFileSync(join(dir, "research.md"), "utf8") };
 }
@@ -133,6 +133,25 @@ describe("Research starts from the map", () => {
     takeBackAudienceResolution(said.dir, inventory);
     expect(said.role()).toMatchObject({ whyNotMap: "This play is about every customer, not new ones." });
     expect(said.md()).not.toContain("audience map");
+  });
+
+  test("a source that always leaves another entry out needs a suppression role that covers it", () => {
+    const LOST = and(deal("is_closed", "True"), deal("is_won", "False"));
+    const lost = { ...MAP, entries: [entry("customers", "audseg_cust", CUST), { ...entry("lost_deals", "audseg_none", LOST), leaveOut: [{ entry: "customers", count: 8 }] }] };
+    const source = { role: "source", entityType: "companies", expected: 12, reason: "because", target: LOST, chosen: "new" };
+    const without = /source comes from the audience map's lost_deals, which always leaves out customers: add a suppression role/;
+    expect(research(source, lost as AudienceMap).errors).toEqual([expect.stringMatching(without)]);
+    const suppression = { role: "suppression", entityType: "companies", expected: 40, reason: "because", target: CUST, chosen: "audseg_cust" };
+    const ok = research(source, lost as AudienceMap, [suppression]);
+    expect(ok.errors).toEqual([]);
+    expect(validateAudienceResolution(...ok.inputs)).toEqual([]);
+    // A file edited afterwards is held to it too.
+    const file = join(ok.dir, "audiences.json");
+    writeFileSync(file, JSON.stringify({ roles: JSON.parse(readFileSync(file, "utf8")).roles.slice(0, 1) }));
+    expect(validateAudienceResolution(...ok.inputs)).toEqual([expect.stringMatching(without)]);
+    // A gap in customers is Gate A's to say; it can't be a suppression audience.
+    const gap = { ...lost, entries: [{ ...lost.entries[0]!, state: "gap" as const, cut: null }, lost.entries[1]!] };
+    expect(research(source, gap as AudienceMap).errors).toEqual([]);
   });
 
   test("an audience set aside is never offered, and choosing it is refused with the reason", () => {

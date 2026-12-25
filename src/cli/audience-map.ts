@@ -1,9 +1,10 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
-import { type AudienceMapInputs, audienceMapPart, loadAudienceMap } from "../core/audience-map.ts";
+import { type AudienceMapInputs, audienceMapPart, INPUTS, loadAudienceMap, NONE, otherAudiences } from "../core/audience-map.ts";
 import type { SheetFact } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
-import { listPlays } from "../core/play.ts";
+import { shellArg } from "../core/printable.ts";
+import type { AudienceMapExample } from "../core/schemas.ts";
 import { loadStandards } from "../core/standards.ts";
 import { bold, dim, green, nextCommand, termWidth, wrapHanging, yellow } from "./format.ts";
 
@@ -11,6 +12,8 @@ export interface AudienceMapArgs {
   accept: boolean;
   refresh: boolean;
   json: boolean;
+  /** Also the ids, dates and evidence, and each company on its own line. */
+  details: boolean;
   /** `<entry>=<answer>`, as typed. */
   set: string[];
 }
@@ -26,25 +29,28 @@ function corrections(set: readonly string[]): Record<string, string> {
   return out;
 }
 
-const MARK = { confirmed: green("✓"), proposed: yellow("?"), gap: yellow("!") } as const;
+const mark = (x: SheetFact) => (x.ask ? yellow("?") : x.state === "gap" ? yellow("!") : x.state === "confirmed" ? green("✓") : "•");
 
-/** A long list of evidence is cut at a whole item, saying how many are left. */
-function short(evidence: string, max = 6): string {
-  const parts = evidence.split("; ");
-  return parts.length > max ? `${parts.slice(0, max).join("; ")}; and ${parts.length - max} more (--json lists them)` : evidence;
-}
-
-function factLines(x: SheetFact, width: number): string[] {
+function factLines(x: SheetFact, width: number, details: boolean): string[] {
   const hang = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width - 4).map((l) => `    ${paint(l)}`);
-  const says = wrapHanging(`${x.says}`, width - 2);
   return [
-    ...says.map((l, i) => (i ? `  ${l}` : `${MARK[x.state]} ${l}`)),
-    ...hang(`${x.key}: ${short(x.evidence)}`, dim),
-    ...(x.ask ? [...hang(x.ask.question, bold), ...x.ask.options.flatMap((o) => hang(`- ${o}${o === x.ask!.recommended ? " (recommended)" : ""}`))] : []),
+    ...wrapHanging(x.says, width - 2).map((l, i) => (i ? `  ${l}` : `${mark(x)} ${l}`)),
+    ...(x.ask ? [...hang(x.ask.question, bold), ...hang(`${x.key}: ${x.ask.options.map((o) => (o === x.ask!.recommended ? `${o} (recommended)` : o)).join(" · ")}`)] : []),
+    ...(details ? hang(`${x.key}: ${x.evidence}`, dim) : []),
   ];
 }
 
-export async function audienceMapCommand(f: Factory, clientId: string, a: AudienceMapArgs, emit: (value: unknown) => void, inputs: AudienceMapInputs = {}): Promise<number> {
+/** The real companies as one line per side; `--details` has one line each. */
+function companies(examples: readonly AudienceMapExample[]): SheetFact[] {
+  return (["target", "leave_out"] as const).flatMap((side) => {
+    const on = examples.filter((x) => (x.correction?.side ?? x.side) === side);
+    if (!on.length) return [];
+    const named = on.map((x) => (x.correction ? `${x.name} (you said: ${x.correction.reason})` : side === "target" ? x.name : `${x.name} (${x.why.split(", though")[0]})`));
+    return [{ key: side, says: `Greenware would ${side === "target" ? "target" : "leave out"} ${named.join(", ")}.`, evidence: "", state: on.every((x) => x.confirmed) ? ("confirmed" as const) : ("proposed" as const), asOf: "" }];
+  });
+}
+
+export async function audienceMapCommand(f: Factory, clientId: string, a: AudienceMapArgs, emit: (value: unknown) => void, inputs: AudienceMapInputs = INPUTS): Promise<number> {
   const client = loadClient(f, clientId);
   const part = audienceMapPart(inputs);
   const said = corrections(a.set);
@@ -55,13 +61,10 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   let unread: string[] = [];
   if (a.accept) {
     const before = new Map(loadStandards(f, clientId).map((s) => [s.key, s.version]));
-    part.accept(f, clientId, said, process.env.USER ?? "human");
+    const redo = part.accept(f, clientId, said, process.env.USER ?? "human");
     const changed = loadStandards(f, clientId).filter((s) => before.get(s.key) !== s.version).map((s) => s.key);
-    if (changed.length) {
-      notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
-      const waiting = listPlays(f, clientId).filter((p) => p.stage === "gate_a").map((p) => `${p.client}/${p.id}`);
-      if (waiting.length) notes.push(`${waiting.join(", ")} ${waiting.length === 1 ? "was" : "were"} planned before that, so Gate A asks for a new plan: reject ${waiting.length === 1 ? "it" : "each"} to replan.`);
-    }
+    if (changed.length) notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
+    if (redo.length) notes.push(`${redo.join(", ")} ${redo.length === 1 ? "waits" : "wait"} at Gate A with a plan written under older standards, so ${redo.length === 1 ? "it needs" : "they need"} planning again: ${redo.map((ref) => `gw reject ${ref} --gate A --to plan`).join(" && ")}`);
     // An audience brought back has to be read again before it can stand for anything.
     if (said.set_aside && !/^yes$/i.test(said.set_aside)) unread = await part.collect(f, client);
   } else if (a.refresh || !loadAudienceMap(f, clientId)) unread = await part.collect(f, client);
@@ -71,7 +74,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
   for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
   if (a.json) {
-    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread });
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], other: map?.other ?? 0, unread });
     return section ? 0 : 1;
   }
   const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
@@ -80,18 +83,32 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     console.log(nextCommand(`gw client login ${clientId}`));
     return 1;
   }
-  const of = (state: SheetFact["state"]) => section.facts.filter((x) => x.state === state).length;
-  const tally = [of("proposed") && `${of("proposed")} to confirm`, of("gap") && `${of("gap")} not known`, of("confirmed") && `${of("confirmed")} confirmed`].filter(Boolean).join(", ");
+  const asked = section.facts.filter((x) => x.ask);
+  const gaps = section.facts.filter((x) => x.state === "gap" && !x.ask).length;
+  const open = section.facts.some((x) => x.state === "proposed");
+  const tally = [asked.length && `${asked.length} question${asked.length === 1 ? "" : "s"}`, gaps && `${gaps} not known`].filter(Boolean).join(", ") || (open ? "no questions" : "all confirmed");
   say(a.accept ? `✓ Saved ${clientId}'s audience map: ${tally}` : `${clientId}'s audience map: ${tally}`, bold);
-  for (const x of section.facts) for (const l of ["", ...factLines(x, width)]) console.log(l);
-  if (unread.length || notes.length || map?.other) console.log("");
-  if (map?.other) say(`The client's other ${map.other === 1 ? "saved audience is" : `${map.other} saved audiences are`} none of these, by ${map.other === 1 ? "its filter" : "their filters"}.`, dim);
+  console.log("");
+  const isAside = (x: SheetFact) => x.key === "set_aside";
+  const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x)), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
+  for (const x of a.details ? section.facts : short) for (const l of factLines(x, width, a.details)) console.log(l);
+  console.log("");
+  if (a.details && map?.other) say(`The client's other ${map.other === 1 ? "saved audience is" : `${map.other} saved audiences are`} none of these, by ${map.other === 1 ? "its filter" : "their filters"}.`, dim);
   for (const u of unread) say(`! Couldn't tell ${u}`, yellow);
   for (const x of notes) say(x);
-  console.log("");
-  const gap = section.facts.find((x) => x.state === "gap" && /^(?:customers|never_contact)$/.test(x.key));
-  if (of("proposed")) console.log(nextCommand(`gw client audience map ${clientId} --accept`));
-  else if (gap) console.log(nextCommand(`gw client audience map ${clientId} --accept --set ${gap.key}=<audience id>`));
+  const other = asked.flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => `${x.key}=${o}`))[0];
+  if (asked.length) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);
+  if (other) {
+    // On one line, however long: a wrapped command doesn't paste.
+    console.log(dim(`  gw client audience map ${clientId} --accept --set ${shellArg(other)}`));
+  }
+  if (!a.details) say("--details adds ids, dates and what was compared.", dim);
+  const gap = section.facts.find((x) => x.state === "gap" && !x.ask && /^(?:customers|never_contact)$/.test(x.key));
+  const others = gap && map ? otherAudiences(f, clientId, map, gap.key) : [];
+  if (gap && !open && others.length) say(`Saved audiences to choose from: ${others.map((x) => `${x.id} (${x.name})`).join(", ")}`);
+  if (open) console.log(nextCommand(`gw client audience map ${clientId} --accept`));
+  else if (gap && others.length) console.log(nextCommand(`gw client audience map ${clientId} --accept --set "${gap.key}=<audience id>"`));
+  else if (gap) console.log(nextCommand(`gw client audience map ${clientId} --accept --set "${gap.key}=none: <why they have none>"`));
   else console.log(nextCommand(`gw client status ${clientId}`));
   return 0;
 }

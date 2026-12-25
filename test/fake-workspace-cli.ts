@@ -17,6 +17,8 @@ const test = (v: unknown, x: Node): boolean => {
     case "True": return v === true;
     case "False": return v === false;
     case "Equal": return v === x.value;
+    case "ContainAny": return (x.value as string[]).some((w) => String(v ?? "").toLowerCase().includes(w.toLowerCase()));
+    case "NotEmpty": return v !== undefined && v !== null && v !== "";
     case "WithinLast": return v !== undefined && age(v) >= 0 && age(v) <= Number(x.value);
   }
   return fail(2, "validation_error", `the fixture has no operator ${x.operator}`);
@@ -49,6 +51,10 @@ if (verb === "list") {
   ok({ data: all.slice(start, start + 50), ...(start + 50 < all.length ? { cursor: String(start + 50) } : {}) });
 }
 if (verb === "get") ok(state.audiences.find((a) => a.id === args[2]) ?? fail(6, "not_found", "No audience with that id"));
+if (verb === "fields" && args[2] === "list-values") {
+  const values = state.records.companies.flatMap((r) => r.deals ?? []).map((d) => d[args[3]!] ?? null);
+  ok({ data: [...new Set(values)].map((value) => ({ value, count: values.filter((v) => v === value).length })) });
+}
 if (verb === "fields") ok({ data: state.fields[entity] ?? [] });
 if (verb === "records") {
   if (entity === "deals") ok({ count: state.records.companies.flatMap((r) => r.deals ?? []).length });

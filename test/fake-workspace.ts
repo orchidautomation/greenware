@@ -71,6 +71,14 @@ export function messyWorkspace(over: Partial<FakeWorkspace> = {}): FakeWorkspace
   };
 }
 
+/** The same client with a type on its deals: of the four that won in the last month, 1 and 3 won new business, 2 renewed and 9 has no type anyone knows. */
+export function typedDeals(types: Record<number, string> = { 1: "New Business", 2: "Renewal", 3: "New Business", 9: "Pilot" }): FakeWorkspace {
+  const w = messyWorkspace();
+  w.fields.deals!.push({ id: "deal_type", name: "Deal Type", dataType: "text" });
+  for (const r of w.records.companies) if (types[r.id]) for (const d of r.deals!) d.deal_type = types[r.id];
+  return w;
+}
+
 export interface FakeClay {
   bin: string;
   edit(change: (w: FakeWorkspace) => void): void;

@@ -281,7 +281,7 @@ Clients
       list the client's inventoried audiences (filters, counts,
       owner, plays and signals) from workspace.json, and its
       audience recipes (the cuts approved plays ran on)
-  gw client audience map <id> [--refresh] [--json]
+  gw client audience map <id> [--refresh] [--details] [--json]
   gw client audience map <id> --accept [--set "<entry>=<answer>"]...
       what each audience a play needs is for this client: customers,
       open deals, recent wins, lost deals, who fits, who never to
@@ -2017,7 +2017,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "audience map") {
     const { audienceMapCommand } = await import("./audience-map.ts");
-    return audienceMapCommand(f, cid, { accept: p.bool("accept"), refresh: p.bool("refresh"), json: io.json, set: p.list("set") }, io.emit);
+    return audienceMapCommand(f, cid, { accept: p.bool("accept"), refresh: p.bool("refresh"), details: p.bool("details"), json: io.json, set: p.list("set") }, io.emit);
   }
   if (sub === "audience forget") {
     const { forgetRecipe } = await import("../core/audience-recipes.ts");

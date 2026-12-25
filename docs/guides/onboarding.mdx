@@ -142,16 +142,18 @@ gw client audience map acme --accept   # confirm it
 
 Greenware reads what each audience filters on, never just its name. It proposes the client's customers, open deals, recent wins, lost deals, companies that fit the profile, people never to contact and people contacted recently. Then it shows you:
 
-- **A question where lists disagree**, saying who is in one and not the other, with a recommendation.
+- **Questions first**, only where lists disagree or the evidence is weak: what differs, a company or two that shows it, and a recommendation. Everything else reads "Greenware will use …" and needs nothing from you.
+- **How many recent wins are new business.** When renewals or expansions are mixed in, it recommends the new business alone.
+- **Customers left out of lost deals**, always: a company that lost one deal may have signed another.
 - **What it set aside** and why: tests, control groups, drafts, single-record trials, and any audience whose filter is empty and so holds everyone.
 - **A few real companies** it would target and a few it would leave out, each with the reason. Correct one and it becomes a golden record.
 - **What it couldn't find out.** Customers or never contact left "not known" also shows at Gate A of every workflow, until you answer.
 
-Correct entries as you accept them:
+`--details` adds ids, dates and everything that was compared. One yes covers the whole map. Correct entries as you accept them:
 
 ```bash
 gw client audience map acme --accept \
-  --set "customers=All customers (audseg_custwon)" \
+  --set "customers=All customers" \
   --set "never_contact=none: nobody has opted out yet" \
   --set "example.14=leave out: they closed down"
 ```

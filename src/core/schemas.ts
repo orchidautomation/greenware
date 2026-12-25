@@ -1072,6 +1072,8 @@ const mapCut = {
   countedAt: z.string().nullable(),
   /** Why this cut, from its filter, its count and who uses it. */
   why: z.string(),
+  /** How many of a recent-wins cut won new business; null when Clay's deals don't say. */
+  newBusiness: z.number().int().nonnegative().nullable().optional(),
 };
 export const AudienceMapCut = z.object(mapCut).strict();
 export type AudienceMapCut = z.infer<typeof AudienceMapCut>;
@@ -1088,6 +1090,8 @@ export const AudienceMapEntry = z
     gap: z.string().optional(),
     /** A person's word that the client has no such records, and why. */
     none: z.string().optional(),
+    /** Entries whose records a play that starts here must leave out, and how many of them it holds now (null: not counted). */
+    leaveOut: z.array(z.object({ entry: z.string(), count: z.number().int().nonnegative().nullable() }).strict()).optional(),
     /** Smaller cuts of the same thing, and what else a reader should know. */
     notes: z.array(z.string()).default([]),
     /** The recipe an approved play left for this cut (audience-recipes.json). */
