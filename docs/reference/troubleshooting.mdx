@@ -447,7 +447,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | --- | --- |
 | `No call <id> in <client>'s ledger` | The id is wrong or belongs to another client. Copy it from the warning |
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
-| `Call <id> has an answer from Clay` | The call finished after all; there is nothing to resolve |
+| `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
 | `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
@@ -1125,7 +1125,10 @@ If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 5
 Each `-` line is one difference. Somebody changed that step, function or agent in Clay, or something live now starts from Audiences. Find out who did it and why. If you want it live, run the command it prints: it approves the review you just read. If not, change it back in Clay, or send the play back with `gw reject <client>/<play> --gate B --to build --comment "…"`.
 
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
-- **`nobody has been shown these steps yet`**: an older `gw` brought the play here, or the record of the reviews is gone. Read the list and approve with the command it prints.
+
+### Gate B: nothing was approved, because you haven't been shown these steps yet
+
+Nobody has opened this review: an older `gw` brought the play to Gate B, the record of the reviews is gone, or a function or agent changed after it was tested. Nothing need be wrong. Read the list under "The review now" and approve with the command it prints.
 
 ### "Greenware asked Clay twice and got no answer about …"
 
@@ -1222,6 +1225,70 @@ Build compares the real draft (read back with `gw clay workflows graph get`) wit
 - `plan.md's ## Graph has no node table (| Node | Type | Goes to |)`: the plan predates the table, or the planner left it out, so the approved graph is only a picture. Reject to Plan (`gw reject <client>/<play> --gate A --to plan --comment "add the ## Graph node table"`) and approve it again; Build cannot compare a graph it cannot read.
 
 If the plan table is right and the draft is wrong, rebuild the draft; if the plan table itself is wrong, reject to Plan rather than recording a delta for a design you did not approve.
+
+### "Clay refused to publish the draft"
+
+Clay read the approved draft and wouldn't publish it, and Clay shows nothing live. The play went back to Build with Clay's reason (`feedback/publish-<timestamp>.md`, at most ten reasons and how many more there were); Verify, Audit and Gate B run again. Gate B says why it asks once more and which steps changed. The earlier approval no longer counts.
+
+- "…, and no build loop left": every fix round (`maxBuildLoops`) is used, so the play stops. Read the reason, then `gw retry <client>/<play> --from build` starts a fresh budget.
+- "… with golive.md's edits in it": Clay passes the draft as it was tested and refuses it only with the go-live values. Build can't change those: `gw reopen <client>/<play> --gate A --comment "<what golive.md should change instead>"`.
+
+### "Clay refused the rebuilt draft for the same reason as the one before it"
+
+Build changed the draft and Clay still gave the same reason, so another round would likely end the same way. Say what to change: `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`. Build gets your words with Clay's reason.
+
+### "It isn't clear whether the draft is the reason"
+
+Clay refused the publish as invalid, but its answer names no step of the draft and its validation passes the draft. Read it, then:
+
+- If it is about the draft: `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`.
+- If it isn't: fix that in Clay, then `gw retry <client>/<play>` publishes the same draft again.
+
+### "This looks like the Clay plan, billing, an account, a permission or Clay itself, not the draft"
+
+Clay's reason names your plan or package, a seat, billing, credits, an account that is disconnected or expired, a right somebody lacks, or that Clay is unavailable for now. Fix it in Clay, then `gw retry <client>/<play>` publishes the same draft.
+
+Greenware goes by Clay's words, so read them. "Tool node … has no connected account selected" can be the step's own setting. When it is the draft after all, the message ends with the `gw reopen … --gate B` command. If an earlier publish of the draft may still go live, the message says first what to deny or record in Clay, for example "Deny aar_… in Clay". Do that, then reopen: Greenware checks Clay itself, and Build gets Clay's reason with your comment.
+
+### "never got a clear answer from Clay, so it may still go live"
+
+Also "was recorded as happened, but Clay shows no version of it live, so it may still go live".
+
+A publish of this draft timed out or failed without an answer, or somebody approved a request that shows no result, and Clay has refused the draft since. If the open one lands, it publishes the draft as it is then, so Build doesn't get it, however long ago the publish was sent. Look at the workflow in Clay:
+
+- No version went live: run the command in the message, `gw client resolve-call <client> <call-id> did-not-happen`, then `gw retry <client>/<play>`. Build gets the draft with Clay's reason. With more than one open publish, the message has a command for each. An answer covers the one call it names: a later publish without an answer asks again, also when Clay held both on the same request.
+- You recorded `happened` and Clay shows nothing live: look again. The same command takes that answer back, once.
+- A version is live: `gw retry <client>/<play>` finds it and records it.
+
+### "A version of this workflow is live in Clay, although Clay had refused to publish it"
+
+An earlier publish landed late, or somebody published the workflow in Clay. The play has no record of it, so it stops: at Gate B nothing is approved, and Publish sends nothing more. Look at the workflow in Clay, then:
+
+- Unpublish it there (the Clay CLI can't), then `gw retry <client>/<play>`, or approve again when the play waits at Gate B.
+- Or keep that version and end the play: `gw stop <client>/<play> --comment "<why it stays live>"`.
+
+If Clay can't be read, the message says it "couldn't confirm" or "didn't confirm" whether a version is live, and nothing goes on until it can: `gw retry`, or approve again.
+
+### "Clay says the draft can't be published, so Gate B wasn't asked"
+
+Clay's own validation (`workflows graph validate`) failed the draft after Audit, so it went back to Build with the reasons (`feedback/gate_b-<timestamp>.md`) instead of to you. With no build loop left it stops there: `gw retry <client>/<play> --from build` starts a fresh budget.
+
+### "Clay unavailable: couldn't check the draft before Gate B"
+
+Clay didn't answer the validation, which says nothing about the draft. `gw retry <client>/<play>` asks again; no stage runs again. If the message names an expired session, sign in first: `gw client login <client>`.
+
+### Publish is `blocked`: "publish failed: …"
+
+Clay didn't publish, for a reason other than the draft, or gw couldn't tell. The message ends with what Clay shows:
+
+- "Clay shows no published version": fix what the message names (the network, the login, the plan's limit, another edit that holds the draft) and `gw retry`. It reads the workflow before it publishes and records a version that is live already. Publishing the same draft again keeps the version Clay has.
+- "A version may be live": the workflow couldn't be read. `gw retry` reads it first, and records it when it is live. If Clay had refused the draft, the retry goes on from that refusal and publishes nothing.
+- "putting the tested values back failed": `golive.md`'s go-live values are still in the draft, and Build doesn't get it like that. `gw retry` tries again. You can also set them back in Clay yourself first.
+- "live at another snapshot": something else is published on this workflow. Look at it in Clay and unpublish it if it shouldn't run, then `gw retry`.
+- "Clay approval … is undecided": your workspace holds publishes for approval, and approving that request would still publish the refused draft. Deny it in Clay, then `gw retry`: the play goes back to Build with the refusal it has, and nothing is published again.
+- "Clay holds this publish on approval …, which is already denied" (or approved): Clay answered with a request that runs nothing any more, and does so again for the same draft. `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`: Build makes another draft, and your approval of that one sends a new request. If the request was approved, the message first has the command that records that nothing went live.
+- "Clay approval … was denied, so nothing was converted" (a function or routine play): `gw reopen <client>/<play> --gate B --comment "<what Build should change in the draft>"`. A new approval sends a new request.
+- "putting the tested values back failed": Clay shows nothing live, but the draft still holds `golive.md`'s values. The play stays here so that no test runs on a live draft; `gw retry` puts them back.
 
 ### Publish is `blocked` on a go-live edit
 
@@ -1448,7 +1515,18 @@ If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](
 
 ### A play says `interrupted` or "stopped partway"
 
-The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. Recover it with `gw retry <client>/<play>`: the dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. After a reboot, [`gw resume`](/reference/cli#gw-resume) does this for every play whose run died. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+
+### `gw resume` left a play
+
+It goes on only with runs that died, and prints why it left each other play:
+
+- "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown.
+- "waits for your decision at Gate …" or "waits for you": it needs an answer, not a run. `gw show <client>/<play>` has the command.
+- "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back.
+- "ready, and no run of it died": nobody started it, or it was left for you to start. `gw run <client>/<play>`.
+- "damaged …": its `state.json` can't be read, or its signature doesn't verify. Restore the file from git, or move the play's folder aside; the command exits `1` until then.
+- "stopped at … (blocked)" or "(manual)": the run ended by itself with something to fix. `gw show <client>/<play>`.
 
 ### A play is `blocked` with "stopped on an engine error"
 
@@ -1854,7 +1932,22 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
 
-"may already be published" means Publish was sent to Clay and `gw` has no record that it went through. `gw retry <client>/<play>` checks Clay first and never publishes twice. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. To leave that version as it is, start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+
+### "can't be reopened yet: golive.md's go-live values are still in the draft"
+
+Publish had put `golive.md`'s values into the draft, and `gw reopen` puts the tested ones back before Build or Plan gets it. Clay didn't take that change or couldn't be read, so nothing moved. Run the same `gw reopen` again, or set the values back in Clay yourself first.
+
+When `golive.md` or another file a gate approved was changed or deleted since, Greenware can't tell which edits Publish made. It then lists every value of those steps that isn't the tested one:
+
+```text
+gw: acme/p-01 can't be reopened yet: golive.md's go-live values are still in the draft, and golive.md or another file
+you approved has changed since, so Greenware can't tell which edits were its own. Nothing was changed on the play. Set these back
+in Clay, then run this again:
+- "Play settings" (node_1): mergeInputMappingConfig.run_mode.candidates.0.value is "live", set it back to "test"
+Or put golive.md and the other approved files back as they were and run this again: Greenware then sets the values back
+itself.
+```
 
 ### "That row is gone" or "was answered meanwhile" (the board)
 

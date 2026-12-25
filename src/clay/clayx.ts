@@ -123,6 +123,8 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
+  /** With engineGoLive: `gw reopen` puts the tested values back while Publish is stopped, before Gate B's approval ends (ORCHID-770). */
+  restoresTested?: true;
   /**
    * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
    * `signals create` with exactly the arguments the Gate A-approved prereqs.json gives for this to-do key, for a
@@ -718,6 +720,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest ? { heldTestId: heldTest } : {}),
+    ...(callId && r.exitCode !== 0 && !definitelyNotAccepted(r) ? { unanswered: mayStillLand(r) } : {}),
+    ...(o.stage === "publish" && r.exitCode === 0 && r.classified.path.join(" ") === "approvals approve" && refusedOnApproval((r.json as { result?: unknown } | undefined)?.result) ? { refused: true } : {}),
     ...(heldRequest ? { heldRequest } : {}),
     ...signal,
   };
@@ -798,6 +802,17 @@ function heldApproval(stderr: string): string | undefined {
     error: z.object({ code: z.literal("approval_required"), details: z.object({ actionApprovalRequestId: z.string().regex(/^aar_[A-Za-z0-9]+$/) }) }),
   }).safeParse(parseJson(stderr));
   return held.success ? held.data.error.details.actionApprovalRequestId : undefined;
+}
+
+/** What Clay answered to an approved request it then refused to run (a 4xx in the request's `result`), as a failed call says it; null when it ran, or doesn't say. */
+export function refusedOnApproval(result: unknown): { exitCode: number; stderr: string } | null {
+  const r = z.object({ status: z.number().min(400).max(499).refine((s) => s !== 408), body: z.unknown() }).safeParse(result);
+  if (!r.success) return null;
+  const error = z.object({ error: z.object({ code: z.string().optional(), message: z.string() }).loose() }).safeParse(r.data.body);
+  // 400 and 422 are what the CLI answers as exit 2; any other refusal isn't about the request itself.
+  const invalid = r.data.status === 400 || r.data.status === 422;
+  const said = error.success ? error.data.error : { message: typeof r.data.body === "string" && r.data.body.trim() ? r.data.body.trim().slice(0, 400) : `Clay answered ${r.data.status} and gave no reason` };
+  return { exitCode: invalid ? 2 : 3, stderr: JSON.stringify({ error: { ...said, code: said.code ?? (invalid ? "validation_error" : `http_${r.data.status}`) } }) };
 }
 
 const AddedRows = z.object({ data: z.array(z.object({ id: z.string(), inputs: z.unknown() })) });
@@ -1641,7 +1656,7 @@ const draftWait = (o: ClayCallOptions): number => o.draftWaitMs ?? (o.stage !== 
 const whose = (o: ClayCallOptions, use: string, what = "*"): string => `${o.play ? refString(o.play) : "-"} ${o.stage} ${use} ${what}`;
 
 /** Whether a call that failed may still change something in Clay: no answer that says it was refused, held for approval, not paid for, or made on a draft that has changed (`conflict`). */
-const mayStillLand = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean =>
+export const mayStillLand = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean =>
   r.exitCode !== 0 && !definitelyNotAccepted(r) && !heldApproval(r.stderr) && ![...UNPAID, "conflict"].includes(clayErrorCode(r.stderr) ?? "");
 
 /** An edit's error without a clear answer, with what to do about it. Clay's own "retry" would send the edit twice. */
@@ -2630,7 +2645,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
 function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
   if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
   const play = loadPlay(o.factory, o.play);
-  if (play.deliverable !== "workflow" || play.stage !== "publish" || play.status !== "running" || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
+  if (play.deliverable !== "workflow" || play.stage !== "publish" || !(play.status === "running" || (o.restoresTested && ["blocked", "manual", "stopped"].includes(play.status))) || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
   if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
   const snap = snapshotOf(o.factory, o.play);
   if (!snap) return "snapshot.json is missing or was not written by the engine";

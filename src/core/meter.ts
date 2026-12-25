@@ -298,8 +298,8 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
   for (const [at, line] of lines.entries()) {
     if (at < first || first < 0) continue;
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
-    // It names the call, not the play.
-    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && call.answeredAt === undefined) call.cleared = at;
+    // It names the call, not the play. Only one that named no runs has it (ledger.ts, resolveInterruptedCall).
+    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && !call.answered) call.cleared = at;
     if (line.play !== play) continue;
     const ts = Date.parse(String(line.ts));
     // Build's allowance is one for the play: a test in the other mode uses one credit of it.

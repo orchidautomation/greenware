@@ -2206,7 +2206,8 @@ export class ClayTwin {
         const m = /^aar_twinpub(.+)$/.exec(pos[0] ?? "");
         const w = m ? s.workflows[`wf_${m[1]}`] : undefined;
         if (!w) return fail(6, "not_found", `No approval request ${pos[0]}`);
-        w.versions += 1;
+        // "Re-publishing an unchanged draft keeps its existing live version" (workflows publish --help).
+        if (!w.publishedSnapshotId || w.publishedSnapshotId !== w.snapshots[0]?.id) w.versions += 1;
         w.publishedSnapshotId = w.snapshots[0]?.id ?? null;
         for (const t of w.triggers) if (t.status === "draft") t.status = "live";
         return done(ok({ id: pos[0], decision: "approved", result: { body: { workflow: { id: w.id, name: w.name, publishedSnapshotId: w.publishedSnapshotId }, publishedVersion: { id: `ver_${w.versions}`, number: w.versions } } } }));
@@ -2225,7 +2226,8 @@ export class ClayTwin {
         }
         const { errors } = validateGraph(w);
         if (errors.length) return fail(2, "validation_error", `Cannot publish: ${errors[0]!.message}`);
-        w.versions += 1;
+        // "Re-publishing an unchanged draft keeps its existing live version" (workflows publish --help).
+        if (!w.publishedSnapshotId || w.publishedSnapshotId !== w.snapshots[0]?.id) w.versions += 1;
         w.publishedSnapshotId = w.snapshots[0]?.id ?? null;
         for (const t of w.triggers) if (t.status === "draft") t.status = "live";
         return done(

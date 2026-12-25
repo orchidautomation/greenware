@@ -57,10 +57,10 @@ export function clearGoLiveJournal(f: Factory, play: PlayState): void {
   rmSync(journalPath(f, play), { force: true });
 }
 
-function engineCall(f: Factory, play: PlayState) {
+function engineCall(f: Factory, play: PlayState, restoresTested?: true) {
   const client = loadClient(f, play.client);
   const read: Read = (args) => clayx(args, { factory: f, client, stage: "publish", play, mode: f.config.clay });
-  const write: Read = (args) => clayx(args, { factory: f, client, stage: "publish", play, mode: f.config.clay, engineGoLive: true });
+  const write: Read = (args) => clayx(args, { factory: f, client, stage: "publish", play, mode: f.config.clay, engineGoLive: true, ...(restoresTested ? { restoresTested } : {}) });
   return { read, write };
 }
 
@@ -153,6 +153,91 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   if (snaps.exitCode !== 0 || !latest) return `cannot read ${wf}'s snapshots after the go-live edits (exit ${snaps.exitCode})`;
   writeJson(journalPath(f, play), { ...journal, goLiveSnapshotId: latest });
   return { goLiveSnapshotId: latest, applied: back.applied };
+}
+
+/**
+ * Puts the tested values back where applyGoLive changed them, after Clay refused to publish and before Build gets the
+ * draft, or when a person reopens a gate from Publish (ORCHID-770): Verify tests the draft in test mode, and Build must
+ * never find it switched to live. Null when nothing the edits name still holds its go-live value, else why not. A step
+ * somebody deleted, or set to a third value, since then has nothing to put back: Build's checks name what it must hold.
+ */
+export function revertGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, review: string, edits: GoLiveEdit[], restoresTested?: true): string | null {
+  const journal = goLiveJournal(f, play, review);
+  if (!journal) return null;
+  const { read, write } = engineCall(f, play, restoresTested);
+  const wf = snap.workflowId;
+  const draft = readDraft(read, wf);
+  if (typeof draft === "string") return draft;
+  const live = (r: Target) => holds(r.body, r.edit.path, r.edit.to) && !holds(r.body, r.edit.path, r.edit.from);
+  const pending = new Map<string, Record<string, unknown>>();
+  for (const r of targetsNow(draft, edits, snap, journal).filter(live)) {
+    const key = `${r.kind}:${r.id}`;
+    const body = withValueAt(pending.get(key) ?? r.body, r.edit.path, valueAt(r.tested, r.edit.path)) as Record<string, unknown>;
+    pending.set(key, body);
+    const top = r.edit.path[0]!;
+    const input = JSON.stringify({ [top]: body[top] ?? null });
+    const sent = r.kind === "node" ? write(["workflows", "nodes", "update", wf, r.id, "--input", input]) : write(["workflows", "triggers", "update", r.id, "--input", input]);
+    if (sent.exitCode !== 0) return `Clay refused ${editLabel(r.edit)} (exit ${sent.exitCode}: ${sent.stderr.trim().slice(0, 200)})`;
+  }
+  const after = readDraft(read, wf);
+  if (typeof after === "string") return after;
+  const wrong = targetsNow(after, edits, snap, journal).filter((r) => live(r) || (pending.has(`${r.kind}:${r.id}`) && !holds(r.body, r.edit.path, r.edit.from)));
+  return wrong.length ? wrong.map((r) => `${editLabel(r.edit)} (${r.id}) reads back ${shown(r.body, r.edit.path)}, not ${show(r.edit.from)}`).join("; ") : null;
+}
+
+/**
+ * Where the draft differs from the tested one in what Publish edited, one line per value to set back, when the approval
+ * those edits ran under no longer covers the play's files: golive.md can't say any more which edits they were. [] when
+ * Publish edited nothing of this tested draft, or everything holds its tested value; a string when Clay couldn't be read.
+ */
+export function untestedValues(f: Factory, play: PlayState, snap: SnapshotRecord): string[] | string {
+  const p = journalPath(f, play);
+  const journal = existsSync(p) ? readJson(p, Journal) : null;
+  if (journal?.testedSnapshotId !== snap.snapshotId) return [];
+  const draft = readDraft(engineCall(f, play).read, snap.workflowId);
+  if (typeof draft === "string") return draft;
+  const said = (name: string, was: unknown, now: unknown) => changedValues(was, now).map((c) => `${name}: ${c.path.join(".")} is ${show(c.now)}, set it back to ${show(c.was)}`);
+  const content = (body: unknown) => Object.fromEntries(Object.entries(nodeContent(body as Record<string, unknown>)).filter(([k]) => k !== "incomingEdges" && k !== "outgoingEdges"));
+  return [
+    ...Object.entries(journal.nodes).flatMap(([id, was]) => {
+      const name = journal.draft?.[id]?.name ?? snap.draftNodes?.[id]?.name;
+      return draft.nodes.filter((n) => n.id === id || n.name === name).flatMap((n) => said(`"${n.name}" (${n.id})`, content(was), content(n.body)));
+    }),
+    ...draft.triggers.flatMap((t) => (snap.triggerSettings?.[t.id] ? said(`trigger ${t.id}`, stable(snap.triggerSettings[t.id]), stable(t.settings)) : [])),
+  ];
+}
+
+/** Each value that differs, by its path. An unset value and null are one, as in golive.md's own comparisons. */
+function changedValues(was: unknown, now: unknown, path: string[] = []): { path: string[]; was: unknown; now: unknown }[] {
+  if (isDeepStrictEqual(was ?? null, now ?? null)) return [];
+  if (!was || !now || typeof was !== "object" || typeof now !== "object" || Array.isArray(was) !== Array.isArray(now)) return [{ path, was, now }];
+  const a = was as Record<string, unknown>;
+  const b = now as Record<string, unknown>;
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].flatMap((k) => changedValues(a[k], b[k], [...path, k]));
+}
+
+interface Target {
+  edit: GoLiveEdit;
+  kind: "node" | "trigger";
+  id: string;
+  body: Record<string, unknown>;
+  /** It, or the step it was copied from, as tested. */
+  tested: unknown;
+}
+
+/** What each edit was applied to, as the draft holds it now: by id, so a renamed step is still found, and any other step that has its name by now. */
+function targetsNow(draft: DraftView, edits: GoLiveEdit[], snap: SnapshotRecord, journal: Journal): Target[] {
+  const triggers = signedTriggerNames(snap);
+  const nameOf = (id: string) => journal.draft?.[id]?.name ?? snap.draftNodes?.[id]?.name;
+  return edits.flatMap((edit): Target[] => {
+    const t = edit.target;
+    if (t.kind === "node") {
+      const id = Object.keys(journal.nodes).find((x) => nameOf(x) === t.name) ?? draft.nodes.find((n) => n.name === t.name && journal.nodes[n.id])?.id;
+      return id ? draft.nodes.filter((n) => n.id === id || n.name === t.name).map((n) => ({ edit, kind: "node", id: n.id, body: n.body, tested: journal.nodes[id] })) : [];
+    }
+    const id = t.name ? triggers.get(t.name) : undefined;
+    return draft.triggers.filter((x) => (!snap.triggerSettings || snap.triggerSettings[x.id]) && (t.name ? x.id === id : x.triggerType === t.triggerType)).map((x) => ({ edit, kind: "trigger", id: x.id, body: x.settings, tested: snap.triggerSettings?.[x.id] }));
+  });
 }
 
 /**

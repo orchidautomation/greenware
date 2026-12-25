@@ -200,6 +200,34 @@ export const PlayState = z.object({
    */
   unruled: z.array(Unruled).optional(),
   /**
+   * The last draft Clay refused to publish (ORCHID-770), kept until a version is published: Gate B says why it asks
+   * again and what changed, a version that lands late is looked for, and the same refusal twice stops for a person.
+   */
+  publishRefused: z.object({
+    at: z.string(),
+    workflowId: z.string(),
+    snapshotId: z.string(),
+    reasons: z.array(z.string()),
+    /** Clay gave the same reason for the draft before this one. */
+    repeated: z.boolean().optional(),
+    /** The refused draft as Build recorded it. */
+    draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+    triggers: z.record(z.string(), z.string()).optional(),
+  }).optional(),
+  /**
+   * Clay refused this draft and the play couldn't leave Publish yet (ORCHID-770): another publish of it could still go
+   * live, or a read or the restore of golive.md's tested values failed. Publish goes on from here, and doesn't publish
+   * again to hear it twice; after a refusal about access it does, and this only keeps Clay's reasons for a reopening.
+   */
+  refusalWaits: z.object({
+    snapshotId: z.string(),
+    /** The Gate B approval it was published under. */
+    approvedAt: z.string(),
+    failure: z.string(),
+    about: z.enum(["draft", "unnamed", "argument", "access"]),
+    reasons: z.array(z.string()),
+  }).optional(),
+  /**
    * Build could only finish on a new plan, so the play went back to Plan by itself (ORCHID-739). That happens once: while
    * this is on record, the next plan Build can't finish on stops for a person. `kept` is what the person had already
    * said at Gate A and is not asked for again, until they decide on the play once more; `unseen` until they have decided the gate the new plan came back to.

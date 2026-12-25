@@ -86,6 +86,12 @@ Run and watch
       advance every ready play, or one
       (--detach needs one). Without one, a play whose idea names another client
       is left and named: only gw run <client>/<play> starts it
+  gw resume [--detach] [--json]
+      after a reboot: go on with every play whose run died
+      (the machine went down, gw was killed, a terminal closed). Leaves, with
+      the reason, plays that are running, that wait for you, that you stopped
+      and that nobody started. One at a time, --detach in the background;
+      a damaged play is named and never run
   gw status [<client>] [--json [--full]] [--watch]
       the board: every play and what it's waiting on
       --json: one compact item per play with its next step; --full: every play's
@@ -1116,6 +1122,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;
+    }
+    case "resume": {
+      const { resumeCommand } = await import("./resume.ts");
+      return resumeCommand(f, io, p.bool("detach"));
     }
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
@@ -2324,7 +2334,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
-    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...readLedger(f, cid).interrupted.map((c) => c.callId)] }) });
+    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
       io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });

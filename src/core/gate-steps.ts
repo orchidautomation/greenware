@@ -425,9 +425,10 @@ function differences(then: Review, now: Reading): string[] {
  * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
  * that review counts. Without one it is the last review a person opened, or, when nobody opened one, the reading the
  * play reached the gate with, unless that one held something a person has to be shown first. A refusal is itself a new
- * review: what changed, the whole list, and the hash that approves it.
+ * review: what changed, the whole list, and the hash that approves it. `first`: nobody was ever shown one, so nothing
+ * is known to have changed.
  */
-export function refusedSteps(f: Factory, play: PlayState, files: string, expected?: string): { changed: string[]; list: DraftSteps; hash: string } | null {
+export function refusedSteps(f: Factory, play: PlayState, files: string, expected?: string): { first: boolean; changed: string[]; list: DraftSteps; hash: string } | null {
   const now = readNow(f, play);
   if (!now) return null;
   const before = kept(f, play);
@@ -441,7 +442,8 @@ export function refusedSteps(f: Factory, play: PlayState, files: string, expecte
   shown(f, play, now, hash);
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
   const changed = basis ? differences(basis, now) : [];
-  return { changed: changed.length ? changed : [expected === undefined ? "nobody has been shown these steps yet" : "Greenware has no record of a review with that hash"], list: now.list, hash };
+  const first = expected === undefined && !saw && !changed.length;
+  return { first, changed: changed.length || first ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash };
 }
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
