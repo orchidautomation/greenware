@@ -14,6 +14,7 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
+import { offerOnce } from "../core/record-git.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -139,6 +140,19 @@ Run and watch
   gw export <client>/<play> [--status completed] [--table t_ID]
       the play's results as deliverables/results.csv
       (its [GREENWARE] result node, from Clay's run export)
+  gw save [<client>/<play>] [--all] [--json]
+      where plays are saved, and each play's pull request
+      with a play: save it now, as gw does by itself when its idea is accepted,
+      at Gate A, at Gate B and when it is published; --all: every play
+  gw save --to github --repo <owner/name> [--create]
+      choose a private GitHub repository to save plays to
+      a branch per play and a draft pull request from Gate A on, which gw never
+      merges. --create makes the repository, private
+  gw save --to computer
+      choose to save plays to git on this computer only
+  gw save --pull | --files
+      bring the main branch up to date after merging, or save the factory's own
+      files (factory.yaml, blueprints, client files) as one pull request
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
       one reader's brief of the play, opening with its data flow
@@ -1015,6 +1029,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         r.close();
       }
     } else await offerPaneTrust(f.root, f.config.runner, null, console.log);
+    console.log(dim("  AGENTS.md there is the map for any agent. gw can save every play to git: gw save"));
     console.log(nextLine("gw client add <id> --domain <company.com>", "or gw start for a guided setup"));
     return 0;
   }
@@ -1387,6 +1402,10 @@ async function main(argv: string[], io: Io): Promise<number> {
         console.log(client !== undefined ? `No plays for ${client} yet.` : "No plays yet.");
         console.log(clients.length ? nextLine(`gw idea ${clients.length === 1 ? clients[0] : "<client>"} "<raw idea>"`) : nextLine("gw client add <id> --domain <company.com>", "add a client first"));
       }
+      if (process.stdout.isTTY && !io.json && !p.bool("full")) {
+        const offer = offerOnce(f);
+        if (offer) console.log(dim(`\n${wrap(offer, termWidth()).join("\n")}`));
+      }
       return damaged.length || unverified.length ? 1 : 0;
     }
     case "show":
@@ -1418,6 +1437,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         console.log(nextLine(forPerson(x.command)));
       }
       return 0;
+    }
+    case "save": {
+      // Where plays are saved, and saving one by hand (ORCHID-753).
+      const { cmdSave } = await import("./save.ts");
+      return cmdSave(f, io, { play: p.positional[0] ? existingPlay(f, p.positional[0]) : undefined, to: p.str("to"), repo: p.str("repo"), create: p.bool("create"), all: p.bool("all"), pull: p.bool("pull"), files: p.bool("files") });
     }
     case "brief": {
       // One reader's brief of a play (ORCHID-279).

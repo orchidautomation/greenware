@@ -10,6 +10,7 @@ import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
+import { lessonsUsed, nextTimeLines } from "./next-time.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
@@ -315,10 +316,11 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...questionLines(f, play), ...lessonsUsed(f, play).map((x) => ({ text: `Builds on lesson ${x.id}: ${x.text}` })), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
+  const next = nextTimeLines(f, play, { a: loadApproval(f, play, "A"), b: null }).map((text): ReviewLine => ({ text }));
+  return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report), ...plainLines(next)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

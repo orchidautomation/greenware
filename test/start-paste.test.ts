@@ -82,6 +82,12 @@ async function shell(f: Factory) {
 
 const START = `bun ${join(SRC, "cli", "main.ts")} start`;
 const LAST = "in your own words (blank to stop here) › ";
+/** To the last question, past the one about where plays are saved: "not now". */
+async function toLast(sh: Awaited<ReturnType<typeof shell>>): Promise<number> {
+  await sh.says("(blank: not now) › ");
+  sh.type("\r");
+  return sh.says(LAST);
+}
 const LINES = ["Lookalikes of closed won, over $50M", "touch RAN", "", "  - route to `AE` owned 日本語"];
 
 for (const [name, before, after] of [["a terminal that marks a paste", PASTE, END], ["one that doesn't", "", ""]] as const) {
@@ -89,7 +95,7 @@ for (const [name, before, after] of [["a terminal that marks a paste", PASTE, EN
     const f = factory(true);
     const sh = await shell(f);
     sh.type(`${START}\r`);
-    await sh.says(LAST);
+    await toLast(sh);
     sh.type(`${before}${LINES.join("\r")}${after}\r`);
     await sh.says("ready$ ", await sh.says("Everyday commands"));
     await sh.ranNothing();
@@ -114,7 +120,7 @@ test("lines pasted at an earlier question never answer the next one", async () =
 test("Ctrl-C with a paste still coming in: gw ends and the shell runs none of it", async () => {
   const sh = await shell(factory(true));
   sh.type(`${START}\r`);
-  const asked = await sh.says(LAST);
+  const asked = await toLast(sh);
   sh.type("half an idea\u0003touch RAN\rtouch RAN\r");
   await sh.says("ready$ ", asked);
   await sh.ranNothing();

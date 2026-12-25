@@ -977,6 +977,11 @@ export const FactoryConfig = configObject({
     .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
   /** Notices when a play waits for a person or stops (notice-channels.ts). Unset is on, except in a `scripted` factory. */
   notices: configObject({ desktop: z.boolean().optional(), slack: z.boolean().optional() }).optional(),
+  /**
+   * Where gw saves each play as it passes its milestones (record-git.ts): git on this computer only, or a private GitHub
+   * repository too (`github.com/<owner/name>`). Unset until a person chooses with `gw save --to`: nothing is saved to git.
+   */
+  saves: configObject({ to: z.enum(["computer", "github"]), repository: z.string().regex(/^[a-z0-9.-]+\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/).optional() }).optional(),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
 

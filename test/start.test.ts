@@ -58,7 +58,7 @@ test("gw start: a first run goes from nothing to a ready client and a first play
   let demos = 0;
   const log: string[] = [];
   const code = await runStart({
-    asker: answers(["", join(home, "factory"), "acme.com", "", "", "", "", "1"]),
+    asker: answers(["", join(home, "factory"), "acme.com", "", "", "", "", "", "1"]),
     log: (l) => log.push(l),
     hasClaude: () => true,
     hasClay: () => true,
@@ -116,9 +116,9 @@ test("gw start records completed live setup after checking the pinned Clay login
   const previous = process.env.GW_CLAY_BIN;
   process.env.GW_CLAY_BIN = bin;
   try {
-    const asker = answers([""]);
+    const asker = answers(["", ""]);
     expect(await runStart({ asker, log: () => {}, hasClaude: () => true, hasClay: () => true, hasHerdr: () => false })).toBe(0);
-    expect(asker.asked).toEqual([expect.stringContaining("the play in your own words")]);
+    expect(asker.asked).toEqual([expect.stringContaining("1 or 2 (blank: not now)"), expect.stringContaining("the play in your own words")]);
     expect(existsSync(join(f.root, ".greenware", "onboarded"))).toBe(true);
   } finally {
     if (previous === undefined) delete process.env.GW_CLAY_BIN;
@@ -348,7 +348,7 @@ test("gw start: proposed standards that hold a password are not accepted, and it
   const home = tmp();
   const log: string[] = [];
   const code = await runStart({
-    asker: answers(["", join(home, "factory"), "acme.com", "", "", "", "", "1"]),
+    asker: answers(["", join(home, "factory"), "acme.com", "", "", "", "", "", "1"]),
     log: (l) => log.push(l),
     hasClaude: () => true,
     hasClay: () => true,

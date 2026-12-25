@@ -247,3 +247,40 @@ export function hideOldLogs(f: Factory): string[] {
   if (cleaned) lines.push(`  Commit ${cleaned === 1 ? "that event log" : "those event logs"}; what git already recorded stays in its history`);
   return lines;
 }
+
+/** Pictures and PDFs a play may hold. Any other file that isn't text can't be read for private data, so gw doesn't commit it by itself. */
+const PICTURE = /\.(?:png|jpe?g|gif|webp|pdf)$/i;
+
+/**
+ * The same rules for files gw is about to commit by itself (core/record-git.ts), on the very bytes it will commit.
+ * `files` are the ones a factory's .gitignore lets in, an old event log without its private data; `refused` says which
+ * file git shouldn't have, and why.
+ */
+export function readyToCommit(files: readonly { path: string; bytes: Buffer }[]): { files: { path: string; bytes: Buffer }[]; refused: { path: string; why: string }[] } {
+  const ignored = matchesIgnores(files.map((x) => x.path));
+  const ready: { path: string; bytes: Buffer }[] = [];
+  const refused: { path: string; why: string }[] = [];
+  for (const { path, bytes } of files) {
+    if (ignored.has(path)) continue;
+    const log = LOG.test(path);
+    if (bytes.length > (log ? LOG_MAX : READ_MAX)) {
+      refused.push({ path, why: "is too large to check for private data" });
+      continue;
+    }
+    if (bytes.includes(0)) {
+      if (PICTURE.test(path)) ready.push({ path, bytes });
+      else refused.push({ path, why: "isn't text, so it can't be checked for private data" });
+      continue;
+    }
+    const text = bytes.toString("utf8");
+    if (log) {
+      const clean = cleanLog(text).text;
+      ready.push({ path, bytes: clean === text ? bytes : Buffer.from(clean) });
+      continue;
+    }
+    const why = holdsPrivate(path, text);
+    if (why) refused.push({ path, why: `holds ${why}` });
+    else ready.push({ path, bytes });
+  }
+  return { files: ready, refused };
+}

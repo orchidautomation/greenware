@@ -7,6 +7,7 @@ import { snapshotOf } from "./checks.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { appendEvent, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
+import { saveMilestone } from "./record-git.ts";
 import type { ClientConfig } from "./schemas.ts";
 
 export interface PersonActionOptions {
@@ -169,6 +170,7 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean): string[]
     }
     setStatus(f, play, "retired", `Retired by ${by}${left.length ? `; ${left.length} resource(s) left in Clay` : ""}`);
     appendEvent(f, ref, "note", { retirement: { confirmedBy: by, actions: writes.map((w) => w.args) } });
+    saveMilestone(f, ref, "retired");
     return [
       ...lines,
       ...left,

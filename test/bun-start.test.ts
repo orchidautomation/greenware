@@ -430,6 +430,8 @@ const OTHER_PROGRAMS: Record<string, string> = {
   "src/herdr/herdr-config.ts: spawnSync(bin)": "herdr",
   "src/herdr/maestro-settings.ts: spawnSync(herdrBin())": "herdr",
   "src/herdr/version.ts: spawnSync(bin)": "herdr",
+  "src/core/safe-git.ts: spawnSync(bin)": "git, gh: in gw's private git folder, with the factory's hooks and settings off",
+  'src/core/save-choice.ts: Bun.spawnSync(["git", "init", "--quiet", "--initial-branch=main", "--template=", root])': "git, for a folder that has no repository yet",
   "src/runner/headless.ts: spawnSync(bin)": "claude",
   "src/runner/headless.ts: spawn(bin)": "claude, in the play folder it works in",
 };

@@ -1,0 +1,146 @@
+/**
+ * A pretend GitHub for the saves gw makes by itself (ORCHID-753): a bare repository on this disk, reached because the
+ * person's own git settings (GIT_CONFIG_GLOBAL) send https://github.com/<owner/name>.git to it, and a `gh` on PATH that
+ * answers from one JSON file. The product has no switch for tests: it runs the git and gh it finds.
+ */
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Factory, loadFactory } from "../src/core/factory.ts";
+
+export const REPOSITORY = "github.com/acme-gtm/factory";
+
+export interface GitHubState {
+  login: string | null;
+  /** No network: every call fails the way gh says it. */
+  offline?: boolean;
+  /** GitHub's free plan: a private repository takes no draft. */
+  noDrafts?: boolean;
+  repos: Record<string, { private?: boolean; visibility?: string; full_name: string; default_branch: string }>;
+  pulls: { number: number; html_url: string; state: string; merged_at: string | null; title: string; body: string; head: string; base: string; draft: boolean }[];
+  calls: string[];
+}
+
+const GH = `#!${process.execPath}
+const { readFileSync, writeFileSync, mkdirSync } = require("node:fs");
+const { spawnSync } = require("node:child_process");
+const file = process.env.FAKE_GITHUB;
+const s = JSON.parse(readFileSync(file, "utf8"));
+const args = process.argv.slice(2);
+const end = (code, out, err) => { writeFileSync(file, JSON.stringify(s, null, 2)); if (out) process.stdout.write(out); if (err) process.stderr.write(err + "\\n"); process.exit(code); };
+s.calls.push(args.join(" "));
+if (args[0] === "auth") end(0, "username=x\\npassword=fake\\n");
+if (s.offline) end(1, "", "error connecting to api.github.com\\ncheck your internet connection or https://githubstatus.com");
+if (!s.login) end(4, "", "To get started with GitHub CLI, please run:  gh auth login");
+if (args[0] === "repo" && args[1] === "create") {
+  const name = args[2].split("/").slice(-2).join("/");
+  if (!args.includes("--private")) end(1, "", "the test's gh only makes private repositories");
+  s.repos[name] = { private: true, visibility: "private", full_name: name, default_branch: "main" };
+  spawnSync("git", ["init", "--quiet", "--bare", "--initial-branch=main", process.env.FAKE_BARE]);
+  end(0, "https://github.com/" + name + "\\n");
+}
+const at = (flag) => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
+const path = args.at(-1);
+const method = at("--method") || "GET";
+if (path === "user") end(0, JSON.stringify({ login: s.login }));
+const m = /^repos\\/([^/]+\\/[^/?]+)(?:\\/(.*))?$/.exec(path);
+const repo = m && s.repos[m[1]];
+if (!repo) end(1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)");
+if (!m[2]) end(0, JSON.stringify(repo));
+const body = args.includes("--input") ? JSON.parse(readFileSync(0, "utf8")) : null;
+if (method === "GET" && m[2].startsWith("pulls?")) {
+  const head = new URLSearchParams(m[2].slice(6)).get("head").split(":")[1];
+  end(0, JSON.stringify(s.pulls.filter((p) => p.head === head)));
+}
+if (method === "POST" && m[2] === "pulls") {
+  if (body.draft && s.noDrafts) end(1, '{"message":"Validation Failed"}', "gh: Draft pull requests are not supported in this repository. (HTTP 422)");
+  const n = s.pulls.length + 1;
+  const p = { number: n, html_url: "https://github.com/" + m[1] + "/pull/" + n, state: "open", merged_at: null, title: body.title, body: body.body, head: body.head, base: body.base, draft: body.draft };
+  s.pulls.push(p);
+  end(0, JSON.stringify(p));
+}
+if (method === "PATCH") {
+  const p = s.pulls.find((x) => m[2] === "pulls/" + x.number);
+  Object.assign(p, body);
+  end(0, JSON.stringify(p));
+}
+end(1, "", "gh: the test's gh doesn't know " + args.join(" "));
+`;
+
+/** The person's computer and GitHub, in one temporary folder. Sets PATH and git's settings for this process; `close` puts them back. */
+export class PretendGitHub {
+  readonly dir = mkdtempSync(join(tmpdir(), "gw-save-test-"));
+  readonly bare = join(this.dir, "github.git");
+  private readonly before: Record<string, string | undefined> = {};
+
+  constructor(opts: { repo?: boolean; commit?: boolean } = {}) {
+    const bin = join(this.dir, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "gh"), GH);
+    chmodSync(join(bin, "gh"), 0o755);
+    const settings = join(this.dir, "gitconfig");
+    writeFileSync(settings, `[user]\n\tname = Sam Reed\n\temail = sam@agency.example\n[url "file://${this.bare}"]\n\tinsteadOf = https://github.com/acme-gtm/factory.git\n[protocol "file"]\n\tallow = always\n`);
+    const env: Record<string, string | undefined> = { PATH: `${bin}:${process.env.PATH}`, FAKE_GITHUB: join(this.dir, "github.json"), FAKE_BARE: this.bare, GIT_CONFIG_GLOBAL: settings, GIT_CONFIG_NOSYSTEM: "1", GREENWARE_STATE_DIR: join(this.dir, "state") };
+    for (const [k, v] of Object.entries(env)) {
+      this.before[k] = process.env[k];
+      process.env[k] = v;
+    }
+    this.write({ login: "sam", repos: {}, pulls: [], calls: [] });
+    if (opts.repo !== false) {
+      this.git(["init", "--quiet", "--bare", "--initial-branch=main", this.bare]);
+      this.set((s) => (s.repos["acme-gtm/factory"] = { private: true, visibility: "private", full_name: "acme-gtm/factory", default_branch: "main" }));
+    }
+  }
+
+  get state(): GitHubState {
+    return JSON.parse(readFileSync(join(this.dir, "github.json"), "utf8")) as GitHubState;
+  }
+  private write(s: GitHubState): void {
+    writeFileSync(join(this.dir, "github.json"), JSON.stringify(s));
+  }
+  set(change: (s: GitHubState) => unknown): void {
+    const s = this.state;
+    change(s);
+    this.write(s);
+  }
+
+  /** git, or an error with what it said. */
+  git(args: string[], cwd = this.dir): string {
+    const r = Bun.spawnSync(["git", ...args], { cwd, env: process.env });
+    if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
+    return r.stdout.toString();
+  }
+  /** The files a branch on GitHub holds. */
+  files(branch: string): string[] {
+    return this.git(["ls-tree", "-r", "--name-only", branch], this.bare).trim().split("\n");
+  }
+  /** What a branch changes against main, as its pull request shows it. */
+  changed(branch: string): string[] {
+    return this.git(["diff", "--name-only", `main...${branch}`], this.bare).trim().split("\n").filter(Boolean);
+  }
+  file(branch: string, path: string): string {
+    return this.git(["show", `${branch}:${path}`], this.bare);
+  }
+  branches(): string[] {
+    return this.git(["for-each-ref", "--format=%(refname:short)", "refs/heads"], this.bare).trim().split("\n").filter(Boolean);
+  }
+  /** Merges a branch into main the way a person would on GitHub. */
+  merge(branch: string): void {
+    const at = mkdtempSync(join(this.dir, "merge-"));
+    this.git(["clone", "--quiet", this.bare, at]);
+    this.git(["merge", "--quiet", "--no-ff", "-m", `Merge ${branch}`, `origin/${branch}`], at);
+    this.git(["push", "--quiet", "origin", "main"], at);
+    this.set((s) => s.pulls.filter((p) => p.head === branch && p.state === "open").forEach((p) => Object.assign(p, { state: "closed", merged_at: "2026-01-02T03:04:05Z" })));
+  }
+
+  close(): void {
+    for (const [k, v] of Object.entries(this.before)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    if (existsSync(this.dir)) rmSync(this.dir, { recursive: true, force: true });
+  }
+}
+
+/** The factory as a new gw process would load it. */
+export const reload = (f: Factory): Factory => loadFactory(f.root);

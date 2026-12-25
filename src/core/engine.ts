@@ -57,6 +57,7 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, re
 import { personsWords } from "./open-decisions.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { saveMilestone } from "./record-git.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
@@ -1624,11 +1625,14 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
     }
     const held = play.status === "ready" || play.status === "gate" ? holdLegacyContract(f, play) : null;
     if (held) return held;
+    // Its idea is accepted: nothing asks which client it is for, and its first stage may start.
+    if (play.status === "ready" && !play.attempts.length) saveMilestone(f, ref, "idea");
     for (let step = 0; step < (opts.maxSteps ?? 20); step++) {
       if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
       try {
         const resumed = resumeAnsweredClarify(f, play);
         play = resumed ?? (await runStageHeld(f, ref, opts, run));
+        if (play.status === "done") saveMilestone(f, ref, "done");
       } catch (e) {
         return blockOnEngineError(f, ref, run, e);
       }

@@ -14,6 +14,7 @@ import { syncClayAssets } from "./clay-maintenance.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
 import { gwProcess } from "./drive.ts";
+import { askWhereToSave } from "./save.ts";
 import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
 import { type TtyAsker, ttyAsker } from "./tty.ts";
 import { saidYes, yesOr } from "./yes.ts";
@@ -262,6 +263,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     log(done(`${cid} is ready for plays`));
     for (const l of holdoutsOffer(f, cid)) log(dim(`  ${l}`));
     factoryOnboarded(f);
+    // Asked here, so the first commit holds the client's files too.
+    f = await askWhereToSave(f, ask, log);
 
     // 5. First play
     log(bold("\n5. Your first play"));

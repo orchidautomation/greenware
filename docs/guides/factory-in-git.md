@@ -5,7 +5,105 @@ description: "Version your factory folder in its own private repository: what gw
 
 Your factory folder (for example `~/factory`) is worth versioning, because play artifacts are your audit trail ("what did we approve, and why?"). Keep it in its **own private repo**. It holds client context, so never make it public.
 
-## Put your factory in a private repo
+## Let gw save every play
+
+Choose once where plays are saved. `gw start` asks, and `gw save` shows the choice and lets you change it. Until you choose, `gw` commits nothing and sends nothing.
+
+1. **A private GitHub repository, with a pull request per play** (recommended). It needs `git`, and `gh` signed in (`gh auth login`).
+2. **This computer only:** the same branches, in the factory's own git repository. Nothing is sent.
+
+```text
+$ gw save --to github --repo acme-gtm/factory
+✓ Made the factory folder a git repository
+✓ Committed the factory as it is now, on main
+✓ Pushed it to github.com/acme-gtm/factory
+✓ Plays are saved to acme-gtm/factory from now on
+✓ Each has its own branch, and a draft pull request from Gate A on. You merge it
+```
+
+If the repository isn't there yet, add `--create` and `gw` makes it, private. If your factory folder has commits of its own and the repository is empty, `gw` prints the one `git push` for you to run first: it doesn't send history it never checked. Plays already there when you choose are saved at their next milestone, or all at once with `gw save --all`.
+
+### What happens at each milestone
+
+`gw` commits the play to its own branch, `greenware/<client>/<play>`:
+
+| When | Commit | On GitHub |
+|---|---|---|
+| Its idea is accepted | `acme/lookalikes-01: idea accepted` | the branch |
+| You approve Gate A | `acme/lookalikes-01: Gate A approved` | a draft pull request opens |
+| You approve Gate B | `acme/lookalikes-01: Gate B approved` | the pull request is brought up to date |
+| It is published and documented | `acme/lookalikes-01: published and documented` | the same |
+
+```text
+$ gw approve acme/lookalikes-01 --gate A --no-run
+✓ Approved Gate A for acme/lookalikes-01
+Saved: pull request https://github.com/acme-gtm/factory/pull/1
+acme/lookalikes-01 is ready to run Build: Gate A approved
+next: ready to run; stages take minutes, so detach and wait → gw run acme/lookalikes-01 --detach
+```
+
+The pull request is written from the play's own files: what it does, who it is for, what it costs, who approved what, what was tested and what wasn't, and what was learned. You can change its title; `gw` rewrites its text. GitHub has no draft pull requests in a free account's private repositories, so there it is a normal one whose title starts with `Draft:`.
+
+`gw` commits beside your work, never in it. Your branch, your changed files and what you have staged stay as they are, and a commit holds only that play's files plus what its Gate B added for the client. It never saves while a stage runs.
+
+### After you merge one
+
+`gw` never merges. Merge a play's pull request when it is published, so `main` shows what is approved and live. Then:
+
+```text
+$ gw save --pull
+✓ main is up to date: every file was here already
+✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/1, merged
+✓ acme/lookalikes-02  Saved: pull request https://github.com/acme-gtm/factory/pull/2
+```
+
+Use it instead of `git pull`, which stops because a merged play's files are already in your folder. It also brings the pull requests still open up to date. Two open plays of one client can both add to that client's answers and audiences, so GitHub may show a conflict on the second after you merge the first: this clears it.
+
+A client's own files (`CLAUDE.md`, standards, decisions), `factory.yaml` and blueprints are yours to change, so no milestone sends them. `gw save --files` puts them in one pull request of their own. Drafts you haven't taken yet (`*.proposed.*`, `blueprint.draft.md`, `scrub-report.md`) are left out.
+
+### For next time
+
+Before you approve Gate B, `gw show` lists what this play leaves for the client's later ones, each with the file that keeps it. Approving Gate B accepts the list; there is no extra step.
+
+```text
+  For next time: approving Gate B also keeps these for acme's later plays:
+  choice: crm.customer.flag: suppression_check (t_suppress) status customer [answers.md]
+  audience: source: audseg_closedwon45d (Closed-won last 45d) (recipe closed-won-45d: the client's
+  saved closed-won cut, reused as is) [audiences.md]
+  correction: Sent back at Gate A: "Leave out companies under 50 people, they never renew" → redone
+  and shown again at the gate (2026-12-25) [lessons/lookalikes-01.md]
+```
+
+Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one file per play. Every later play for the client reads them, and says which it used: Gate A prints `Builds on lesson lookalikes-01#2: …`, and its pull request names it too. Delete a line that no longer holds. This works whether or not plays are saved to git.
+
+### The map for other agents
+
+`gw init` writes `AGENTS.md`, and a `CLAUDE.md` that points to it: where things are, which files are signed and must not be edited, how to find similar plays, and how commits and pull requests work here. Choosing where to save writes them for an older factory. A file you already have is never replaced. `index/<client>/<play>.md` is one short page per play, so an agent with only the repository can answer what is live for a client, why it was built that way and what to reuse:
+
+```text
+# acme/lookalikes-01
+
+- Now: live: workflow wf_8f2 published on 2026-12-25
+- Client: Acme (acme)
+- Does: Weekly net-new lookalike accounts from recent closed-won, approved by AEs before outreach
+- Cost: 13 credits (5 data + 8 action), the mean of 3 completed test runs; about 423 credits a month at the plan's 33 runs a month
+- Tested: 4 of 4 checks passed on 3 real records
+- For next time: 2 lessons in `clients/acme/lessons/lookalikes-01.md`
+```
+
+### What it refuses
+
+- **Private data.** Every file is checked before each commit for logins, keys, contact lists and the signing secret, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it.
+- **A repository that isn't private.** `gw` asks GitHub before every push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
+- **A repository you didn't choose on this computer.** `factory.yaml` holds the choice, but a factory copied from someone else can't send your plays anywhere until you run `gw save --to github` yourself.
+- **Anything planted in the folder's git settings.** Hooks, filters, credential helpers and remotes in the factory's own `.git` are not used for these saves.
+- **Replacing work.** `gw` never force-pushes. Commits a colleague adds to a play's branch are kept, and if they changed the play's files, `gw` stops and names the file.
+
+A save that fails never stops the play. `gw inbox` lists it as `unsaved` with the reason, and `gw` tries again at the next milestone, or when you run `gw save <client>/<play>`. [Every reason and its fix](/reference/troubleshooting#not-saved-yet-a-play-isnt-in-git-or-on-github).
+
+## Put your factory in a private repo yourself
+
+`gw save --to github` does this for you. By hand:
 
 ```bash
 cd ~/factory && git init && git add -A && git commit -m "factory: initial"
@@ -62,6 +160,7 @@ Commit everything else. In a factory with a few clients and plays, that's:
 | `clients/<id>/CLAUDE.md`, `functions.md`, `functions.json` | client context and the function shortlist |
 | `clients/<id>/standards.*`, `decisions.*`, `answers.*` | always-on rules, decisions in force, and precedent from earlier plays |
 | `clients/<id>/workspace.json`, `resources.json` | workspace facts, and everything Greenware created in the workspace |
+| `clients/<id>/lessons/<play>.md`, `index/<client>/<play>.md`, `AGENTS.md`, `CLAUDE.md` | what each play taught, one page per play, and the map for agents ([above](#let-gw-save-every-play)) |
 | `clients/<id>/research/` | onboarding's brief and the summaries it drew on (deal stages, activity, signals) |
 | `plays/<client>/<play>/` | every artifact: `idea.md`, `breakdown.*`, `questions.*`, `research.md`, `requirements.*`, `spec.md`, `contract.json`, `plan.md`, `workflow*.mmd`, `prereqs.json`, `build.*`, `build/graph.json`, `verification.*`, `audit.*`, `published.json`, `deliverables/` (without its CSVs and `results.json`), `events.jsonl`, `state.json` and the signed `approvals/` |
 
@@ -95,7 +194,7 @@ Three kinds of file are neither ignored nor ready to commit as they are:
 To check one path, use `git check-ignore -v <path>`. It prints the rule that keeps the path out, or nothing if git would commit it.
 
 **Habits that work:**
-- **Commit at milestones, not stages:** "acme: champion-job-change Gate A approved", "… published v1".
+- **Commit at milestones, not stages** ("acme: champion-job-change Gate A approved"), or [let gw do it](#let-gw-save-every-play).
 - **Commit before switching machines, and copy the secret yourself** (the same steps as [a teammate joining](#a-teammate-joins)). Plays are just folders, but the engine signs each play's `state.json` and approvals with `.greenware/secret`, which is gitignored, so `git pull` alone gives the other machine plays it refuses to run. Copy `.greenware/secret` across by a secure channel (never through git), and put it in place before running any `gw` command there: a command that signs something first (`gw idea`, say) makes a secret of its own, which doesn't match. Until it's in place, `gw status` and `gw doctor` flag every play as unable to run, and `gw show` says the secret is missing. Don't run the same play on two machines at once.
 - **Your own edits to `CLAUDE.md` or `functions.md` are normal commits.** Greenware never overwrites them; it writes `*.proposed.*` files for you to diff.
 - **If a client leaves,** archive the client folder in git history, delete `clients/<id>/` and `plays/<id>/` from the working tree, and remove its Clay login. While either folder is there, `gw client add <id>` refuses that id, so the next client can't inherit them.
@@ -126,7 +225,7 @@ acme: outreach.sequencer = instantly (human, 2026-12-24). Every stage reads it f
 It refuses, changing nothing, when:
 
 - the factory isn't a git repo, has no commits yet, or HEAD is detached (switch to the branch the pull request should go into);
-- the working tree has uncommitted or untracked changes, so the branch would hold more than this change (commit or stash them first);
+- the working tree has uncommitted or untracked changes, so the branch would hold more than this change (commit or stash them first). Plays that `gw` keeps on branches of their own don't count;
 - git has no name and email for you;
 - the repo's `.gitignore` doesn't keep `clients/<id>/.clay/` (the Clay login) out.
 
