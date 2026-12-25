@@ -105,6 +105,9 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
     expect(errors('- node "Mode" run_mode: "test" → "test"\n')).toMatch(/same value/);
     expect(errors('- node "Mode" a: {"b":1} → {"b":2}\n- node "Mode" a.b: 1 → 2\n')).toMatch(/lines 1 and 2 edit the same value/);
     expect(errors("# Go-live\n\nNothing to change.\n")).toMatch(/names no edit/);
+    // The planner can't delete the file, so it can say there is nothing.
+    for (const none of ["", "none\n", "# Go-live\n\nNone.\n"]) expect(parseGoLive(none)).toEqual({ edits: [], errors: [] });
+    expect(errors("none of the triggers change\n")).toMatch(/names no edit/);
   });
 
   test("a trigger edit can name one of two triggers of the same type, and the engine checks the name (ORCHID-431)", () => {

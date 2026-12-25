@@ -109,7 +109,7 @@ export function inventoryCandidate(
     return { error: `${role.role} candidate ${id} ("${found.audience.name}") is a ${found.entityType} audience, but the ${role.role} role needs ${role.entityType}: refused before any count (an entity-type mismatch can't be reused or remixed)` };
   }
   const a = found.audience;
-  if (a.filter === undefined || a.filter === null) return { error: `${role.role} candidate ${id} ("${a.name}") has no saved filter in workspace.json, so its predicates can't be compared; run gw client refresh` };
+  if (a.filter === undefined || a.filter === null) return { error: `${role.role} candidate ${id} ("${a.name}") has no saved filter in workspace.json, so its predicates can't be compared; leave it out of the candidates. It counts again once a person has refreshed the workspace (gw client refresh)` };
   const { missing, extra, shared } = predicateDiff(role.target, a.filter);
   const verdict = !missing.length && !extra.length ? "reuse" : "remix";
   if (verdict === "remix" && shared === 0 && filterPredicates(role.target).length > 0) {

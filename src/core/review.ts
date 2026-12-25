@@ -18,7 +18,7 @@ import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
-import { currentRulings } from "./rulings.ts";
+import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
 import { type DraftSteps, draftStepLines, draftSteps, madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
@@ -368,6 +368,8 @@ export interface GateBAssertion {
   rowIds: string[];
   fix?: string;
   needsHuman: boolean;
+  /** A person has ruled on it: on this very failure, or, once it passes, on the one they sent back. */
+  ruled?: boolean;
 }
 
 export interface GateAComment {
@@ -519,7 +521,12 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
     publishesSnapshotId: publishes,
-    assertions,
+    assertions: assertions.map((a) => {
+      // A failure counts as ruled on only in the words the person saw. One they sent back, and that passes now, is theirs whatever it says.
+      const on = [...rulings.accepted, ...rulings.sent, ...rulings.fixed].filter((x) => x.stage === "verify");
+      const ruled = a.status === "failed" ? on.some((x) => ruledOnFailure(x, a.id, a.fix ?? a.evidence)) : on.some((x) => x.finding === a.id);
+      return ruled ? { ...a, ruled } : a;
+    }),
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
     ...(signalEventRows.length ? { signalEventRows } : {}),
@@ -581,8 +588,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
     }
     for (const a of r.assertions) {
-      const ruled = [...r.accepted, ...r.sentToBuild, ...r.fixed].some((x) => x.finding === a.id);
-      const disposition = ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";
+      const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";
       const yours = a.answers.length ? ` (tests your answer${a.answers.length === 1 ? "" : "s"} ${a.answers.join(", ")})` : "";
       const onMade = a.status === "passed" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (on events Greenware made)" : "";
       lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase()}${onMade}${yours}${disposition}`, tone: TONE[a.status] });

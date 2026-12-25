@@ -17,7 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { decisions, rawPrereqs } from "./open-settings.ts";
+import { decisions, leftOut, rawPrereqs } from "./open-settings.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
@@ -422,7 +422,7 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
  * empty audience cuts, and a function's or routine's open decisions. An approval has to answer all of them.
  */
 export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings = pendingRulings(f, ref)): OpenDecision[] {
-  const questions = asPlanned(playDir(f, ref), pending.needsRuling ? askedIn(pending.needsRuling) : []);
+  const questions = asPlanned(playDir(f, ref), pending.needsRuling ? askedIn(pending.needsRuling) : [], loadPlay(f, ref).planAsks?.asked ?? []);
   const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
   const blocked = pending.blocked.map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
   const keys = [
@@ -446,17 +446,24 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
 /**
  * The questions read out of needs-ruling.md, with their text and recommendation from the plan's own `decisions` where the
  * file is theirs: a question or an option that says "recommend" or "suggest" would else be cut in the wrong place, and
- * shown, or passed on as a ruling, as something nobody wrote. When the two don't match one for one, the file's text stands
+ * shown, or passed on as a ruling, as something nobody wrote. The planner's own questions that no decision asks (`own`)
+ * follow them. When the two don't match one for one, the file's text stands
  * and no decision is named, so nothing is passed on as a ruling on it (settledItems).
  *
  * The title stays the file's: it says which blocked requirement a question answers, and the whole question would claim one
  * it only mentions.
  */
-function asPlanned(dir: string, questions: Decision[]): (Decision & { decision?: string; inFile?: string | null })[] {
-  const planned = decisions(rawPrereqs(dir));
-  if (!planned.length || planned.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
+function asPlanned(dir: string, questions: Decision[], own: NonNullable<PlayState["planAsks"]>["asked"]): (Decision & { decision?: string; inFile?: string | null })[] {
+  const raw = rawPrereqs(dir);
+  const planned = decisions(raw);
+  const left = leftOut(raw, own);
+  if (!(planned.length + left.length) || planned.length + left.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
   return questions.map((q, i) => {
-    const d = planned[i]!;
+    const d = planned[i];
+    if (!d) {
+      const { question, recommendation, quoted } = left[i - planned.length]!;
+      return { ...q, question, recommendation, quoted, follow: q.follow && !!recommendation && followable(recommendation, !!quoted) };
+    }
     const what = d.options.find((o) => o.id === d.recommended && o.action === "approve")?.what;
     const said = what === undefined ? null : oneLine(what);
     return { ...q, inFile: q.recommendation, decision: d.id, question: short(oneLine(d.question)), recommendation: said && short(said), quoted: undefined, follow: q.follow && !!said && followable(said, /\brecommend/i.test(said)) };
@@ -1545,6 +1552,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       goLive: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
+      ...(d.gate === "A" || back === "plan" ? { planAsks: undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
       buildLoops: loops,
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
@@ -1701,7 +1709,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   rmSync(join(playDir(f, ref), NEEDS_RULING), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

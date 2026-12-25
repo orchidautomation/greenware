@@ -4,14 +4,14 @@ import { clayx, loginRejected } from "../clay/clayx.ts";
 import { auditFixLine, type HumanFinding } from "./checks.ts";
 import { adviseOnCredits, withoutCostCaps } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { sha256 } from "./fsutil.ts";
+import { readJson, sha256 } from "./fsutil.ts";
 import { isGateApproved, loadApproval, ruledAtGateA } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, decisions, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
 import { CHECKED_BY, connectionIn, hasConnection, noteChecks, readProvesIt } from "./owed.ts";
 import { playDir, refString } from "./play.ts";
 import { isYes } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
-import { currentRulings } from "./rulings.ts";
+import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { AuditRecord, BuildBlocked, type PlayState, type Ruling, Verification } from "./schemas.ts";
 import { type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
 
@@ -302,9 +302,10 @@ export const reopenedIds = (f: Factory, play: PlayState): Set<string> => new Set
 
 /** What a person said about each failed assertion at Gate B, so nothing there calls one accepted that isn't: on this draft, on an earlier one it now cites, or nothing. */
 export function failedRulings(f: Factory, play: PlayState, failedIds: readonly string[]): { accepted: string[]; earlier: string[]; neither: string[] } {
-  const now = currentRulings(f, play).accepted.filter((x) => x.stage === "verify");
+  const now = currentRulings(f, play).accepted;
+  const verdicts = readJson(join(playDir(f, play), "verification.json"), Verification).verdicts;
   const cited = settledIds(f, play);
-  const accepted = failedIds.filter((id) => now.some((x) => x.finding === id || x.finding === null));
+  const accepted = failedIds.filter((id) => verdicts.some((v) => v.id === id && now.some((x) => ruledOnFailure(x, id, v.fix ?? v.evidence))));
   const earlier = failedIds.filter((id) => !accepted.includes(id) && cited.has(id));
   return { accepted, earlier, neither: failedIds.filter((id) => !accepted.includes(id) && !earlier.includes(id)) };
 }

@@ -73,6 +73,16 @@ export interface CurrentRulings {
   other: number;
 }
 
+/**
+ * Whether a person's ruling is on this failure of an assertion, and not on another one it had: the id alone says only
+ * which assertion. `words` are what a ruling on it would be recorded with (its fix, or its evidence).
+ */
+export function ruledOnFailure(r: Pick<Ruling, "stage" | "finding" | "findingText" | "text">, id: string, words: string): boolean {
+  const line = (s: string) => s.replace(/\s+/g, " ").trim();
+  if (r.stage !== "verify" || (r.finding !== id && r.finding !== null)) return false;
+  return r.findingText === undefined ? !!line(words) && line(r.text).includes(line(words)) : line(r.findingText) === line(words);
+}
+
 /** The rulings that are about the draft Gate B approves: a ruling made on another snapshot says nothing about this one. */
 export function currentRulings(f: Factory, play: PlayState): CurrentRulings {
   const snapshotId = snapshotOf(f, play)?.snapshotId ?? null;

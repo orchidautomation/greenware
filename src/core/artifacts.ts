@@ -45,7 +45,7 @@ function schemaFor(name: SharedArtifact): z.ZodType {
 function hint(name: SharedArtifact, path: (string | number)[], value: unknown): string | null {
   if (name === "contract.json" && path[0] === "assertions" && path[2] === "status") {
     const id = (value as { assertions?: { id?: unknown }[] })?.assertions?.[path[1] as number]?.id;
-    return `An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status${typeof id === "string" ? `: leave ${id} pending and say in needs-ruling.md that it needs a waiver` : ""}`;
+    return `An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status${typeof id === "string" ? `: leave ${id} pending. Gate A asks the person for its records or a waiver itself` : ""}`;
   }
   return null;
 }
