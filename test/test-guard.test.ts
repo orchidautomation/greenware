@@ -353,6 +353,14 @@ describe("the call itself", () => {
     expect(steps(testRefusal(nodeTest("a", "--source-run", "wfr_own", "--from-here"), on(g)))).toEqual(["w"]);
     expect(steps(testRefusal(nodeTest("a", "--source-run", "wfr_own", "--intent", "--from-here"), on(g)))).toEqual(["w"]);
   });
+  test("--from-here at the trigger counts every step, behind a check that is off too: another run's values may decide it", () => {
+    const check = step("c", { nodeType: "conditional", tools: undefined, conditionalMode: "rules", inputMappingConfig: { run_mode: lit("test") }, rulesConditionalConfig: LIVE }, ["start"]);
+    const gated = graph(check, { ...step("w", { tools: [action("send-slack-message")] }), incomingEdges: [{ sourceNodeId: "c", ruleId: "live" }] });
+    expect(testRefusal(WHOLE, on(gated))).toBeNull();
+    for (const g of [gated, { ...gated, nodes: gated.nodes.slice(1), summary: { ...gated.summary, triggers: [{ id: "wft_start", nodeId: "start" }] } }]) {
+      expect(steps(testRefusal(nodeTest("start", "--source-run", "wfr_own", "--from-here"), on(g)))).toEqual(["w"]);
+    }
+  });
 });
 
 describe("write switches", () => {
@@ -681,7 +689,7 @@ describe("held requests", () => {
   const held = (name: string, input: Json, on_ = g, more = {}) => testRefusal({ ...call("approvals approve", "aar_1"), held: { action: name, input } }, on(on_, more));
   test("judged by what each one runs", () => {
     expect(held("workflows.nodes.test", { nodeId: "a", inputs: {} })).toBeNull();
-    expect(steps(held("workflows.nodes.test", { nodeId: "a", sourceRunId: "wfr_own" }))).toEqual(["w"]);
+    for (const sourceRunId of ["wfr_own", ""]) expect(steps(held("workflows.nodes.test", { nodeId: "a", sourceRunId }))).toEqual(["w"]);
     expect(steps(held("workflows.test-data.run", { rowIds: ["1"] }))).toEqual(["w"]);
     expect(held("workflows.code.test", {})).toBeNull();
     expect(held("workflows.actions.test", {})!.code).toBe("test_call_unclear");

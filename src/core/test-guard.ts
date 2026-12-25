@@ -191,8 +191,9 @@ type RunScope = { kind: "whole" } | { kind: "step"; nodeId: string; fromHere: bo
 
 /** Every write the call would run; null when that can't be read. */
 function findings(graph: Graph, scope: RunScope, facts: DraftFacts): WriteStep[] | null {
-  if (scope.kind === "whole" || triggersOf(graph).has(scope.nodeId)) return draftWrites(graph, null, facts);
+  if (scope.kind === "whole") return draftWrites(graph, null, facts);
   const writes = stepWrites(graph, scope.nodeId, scope.fromHere, facts);
+  if (triggersOf(graph).has(scope.nodeId)) return writes;
   const node = graph.nodes.find((n) => idOf(n) === scope.nodeId);
   if (!writes || !node) return null;
   const ai = (nodeFacts(node).tools ?? []).some((tool) => {
@@ -273,7 +274,7 @@ function heldScope(held: HeldTest | undefined, wf: string, guard: TestGuard): Re
   const [nodeId] = nodes;
   if (typeof nodeId !== "string" || nodes.some((n) => n !== nodeId)) return { refused: "the held request doesn't name one step to start from", hint: again };
   // A held test that reuses a run may be a --from-here one, and Clay's record of one isn't known to say so.
-  const reused = !!(held.input.sourceRunId || held.input.seedSourceContext);
+  const reused = [held.input.sourceRunId, held.input.seedSourceContext].some((v) => v !== undefined && v !== null && v !== false);
   return { kind: "step", nodeId, fromHere: reused, aiSettled: !reused && aiSettled(held.input.inputs ?? {}) };
 }
 

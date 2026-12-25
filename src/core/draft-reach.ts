@@ -1,5 +1,5 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
-import { WRITE_WORDS } from "../clay/action-reach.ts";
+import { WRITE_WORDS, writesAudiences } from "../clay/action-reach.ts";
 import { SIGNAL_EVENT_TRIGGER, TRIGGER_TYPES } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
@@ -111,17 +111,11 @@ function onlyGets(v: unknown, action: string): boolean {
 
 type Finding = Omit<WriteStep, "id" | "name">;
 
-/** Whether an action, as nodeFacts records it, writes to Clay's Audiences. */
-function writesAudiences(tool: string): boolean {
-  const action = /^clay_action:[^/]*\/([^?]*)/.exec(tool)?.[1] ?? "";
-  return /(?:^|-)audiences?(?:-|$)/.test(action) && WRITE_WORDS.test(action);
-}
-
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
-  const [, id = "", action = ""] = /^clay_action:([^/]*\/([^?]*))/.exec(tool) ?? [];
+  const [, id = "", pkg = "", action = ""] = /^clay_action:(([^/]*)\/([^?]*))/.exec(tool) ?? [];
   // An update needs a record that exists; every other write can add one.
-  if (writesAudiences(tool)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
+  if (writesAudiences(pkg, action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     return onlyGets(body, action) ? { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" } : { why: `can send to a web address (${action}, with a method that isn't fixed at GET)`, kind: "sends" };
@@ -148,7 +142,9 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
   });
   if (nodeType === "agent") found.push(...agentWrites(body, facts));
-  else if (!tools.length && !nodeReach(nodeType, []).inside) found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
+  // What a step calls says nothing about the rest of it when its type is unknown.
+  else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
+    found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
   // One finding of a kind is enough to name the step.
   return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { id, name, ...x }])).values()];
 }
@@ -250,7 +246,7 @@ export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
   if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
   const id = ids[0];
   if (!id) {
-    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent|mcp/i.test(k));
+    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k, v]) => /claygent|mcp|browser/i.test(k) && v !== false);
     // Its own tools were judged as a step's are.
     return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
   }
@@ -594,9 +590,12 @@ export const draftWrites = (graph: unknown, start: readonly string[] | null, fac
  */
 export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, facts: DraftFacts): WriteStep[] | null {
   if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
-  // From the trigger, everything runs.
-  if (triggersOf(graph).has(nodeId)) return draftWrites(graph, null, facts);
   const nodes = graph.nodes as Raw[];
+  if (triggersOf(graph).has(nodeId)) {
+    // From the trigger, everything runs. With `fromHere` another run's values may decide the routes, so each step counts.
+    const run = draftWrites(graph, null, facts);
+    return fromHere && !run.some((w) => !w.id) ? nodes.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, [])) : run;
+  }
   const ids = new Set([nodeId]);
   if (fromHere) {
     const routes = routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : undefined);
