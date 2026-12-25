@@ -8,12 +8,12 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { approvalPath, decideGate, gateHash, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -246,15 +246,26 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     expect(text).not.toContain("Go-live edit");
   }, 60_000);
 
-  test("a golive.md that never opens the live-run gate fails Build, naming the steps that would never run (ORCHID-739)", async () => {
+  test("a golive.md that never opens the live-run gate fails Build, naming the steps that would never run, and goes back to Plan and Gate A (ORCHID-739)", async () => {
     t = tempFactory();
     const { ref } = await toGateA(GOLIVE.replace(LIVE_EDIT, ""));
     decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
-    expect(play).toMatchObject({ stage: "build", status: "ready" });
-    const errors = play.attempts.filter((x) => x.stage === "build").at(-1)?.errors?.join(" ") ?? "";
+    // Build failed on it. No Build can pass this plan, so the play is at Plan again and the approval is gone with it.
+    const events = readEvents(t.f, ref);
+    expect(events.filter((e) => e.stage === "build" && e.type === "stage.ended").at(-1)?.data).toMatchObject({ outcome: "flawed" });
+    expect(play).toMatchObject({ stage: "plan", status: "ready" });
+    expect(isGateApproved(t.f, ref, "A")).toBe(false);
+    const errors = play.replanned?.errors.join(" ") ?? "";
     expect(errors).toMatch(/would never run live: run_mode is "test" and "[^"]+" asks for "live", and golive\.md doesn't change that/);
     expect(errors).toContain("gw reopen acme/lookalikes-01 --gate A");
+    // The same plan again gets no further: the play stops at Build, and never reaches Verify or Gate B.
+    const same = runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), GOLIVE.replace(LIVE_EDIT, "")) });
+    expect(await advance(t.f, ref, { runner: same })).toMatchObject({ stage: "gate_a", status: "gate" });
+    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    const { stage, status } = await advance(t.f, ref, { runner: same });
+    expect([stage, status]).toEqual(["build", "manual"]);
+    expect(readEvents(t.f, ref).filter((e) => e.stage === "verify")).toEqual([]);
   }, 60_000);
 
   test("Build that applies a go-live value to the draft fails, naming the edit", async () => {

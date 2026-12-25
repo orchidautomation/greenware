@@ -17,6 +17,7 @@ import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
+import { type HeldCall as HeldReceipt, heldCall, isHeldTest } from "./held.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import { answered } from "../core/read-only-functions.ts";
 import { agentTestRows, typedByAgent } from "../core/row-source.ts";
@@ -112,6 +113,8 @@ export interface ClayCallOptions {
   /** Overrides the time limit for the Clay CLI call (default: from `--wait`, see commandTimeoutMs). */
   timeoutMs?: number;
   engineSubmission?: true;
+  /** The engine having Clay draw a CSV trigger's next rows as Verify starts (old-rows.ts): `test-data add --count`, which Verify's agent may not use. */
+  engineFreshRows?: true;
   /** The engine's Run search step paging the search handle it just created (only `searches query-mode run <id>`). */
   engineSearchId?: string;
   /**
@@ -667,7 +670,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
   return callId;
 }
 
-function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown, callId?: string, started?: StartedRuns | TypedRows): void {
+function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: HumanTestData, receiptJson?: unknown, callId?: string, started?: Partial<StartedRuns> & TypedRows): void {
   const testDataAdd = r.classified.path.join(" ") === "workflows test-data add";
   const actor = human ? { actor: human.actor, operation: human.operation } : {};
   const auditArgs = auditedArgs(o, args, r.classified);
@@ -695,6 +698,8 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ? z.object({ trigger: z.object({ id: z.string() }), data: z.array(z.object({ row: z.object({ id: z.string() }), run: z.object({ id: z.string() }) })), failedRows: z.array(z.unknown()).max(0) }).safeParse(r.json)
     : undefined;
   const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
+  // Only a line that keeps the call's arguments can say later what the request holds.
+  const heldRequest = r.exitCode !== 0 && !o.personConfirmed && !r.classified.help ? heldApproval(r.stderr) : undefined;
   const signal = human ? signalRowEvidence(o, args, r, human) : {};
   const entry = {
     ts: nowIso(),
@@ -713,6 +718,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest ? { heldTestId: heldTest } : {}),
+    ...(heldRequest ? { heldRequest } : {}),
     ...signal,
   };
   // A signal add that Clay accepted but whose rows can't be identified would otherwise fail silently at Verify.
@@ -1203,7 +1209,7 @@ function heldRunCount(input: Record<string, unknown> | undefined): number | unde
  * like any other spend. Build may approve its own pending single-node test (inside its small allowance).
  * Anything else stays gated. `--always-allow` (a standing rule) is never allowed.
  */
-function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; heldRows?: string[]; heldTyped?: true; testNode?: string; sourceRun?: string; part?: true; test?: HeldTest } {
+function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typeof workflowScope>, human?: HumanTestData): string | { workflowId: string; nodeId?: string; heldRuns?: number; heldRows?: string[]; heldTyped?: true; unrecorded?: true; testNode?: string; sourceRun?: string; part?: true; fromSource?: true; byPerson?: true; test?: HeldTest } {
   if ((!human && o.stage !== "verify" && o.stage !== "publish" && o.stage !== "build") || !o.play) {
     return "only Build (single-node tests), Verify (draft tests) and Publish (Gate B-approved publish) may approve Clay requests via gw clay";
   }
@@ -1229,6 +1235,11 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
     if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
     const input = req.input?.input ?? {};
     if (input.launchSequences === true) return `approval request ${id} would launch draft sequences; publish with --no-launch-sequences only`;
+    // Clay's request need not say that it launches them, so the call it holds has to say that it doesn't.
+    const published = heldCall(o.factory, o.play, o.mode, id);
+    if (!published || published.path !== "workflows publish" || published.workflowId !== req.input?.workflowId || !published.noLaunch) {
+      return `Greenware has no record that approval request ${id} is this play's own publish with --no-launch-sequences`;
+    }
   } else if (human) {
     if (human.operation === "run" ? !TEST_RUN_ACTIONS.has(req.action) : req.action !== `workflows.test-data.${human.operation}`) {
       return `approval request ${id} is ${req.action}, not test-data ${human.operation}`;
@@ -1252,9 +1263,40 @@ function resolveApproval(o: ClayCallOptions, args: string[], own: ReturnType<typ
   if (!human && o.stage !== "publish" && !isUnpublished(o, wf)) return `workflow ${wf} is published or unreadable; test approvals are for unpublished drafts only`;
   const part = PART_ACTIONS.has(req.action) || req.input?.input?.startingNodeId !== undefined;
   const held = req.input?.input;
-  const heldRows = [held?.rowIds, held?.rows].flatMap((v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [v as string[]] : typeof v === "string" && v.trim() ? [v.split(",").map((x) => x.trim())] : []))[0];
-  const testNode = nodeId ?? [held?.startingNodeId, held?.nodeId].find((v) => typeof v === "string") as string | undefined;
-  return { workflowId: wf, nodeId, ...(testNode ? { testNode } : {}), ...(heldRows ? { heldRows } : {}), ...(!heldRows && (req.action === "workflows.runs.test" || held?.inputs !== undefined) ? { heldTyped: true as const } : {}), ...(typeof held?.sourceRunId === "string" ? { sourceRun: held.sourceRunId } : {}), heldRuns: human?.operation === "run" ? heldRunCount(held) : undefined, ...(part ? { part: true as const } : {}), ...(o.stage === "publish" ? {} : { test: { action: req.action, input: held ?? {} } }) };
+  const shownRows = [held?.rowIds, held?.rows].flatMap((v) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? [v as string[]] : typeof v === "string" && v.trim() ? [v.split(",").map((x) => x.trim())] : []))[0];
+  const shownNode = nodeId ?? [held?.startingNodeId, held?.nodeId].find((v) => typeof v === "string") as string | undefined;
+  // What Clay shows of a request may leave out its inputs, the run it reuses or --from-here. The call it holds is in
+  // Greenware's own receipt, and only that one says what an approval would run. Without it, the most careful reading.
+  const receipt = heldCall(o.factory, o.play, o.mode, id);
+  const mine = receipt && isHeldTest(receipt, { action: req.action, workflowId: wf, nodeId: shownNode, rows: shownRows, sourceRun: held?.sourceRunId ?? undefined }) ? receipt : undefined;
+  if (o.stage === "build" && mine?.fromHere) return "Build may approve only a pending single-node test, and this one runs the steps after its step too";
+  const testNode = shownNode ?? mine?.nodeId;
+  const heldRows = mine ? mine.rows : shownRows;
+  const sourceRun = mine?.sourceRun ?? (typeof held?.sourceRunId === "string" ? held.sourceRunId : undefined);
+  const typed = !mine || mine.typed || held?.inputs !== undefined;
+  return {
+    workflowId: wf, nodeId, ...(testNode ? { testNode } : {}), ...(heldRows ? { heldRows } : {}),
+    ...(typed ? { heldTyped: true as const } : {}), ...(mine ? {} : { unrecorded: true as const }), ...(sourceRun ? { sourceRun } : {}),
+    heldRuns: human?.operation === "run" ? heldRunCount(held) ?? mine?.rows?.length : undefined,
+    ...(part || testNode ? { part: true as const } : {}), ...(!mine || mine.fromHere ? { fromSource: true as const } : {}), ...(mine?.byPerson ? { byPerson: true as const } : {}),
+    ...(o.stage === "publish" ? {} : { test: heldTestOf(req.action, held ?? {}, mine, testNode) }),
+  };
+}
+
+/** A held test as test-guard.ts judges it: what Clay shows of it, and what only Greenware's own receipt of the call says. */
+function heldTestOf(action: string, shown: Record<string, unknown>, mine: HeldReceipt | undefined, node: string | undefined): HeldTest {
+  if (!mine) return { action, input: shown, unrecorded: true };
+  const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
+  // Typed inputs are judged by their names. Any that can't be read here may change what an AI step does.
+  const own = mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
+  const inputs = mine.typed ? (own && (shown.inputs === undefined || object(shown.inputs)) ? { ...own, ...object(shown.inputs) } : "not known") : shown.inputs;
+  return {
+    action,
+    input: {
+      ...shown, ...(inputs === undefined ? {} : { inputs }), ...(mine.sourceRun ? { sourceRunId: mine.sourceRun } : {}),
+      ...(node && shown.nodeId === undefined && shown.startingNodeId === undefined ? { nodeId: node } : {}),
+    },
+  };
 }
 
 function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
@@ -1523,8 +1565,8 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
   return plan.part ? { ...starts, kind: "part", shape: null } : { ...starts, kind: "full", shape };
 }
 
-/** What a request Clay held would run, when the call approves one. */
-interface HeldCall { test?: HeldTest; rows?: string[]; typed: boolean; sourceRun?: string; nodeId?: string }
+/** What a request Clay held would run, when the call approves one: what Clay shows of it, with Greenware's own receipt of the call. */
+interface HeldCall { test?: HeldTest; rows?: string[]; typed: boolean; sourceRun?: string; nodeId?: string; fromHere: boolean; unrecorded: boolean; byPerson: boolean }
 
 /**
  * The two rules on what a test may do to a draft, or null when neither refuses the call: nothing leaves Clay
@@ -1552,7 +1594,7 @@ function outsideRefusal(o: ClayCallOptions, ref: PlayRef, args: string[], path: 
     const sourceRun = held ? held.sourceRun : flags.get("--source-run");
     const test: MadeTestCall = {
       command, workflowId, human: o.stage === "human", typed: held ? held.typed : typed !== undefined || command === "workflows runs test", ...(rows ? { rows } : {}), ...(nodeId ? { nodeId } : {}),
-      fromHere: args.includes("--from-here") || !!held?.sourceRun, ...(sourceRun ? { sourceRun } : {}),
+      fromHere: held ? held.fromHere : args.includes("--from-here"), ...(held?.unrecorded ? { unrecorded: true } : {}), ...(held?.byPerson ? { theirs: true } : {}), ...(sourceRun ? { sourceRun } : {}),
     };
     // A bare `runs test` carries no row and no input of anyone's.
     const refusal = held || command !== "workflows runs test" || typed !== undefined ? madeEventRefusal(o.factory, ref, test, read) : null;
@@ -1688,10 +1730,13 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
   let heldRuns: number | undefined;
   let heldRows: string[] | undefined;
   let heldTyped = false;
+  let heldUnrecorded = false;
   let sourceRun: string | undefined;
   let testNode: string | undefined;
   let heldPart = false;
   let heldTest: HeldTest | undefined;
+  let heldFromSource = false;
+  let heldByPerson = false;
   let starts: SpendStart | undefined;
   let stdin: string | undefined;
   const deny = (exitCode: number, code: string, msg: string, d: DenialDetails): Prepared => ({ denied: denial(o, classified, exitCode, code, msg, d) });
@@ -1738,7 +1783,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     if (shared) return { denied: shared };
   }
 
-  if (o.stage === "verify" && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
+  if (o.stage === "verify" && !o.engineFreshRows && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
     return deny(EXIT_DENIED, "synthetic_test_rows_denied", "Verify cannot add synthetic rows with --count; use --rows with real record ids", {
       retryable: false,
       hint: "use `workflows test-data add <workflowId> --rows <real-record-ids>`; Build may use --count",
@@ -1787,10 +1832,13 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     heldRuns = resolved.heldRuns;
     heldRows = resolved.heldRows;
     heldTyped = resolved.heldTyped === true;
+    heldUnrecorded = resolved.unrecorded === true;
     sourceRun = resolved.sourceRun;
     testNode = resolved.testNode;
     heldPart = resolved.part === true;
     heldTest = resolved.test;
+    heldFromSource = resolved.fromSource === true;
+    heldByPerson = resolved.byPerson === true;
     classified =
       o.stage === "publish"
         ? { cls: "gated", path: classified.path, reason: "approves publishing the Gate B-approved draft" }
@@ -2222,7 +2270,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       done.push(got.release);
     }
     const read = new Set(workflowId ? [workflowId] : []);
-    const { refusal: outside, leaves, judged } = outsideRefusal(o, o.play, args, classified.path, workflowId, approval ? { test: heldTest, rows: heldRows, typed: heldTyped, sourceRun, nodeId: testNode ?? nodeId } : undefined, (words) => words.forEach((w) => read.add(w)));
+    const { refusal: outside, leaves, judged } = outsideRefusal(o, o.play, args, classified.path, workflowId, approval ? { test: heldTest, rows: heldRows, typed: heldTyped, sourceRun, nodeId: testNode ?? nodeId, fromHere: heldFromSource, unrecorded: heldUnrecorded, byPerson: heldByPerson } : undefined, (words) => words.forEach((w) => read.add(w)));
     if (outside) {
       const { code, message, ...details } = outside;
       return { denied: { ...denial(o, classified, EXIT_DENIED, code, message, details), ...(judged ? { judged } : {}) } };
@@ -2493,7 +2541,16 @@ function sizingResult(args: string[], classified: Classified, raw: { exitCode: n
 const UNPAID = new Set(["quota_exceeded", "plan_upgrade_required"]);
 
 /** What an agent's `test-data add` leaves in the ledger: that its rows were checked, and which of them it typed. */
-interface TypedRows { rowsChecked: true; agentRows: string[] }
+interface TypedRows { rowsChecked?: true; agentRows?: string[]; clayRows?: string[] }
+
+/** The rows Clay drew itself on this call: all a first `seed` answers with, and what `add --count` adds. A `seed` of a dataset that has rows answers with whatever is there. */
+function drawnRows(args: string[], path: string[], json: unknown): string[] | undefined {
+  const command = path.join(" ");
+  const { flags } = argParts(args, path.length);
+  const answer = json as { seeded?: unknown; data?: unknown } | undefined;
+  if (!(command === "workflows test-data seed" ? answer?.seeded === true : command === "workflows test-data add" && flags.has("--count") && !flags.has("--rows")) || !Array.isArray(answer?.data)) return undefined;
+  return answer.data.flatMap((r) => (typeof (r as { id?: unknown } | null)?.id === "string" ? [(r as { id: string }).id] : []));
+}
 
 /** What a spend call's answer says it started: the runs it names, null when it names none, and the rows that started nothing. */
 interface StartedRuns { started: string[] | null; notStarted?: number; charged?: number; leaves?: LeavingStep[]; judged?: JudgedStep[] }
@@ -2557,7 +2614,8 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   const began = starts ? runsStarted(raw, result, starts, receiptJson, classified.path.join(" ") === "workflows runs resume" ? args[classified.path.length + 1] : undefined) : undefined;
   const added = result.exitCode === 0 ? (result.json as { data?: unknown } | undefined)?.data : undefined;
   const typed = recordIds && { rowsChecked: true as const, agentRows: typedByAgent(Array.isArray(added) ? added.filter((x) => x && typeof x === "object") : [], recordIds) };
-  record(o, args, result, human, receiptJson, callId, typed ?? (began && { ...began, ...(starts?.leaves ? { leaves: starts.leaves } : {}), ...(starts?.judged ? { judged: starts.judged } : {}) }));
+  const drawn = result.exitCode === 0 && !classified.help ? drawnRows(args, classified.path, result.json) : undefined;
+  record(o, args, result, human, receiptJson, callId, typed ?? (drawn || began ? { ...began, ...(began && starts?.leaves ? { leaves: starts.leaves } : {}), ...(began && starts?.judged ? { judged: starts.judged } : {}), ...(drawn ? { clayRows: drawn } : {}) } : undefined));
   return result;
 }
 

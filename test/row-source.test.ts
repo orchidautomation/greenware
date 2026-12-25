@@ -144,7 +144,7 @@ describe("a row that is in the test data already", () => {
     const [row] = rowsIn(add([{ inputs: { domain: "typed.example" } }]));
     const receipt = readLedger(t.f, "acme").calls.at(-1)!;
     expect(receipt).toMatchObject({ rowsChecked: true, agentRows: [row!.id] });
-    const sourceOf = rowSources(t.f, "acme", wf);
+    const sourceOf = rowSources(t.f, play, wf);
     expect(sourceOf({ id: row!.id, origin: "search", createdAt: "2020-01-01T00:00:00Z" })).toBe("typed");
     // The same moment, another row: Clay's label stands.
     expect(sourceOf({ id: "wfts_other", origin: "search", createdAt: receipt.ts })).toBe("real");
@@ -156,7 +156,7 @@ describe("a row that is in the test data already", () => {
     const line = { play: "acme/rows", stage: "verify", mode: "twin", args: ["workflows", "test-data", "add", wf, "--rows=[test rows]"], class: "testdata" };
     const source = (receipts: object[], second: number | null, over: object = {}) => {
       writeFileSync(ledgerPath(t.f, "acme"), receipts.map((x) => `${JSON.stringify({ ...line, ...x })}\n`).join(""));
-      return rowSources(t.f, "acme", wf)({ id: "wfts_1", origin: "csv", ...(second === null ? {} : { createdAt: at(second) }), ...over });
+      return rowSources(t.f, play, wf)({ id: "wfts_1", origin: "csv", ...(second === null ? {} : { createdAt: at(second) }), ...over });
     };
     const started = { phase: "started", callId: "c", ts: at(0), pid: 1, host: "x", deadline: at(60) };
     const done = { callId: "c", ts: at(20), exitCode: 0, denied: null };

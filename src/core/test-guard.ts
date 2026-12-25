@@ -66,10 +66,12 @@ export const RUNS: Readonly<Record<string, { runs: Runs; flags?: readonly string
   "routines runs start": { runs: "refused" },
 };
 
-/** A held request, as `approvals get` describes it. */
+/** A held request: what `approvals get` describes, with what Greenware's own receipt of the call says beside it (clayx heldTestOf). */
 export interface HeldTest {
   action: string;
   input: Record<string, unknown>;
+  /** Greenware has no matching receipt, so the request may leave out the run it reuses, its inputs and --from-here. */
+  unrecorded?: true;
 }
 
 export interface TestCall {
@@ -262,7 +264,9 @@ function heldScope(held: HeldTest | undefined, wf: string, guard: TestGuard): Re
   }
   const nodes = [held.input.startingNodeId, held.input.nodeId].filter((v) => v !== undefined && v !== null);
   // A held test that reuses a run may be a --from-here one, and Clay's record of one isn't known to say so.
-  const reused = [held.input.sourceRunId, held.input.seedSourceContext].some((v) => v !== undefined && v !== null && v !== false);
+  // So may one of a step that Greenware has no receipt of. Clay may call any test a plain run.
+  const reused = [held.input.sourceRunId, held.input.seedSourceContext].some((v) => v !== undefined && v !== null && v !== false) ||
+    (held.unrecorded === true && (nodes.length > 0 || held.action === "workflows.nodes.test" || held.action === "workflows.run"));
   if (!nodes.length) return { kind: "whole", ...(reused ? { replay: true } : {}) };
   const [nodeId] = nodes;
   if (typeof nodeId !== "string" || nodes.some((n) => n !== nodeId)) return { refused: "the held request doesn't name one step to start from", hint: again };
