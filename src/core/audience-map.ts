@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, clayx, clayxReads, notFound } from "../clay/clayx.ts";
 import { countMoved, loadRecipes } from "./audience-recipes.ts";
-import { asideReason, conjuncts, fieldTag, type FieldNames, filterKey, holdsEverything, MAP_FILE, readFilter, type Reading, type Role, ROLE_TITLES, ROLES, usableEntries } from "./audience-roles.ts";
+import { asideReason, conjuncts, fieldTag, type FieldNames, filterKey, holdsEverything, MAP_FILE, readFilter, type Reading, type Role, ROLE_TITLES, ROLES, usableEntries, windowDays, windowMismatch } from "./audience-roles.ts";
 import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { loadFieldMap, mappedFields } from "./fields.ts";
@@ -228,20 +228,31 @@ const NOTHING: Record<Role, string> = {
 
 const BASIS = { mapped: 3, field: 2, activity: 2, deals: 2, won: 1 } as const;
 
+/** How well a window means "recent": the longest one inside Greenware's own, then the shortest one past it. */
+function recency(role: Role, c: Candidate): number {
+  const own = role === "recent_wins" ? RECENT_WIN_DAYS : role === "contacted_recently" ? CONTACTED_DAYS : null;
+  const days = windowDays(c.cut.filter);
+  if (own === null || days === null) return 0;
+  return days <= own ? own - days : days;
+}
+
 /** Best first: it holds somebody, a play that was approved ran on it, what it reads, who uses it, then the larger one. */
-function better(a: Candidate, b: Candidate): number {
+const better = (role: Role) => (a: Candidate, b: Candidate): number => {
   return (
     Number(Boolean(b.cut.count)) - Number(Boolean(a.cut.count)) ||
     Number(Boolean(b.recipe)) - Number(Boolean(a.recipe)) ||
     BASIS[b.reading.basis ?? "won"] - BASIS[a.reading.basis ?? "won"] ||
     a.reading.extras.length - b.reading.extras.length ||
+    recency(role, a) - recency(role, b) ||
     b.used - a.used ||
     (b.cut.count ?? 0) - (a.cut.count ?? 0) ||
     cutId(a.cut).localeCompare(cutId(b.cut))
   );
-}
+};
 
 const nameOf = (c: AudienceMapCut): string => (c.source.kind === "audience" ? `"${c.source.name}"` : c.source.kind === "table" ? `the table "${c.source.name}"` : c.source.kind === "lists" ? list(c.source.names) : `every ${c.entityType === "companies" ? "company" : "person"} where ${c.says}`);
+/** A cut as a question names it: what it is called, who that is, and how many. */
+const described = (c: AudienceMapCut): string => (c.source.kind === "audience" ? `"${c.source.name}", where ${c.says} (${c.count === null ? "not counted" : n(c.count)}),` : `${nameOf(c)}${c.count === null ? "" : ` (${n(c.count)})`},`);
 const labelOf = (c: AudienceMapCut): string => (c.source.kind === "audience" ? `${c.source.name} (${c.source.id})` : c.source.kind === "table" ? `${c.source.name} (${c.source.id})` : c.source.kind === "lists" ? list(c.source.names) : c.says);
 const NONE = "none of these";
 
@@ -253,6 +264,7 @@ interface Fresh {
   setAside: AudienceMap["setAside"];
   examples: AudienceMapExample[];
   unread: string[];
+  other: number;
   /** The entry the client's ideal customer profile supplied, if it did. */
   profileKey?: string;
 }
@@ -301,7 +313,9 @@ async function proposeFromAudiences(f: Factory, client: ClientConfig, facts: Wor
   const settled = entries.filter((e) => e.cut || REQUIRED.includes(e.key as Role) || !elsewhere(e));
   settled.push(...recipeEntries(active, settled, facts, names));
   const examples = pickExamples(f, client, settled, facts, unread);
-  return { entries: settled, setAside, examples, unread, ...(profile ? { profileKey: keyFor("fits_profile", profile.entityType) } : {}) };
+  const read = ENTITIES.flatMap((e) => facts.audiences[e] ?? []);
+  const known = new Set([...setAside.map((a) => a.id), ...[...groups.values()].flat().map((c) => cutId(c.cut)), ...settled.flatMap((e) => (e.cut ? [cutId(e.cut)] : []))]);
+  return { entries: settled, setAside, examples, unread, other: read.filter((a) => !known.has(a.id)).length, ...(profile ? { profileKey: keyFor("fits_profile", profile.entityType) } : {}) };
 }
 
 async function counted(f: Factory, client: ClientConfig, entity: Entity, filter: unknown, names: FieldNames, why: string): Promise<{ cut: AudienceMapCut; problem?: string }> {
@@ -326,7 +340,7 @@ async function entryFor(f: Factory, client: ClientConfig, role: Role, entity: En
   const notes: string[] = [];
   // One cut per filter: two audiences with the same one are the same answer under two names.
   const distinct = new Map<string, Candidate>();
-  for (const c of [...found].sort(better)) {
+  for (const c of [...found].sort(better(role))) {
     const same = distinct.get(filterKey(c.cut.filter));
     if (same) notes.push(`${labelOf(c.cut)} has the same filter as ${labelOf(same.cut)}`);
     else distinct.set(filterKey(c.cut.filter), c);
@@ -349,12 +363,22 @@ async function entryFor(f: Factory, client: ClientConfig, role: Role, entity: En
       }
     }
   }
-  whole = whole.sort(better);
-  const ranked = whole.length ? whole : [...narrower].sort(better).slice(0, 1);
+  whole = whole.sort(better(role));
+  const ranked = whole.length ? whole : [...narrower].sort(better(role)).slice(0, 1);
   const best = ranked[0];
   const nobody = empty.length ? `nobody has ${list(empty)}` : null;
   if (!best) return { ...entry, state: "gap", cut: null, gap: nobody ? `${NOTHING[role]}: ${nobody}` : NOTHING[role], notes };
-  for (const c of narrower) if (c !== best) notes.push(`${labelOf(c.cut)} is a smaller cut: it also asks that ${list(c.reading.extras)}`);
+  const parts = new Set(conjuncts(best.cut.filter).map(filterKey));
+  for (const c of narrower) {
+    if (c === best) continue;
+    // Asking for more only makes it a part of the best one when it asks for everything that one does.
+    const held = [...parts].every((p) => conjuncts(c.cut.filter).map(filterKey).includes(p)) ? null : beyond(f, client, entity, best.cut, c.cut);
+    notes.push(held ? `${labelOf(c.cut)} also asks that ${list(c.reading.extras)}, yet ${held}` : `${labelOf(c.cut)} is a smaller cut: it also asks that ${list(c.reading.extras)}`);
+  }
+  for (const c of [...whole, ...narrower]) {
+    const odd = c.cut.source.kind === "audience" ? windowMismatch(c.cut.source.name, c.cut.filter) : null;
+    if (odd) notes.push(`${labelOf(c.cut)}: ${odd}`);
+  }
   if (best.reading.extras.length) notes.push(`only a smaller cut was found: it also asks that ${list(best.reading.extras)}`);
   if (best.reading.basis === "won") notes.push("a won deal says they bought once, not that they're still a customer");
   const cut = best.cut;
@@ -364,26 +388,42 @@ async function entryFor(f: Factory, client: ClientConfig, role: Role, entity: En
   return { ...entry, state: "proposed", cut, notes, ...(best.recipe ? { recipe: best.recipe } : {}), base: { filter: cut.filter, count: cut.count, at }, ...(ask ? { ask } : {}) };
 }
 
-/** Two definitions of one thing: who is in one and not the other, and one question when that is anybody. */
+const minus = (x: Set<number>, y: Set<number>) => [...x].filter((id) => !y.has(id)).sort((a, b) => a - b);
+
+/** How many, and what the first three are called. */
+function some(f: Factory, client: ClientConfig, entity: Entity, ids: number[]): string {
+  const called = namesOf(f, client, entity, ids.slice(0, 3));
+  return `${n(ids.length)} (${ids.slice(0, 3).map((id) => called.get(id)).join(", ")}${ids.length > 3 ? ", …" : ""})`;
+}
+
+/** Who a cut holds that the best one doesn't, in words. Null when nobody, or when they couldn't be compared. */
+function beyond(f: Factory, client: ClientConfig, entity: Entity, best: AudienceMapCut, other: AudienceMapCut): string | null {
+  const [ours, theirs] = [idsOf(f, client, best), idsOf(f, client, other)];
+  const more = ours && theirs ? minus(theirs, ours) : [];
+  return more.length ? `holds ${some(f, client, entity, more)} that ${labelOf(best)} doesn't` : null;
+}
+
+/** Definitions of one thing that disagree: who each holds that the recommended one doesn't, and who it lacks, in one question. */
 async function compare(f: Factory, client: ClientConfig, title: string, entity: Entity, ranked: Candidate[], notes: string[]): Promise<AudienceMapEntry["ask"]> {
-  const [a, b] = ranked;
-  if (!a || !b) return undefined;
-  const [ours, theirs] = [idsOf(f, client, a.cut), idsOf(f, client, b.cut)];
-  let differ: string;
-  if (ours && theirs) {
-    const only = (x: Set<number>, y: Set<number>) => [...x].filter((id) => !y.has(id)).sort((p, q) => p - q);
-    const [mine, yours] = [only(ours, theirs), only(theirs, ours)];
-    if (!mine.length && !yours.length) {
-      notes.push(`${labelOf(b.cut)} holds the same ${records(ours.size, entity)} today`);
-      if (ranked.length === 2) return undefined;
+  const [best, ...rest] = ranked;
+  if (!best || !rest.length) return undefined;
+  const ours = idsOf(f, client, best.cut);
+  const rivals: Array<{ cut: AudienceMapCut; differs: string }> = [];
+  for (const { cut } of rest.slice(0, 3)) {
+    const theirs = ours && idsOf(f, client, cut);
+    if (!ours || !theirs) {
+      rivals.push({ cut, differs: "couldn't be compared record by record" });
+      continue;
     }
-    const called = namesOf(f, client, entity, [...mine.slice(0, 3), ...yours.slice(0, 3)]);
-    const some = (ids: number[]) => (ids.length ? `${n(ids.length)} (${ids.slice(0, 3).map((id) => called.get(id)).join(", ")}${ids.length > 3 ? ", …" : ""})` : "none");
-    differ = `Only in the first: ${some(mine)}. Only in the second: ${some(yours)}.`;
-  } else differ = `They hold ${a.cut.count === null ? "an unknown number" : n(a.cut.count)} and ${b.cut.count === null ? "an unknown number" : n(b.cut.count)}; who differs couldn't be compared.`;
+    const [more, fewer] = [minus(theirs, ours), minus(ours, theirs)];
+    if (!more.length && !fewer.length) notes.push(`${labelOf(cut)} holds the same ${records(ours.size, entity)} today`);
+    else rivals.push({ cut, differs: [more.length ? `holds ${some(f, client, entity, more)} more` : "", fewer.length ? `lacks ${some(f, client, entity, fewer)}` : ""].filter(Boolean).join(" and ") });
+  }
+  if (rest.length > 3) notes.push(`${list(rest.slice(3).map((c) => labelOf(c.cut)))} ${rest.length === 4 ? "reads" : "read"} as ${title.toLowerCase()} too`);
+  if (!rivals.length) return undefined;
   return {
-    question: `Which one is "${title}": ${nameOf(a.cut)}, or ${nameOf(b.cut)}? ${differ}`,
-    options: [...ranked.slice(0, 4).map((c) => ({ label: labelOf(c.cut), cut: c.cut })), { label: NONE, cut: null }],
+    question: `Which one is "${title}"? Greenware would use ${described(best.cut).replace(/,$/, "")}. ${rivals.map((r) => `${described(r.cut).replace(/^every/, "Every")} ${r.differs}.`).join(" ")}`,
+    options: [best.cut, ...rivals.map((r) => r.cut)].map((cut): { label: string; cut: AudienceMapCut | null } => ({ label: labelOf(cut), cut })).concat({ label: NONE, cut: null }),
   };
 }
 
@@ -529,7 +569,7 @@ async function proposeFromLists(f: Factory, client: ClientConfig): Promise<Fresh
     // What a table's rows or a list's name mean is a person's to say, so nothing here is used until they do.
     entries.set(role, { ...base, state: "gap", cut: null, gap: `${list(cuts.slice(0, 3).map(nameOf))} may hold it, and only a person can say`, ask: { question: `Where are this client's ${ROLE_TITLES[role].toLowerCase()} kept?`, options: [...cuts.slice(0, 4).map((cut) => ({ label: labelOf(cut), cut })), { label: NONE, cut: null }] } });
   }
-  return { entries: [...entries.values()], setAside: [], examples: [], unread };
+  return { entries: [...entries.values()], setAside: [], examples: [], unread, other: 0 };
 }
 
 // Keeping it true ------------------------------------------------------------------------------------------------------
@@ -577,7 +617,7 @@ function merged(prior: AudienceMap | null, fresh: Fresh, live: Map<string, Live>
   const setAside = fresh.setAside.map((a) => ({ ...a, confirmed: prior?.setAside.some((x) => x.id === a.id && x.kind === a.kind && x.confirmed) ?? false }));
   const answered = (prior?.examples ?? []).filter((x) => x.confirmed || x.correction);
   const examples = [...answered, ...fresh.examples.filter((x) => !answered.some((y) => y.recordId === x.recordId))];
-  return { collectedAt: at, entries, setAside, keep: prior?.keep ?? [], examples, unread: fresh.unread };
+  return { collectedAt: at, entries, setAside, other: fresh.other, keep: prior?.keep ?? [], examples, unread: fresh.unread };
 }
 
 async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInputs): Promise<string[]> {

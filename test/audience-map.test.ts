@@ -90,13 +90,14 @@ describe("proposing it from what exists", () => {
     });
     const wins = fact(f, "recent_wins");
     expect(wins.says).toBe("Recent wins: companies where a deal's Is Won is true and a deal's Close Date is in the last 30 days (4).");
-    expect(wins.evidence).toMatch(/^the saved audience "Fresh logos" \(audseg_wins30\); counted \d{4}-\d\d-\d\d$/);
+    expect(wins.evidence).toMatch(/^the saved audience "Fresh logos" \(audseg_wins30\); counted \d{4}-\d\d-\d\d; /);
     expect([wins.state, fact(f, "fits_profile").state]).toEqual(["proposed", "confirmed"]);
   });
 
   test("tests, controls, drafts, single records and empty filters are set aside with the reason", () => {
     const { f } = messy();
-    expect(Object.fromEntries(map(f).setAside.map((a) => [a.id, a.kind]))).toEqual({ audseg_wins: "empty", audseg_test: "test", audseg_ctl: "control", audseg_draft: "draft", audseg_one: "test" });
+    expect(Object.fromEntries(map(f).setAside.map((a) => [a.id, a.kind]))).toEqual({ audseg_wins: "empty", audseg_test: "test", audseg_ctl: "control", audseg_draft: "draft", audseg_one: "test", audseg_arm: "control" });
+    expect(fact(f, "set_aside").evidence).toContain('Autumn mailing (audseg_arm): its filter picks one group of an experiment (Experiment Group is "treatment")');
     expect(fact(f, "set_aside").evidence).toContain("Closed-won last 45d (audseg_wins): its filter is empty, so it holds every record (30)");
     const used = JSON.stringify(map(f).entries);
     for (const a of map(f).setAside) expect([a.id, used.includes(`"${a.id}"`)]).toEqual([a.id, false]);
@@ -104,13 +105,25 @@ describe("proposing it from what exists", () => {
 
   test("two definitions that disagree: who is in one and not the other, and one question with a recommendation", () => {
     const { f } = messy();
-    expect(facts(f).filter((x) => x.ask).map((x) => x.key)).toEqual(["customers"]);
+    expect(facts(f).filter((x) => x.ask).map((x) => x.key)).toEqual(["customers", "recent_wins"]);
     expect(fact(f, "customers").ask).toEqual({
-      question: 'Which one is "Customers": "Customers", or "All customers"? Only in the first: none. Only in the second: 2 (Example 9, Example 10).',
+      question: 'Which one is "Customers"? Greenware would use "Customers", where Active Customer is true (8). "All customers", where a deal\'s Is Won is true (10), holds 2 (Example 9, Example 10) more.',
       options: ["Customers (audseg_cust)", "All customers (audseg_custwon)", "none of these"],
       recommended: "Customers (audseg_cust)",
     });
-    expect(entry(f, "customers").notes).toEqual(["Current clients (audseg_custdup) has the same filter as Customers (audseg_cust)", 'Customers EU (audseg_custeu) is a smaller cut: it also asks that Region is "EU"']);
+    expect(entry(f, "customers").notes).toEqual([
+      "Current clients (audseg_custdup) has the same filter as Customers (audseg_cust)",
+      'Customers EU (audseg_custeu) is a smaller cut: it also asks that Region is "EU"',
+      // It asks for more, and still isn't part of the best one.
+      'US accounts won (audseg_custus) also asks that Region is "US", yet holds 1 (Example 9) that Customers (audseg_cust) doesn\'t',
+    ]);
+  });
+
+  test("a window is what the filter looks back, whatever the name promises", () => {
+    const { f } = messy();
+    expect(fact(f, "recent_wins").ask).toMatchObject({ recommended: "Fresh logos (audseg_wins30)", options: ["Fresh logos (audseg_wins30)", "New logos last 90 days (audseg_winsyear)", "none of these"] });
+    expect(fact(f, "recent_wins").ask!.question).toContain('"New logos last 90 days", where a deal\'s Is Won is true and a deal\'s Close Date is in the last 365 days (5), holds 1 (Example 10) more.');
+    expect(entry(f, "recent_wins").notes).toEqual(["New logos last 90 days (audseg_winsyear): its name says 90 days, but its filter looks back 365 days"]);
   });
 
   test("real companies on both sides, each with the reason", () => {
@@ -326,9 +339,10 @@ test("gw client audience map: the answer first, every line inside 80 columns, an
     expect(out.at(-1)).toBe("next: gw client audience map acme --accept");
     expect(out.filter((l) => l.length > 80)).toEqual([]);
     expect(out).toContain("    - Customers (audseg_cust) (recommended)");
+    expect(out).toContain("The client's other saved audience is none of these, by its filter."); // "Europe"
     out.length = 0;
     await run({ json: true });
-    expect(JSON.parse(out[0]!)).toMatchObject({ client: "acme", id: "audiences", unread: [], setAside: { length: 5 } });
+    expect(JSON.parse(out[0]!)).toMatchObject({ client: "acme", id: "audiences", unread: [], setAside: { length: 6 } });
     out.length = 0;
     setStandard(f, "acme", { key: "icp.company.default", rule: "Tier A companies" });
     await run({ accept: true, set: ["example.14=leave out: they closed down"] });

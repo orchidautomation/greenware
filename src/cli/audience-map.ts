@@ -84,7 +84,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const tally = [of("proposed") && `${of("proposed")} to confirm`, of("gap") && `${of("gap")} not known`, of("confirmed") && `${of("confirmed")} confirmed`].filter(Boolean).join(", ");
   say(a.accept ? `✓ Saved ${clientId}'s audience map: ${tally}` : `${clientId}'s audience map: ${tally}`, bold);
   for (const x of section.facts) for (const l of ["", ...factLines(x, width)]) console.log(l);
-  if (unread.length || notes.length) console.log("");
+  if (unread.length || notes.length || map?.other) console.log("");
+  if (map?.other) say(`The client's other ${map.other === 1 ? "saved audience is" : `${map.other} saved audiences are`} none of these, by ${map.other === 1 ? "its filter" : "their filters"}.`, dim);
   for (const u of unread) say(`! Couldn't tell ${u}`, yellow);
   for (const x of notes) say(x);
   console.log("");

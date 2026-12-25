@@ -91,7 +91,7 @@ const MAP: AudienceMap = {
   collectedAt: "2026-12-20T00:00:00.000Z",
   entries: [entry("audience.source.fresh-logos", "audseg_wins", WINS)],
   setAside: [{ id: "audseg_test", name: "TEST customers", entityType: "companies", count: 40, kind: "test", why: "its name marks it as a test", confirmed: true }],
-  keep: [], examples: [], unread: [],
+  other: 0, keep: [], examples: [], unread: [],
 };
 
 const dirs: string[] = [];

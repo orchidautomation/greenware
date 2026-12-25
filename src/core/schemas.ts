@@ -1125,6 +1125,8 @@ export const AudienceMapSchema = z
     collectedAt: z.string().min(1),
     entries: z.array(AudienceMapEntry),
     setAside: z.array(z.object({ id: z.string(), name: z.string(), entityType: z.string(), count: z.number().nullable(), kind: z.string(), why: z.string(), confirmed: z.boolean().default(false) }).strict()),
+    /** How many saved audiences are neither set aside nor any of these: segments of something else. */
+    other: z.number().int().nonnegative().default(0),
     /** Audiences a person brought back after gw set them aside. */
     keep: z.array(z.string()).default([]),
     examples: z.array(AudienceMapExample).default([]),

@@ -191,6 +191,27 @@ export function readFilter(filter: unknown, entity: string, names: FieldNames): 
   return { role, extras: leaves.filter((l) => !own.includes(l)).map((l) => inWords(l.n, entity, names)), says, basis: basis === "field" && own.every((l) => l.mapped) ? "mapped" : basis };
 }
 
+const DAYS: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 91, year: 365 };
+
+/** The longest window a filter looks back, in days, or null when it has none. */
+export function windowDays(filter: unknown): number | null {
+  const found = conjuncts(filter).flatMap((n) => {
+    if (isNode(n.condition)) return [windowDays(n.condition)];
+    return n.operator === "WithinLast" ? [Number(n.value) * (DAYS[String(n.timeUnit ?? "day").replace(/s$/, "")] ?? Number.NaN)] : [];
+  }).filter((d): d is number => d !== null && Number.isFinite(d));
+  return found.length ? Math.max(...found) : null;
+}
+
+/** A window the name promises and the filter doesn't keep ("Last 90 Days" that looks back a year), in words, or null. */
+export function windowMismatch(name: string, filter: unknown): string | null {
+  const m = /\b(\d+)\s*-?\s*(d|day|week|wk|month|mo|quarter|year|yr)s?\b/i.exec(name);
+  const real = windowDays(filter);
+  if (!m || real === null) return null;
+  const unit = { d: "day", wk: "week", mo: "month", yr: "year" }[m[2]!.toLowerCase()] ?? m[2]!.toLowerCase();
+  // A month is 28 to 31 days: only a real difference is worth saying.
+  return Math.abs(Number(m[1]) * DAYS[unit]! - real) <= real * 0.1 ? null : `its name says ${m[0]}, but its filter looks back ${real} days`;
+}
+
 /** Why an audience is never a play's source, whatever it is called or was meant to be. */
 export interface Aside {
   kind: "empty" | "unreadable" | "test" | "control" | "draft" | "single";
@@ -204,6 +225,9 @@ const MARKS: Array<[Aside["kind"], string]> = [
 ];
 /** The words after a leading mark that show it labels the audience, unlike the one in "Test Equipment Manufacturers". */
 const LABELLED = "of|for|only|run|audiences?|segments?|lists?|filters?|cuts?|groups?|customers?|deals?|wins?|won|accounts?|companies|contacts?|people|leads?|play";
+
+/** A field that says which side of an experiment a record is on. */
+const EXPERIMENT = /\b(?:experiment|a b test|ab test|(?:test|control|holdout) group|cohort arm)\b/;
 
 /** The mark in a name, when it labels the audience: bracketed, set off by punctuation or a number, or its last word. */
 function mark(name: string): [Aside["kind"], string] | null {
@@ -229,6 +253,8 @@ export function asideReason(a: WorkspaceAudience, entity: string, names: FieldNa
     return { kind: marked[0], why: `its name marks it as ${what} ("${marked[1]}")` };
   }
   const nodes = conjuncts(a.filter);
+  const arm = nodes.find((n) => EXPERIMENT.test(spaced(names.name(path(n)[0] === "contact_entity_field_values" ? "people" : path(n)[0] === "account_entity_field_values" ? "companies" : entity, path(n).at(-1) ?? "") ?? path(n).at(-1) ?? "")));
+  if (arm) return { kind: "control", why: `its filter picks one group of an experiment (${inWords(arm, entity, names)})` };
   if (nodes.some((n) => read(n, entity, names).tags.includes("identity")) && (a.count ?? 0) <= 5) return { kind: "single", why: `it picks out ${a.count === 1 ? "one record" : "single records"} by hand (${inWords(nodes.find((n) => read(n, entity, names).tags.includes("identity"))!, entity, names)})` };
   const reading = readFilter(a.filter, entity, names);
   if (a.count === 1 && (total ?? 0) >= 20 && (reading.role === null || reading.extras.length > 0)) return { kind: "single", why: "it holds one record" };

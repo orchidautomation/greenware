@@ -29,17 +29,18 @@ const lost = (days: number) => ({ is_closed: true, is_won: false, close_date: ag
 const open = { is_closed: false, is_won: false, close_date: ago(-30) };
 
 /**
- * 30 companies. 1-8 are customers now; 9 and 10 bought once and left; 1-3 and 9 won lately; 11-13 have an open deal;
+ * 30 companies. 1-8 are customers now; 9 and 10 bought once and left; 1-3 and 9 won in the last month and 10 in the last year; 11-13 have an open deal;
  * 14 and 15 lost one; tier A is 5-20.
  */
 export function messyWorkspace(over: Partial<FakeWorkspace> = {}): FakeWorkspace {
   const deals: Record<number, Record<string, unknown>[]> = { 14: [lost(40)], 15: [lost(200)] };
   for (const id of [1, 2, 3, 9]) deals[id] = [won(20)];
-  for (const id of [4, 5, 6, 7, 8, 10]) deals[id] = [won(400)];
+  for (const id of [4, 5, 6, 7, 8]) deals[id] = [won(400)];
+  deals[10] = [won(200)];
   for (const id of [11, 12, 13]) deals[id] = [open];
   return {
     fields: {
-      companies: [{ id: "org_name", name: "Company Name", dataType: "text" }, { id: "audf_cust", name: "Active Customer", dataType: "boolean" }, { id: "audf_tier", name: "ICP Tier", dataType: "text" }, { id: "audf_region", name: "Region", dataType: "text" }],
+      companies: [{ id: "org_name", name: "Company Name", dataType: "text" }, { id: "audf_cust", name: "Active Customer", dataType: "boolean" }, { id: "audf_tier", name: "ICP Tier", dataType: "text" }, { id: "audf_region", name: "Region", dataType: "text" }, { id: "audf_arm", name: "Experiment Group", dataType: "text" }],
       people: [{ id: "email", name: "Email", dataType: "text" }, { id: "audf_dnc", name: "Do Not Contact", dataType: "boolean" }, { id: "audf_last", name: "Last Contacted", dataType: "date" }],
       deals: [{ id: "is_won", name: "Is Won", dataType: "boolean" }, { id: "is_closed", name: "Is Closed", dataType: "boolean" }, { id: "close_date", name: "Close Date", dataType: "date" }],
     },
@@ -54,6 +55,10 @@ export function messyWorkspace(over: Partial<FakeWorkspace> = {}): FakeWorkspace
       aud("custdup", "Current clients", and(company("audf_cust", "True"))),
       aud("wins", "Closed-won last 45d", and()),
       aud("wins30", "Fresh logos", and(deal("is_won", "True"), deal("close_date", "WithinLast", 30, "day"))),
+      aud("winsyear", "New logos last 90 days", and(deal("is_won", "True"), deal("close_date", "WithinLast", 365, "day"))),
+      aud("custus", "US accounts won", and(deal("is_won", "True"), company("audf_region", "Equal", "US"))),
+      aud("arm", "Autumn mailing", and(company("audf_arm", "Equal", "treatment"))),
+      aud("eu", "Europe", and(company("audf_region", "Equal", "EU"))),
       aud("test", "TEST customers", and(company("audf_cust", "True"))),
       aud("ctl", "Customers - control", and(company("audf_cust", "True"))),
       aud("draft", "Open deals (draft)", and(deal("is_closed", "False"))),
