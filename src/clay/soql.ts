@@ -1090,7 +1090,7 @@ export function soqlRange(name: string, n = 0, now = Date.now()): { from: number
 /** What makes a valid query find nothing whatever Salesforce holds: LIMIT 0, or limits on one field that leave no value. */
 export function soqlNever(q: SoqlQuery): string[] {
   const out = q.limit === 0 ? ["LIMIT 0 reads no record"] : [];
-  const fields = new Map<string, { low: number; high: number; lowOut: boolean; highOut: boolean; said: string[]; wide?: string }>();
+  const fields = new Map<string, { low: number; high: number; lowOut: boolean; highOut: boolean; said: string[]; wide?: true }>();
   for (const t of required(q.where)) {
     const [v] = t.values;
     if (t.fn || !v || t.values.length > 1 || !["=", "<", "<=", ">", ">="].includes(t.op)) continue;
@@ -1110,9 +1110,14 @@ export function soqlNever(q: SoqlQuery): string[] {
     f.high = Math.min(f.high, high);
     f.said.push(`${t.field.join(".")} ${t.op} ${v.kind === "number" ? v.number : v.kind === "range" ? `${v.name}${v.n === undefined ? "" : `:${v.n}`}` : (v as { text: string }).text}`);
     // Whether > or < a range of days counts from its first day or its last isn't on Salesforce's page.
-    if (days && days.from !== days.to && /^[<>]$/.test(t.op)) f.wide = `${t.field.join(".")} = ${v.kind === "range" ? `${v.name}${v.n === undefined ? "" : `:${v.n}`}` : ""}`;
+    if (days && days.from !== days.to && /^[<>]$/.test(t.op)) f.wide = true;
     fields.set(key, f);
   }
-  for (const f of fields.values()) if (f.low > f.high || (f.low === f.high && (f.lowOut || f.highOut))) out.push(f.wide ? `${f.said.join(" and ")} may find nothing; use ${f.wide}` : `${f.said.join(" and ")} can't be true together, so the query finds nothing`);
+  for (const f of fields.values()) {
+    if (f.low < f.high || (f.low === f.high && !f.lowOut && !f.highOut)) continue;
+    // Only this one window has another form that surely means the same: the last days, up to today. For any other, `=` could find the very records it leaves out.
+    const [, since] = (f.said.length === 2 && f.said.some((x) => x.endsWith(" <= TODAY")) && /(?:^|\n)(\S+ > LAST_(?:N_DAYS:\d+|90_DAYS))(?:\n|$)/.exec(f.said.join("\n"))) || [];
+    out.push(`${f.said.join(" and ")} ${f.wide ? `may find nothing${since ? `; use ${since.replace(" > ", " = ")}` : ""}` : "can't be true together, so the query finds nothing"}`);
+  }
   return out;
 }

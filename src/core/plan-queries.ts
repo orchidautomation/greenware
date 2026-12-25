@@ -251,6 +251,7 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   /** The objects this plan compares each field on: a question that names no object is about the only one. */
   const tested = new Map<string, Set<string>>();
   for (const q of written) for (const one of withSubqueries(q.parsed)) for (const c of claimsOf(one)) tested.set(c.field, (tested.get(c.field) ?? new Set()).add(c.on));
+  const otherCrm = nodes.some((n) => OTHER_CRM.test(n.text));
   const gaps = new Set<string>();
   const names = [...new Set(unwritten.map((n) => nameOf(n) || label(n)))];
   const unchecked = new Set(names.length ? [`the quer${names.length > 1 ? "ies" : "y"} of ${names.join(", ")}, which the plan doesn't write out`] : []);
@@ -268,10 +269,11 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
     for (const one of withSubqueries(q.parsed)) {
       for (const what of guessesOf(one, known)) guesses.set(what, guesses.get(what) ?? q.name);
       for (const c of claimsOf(one)) {
-        const claim = { ...c, alone: tested.get(c.field)!.size === 1 };
+        const alone = tested.get(c.field)!.size === 1;
+        const claim = { ...c, alone, onlyCrm: alone && !otherCrm };
         if (known.some((k) => k.value(claim))) continue;
         guesses.set(c.what, guesses.get(c.what) ?? q.name);
-        for (const k of known) for (const said of c.wanted ? [k.differs?.(claim)] : []) if (said) answered.add(`You answered ${JSON.stringify(said)}; the query of ${q.name} looks for ${c.what}.`);
+        for (const k of known) for (const said of c.wanted ? [k.differs?.(claim)] : []) if (said) answered.add(`You answered ${said}; the query of ${q.name} looks for ${c.what}.`);
       }
       for (const what of unlistedOf(one)) unchecked.add(`${what}, a field Greenware has no list for, in ${q.name}`);
       for (const what of soqlNever(one)) suspects.add(`${what}, in ${q.name}`);
@@ -378,13 +380,15 @@ interface Claim {
   /** The other values the query compares the field with. */
   others: string[];
 }
+/** What the rest of the plan says about a claim's field: whether it is compared on one object only, and whether that leaves no other CRM a question may mean. */
+type Asked = Claim & { alone: boolean; onlyCrm: boolean };
 /** One thing the play knows, and what it settles. */
 interface Known {
-  value(claim: Claim & { alone: boolean }): boolean;
+  value(claim: Asked): boolean;
   /** A field, or an object, by its name. */
   name(name: string, on: string): boolean;
-  /** A person's own words about this field, when they name another value or turn this one down. */
-  differs?(claim: Claim & { alone: boolean }): string | undefined;
+  /** A person's own words about this field, quoted, when they name another value or turn this one down. */
+  differs?(claim: Asked): string | undefined;
 }
 
 const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -405,7 +409,7 @@ const inWords = (name: string) => name.replace(/__c$/i, "").replace(/(?<=.)(?:Na
 
 /** Whether nothing but these words is left of a text, once the names of the field are taken out. */
 function onlyWords(text: string, field: string[], words: Set<string>): boolean {
-  let rest = text.replace(NOT_OTHERS, "");
+  let rest = text.replace(/\s*\(100% probability\)/gi, "").replace(NOT_OTHERS, "");
   for (const name of field.filter((x) => /[a-z][A-Z]|_/.test(x))) rest = rest.replace(new RegExp(`(?:\\b\\w+\\.)*\\b${literal(name)}\\b`, "g"), "");
   const own = new Set(field.flatMap((x) => inWords(x).split(" ")));
   if (/[^\s\w.,;:!?()'"`=\u0001\u2013\u2014-]|!=/.test(rest)) return false;
@@ -416,9 +420,15 @@ function onlyWords(text: string, field: string[], words: Set<string>): boolean {
     return (starts || word === word.toLowerCase()) && (words.has(word.toLowerCase()) || own.has(word.toLowerCase()));
   });
 }
+/** A text longer than this is no plain answer, and isn't read. */
+const LONGEST = 500;
+/** A question with one of these may ask what to leave out, so its answer is no value to look for. */
+const LEAVES_OUT = /\b(?:(?:leav|left|keep|kept|rul|screen|filter|weed|hold|held|carv|tak|cut)\w*\b[^.?]{0,120}\b(?:out|off|back|away|aside)|exclu\w*|ignor\w*|skip\w*|avoid\w*|omit\w*|drop\w*|remov\w*|suppress\w*|disregard\w*|block\w*|reject\w*|disqualif\w*|stop\w*|not|no|nor|never|none|without|except\w*|unless|but|rather|instead|besides|(?:other|apart|aside) (?:than|from)|outside|wrong|old|former|retire\w*|deprecated|unused|cannot|\w+n't)\b/i;
+const OTHER_CRM = /hubspot|dynamics|activecampaign|marketo|pipedrive|zoho|attio/i;
 const straight = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
 /** Whether a text gives this value and says nothing that isn't plain. `others` are values of the same query, which it may give too. */
 function settles(text: string, value: string, field: string[], others: string[] = []): boolean {
+  if (text.length > LONGEST) return false;
   let rest = straight(text);
   if (!whole(value).test(rest) || rest.includes("?") || /^is\b/i.test(rest)) return false;
   // This value first: "Closed Won" gives no stage called "Won".
@@ -427,7 +437,7 @@ function settles(text: string, value: string, field: string[], others: string[] 
 }
 /** Whether a plain "Yes" answers a question that offers this value and nothing else. */
 const saysYes = (question: string, answer: string, value: string, field: string[]): boolean =>
-  /^(?:yes|yep|yeah|correct|right|ok|okay|sure|exactly)\b/i.test(straight(answer)) && !straight(answer).includes("?") && onlyWords(straight(answer), [], PLAIN) && whole(value).test(straight(question)) && onlyWords(straight(question).replace(whole(value), "\u0001"), field, ASKED);
+  question.length <= LONGEST && answer.length <= LONGEST && /^(?:yes|yep|yeah|correct|right|ok|okay|sure|exactly)\b/i.test(straight(answer)) && !straight(answer).includes("?") && onlyWords(straight(answer), [], PLAIN) && whole(value).test(straight(question)) && onlyWords(straight(question).replace(whole(value), "\u0001"), field, ASKED);
 
 /** With one of these, evidence may say the opposite, that nothing was found, or that nobody is sure. */
 const IN_DOUBT = /\?|(?<![\w.,:-])0(?![\w,:-]|\.\d)|\b(?:no|not|never|none|nothing|null|zero|empty|without|\w+n't|cannot|unsure|unknown|unclear|untested|unverified|unconfirmed|unavailable|maybe|perhaps|probably|possibly|likely|might|may|could|should|would|if|unless|think|believe|guess\w*|assum\w*|infer\w*|expect\w*|needs?|pending|todo|planned|example|fail\w*|error\w*|denied|refused|rejected|timed out|wrong|used to|formerly|previously|old|instead|except)\b|invalid/i;
@@ -471,7 +481,7 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
   for (const r of loadRequirements(dir)?.requirements ?? []) {
     // Another play's reads may have been simulated, and this one can't tell.
     if (r.status !== "verified" || r.source === "precedent" || r.source === "none" || /simulat|\btwin\b|[0-9A-Z]{3}SIM\d/i.test(`${r.answer} ${r.evidence}`)) continue;
-    if (IN_DOUBT.test(r.evidence.replace(/[‘’]/g, "'"))) continue;
+    if (r.evidence.length > 10 * LONGEST || IN_DOUBT.test(r.evidence.replace(/[‘’]/g, "'"))) continue;
     const made = (names: string[], on = "") => reads.lookups.some((a) => (!names.length || names.some((w) => mentions(a, w))) && (!on || mentions(a, on))) || reads.runs.some((ids) => ids.length > 0 && ids.every((id) => r.evidence.includes(id)));
     out.push({
       value: (c) => settles(r.answer, c.value, c.beside, c.others) && made(c.beside, oneObject(c) ? "" : c.on) && broughtBack(r.evidence, c.value, c.beside, (s) => aboutObject(s, c)),
@@ -487,14 +497,21 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
     // The question's own words are the agent's: only the answer can give a value, or a plain "Yes" to the one it offers.
     if (file.success) for (const x of file.data.questions) if (x.answeredBy === "human" && x.answer) {
       const { question, answer } = x;
-      const gave = (value: string, field: string[], others?: string[]) => settles(answer, value, field, others) || saysYes(question, answer, value, field);
+      if (question.length > 4 * LONGEST) continue;
+      const leavesOut = LEAVES_OUT.test(straight(question));
+      const gave = (value: string, field: string[], others?: string[]) => !leavesOut && (settles(answer, value, field, others) || saysYes(question, answer, value, field));
       out.push({
         value: (c) => gave(c.value, c.beside, c.others) && (RECORD_ID.test(c.value) || (asksAbout(question, c) && (oneObject(c) || objectsIn(answer.replace(whole(c.value), ""), c.on).every((o) => o === c.on)))),
         name: (name) => gave(name, [name]),
         differs: (c) => {
-          const said = straight(answer);
+          if (!asksAbout(question, c)) return undefined;
+          const said = straight(answer.slice(0, LONGEST));
+          const quote = (text: string) => JSON.stringify(text.length > 120 ? `${text.slice(0, 119)}…` : text);
+          const names = whole(c.value).test(said);
+          // What the person asked to leave out, by its name or with a "Yes" to a question that names it.
+          if (leavesOut) return names || (/^(?:yes|yep|yeah|correct|right|ok|okay|sure|exactly)\b/i.test(said) && whole(c.value).test(question)) ? `${quote(said)} to ${quote(straight(question))}` : undefined;
           const short = said.split(/\s+/).length <= 4 && /\w_\w|(?<!\w)(?!(?:I|No|Not|None|Maybe|Unsure|Unknown|Yes|Ok|Okay|Don't|Either|Any|Ask|Skip)\b)[A-Z][a-z]/.test(said);
-          return asksAbout(question, c) && (short || whole(c.value).test(said)) ? (said.length > 120 ? `${said.slice(0, 119)}…` : said) : undefined;
+          return short || names ? quote(said) : undefined;
         },
       });
     }
@@ -505,11 +522,12 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
 }
 
 /** Whether a question is about this field of this object: by Salesforce's name for it, or in plain words about Salesforce ("Which Salesforce stage means won?"). */
-function asksAbout(question: string, c: Claim & { alone: boolean }): boolean {
+function asksAbout(question: string, c: Asked): boolean {
   const named = objectsIn(question, c.on);
   if (!oneObject(c) && !(named.length ? aboutObject(question, c) : c.alone)) return false;
   if (c.beside.some((w) => /[a-z][A-Z]|_/.test(w) && mentions(question, w))) return true;
-  if (ELSEWHERE.test(question) || !(/\b(?:salesforce|sfdc)\b/i.test(question) || named.includes(c.on))) return false;
+  if (ELSEWHERE.test(question)) return false;
+  if (!/\b(?:salesforce|sfdc)\b/i.test(question) && !named.includes(c.on)) return c.field === "StageName" && c.onlyCrm && !OTHER_CRM.test(question) && /\bstages?\b.*\bwon\b/i.test(question);
   // "What marks an opportunity as closed-won?" asks for a stage without the word.
   if (c.field === "StageName" && /\bclosed[- ]won\b|\b(?:marks?|means?|counts?)\b.*\bwon\b/i.test(question)) return true;
   return c.beside.some((w) => mentions(question, inWords(w)) || mentions(question, `${inWords(w)}s`));
