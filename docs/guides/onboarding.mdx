@@ -137,26 +137,30 @@ A workspace collects saved audiences: tests, drafts, three versions of "customer
 
 ```bash
 gw client audience map acme            # propose it from Clay, or show it
-gw client audience map acme --accept   # confirm it
+gw client audience map acme --accept --expect 3f9a1c02b7de   # confirm the map you read
 ```
 
-Greenware reads what each audience filters on, never just its name. It proposes the client's customers, open deals, recent wins, lost deals, companies that fit the profile, people never to contact and people contacted recently. Then it shows you:
+Greenware reads what each audience filters on, never just its name. The one exception errs on the safe side: an audience named as an opt-out list is left out whatever it filters on. It proposes the client's customers, open deals, recent wins, lost deals, companies that fit the profile, people never to contact and people contacted recently. The code after `--expect` is printed with the map: your yes counts only for what you were shown. If anything in it changed in Clay since, nothing is saved, and the command says what changed. Greenware shows you:
 
-- **Questions first**, only where lists disagree or the evidence is weak: what differs, a company or two that shows it, and a recommendation. Everything else reads "Greenware will use …" and needs nothing from you.
+- **Questions first**, only where lists disagree or the evidence is weak: what differs, a company or two that shows it, and a recommendation. Everything else reads "Greenware will use …" or "will leave out …". It needs no answer, but read it: your yes confirms it too, and Research holds a play only to what was confirmed.
 - **How many recent wins are new business.** When renewals or expansions are mixed in, it recommends the new business alone.
-- **Customers left out of lost deals**, always: a company that lost one deal may have signed another.
+- **Who is left out, from every list that says so.** People opt out in more than one place, so never contact is everyone on any opt-out audience or field. Customers, open deals and people contacted recently work the same way. To let one list back in, name it: the option says how many people that is.
+- **Yes/no fields it doesn't recognise.** One of them may be an opt-out in the client's own words. Add it with `--set "never_contact=also <field>"`.
+- **Customers left out of lost deals**, because a company that lost one deal may have signed another. Only your own "none" for customers ends that.
 - **What it set aside** and why: tests, control groups, drafts, single-record trials, and any audience whose filter is empty and so holds everyone.
 - **A few real companies** it would target and a few it would leave out, each with the reason. Correct one and it becomes a golden record.
-- **What it couldn't find out.** Customers or never contact left "not known" also shows at Gate A of every workflow, until you answer.
+- **What it couldn't find out.** Customers or never contact left "not known", for people or for companies, also shows at Gate A until you answer, on plays that build a workflow. Plays that build something else, such as a function, don't show it. "None of these" leaves it not known; `none: <why>` says there are none.
 
 `--details` adds ids, dates and everything that was compared. One yes covers the whole map. Correct entries as you accept them:
 
 ```bash
-gw client audience map acme --accept \
-  --set "customers=All customers" \
+gw client audience map acme --accept --expect 3f9a1c02b7de \
+  --set "customers=without All customers" \
   --set "never_contact=none: nobody has opted out yet" \
   --set "example.14=leave out: they closed down"
 ```
+
+After that, every plan has to leave out each group you confirmed, or say why it may reach them. Gate A lists each one a plan doesn't apply, with how many people that is. Greenware looks again before each play's Research. New people on a list you agreed on are left out without asking; a new list is left out and asked about.
 
 A golden record changes a standard, so a play already waiting at Gate A has to be planned again. The command names any such play. Every flag is in the [CLI reference](/reference/cli#gw-client-audience-map).
 

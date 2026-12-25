@@ -8,11 +8,17 @@ import { join } from "node:path";
 import { normalizeRelativeDates } from "./audience-filter.ts";
 import { conceptAliases } from "./fields.ts";
 import { canonical } from "./integrity.ts";
+import { oneLine } from "./reasons.ts";
 import { type AudienceMap, type AudienceMapEntry, AudienceMapSchema, type WorkspaceAudience } from "./schemas.ts";
 import { normalizeFilterForComparison } from "./workspace.ts";
 
 export const ROLES = ["customers", "open_deals", "recent_wins", "lost_deals", "fits_profile", "never_contact", "contacted_recently"] as const;
 export type Role = (typeof ROLES)[number];
+
+/** Who a play leaves out. Each is everyone on any of several lists and fields, because people opt out in more than one place. */
+export const EXCLUSIONS = ["never_contact", "customers", "open_deals", "contacted_recently"] as const satisfies readonly Role[];
+export type Exclusion = (typeof EXCLUSIONS)[number];
+export const exclusionOf = (key: string): Exclusion | null => EXCLUSIONS.find((r) => key === r || key === `${r}_companies` || key === `${r}_people`) ?? null;
 
 export const ROLE_TITLES: Record<Role, string> = {
   customers: "Customers",
@@ -60,14 +66,43 @@ export const holdsEverything = (filter: unknown): boolean => isNode(filter) && c
 export const filterKey = (filter: unknown): string => canonical(normalizeFilterForComparison(normalizeRelativeDates(filter)) ?? null);
 
 const path = (n: Node): string[] => (Array.isArray(n.dataPath) ? n.dataPath.map(String) : []);
-const spaced = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+export const spaced = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const holds = (text: string, phrase: string) => ` ${text} `.includes(` ${phrase} `);
+
+/** The conditions a filter offers as alternatives: the items of an Or group, or the filter itself. */
+export function disjuncts(filter: unknown): unknown[] {
+  if (!isNode(filter)) return [];
+  if (isGroup(filter) && (filter.items as unknown[]).length && (mode(filter) === "or" || (filter.items as unknown[]).length === 1)) return (filter.items as unknown[]).flatMap(disjuncts);
+  return [filter];
+}
+
+/** Whether everyone a condition holds is held by another one: the same condition, or the same date with a window as long. */
+function implies(narrow: Node, wide: Node): boolean {
+  if (filterKey(narrow) === filterKey(wide)) return true;
+  if (narrow.operator !== "WithinLast" || wide.operator !== "WithinLast" || canonical(path(narrow)) !== canonical(path(wide))) return false;
+  const [a, b] = [windowDays(narrow), windowDays(wide)];
+  return a !== null && b !== null && a <= b;
+}
+
+/** Whether `filters` together hold everyone `filter` holds, by their conditions alone. A filter with no condition covers nobody here. */
+export function covers(filters: readonly unknown[], filter: unknown): boolean {
+  const wide = filters.flatMap(disjuncts).map(conjuncts).filter((c) => c.length > 0);
+  const parts = disjuncts(filter).map(conjuncts);
+  return parts.length > 0 && parts.every((d) => d.length > 0 && wide.some((c) => c.every((w) => d.some((x) => implies(x, w)))));
+}
+
+/** Whether a field or an audience is named for people who must not be contacted. */
+export const optOutName = (name: string): boolean => NEVER.test(spaced(name));
+
+/** The words left of a field name once those that change nothing are gone: "Is Active Customer" is "customer", "Target Customer" isn't. */
+const FILLER = /\b(?:is|an?|the|our|now|currently|active|current|existing|paying|live|account|company|organi[sz]ation|org|status|state|flag|yes no|boolean|crm|hubspot|salesforce|sfdc)\b/g;
+const plainCustomer = (said: string) => /^customers?$/.test(said.replace(FILLER, " ").replace(/\s+/g, " ").trim());
 
 /** What one field says about a record when a yes is written in it, by its name alone: which deal or record field to filter on. */
 export const fieldTag = (name: string): Tag | null => {
   const said = spaced(name);
   if (NEVER.test(said)) return "never";
-  if (/\bcustomer\b/.test(said) && !NOT_NOW.test(said) && !/\b(?:since|date|count|id|owner|success|score)\b/.test(said)) return "customer";
+  if (plainCustomer(said)) return "customer";
   if (CONTACTED.test(said)) return "contacted";
   return dealLeaf(said, "True", [])[0] ?? dealLeaf(said, "WithinLast", [])[0] ?? null;
 };
@@ -127,7 +162,7 @@ function read(n: Node, entity: string, names: FieldNames): Leaf {
   const mapped = concept !== null;
   if (is("do_not_contact") || (concept === null && NEVER.test(name))) return said && (op === "True" || every(values, /^(?:true|yes|y|1|active)$|do not|dnc|opt|unsub|suppress|block/)) ? { tags: ["never"], mapped } : NOTHING;
   if (is("lifecycle_stage") || /\b(?:account|company|relationship|record) (?:type|status|stage)\b/.test(name)) return said && every(values, /\bcustomers?\b/) ? { tags: ["customer"], mapped } : NOTHING;
-  if (concept === "customer" || (concept === null && /\bcustomer\b/.test(name) && !NOT_NOW.test(name) && !/\b(?:since|date|count|id|owner|success|score)\b/.test(name))) {
+  if (concept === "customer" || (concept === null && plainCustomer(name))) {
     return said && (op === "True" || every(values, YES) || every(values, /\bcustomers?\b/)) ? { tags: ["customer"], mapped } : NOTHING;
   }
   if (is("icp_score") || is("tier") || (concept === null && /\bicp\b/.test(name))) return said || ["GreaterThan", "GreaterThanOrEqual"].includes(op) ? { tags: ["fit"], mapped } : NOTHING;
@@ -175,7 +210,7 @@ export function readFilter(filter: unknown, entity: string, names: FieldNames): 
   const has = (t: Tag) => leaves.some((l) => l.tags.includes(t));
   // One And group's deal conditions hold on the same deal, so the second one is about "its" field.
   const said = nodes.map((n) => inWords(n, entity, names)).map((x, i, xs) => (!x.startsWith(DEAL) || !xs.slice(0, i).some((y) => y.startsWith(DEAL)) ? x : x.replace(DEAL, xs[i - 1]!.startsWith(DEAL) ? "its " : "that deal's ")));
-  const says = said.length ? said.join(" and ") : "every record";
+  const says = said.length ? oneLine(said.join(" and ")) : "every record";
   const found: Array<[Role, Tag[], Reading["basis"]]> = [];
   if (has("customer")) found.push(["customers", ["customer"], "field"]);
   if (has("never")) found.push(["never_contact", ["never"], "field"]);
@@ -192,7 +227,26 @@ export function readFilter(filter: unknown, entity: string, names: FieldNames): 
   const [role, , basis] = found[0]!;
   const core = new Set(found.flatMap(([, tags]) => tags));
   const own = leaves.filter((l) => l.tags.some((t) => core.has(t)));
-  return { role, extras: leaves.filter((l) => !own.includes(l)).map((l) => inWords(l.n, entity, names)), says, basis: basis === "field" && own.every((l) => l.mapped) ? "mapped" : basis };
+  return { role, extras: leaves.filter((l) => !own.includes(l)).map((l) => oneLine(inWords(l.n, entity, names))), says, basis: basis === "field" && own.every((l) => l.mapped) ? "mapped" : basis };
+}
+
+/** Any condition of a filter, however deep, that a test holds for. */
+const anyNode = (n: unknown, is: (x: Node) => boolean): boolean => isNode(n) && (is(n) || [n.items, n.condition].flat().some((x) => anyNode(x, is)));
+
+/** Whether an audience of this name and filter says who must never be contacted, however it says it. */
+export function saysNever(name: string, filter: unknown, entity: string, names: FieldNames): boolean {
+  if (!conjuncts(filter).length) return false;
+  if (anyNode(filter, (n) => !isGroup(n) && read(n, entity, names).tags.includes("never"))) return !anyNode(filter, (n) => !isGroup(n) && deniesNever(n, entity, names));
+  const said = spaced(name);
+  const at = NEVER.exec(said);
+  return at !== null && !/\b(?:not|non|no|excl\w*|except|without|minus|remov\w*|clean\w*)\b/.test(said.slice(0, at.index)) && !anyNode(filter, (n) => !isGroup(n) && deniesNever(n, entity, names));
+}
+/** A condition on an opt-out field that holds the people who did not opt out. */
+function deniesNever(n: Node, entity: string, names: FieldNames): boolean {
+  const at = path(n);
+  const owner = at[0] === "contact_entity_field_values" ? "people" : at[0] === "account_entity_field_values" ? "companies" : entity;
+  const id = at.at(-1) ?? "";
+  return (names.concept(owner, id) === "do_not_contact" || NEVER.test(spaced(names.name(owner, id) ?? id))) && !read(n, entity, names).tags.includes("never") && ["False", "Empty", "NotEqual", "NotContain", "Equal"].includes(String(n.operator));
 }
 
 const DAYS: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 91, year: 365 };
@@ -232,6 +286,9 @@ const LABELLED = "of|for|only|run|audiences?|segments?|lists?|filters?|cuts?|gro
 
 /** A field that says which side of an experiment a record is on. */
 const EXPERIMENT = /\b(?:experiment|a b test|ab test|(?:test|control|holdout) group|cohort arm)\b/;
+
+/** The word in a name that marks the audience as a test, a control group or a draft, or null. */
+export const markOf = (name: string): string | null => mark(name)?.[1] ?? null;
 
 /** The mark in a name, when it labels the audience: bracketed, set off by punctuation or a number, or its last word. */
 function mark(name: string): [Aside["kind"], string] | null {
@@ -276,7 +333,7 @@ export function mapIn(dir: string): AudienceMap | null {
 /** The entries a play can run on: established, and still what was agreed. A moved count is shown, not refused. */
 export function usableEntries(map: AudienceMap | null, entityType?: string): AudienceMapEntry[] {
   return (map?.entries ?? []).filter(
-    (e) => e.cut !== null && e.state !== "gap" && e.flag?.kind !== "gone" && e.flag?.kind !== "filter" && (e.cut.source.kind === "audience" || e.cut.source.kind === "filter") && (entityType === undefined || e.entityType === entityType),
+    (e) => e.cut !== null && e.state !== "gap" && e.flag?.kind !== "gone" && e.flag?.kind !== "filter" && e.flag?.kind !== "name" && (e.cut.source.kind === "audience" || e.cut.source.kind === "filter") && (entityType === undefined || e.entityType === entityType),
   );
 }
 
@@ -286,6 +343,7 @@ export function entryOf(map: AudienceMap | null, entityType: string, target: unk
   const key = filterKey(target);
   return (
     entries.find((e) => e.cut!.source.kind === "audience" && e.cut!.source.id === chosen) ??
-    (chosen === "new" ? entries.find((e) => filterKey(e.cut!.filter) === key) : undefined)
+    (chosen === "new" ? entries.find((e) => filterKey(e.cut!.filter) === key) : undefined) ??
+    entries.find((e) => e.parts?.some(({ cut }) => (cut.source.kind === "audience" && cut.source.id === chosen) || (chosen === "new" && filterKey(cut.filter) === key)))
   );
 }

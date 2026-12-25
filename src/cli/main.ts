@@ -282,13 +282,16 @@ Clients
       owner, plays and signals) from workspace.json, and its
       audience recipes (the cuts approved plays ran on)
   gw client audience map <id> [--refresh] [--details] [--json]
-  gw client audience map <id> --accept [--set "<entry>=<answer>"]...
+  gw client audience map <id> --accept --expect <code>
+                         [--set "<entry>=<answer>"]...
       what each audience a play needs is for this client: customers,
       open deals, recent wins, lost deals, who fits, who never to
       contact, who was contacted lately. --refresh reads Clay again;
-      --accept confirms it, with corrections in --set: a saved
-      audience's id, "none: <why>", or for a company it shows,
-      example.<record>="leave out: <why>"
+      --accept confirms the map you read, which --expect names by
+      the code printed with it: if anything in it changed in Clay
+      since, nothing is saved and it says what. Corrections go in
+      --set: a saved audience's id, "none: <why>", or for a company
+      it shows, example.<record>="leave out: <why>"
   gw client audience forget <id> <key>
       remove one audience recipe and re-render audiences.md
   gw client standard <id> <key> --rule "..." [--impl "..."]
@@ -2017,7 +2020,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "audience map") {
     const { audienceMapCommand } = await import("./audience-map.ts");
-    return audienceMapCommand(f, cid, { accept: p.bool("accept"), refresh: p.bool("refresh"), details: p.bool("details"), json: io.json, set: p.list("set") }, io.emit);
+    return audienceMapCommand(f, cid, { accept: p.bool("accept"), expect: p.str("expect"), refresh: p.bool("refresh"), details: p.bool("details"), json: io.json, set: p.list("set") }, io.emit);
   }
   if (sub === "audience forget") {
     const { forgetRecipe } = await import("../core/audience-recipes.ts");

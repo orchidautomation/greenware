@@ -1,0 +1,442 @@
+/**
+ * Who a play leaves out (ORCHID-746): customers, open deals, people who must never be contacted, people contacted lately.
+ * Each is everyone on any of several lists and fields, since somebody can opt out in more than one place. A person can let
+ * one list back in by name, and sees how many that is. When in doubt somebody is left out: a wrong one costs a lead, a
+ * missed one messages a person who said no.
+ *
+ * What counts Clay's records comes in as a `Reader`, so everything here is rules. The second half says which of these a
+ * plan applies: Research, Plan and Gate A ask the same function.
+ */
+import { conjuncts, covers, disjuncts, type Exclusion, exclusionOf, filterKey, holdsEverything, markOf, ROLE_TITLES, type Role, windowMismatch } from "./audience-roles.ts";
+import { FactoryError } from "./factory.ts";
+import { nowIso } from "./fsutil.ts";
+import { isPlaceholder, oneLine } from "./reasons.ts";
+import type { AudienceMap, AudienceMapCut, AudienceMapEntry, AudienceMapPart, LeftIn } from "./schemas.ts";
+
+type Entity = AudienceMapCut["entityType"];
+
+export interface Reader {
+  /** How many records a filter holds now. Null when Clay couldn't say, which the reader reports itself. */
+  count(entity: Entity, filter: unknown): number | null;
+  /** Two of the records `cut` holds and `others` don't, by name. */
+  like(entity: Entity, cut: AudienceMapCut, others: AudienceMapCut[]): string[];
+}
+
+const n = (v: number) => v.toLocaleString("en-US");
+export const records = (k: number, entity: Entity) => `${n(k)} ${entity === "companies" ? (k === 1 ? "company" : "companies") : k === 1 ? "person" : "people"}`;
+const list = (xs: string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+const day = (iso: string) => iso.slice(0, 10);
+
+/** A name from Clay, as text inside a sentence or a markdown file: one line, in quotes it can't close. */
+export const quoted = (name: string): string => `"${oneLine(name).replace(/["`]/g, "'")}"`;
+
+export const cutId = (c: AudienceMapCut): string => {
+  const s = c.source;
+  return s.kind === "audience" || s.kind === "table" ? s.id : s.kind === "lists" ? `lists:${s.names.join(",")}` : `filter:${c.entityType}:${filterKey(c.filter)}`;
+};
+const keyOf = (c: AudienceMapCut) => (c.filter === undefined ? cutId(c) : filterKey(c.filter));
+const refusal = (c: AudienceMapCut, label: string, count = c.count) => ({ id: cutId(c), filter: keyOf(c), label, count });
+
+// All of them together ------------------------------------------------------------------------------------------------
+
+const anyOf = (filters: unknown[]) => {
+  const items = [...new Map(filters.flatMap(disjuncts).map((d) => [filterKey(d), d])).values()];
+  return items.length === 1 ? filters[0] : { type: "GroupOp", combinationMode: "Or", items };
+};
+
+/** Lists that add nothing by their own conditions: every condition of theirs is already one of the others'. */
+function apart(cuts: AudienceMapCut[]): { kept: AudienceMapCut[]; inside: AudienceMapCut[] } {
+  const kept = [...cuts];
+  const inside: AudienceMapCut[] = [];
+  // One that holds several others goes first, then the narrowest, and a filter of Greenware's own before a saved audience that says the same.
+  const order = [...cuts].reverse().sort((a, b) => disjuncts(b.filter).length - disjuncts(a.filter).length || conjuncts(b.filter).length - conjuncts(a.filter).length || Number(a.source.kind === "audience") - Number(b.source.kind === "audience"));
+  for (const c of order) {
+    const others = kept.filter((x) => x !== c);
+    if (c.filter === undefined || !covers(others.map((x) => x.filter), c.filter)) continue;
+    kept.splice(kept.indexOf(c), 1);
+    inside.push(c);
+  }
+  return { kept, inside };
+}
+
+/** An exclusion's cut and what each list adds to it. `saved` may already hold all of them together. */
+export function together(reader: Reader, entity: Entity, parts: Array<Pick<AudienceMapPart, "cut" | "new">>, saved: AudienceMapCut[], like: boolean): { cut: AudienceMapCut; parts: AudienceMapPart[] } {
+  const cuts = parts.map((p) => p.cut);
+  if (cuts.length === 1) return { cut: cuts[0]!, parts: [{ ...parts[0]!, alone: cuts[0]!.count }] };
+  const at = nowIso();
+  if (cuts.some((c) => c.filter === undefined)) {
+    // Saved lists and tables have no filter to count together, so somebody on two of them is counted twice.
+    const names = cuts.flatMap((c) => (c.source.kind === "lists" ? c.source.names : []));
+    const count = cuts.some((c) => c.count === null) ? null : cuts.reduce((k, c) => k + c.count!, 0);
+    const says = `on any of these: ${list(cuts.map((c) => c.says))}`;
+    return { cut: { ...cuts[0]!, ...(names.length ? { source: { kind: "lists" as const, names } } : {}), says, count, countedAt: at, why: cuts.map((c) => c.why).join("; ") }, parts: parts.map((p) => ({ ...p, alone: p.cut.count })) };
+  }
+  const filter = anyOf(cuts.map((c) => c.filter));
+  const whole = saved.find((c) => !(c.source.kind === "audience" && markOf(c.source.name)) && c.filter !== undefined && covers([c.filter], filter) && covers([filter], c.filter));
+  const count = whole?.count ?? reader.count(entity, filter);
+  const weighed = parts.map((p): AudienceMapPart => {
+    const others = cuts.filter((c) => c !== p.cut);
+    const rest = p.cut.count === 0 || count === null ? null : reader.count(entity, anyOf(others.map((c) => c.filter)));
+    const alone = p.cut.count === 0 ? 0 : count === null || rest === null ? null : Math.max(0, count - rest);
+    const names = like && alone ? reader.like(entity, p.cut, others) : [];
+    const { same: _was, ...own } = p as AudienceMapPart;
+    return { ...own, alone, ...(names.length ? { like: names } : {}) };
+  });
+  // Two lists of the same records each add nobody beyond the other, so what both add is weighed together.
+  for (const p of like && count !== null ? weighed : []) {
+    if (p.alone !== 0 || !p.cut.count || p.same) continue;
+    const group = weighed.filter((x) => x === p || (x.alone === 0 && x.cut.count === p.cut.count && reader.count(entity, anyOf([p.cut.filter, x.cut.filter])) === p.cut.count));
+    const rest = cuts.filter((c) => !group.some((x) => x.cut === c));
+    if (group.length < 2 || !rest.length) continue;
+    const others = reader.count(entity, anyOf(rest.map((c) => c.filter)));
+    if (others === null || others >= count!) continue;
+    const names = reader.like(entity, p.cut, rest);
+    for (const x of group) x.same = { ids: group.map((g) => cutId(g.cut)), alone: count! - others };
+    if (names.length) p.like = names;
+  }
+  const cut: AudienceMapCut = whole ?? { source: { kind: "filter" }, entityType: entity, filter, says: `on any of these: ${list(cuts.map((c) => c.says))}`, count, countedAt: count === null ? null : at, why: "everyone on any of these lists; no saved audience holds them all" };
+  return { cut, parts: weighed };
+}
+
+// Proposing and keeping one --------------------------------------------------------------------------------------------
+
+export interface Found {
+  /** Every list and field that says it, however narrow. */
+  cuts: AudienceMapCut[];
+  unsure: string[];
+  notes: string[];
+}
+
+type Base = Pick<AudienceMapEntry, "key" | "title" | "entityType">;
+
+/** What the client's Clay says today, before anybody answered. `nothing` is why there would be no entry. */
+export function proposeExclusion(reader: Reader, base: Base, found: Found, saved: AudienceMapCut[], required: boolean, nothing: string): AudienceMapEntry {
+  const { kept, inside } = apart(found.cuts);
+  const notes = [...inside.map((c) => `${labelOf(c)} adds nobody: its conditions are already in the others`), ...found.notes];
+  const common = { ...base, notes, ...(found.unsure.length ? { unsure: found.unsure } : {}) };
+  if (!kept.length) return { ...common, state: "gap", cut: null, gap: nothing };
+  const { cut, parts } = together(reader, base.entityType, kept.map((c) => ({ cut: c })), saved, exclusionOf(base.key) !== "never_contact");
+  if (required && !cut.count) return { ...common, state: "gap", cut, parts, gap: cut.count === null ? "it couldn't be counted" : `${nothing}: ${nobodyOn(parts)}` };
+  return { ...common, state: "proposed", cut, parts, base: { filter: cut.filter, count: cut.count, at: nowIso() } };
+}
+const nobodyOn = (parts: AudienceMapPart[]) => `nobody is on ${list(parts.map((p) => (p.cut.source.kind === "audience" ? quoted(p.cut.source.name) : `the list where ${p.cut.says}`)))}`;
+
+const GONE = " is gone since it was agreed";
+/** What Clay holds now under an audience's id. `null`: no longer there. Undefined: this read can't say. */
+export type Now = (id: string) => AudienceMapCut | null | undefined;
+
+/**
+ * A person's answer against today's Clay. The lists they agreed on stay as they agreed on them: a list that was deleted or
+ * emptied is still left out by its old filter, and one whose filter changed is left out both ways. What is new is left out
+ * too, and asked about.
+ */
+export function keepExclusion(reader: Reader, prior: AudienceMapEntry, fresh: AudienceMapEntry, now: Now, saved: AudienceMapCut[]): AudienceMapEntry {
+  // They saw these lists and still said none. Anything new on them, or a new list, ends that.
+  const seen = (c: AudienceMapCut) => prior.rejected?.some((r) => r.id === cutId(c) && r.filter === keyOf(c) && r.count !== null && c.count !== null && c.count <= r.count);
+  const some = Boolean(fresh.cut && fresh.parts?.some((p) => p.cut.count !== 0 && !seen(p.cut)));
+  const none = prior.none ? { why: prior.none, by: prior.by ?? "a person", at: prior.at ?? nowIso() } : prior.saidNone;
+  if (none) {
+    if (!some) return { ...fresh, state: "confirmed", cut: null, parts: undefined, gap: undefined, base: undefined, ask: undefined, saidNone: undefined, rejected: prior.rejected, none: none.why, by: none.by, at: none.at };
+    return { ...fresh, state: "proposed", ask: undefined, rejected: prior.rejected, saidNone: none, flag: { kind: "new", says: `${none.by} said on ${day(none.at)} that there are none (${none.why}), and now there are`, at: nowIso() } };
+  }
+  if (prior.rejected?.length && prior.state !== "confirmed") {
+    const known = (c: AudienceMapCut) => prior.rejected!.some((r) => r.id === cutId(c) && r.filter === keyOf(c));
+    const offered = fresh.parts?.map((p) => p.cut) ?? (fresh.ask?.options ?? []).flatMap((o) => (o.cut ? [o.cut] : []));
+    return offered.every(known) ? notKnown(fresh, prior.rejected, prior.by, prior.at) : { ...fresh, rejected: prior.rejected };
+  }
+  if (prior.state !== "confirmed" || !prior.parts?.length) return fresh;
+
+  const next: Array<Pick<AudienceMapPart, "cut" | "new">> = [];
+  const said: string[] = [];
+  const old = (c: AudienceMapCut, name: string, since: string): AudienceMapCut => ({ ...c, source: { kind: "filter" }, count: reader.count(c.entityType, c.filter), countedAt: nowIso(), why: `who ${name} held when it was agreed; ${since}` });
+  for (const p of prior.parts) {
+    const c = p.cut;
+    if (c.source.kind === "filter") {
+      next.push({ ...p, cut: { ...c, count: reader.count(c.entityType, c.filter), countedAt: nowIso() } });
+      continue;
+    }
+    const live = now(cutId(c));
+    if (live === undefined) next.push(p);
+    else if (c.source.kind !== "audience") {
+      if (live) next.push({ ...p, cut: live });
+      else said.push(`the saved list ${labelOf(c)}${GONE}`);
+    } else if (live === null || holdsEverything(live.filter)) {
+      if (p.new) continue;
+      next.push({ cut: old(c, quoted(c.source.name), live ? "its filter is empty now" : "it is no longer in Clay") });
+    } else {
+      const was = c.source.name;
+      const name = live.source.kind === "audience" ? live.source.name : was;
+      const marked = name !== was && markOf(name) ? `it was called ${quoted(was)} when it was agreed` : undefined;
+      const changed = filterKey(live.filter) !== filterKey(c.filter) ? `its filter changed: it was ${c.says}` : undefined;
+      if (changed && !p.new) next.push({ cut: old(c, quoted(was), "its filter changed since") });
+      next.push({ cut: live, ...(p.new || changed || marked ? { new: changed ?? marked ?? p.new } : {}) });
+    }
+  }
+  const have = (c: AudienceMapCut) => next.some((x) => cutId(x.cut) === cutId(c));
+  const back = (c: AudienceMapCut) => prior.dropped?.some((d) => d.id === cutId(c) && d.filter === keyOf(c));
+  const agreed = next.filter((x) => !x.new).map((x) => x.cut);
+  for (const { cut } of fresh.parts ?? []) {
+    if (have(cut) || back(cut) || (cut.filter !== undefined && covers(agreed.map((c) => c.filter), cut.filter))) continue;
+    next.push({ cut, new: prior.at ? `it wasn't there on ${day(prior.at)}` : "it wasn't there before" });
+  }
+  if (!next.length) return { ...fresh, state: "gap", cut: null, parts: undefined, gap: said.join("; ") || "nothing it rested on is left" };
+  const settled = settledParts(next);
+  const { cut, parts } = together(reader, prior.entityType, settled, saved, false);
+  const before = prior.base?.count ?? null;
+  const asks = parts.filter((p) => p.new);
+  const at = nowIso();
+  // More people on a list they agreed on is no question. Far fewer is one: somebody could be contacted again.
+  const fell = before !== null && cut.count !== null && cut.count < before && (before - cut.count) / before > 0.2;
+  const flag = asks.length
+    ? { kind: "new" as const, says: list(asks.map((p) => `${labelOf(p.cut)} is new here (${p.new})`)), at }
+    : fell
+      ? { kind: "count" as const, says: `it held ${n(before)} on ${day(prior.base!.at)} and holds ${n(cut.count!)} now`, count: cut.count, at }
+      : undefined;
+  const { flag: _flag, gap: _gap, unsure: _unsure, ask: _ask, ...rest } = prior;
+  return { ...rest, cut, parts, notes: [...prior.notes.filter((x) => x.endsWith(GONE)), ...said, ...fresh.notes], ...(fresh.unsure ? { unsure: fresh.unsure } : {}), ...(flag ? { flag } : {}) };
+}
+
+/** Without a filter kept from before that a list here still says. */
+function settledParts(parts: Array<Pick<AudienceMapPart, "cut" | "new">>): Array<Pick<AudienceMapPart, "cut" | "new">> {
+  const seen = new Map<string, Pick<AudienceMapPart, "cut" | "new">>();
+  for (const p of parts) {
+    const had = seen.get(keyOf(p.cut));
+    if (!had) seen.set(keyOf(p.cut), p);
+    // Two ways to say the same people: the saved audience is the one to keep, and nobody is asked about it twice.
+    else if (had.cut.source.kind === "filter" || (had.new && !p.new)) seen.set(keyOf(p.cut), { cut: p.cut.source.kind === "filter" ? had.cut : p.cut, ...(had.new && p.new ? { new: had.new } : {}) });
+  }
+  return [...seen.values()];
+}
+
+const notKnown = (e: AudienceMapEntry, rejected: AudienceMapEntry["rejected"], by?: string, at?: string): AudienceMapEntry => ({ ...e, state: "gap", cut: null, parts: undefined, base: undefined, flag: undefined, ask: undefined, none: undefined, saidNone: undefined, gap: "a person said none of the lists found is right", rejected, by, at });
+export { notKnown };
+
+// Saying it --------------------------------------------------------------------------------------------------------------
+
+export const EVERYONE = "everyone on any of these";
+export const LEAVE_OUT = "leave them out";
+export const NONE = "none of these";
+
+/** What a list is called where it stands beside others: its name and id, or its condition. */
+export const labelOf = (c: AudienceMapCut): string => (c.source.kind === "audience" || c.source.kind === "table" ? `${quoted(c.source.name)} (${c.source.id})` : c.source.kind === "lists" ? list(c.source.names) : c.says);
+/** The same, for a person to type back: the bare name when only one is called that. */
+const short = (p: AudienceMapPart, parts: AudienceMapPart[]): string => {
+  const s = p.cut.source;
+  return s.kind !== "audience" ? labelOf(p.cut) : parts.filter((x) => x.cut.source.kind === "audience" && x.cut.source.name === s.name).length === 1 ? oneLine(s.name) : s.id;
+};
+const without = (p: AudienceMapPart, parts: AudienceMapPart[]) => {
+  const out = p.same ? parts.filter((x) => p.same!.ids.includes(cutId(x.cut))) : [p];
+  const back = p.same?.alone ?? p.alone;
+  return `${out.map((x) => `without ${short(x, parts)}`).join("; ")}${back === null ? "" : ` (lets ${n(back)} back in)`}`;
+};
+
+export function partSays(p: AudienceMapPart): string {
+  const c = p.cut;
+  const size = c.count === null ? "not counted" : n(c.count);
+  if (c.source.kind !== "audience") return `${c.says} (${size})`;
+  const odd = windowMismatch(c.source.name, c.filter);
+  return `${quoted(c.source.name)} (${size}, where ${c.says}${odd ? `; ${odd}` : ""})`;
+}
+
+/** Who is left out, and by which lists. `verb` is how sure that is: "will leave out". */
+export function exclusionSays(e: AudienceMapEntry, verb: string): string {
+  const c = e.cut!;
+  const parts = e.parts ?? [];
+  const seen = parts.filter((p) => p.cut.count !== 0);
+  const who = c.count === null ? `the ${e.entityType} (couldn't be counted)` : c.count === 0 ? "nobody today" : `the ${records(c.count, e.entityType)}`;
+  const main = seen.length === 1 && seen[0]!.cut.source.kind === "table" && c.count !== null ? `the ${n(c.count)} ${seen[0]!.cut.says}` : seen.length > 1 ? `${who} on any of these: ${seen.map(partSays).join("; ")}` : `${who} ${c.count === 0 ? "" : seen.length === 1 && parts.length === 1 ? on(seen[0]!) : seen[0] ? on(seen[0]) : ""}`.trim();
+  return [
+    `${e.title}: Greenware ${verb} ${main}.`,
+    e.flag ? `${e.flag.kind === "unread" ? "Note" : "Changed"}: ${e.flag.says}.${e.flag.kind === "new" ? " Left out until you answer." : ""}` : "",
+    e.dropped?.length ? `Not left out, because a person said so: ${list(e.dropped.map((d) => `${d.label}${d.count === null ? "" : ` (${n(d.count)})`}`))}.` : "",
+    ...asides(e),
+  ].filter(Boolean).join(" ");
+}
+function on(p: AudienceMapPart): string {
+  const c = p.cut;
+  const odd = c.source.kind === "audience" ? windowMismatch(c.source.name, c.filter) : null;
+  return c.source.kind === "audience" ? `in ${quoted(c.source.name)}, where ${c.says}${odd ? ` (${odd})` : ""}` : c.source.kind === "filter" ? `where ${c.says}` : c.says;
+}
+/** What gw can't tell, whatever the entry's state. */
+export const asides = (e: AudienceMapEntry): string[] => {
+  // A field a person added since is told: its part says which field it is.
+  const unsure = (e.unsure ?? []).filter((u) => !e.parts?.some((p) => p.cut.source.kind === "filter" && u.startsWith(`${p.cut.why} `)));
+  return [
+    e.none && e.rejected?.some((r) => r.count) ? `Not left out, because a person said so: ${list(e.rejected.filter((r) => r.count).map((r) => `${r.label} (${n(r.count!)})`))}.` : "",
+    unsure.length ? `Greenware can't tell whether ${unsure.length === 1 ? "this means" : "these mean"} it too: ${list(unsure)}.` : "",
+    e.sameEmail ? (e.sameEmail.count === null ? "Too many to check for a second record with the same email." : e.sameEmail.count ? `${records(e.sameEmail.count, "people")} more share${e.sameEmail.count === 1 ? "s" : ""} an email with somebody on these lists (${e.sameEmail.names.join(", ")}${e.sameEmail.count > e.sameEmail.names.length ? ", …" : ""}); Greenware can't leave them out by itself.` : "") : "",
+  ].filter(Boolean);
+};
+
+/** The one question an exclusion needs, or null when it is settled. */
+export function exclusionAsk(e: AudienceMapEntry): { question: string; options: string[] } | null {
+  const parts = e.parts ?? [];
+  if (!parts.length || e.state === "gap") return null;
+  const all = parts.length > 1 ? EVERYONE : LEAVE_OUT;
+  if (e.flag?.kind === "new") {
+    const asked = e.saidNone ? [] : parts.filter((p) => p.new);
+    return { question: e.saidNone ? "Leave them out?" : `Leave out ${asked.length === 1 ? "these" : "all of these"} too?`, options: [all, ...(parts.length > 1 ? (e.saidNone ? parts : asked).filter((p) => p.alone !== 0).map((p) => without(p, parts)) : []), ...(e.saidNone || parts.length === 1 ? [NONE] : [])] };
+  }
+  if (e.flag?.kind === "count") return { question: "Is it still right?", options: [all, NONE] };
+  if (e.state === "confirmed") return null;
+  if (e.ask) return { question: e.ask.question, options: [all, NONE] };
+  // Two lists of opted-out people are both right. Two lists of customers may not be.
+  const differ = parts.filter((p) => (p.same ? p.same.ids[0] === cutId(p.cut) : p.alone !== 0));
+  if (exclusionOf(e.key) === "never_contact" || parts.length < 2 || !differ.length) return null;
+  const like = differ.find((p) => p.like?.length);
+  return { question: `The lists don't agree${like ? `: only ${short(like, parts)} has ${list(like.like!)}` : ""}. Leave out everyone on any of them?`, options: [all, ...differ.map((p) => without(p, parts)), NONE] };
+}
+
+// A person's answer ------------------------------------------------------------------------------------------------------
+
+const YES = /^(?:yes|y|right|ok|recommended)$/i;
+export const saysYes = (value: string): boolean => YES.test(value) || value === EVERYONE || value === LEAVE_OUT;
+
+/** The reason in "none: <why>", the only way to say there are none. */
+export function noneWhy(value: string, bad: (why: string) => FactoryError): string | null {
+  const m = /^none\s*:\s*(.*)$/is.exec(value);
+  if (!m) {
+    if (/^none$/i.test(value)) throw bad('"none" needs its reason, like "none: they have no customers yet"');
+    return null;
+  }
+  const why = oneLine(m[1]!);
+  if (!why || isPlaceholder(why) || /^(?:n\/?a|none|no|-|\.)$/i.test(why)) throw bad('"none" needs its reason, like "none: they have no customers yet"');
+  return why;
+}
+
+/**
+ * What an answer names among `named`: an exact id first, then an exact name. Two of that name, or a name that reads as yes
+ * or no, is refused, and so is one that differs only in its case.
+ */
+export function exactly<T extends { id: string; name: string }>(value: string, named: readonly T[], bad: (why: string) => FactoryError): T | null {
+  const byId = named.find((x) => x.id === value);
+  if (byId) return byId;
+  const same = named.filter((x) => oneLine(x.name) === oneLine(value));
+  const loose = named.filter((x) => oneLine(x.name).toLowerCase() === oneLine(value).toLowerCase());
+  const ids = (xs: readonly T[]) => xs.map((x) => `${quoted(x.name)} is ${x.id}`).join(", ");
+  if (loose.length && (YES.test(value) || /^none\s*(?::|$)/i.test(value))) throw bad(`${JSON.stringify(value)} is an answer and also the name of a saved audience: use its id (${ids(loose)})`);
+  if (same.length > 1) throw bad(`${same.length} are called ${JSON.stringify(value)}: use the id (${ids(same)})`);
+  if (!same.length && loose.length) throw bad(`${JSON.stringify(value)} isn't exactly a name here: ${ids(loose)}`);
+  return same[0] ?? null;
+}
+
+/** `resolve` finds a saved audience, field or list that isn't on the entry yet, and throws when there is none. */
+export function answerExclusion(reader: Reader, e: AudienceMapEntry, value: string, resolve: (typed: string) => AudienceMapCut, saved: AudienceMapCut[], bad: (why: string) => FactoryError, by: string, at: string): AudienceMapEntry {
+  const parts = e.parts ?? [];
+  const { flag: _f, gap: _g, none: _n, saidNone: _s, ask: _a, rejected: _r, ...rest } = e;
+  const named = parts.map((p) => ({ id: cutId(p.cut), name: short(p, parts), p }));
+  const part = (typed: string) => named.find((x) => x.name === typed || labelOf(x.p.cut) === typed)?.p ?? exactly(typed, named.map((x) => ({ ...x, name: x.p.cut.source.kind === "audience" ? x.p.cut.source.name : x.name })), bad)?.p ?? null;
+  const done = (kept: AudienceMapPart[], dropped: AudienceMapEntry["dropped"]): AudienceMapEntry => {
+    if (!kept.length) throw bad('that leaves nobody out: say "none: <why there are none>" if that is right');
+    const all = together(reader, e.entityType, kept.map((p) => ({ cut: p.cut })), saved, false);
+    if (all.cut.count === 0 && dropped?.some((d) => d.count)) throw bad('that leaves nobody out: say "none: <why there are none>" if that is right');
+    return { ...rest, ...all, dropped: dropped?.length ? dropped : undefined, state: "confirmed", base: { filter: all.cut.filter, count: all.cut.count, at }, by, at };
+  };
+
+  const whole = value.replace(/ \(lets [\d,]+ back in\)$/, "");
+  const it = part(whole);
+  if (it) {
+    if (parts.length === 1) return done(parts, e.dropped);
+    throw bad(`say "only ${short(it, parts)}" to let everyone else back in, or "without ${short(it, parts)}" to let these back in`);
+  }
+  if (saysYes(value)) {
+    exactly(value, savedNames(saved), bad);
+    if (!parts.length || !e.cut?.count) throw bad("there is nothing to say yes to");
+    return done(parts, e.dropped);
+  }
+  if (value === NONE) return notKnown(rest, [...parts.map((p) => refusal(p.cut, short(p, parts))), ...(e.ask?.options ?? []).flatMap((o) => (o.cut ? [refusal(o.cut, o.label)] : []))], by, at);
+  if (!savedNames(saved).some((x) => oneLine(x.name) === oneLine(value))) {
+    const none = noneWhy(value, bad);
+    if (none) return { ...rest, parts: undefined, dropped: undefined, state: "confirmed", cut: null, base: undefined, sameEmail: undefined, none, rejected: parts.length ? parts.map((p) => refusal(p.cut, labelOf(p.cut))) : undefined, by, at };
+  }
+  const clauses = whole.split(/\s*;\s*/).map((x) => /^(without|also|only)\s+(.+?)(?: \(lets [\d,]+ back in\))?$/i.exec(x));
+  if (clauses.every((m) => m)) {
+    let kept = parts;
+    let dropped = e.dropped ?? [];
+    for (const m of clauses) {
+      const how = m![1]!.toLowerCase();
+      const mine = part(m![2]!);
+      if (how === "also") {
+        const cut = mine?.cut ?? resolve(m![2]!);
+        dropped = dropped.filter((d) => d.id !== cutId(cut));
+        if (!kept.some((p) => cutId(p.cut) === cutId(cut))) kept = [...kept, { cut, alone: null }];
+        continue;
+      }
+      const chosen = mine ?? (how === "only" ? { cut: resolve(m![2]!), alone: null } : null);
+      if (!chosen) throw bad(`${JSON.stringify(m![2]!)} isn't one of the lists here`);
+      const out = how === "without" ? kept.filter((p) => p === chosen) : kept.filter((p) => p !== chosen);
+      dropped = [...dropped.filter((d) => !out.some((p) => cutId(p.cut) === d.id)), ...out.map((p) => refusal(p.cut, labelOf(p.cut), p.alone))];
+      kept = how === "without" ? kept.filter((p) => p !== chosen) : [chosen];
+    }
+    // Lists of the same records let nobody back in until the last of them is dropped.
+    const last = (d: { id: string }) => parts.find((p) => cutId(p.cut) === d.id)?.same;
+    return done(kept, dropped.map((d) => (last(d)?.ids.every((id) => dropped.some((x) => x.id === id)) ? { ...d, count: last(d)!.alone } : d)));
+  }
+  const cut = resolve(whole);
+  if (parts.length) throw bad(`say "also ${oneLine(value)}" to leave them out as well, or "only ${oneLine(value)}" to let everyone else back in`);
+  return done([{ cut, alone: null }], undefined);
+}
+const savedNames = (saved: AudienceMapCut[]) => saved.flatMap((c) => (c.source.kind === "audience" ? [{ id: c.source.id, name: c.source.name }] : []));
+
+// What a plan applies ------------------------------------------------------------------------------------------------------
+
+export interface Applied {
+  /** Each filter the plan leaves people out by, with the kind of record it holds. */
+  filters: Array<{ entityType: string; filter: unknown }>;
+  /** Saved suppression lists it applies, on a plan with no Audiences. */
+  lists: string[];
+  /** The map entry its source is: lost deals bring customers with them. A source that is itself an exclusion owes a reason too: seeds for lookalikes and people to contact look the same here. */
+  source?: string;
+  leftIn: readonly LeftIn[];
+}
+
+export interface Debt {
+  entry: AudienceMapEntry;
+  /** The lists nothing in the plan covers. */
+  missing: AudienceMapPart[];
+  /** How many people that is; null when it isn't known. */
+  people: number | null;
+  /** Why this play may reach them, in the plan's words. */
+  why?: string;
+}
+
+/** A reason somebody could weigh, not "n/a". */
+export const isReason = (why: string): boolean => !isPlaceholder(why) && (why.match(/\p{L}{2,}/gu) ?? []).length >= 3;
+
+/** Each exclusion the client's map knows that the plan leaves somebody of in. By its filters, never by what the plan calls them. */
+export function notApplied(map: AudienceMap, applied: Applied): Debt[] {
+  return map.entries.flatMap((entry): Debt[] => {
+    if (!exclusionOf(entry.key) || entry.state === "gap" || !entry.cut || entry.cut.count === 0) return [];
+    const parts = entry.parts ?? [{ cut: entry.cut, alone: entry.cut.count }];
+    const mine = applied.filters.filter((x) => x.entityType === entry.entityType).map((x) => x.filter);
+    const missing = parts.filter(({ cut }) => (cut.source.kind === "lists" ? !cut.source.names.every((x) => applied.lists.includes(x)) : cut.filter === undefined || !covers(mine, cut.filter)));
+    if (!missing.length) return [];
+    const why = applied.leftIn.find((x) => x.entry === entry.key && isReason(x.why))?.why;
+    return [{ entry, missing, people: missing.length === parts.length ? entry.cut.count : missing.length === 1 ? missing[0]!.alone : null, ...(why ? { why: oneLine(why) } : {}) }];
+  });
+}
+
+/** What Research or Plan owes: every exclusion a person confirmed, and customers whenever the play starts from lost deals. */
+export function owedExclusions(map: AudienceMap | null, applied: Applied): Debt[] {
+  if (!map) return [];
+  const always = new Set(map.entries.find((e) => e.key === applied.source)?.leaveOut?.map((x) => x.entry));
+  // A table has no filter a plan could apply: Gate A says it, and nobody is sent back for it.
+  return notApplied(map, applied).filter((d) => !d.why && (d.entry.state === "confirmed" || always.has(d.entry.key)) && d.missing.some((p) => p.cut.source.kind !== "table"));
+}
+
+export const howMany = (d: Debt): string => (d.people === null ? list(d.missing.map((p) => `${p.cut.count === null ? "the people" : records(p.cut.count, d.entry.entityType)} on ${labelOf(p.cut)}`)) : records(d.people, d.entry.entityType));
+export const titleOf = (e: AudienceMapEntry): string => (ROLE_TITLES[exclusionOf(e.key) as Role] ?? e.title).toLowerCase();
+
+/** One plain fix per exclusion. */
+export function debtError(d: Debt, where: "research" | "plan" | "data plan"): string {
+  const { entry, missing } = d;
+  const filters = missing.flatMap((p) => (p.cut.filter === undefined ? [] : [p.cut.filter]));
+  const names = missing.flatMap((p) => (p.cut.source.kind === "lists" ? p.cut.source.names : []));
+  const by = names.length ? `the saved list${names.length === 1 ? "" : "s"} ${names.map((x) => `suppression/${x}`).join(", ")}` : `the filter ${JSON.stringify(anyOf(filters))}`;
+  // A saved audience that already holds them is the shorter fix.
+  const saved = missing.length === (entry.parts?.length ?? 1) && entry.cut!.source.kind === "audience" ? [entry.cut!] : missing.every((p) => p.cut.source.kind === "audience") ? missing.map((p) => p.cut) : [];
+  const [file, how, reason] = where === "research"
+    ? ["audiences.json", `add a suppression_${entry.key} role (${entry.entityType}) whose target is ${by}${saved.length === 1 ? ` and whose chosen audience is ${labelOf(saved[0]!)}` : ""}`, "audiences.json"]
+    : ['plan.md "## Audiences"', names.length ? `add a suppression row for ${by}` : where === "data plan" ? `this plan's rows are no audiences, so check ${by} on each record before anything reaches it` : saved.length ? `add an existing suppression row for ${list(saved.map(labelOf))}` : `add a new suppression row, and its prereqs.json audience (role "suppression", ${entry.entityType}) with its count query and ${by}`, "prereqs.json"];
+  return `${file} doesn't leave out ${entry.key} (${titleOf(entry)}: ${howMany(d)}), which the client's audience map says every play leaves out: ${how}. If this play may reach them${where === "data plan" ? ", or which node checks them" : ""}, say ${where === "data plan" ? "so" : "why"} in ${reason}: "leftIn": [{"entry":"${entry.key}","why":"…"}]`;
+}

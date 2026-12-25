@@ -26,8 +26,9 @@ import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
+import { type Applied, debtError, owedExclusions } from "./audience-exclusions.ts";
 import { mapIn } from "./audience-roles.ts";
-import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { Assertion, type AudienceResolution, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification, type WorkspaceFacts } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
@@ -498,6 +499,26 @@ const JUSTIFY_CANDIDATE = /\bcandidate\s+`?((?:aud)?seg_[A-Za-z0-9_]+)/gi;
 const JUSTIFY_REASON = /\bno candidate fits\s*:\s*\S/i;
 export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`";
 
+/**
+ * Who a plan leaves out, by the filters behind its suppression rows and the lists it names, with the reasons it and Research
+ * give for an exclusion it doesn't apply (ORCHID-746).
+ */
+export function planApplies(dir: string, facts: WorkspaceFacts | null, prereqs: Prereqs | null): Applied {
+  const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
+  const made = (prereqs?.audiences ?? []).filter((a) => (a.role === "suppression" || named.has(a.name)) && typeof a.filter !== "string").map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
+  const reused = planExistingAudiences(plan).filter((a) => a.role === "suppression").flatMap((a) =>
+    Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter }))),
+  );
+  let research: AudienceResolution | undefined;
+  try {
+    research = AudienceResolutionSchema.parse(JSON.parse(readFileSync(join(dir, AUDIENCES_FILE), "utf8")));
+  } catch {
+    // Research writes it only for a client with saved audiences, and its own check has judged the file.
+  }
+  return { filters: [...made, ...reused], lists: planSuppressionLists(plan), source: research?.roles.find((r) => r.role === "source")?.mapEntry, leftIn: [...(prereqs?.leftIn ?? []), ...(research?.leftIn ?? [])] };
+}
+
 /** The candidate ids Research's audiences.json lists for a role, or null when the play has no audiences.json. */
 function researchCandidates(dir: string, role: string): Set<string> | null {
   const path = join(dir, AUDIENCES_FILE);
@@ -505,8 +526,9 @@ function researchCandidates(dir: string, role: string): Set<string> | null {
   try {
     const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) return new Set();
-    const block = parsed.data.roles.find((r) => r.role === role);
-    return new Set((block?.candidates ?? []).map((c) => c.id).filter((id): id is string => id !== null));
+    // Research resolves each exclusion as a suppression role of its own (suppression_never_contact).
+    const blocks = parsed.data.roles.filter((r) => r.role === role || (role === "suppression" && r.role.startsWith("suppression_")));
+    return new Set(blocks.flatMap((b) => b.candidates.map((c) => c.id)).filter((id): id is string => id !== null));
   } catch {
     return new Set();
   }
@@ -1076,6 +1098,10 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkContractAgainstPlan(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs && existsSync(join(dir, "plan.md"))) {
+        const facts = readWorkspaceFacts(contextWorkspace(dir));
+        errors.push(...owedExclusions(mapIn(dir), planApplies(dir, facts, prereqs)).map((d) => debtError(d, planDescribesData(dir) ? "data plan" : "plan")));
+      }
       checkInPlaceUpdates(dir, errors, prereqs);
       if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...checkFieldMap(dir, prereqs));
       if (prereqs?.fields.length) {

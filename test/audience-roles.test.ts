@@ -98,7 +98,7 @@ const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 /** A play folder after Research's agent wrote `source`, with the client's files as its snapshot. */
-function research(source: Record<string, unknown>, map: AudienceMap | null = MAP, others: Record<string, unknown>[] = []) {
+function research(source: Record<string, unknown>, map: AudienceMap | null = MAP, others: Record<string, unknown>[] = [], more: Record<string, unknown> = {}) {
   const dir = mkdtempSync(join(tmpdir(), "gw-map-"));
   dirs.push(dir);
   const client = join(dir, ".greenware", "context", "client");
@@ -106,7 +106,7 @@ function research(source: Record<string, unknown>, map: AudienceMap | null = MAP
   writeFileSync(join(client, "workspace.json"), JSON.stringify(inventory));
   if (map) writeFileSync(join(client, "audience-map.json"), JSON.stringify(map));
   writeFileSync(join(dir, "research.md"), "# Research\n\n## Existing data\n\nWhat I found.\n");
-  writeFileSync(join(dir, "audiences.json"), JSON.stringify({ roles: [{ role: "source", entityType: "companies", expected: 12, reason: "because", ...source }, ...others] }));
+  writeFileSync(join(dir, "audiences.json"), JSON.stringify({ roles: [{ role: "source", entityType: "companies", expected: 12, reason: "because", ...source }, ...others], ...more }));
   const inputs = audienceResolutionInputs(dir);
   return { dir, inputs, errors: completeAudienceResolution(...inputs), role: () => JSON.parse(readFileSync(join(dir, "audiences.json"), "utf8")).roles[0], md: () => readFileSync(join(dir, "research.md"), "utf8") };
 }
@@ -135,29 +135,64 @@ describe("Research starts from the map", () => {
     expect(said.md()).not.toContain("audience map");
   });
 
-  test("a source that always leaves another entry out needs a suppression role that covers it", () => {
-    const LOST = and(deal("is_closed", "True"), deal("is_won", "False"));
-    const lost = { ...MAP, entries: [entry("customers", "audseg_cust", CUST), { ...entry("lost_deals", "audseg_none", LOST), leaveOut: [{ entry: "customers", count: 8 }] }] };
-    const source = { role: "source", entityType: "companies", expected: 12, reason: "because", target: LOST, chosen: "new" };
-    const without = /source comes from the audience map's lost_deals, which always leaves out customers: add a suppression role/;
-    expect(research(source, lost as AudienceMap).errors).toEqual([expect.stringMatching(without)]);
-    const suppression = { role: "suppression", entityType: "companies", expected: 40, reason: "because", target: CUST, chosen: "audseg_cust" };
-    const ok = research(source, lost as AudienceMap, [suppression]);
+  const LOST = and(deal("is_closed", "True"), deal("is_won", "False"));
+  const FROM_LOST = { role: "source", entityType: "companies", expected: 12, reason: "because", target: LOST, chosen: "new" };
+  const suppression = (over: Record<string, unknown> = {}) => ({ role: "suppression_customers", entityType: "companies", expected: 40, reason: "because", target: CUST, chosen: "audseg_cust", ...over });
+
+  test("a confirmed exclusion needs a suppression role that holds everyone on it, or a reason", () => {
+    const m = { ...MAP, entries: [entry("customers", "audseg_cust", CUST), entry("lost_deals", "audseg_none", LOST)] } as AudienceMap;
+    const without = /audiences\.json doesn't leave out customers \(customers: 40 companies\).*add a suppression_customers role/;
+    expect(research(FROM_LOST, m).errors).toEqual([expect.stringMatching(without)]);
+    // Something else called a suppression, with a word for a reason, covers nobody.
+    expect(research(FROM_LOST, m, [suppression({ target: WINS, chosen: "audseg_wins", whyNotMap: "n/a" })]).errors).toEqual([expect.stringMatching(without)]);
+    const ok = research(FROM_LOST, m, [suppression()]);
     expect(ok.errors).toEqual([]);
     expect(validateAudienceResolution(...ok.inputs)).toEqual([]);
     // A file edited afterwards is held to it too.
     const file = join(ok.dir, "audiences.json");
     writeFileSync(file, JSON.stringify({ roles: JSON.parse(readFileSync(file, "utf8")).roles.slice(0, 1) }));
     expect(validateAudienceResolution(...ok.inputs)).toEqual([expect.stringMatching(without)]);
-    // A gap in customers is Gate A's to say; it can't be a suppression audience.
-    const gap = { ...lost, entries: [{ ...lost.entries[0]!, state: "gap" as const, cut: null }, lost.entries[1]!] };
-    expect(research(source, gap as AudienceMap).errors).toEqual([]);
+    // A gap is Gate A's to say; it can't be a suppression audience. A play that starts from customers says so: they may only be its seeds.
+    const gap = { ...m, entries: [{ ...m.entries[0]!, state: "gap" as const, cut: null }, m.entries[1]!] };
+    expect(research(FROM_LOST, gap as AudienceMap).errors).toEqual([]);
+    expect(research({ target: CUST, chosen: "audseg_cust" }, m).errors).toEqual([expect.stringMatching(without)]);
+    expect(research({ target: CUST, chosen: "audseg_cust" }, m, [], { leftIn: [{ entry: "customers", why: "This play is an upsell to customers." }] }).errors).toEqual([]);
+  });
+
+  test("the rule outlives a changed filter, and holds for lost deals before anybody confirmed who is a customer", () => {
+    const changed = { ...entry("customers", "audseg_cust", CUST), flag: { kind: "new" as const, says: "its filter changed", at: "2026-12-21" } };
+    const lost = { ...entry("lost_deals", "audseg_none", LOST), leaveOut: [{ entry: "customers", count: 8 }] };
+    expect(research(FROM_LOST, { ...MAP, entries: [changed, lost] } as AudienceMap).errors).toEqual([expect.stringContaining("doesn't leave out customers")]);
+    const proposed = { ...entry("customers", "audseg_cust", CUST), state: "proposed" as const };
+    expect(research(FROM_LOST, { ...MAP, entries: [proposed, lost] } as AudienceMap).errors).toEqual([expect.stringContaining("doesn't leave out customers")]);
+    // From anywhere else, what nobody confirmed is Gate A's to show.
+    expect(research({ target: WINS, chosen: "audseg_wins" }, { ...MAP, entries: [proposed, ...MAP.entries] } as AudienceMap).errors).toEqual([]);
+  });
+
+  test("a reason why the play may reach them is kept in research.md and taken back before the agent runs again", () => {
+    const m = { ...MAP, entries: [entry("customers", "audseg_cust", CUST), ...MAP.entries] } as AudienceMap;
+    const why = "This play thanks new customers.";
+    const r = research({ target: WINS, chosen: "audseg_wins" }, m, [], { leftIn: [{ entry: "customers", why }] });
+    expect(r.errors).toEqual([]);
+    expect(r.md()).toContain(`- not left out: customers: ${why}`);
+    expect(validateAudienceResolution(...r.inputs)).toEqual([]);
+    takeBackAudienceResolution(r.dir, inventory);
+    expect(r.md()).not.toContain("not left out");
+    expect(JSON.parse(readFileSync(join(r.dir, "audiences.json"), "utf8")).leftIn).toEqual([{ entry: "customers", why }]);
+    expect(research({ target: WINS, chosen: "audseg_wins" }, m, [], { leftIn: [{ entry: "customers", why: "n/a" }] }).errors).toEqual([expect.stringContaining("doesn't leave out customers")]);
   });
 
   test("an audience set aside is never offered, and choosing it is refused with the reason", () => {
     const r = research({ target: CUST, chosen: "audseg_cust", whyNotMap: "every customer" });
     expect(r.role().candidates.map((c: { id: string | null }) => c.id)).toEqual(["audseg_cust", null]);
     expect(research({ target: CUST, chosen: "audseg_test", whyNotMap: "x" }).errors.join()).toContain('audseg_test ("TEST customers") is set aside in the client\'s audience map: its name marks it as a test');
+  });
+
+  test("set aside is about sources: a control group can be left out, an empty filter can't be anything", () => {
+    const aside = (kind: "control" | "empty") => ({ ...MAP, setAside: [{ ...MAP.setAside[0]!, kind, why: "x" }] });
+    const out = suppression({ role: "suppression", chosen: "audseg_test" });
+    expect(research({ target: WINS, chosen: "audseg_wins" }, aside("control"), [out]).errors).toEqual([]);
+    expect(research({ target: WINS, chosen: "audseg_wins" }, aside("empty"), [out]).errors.join()).toContain("suppression candidate audseg_test (\"TEST customers\") is set aside");
   });
 
   test("a claim about the map the choice doesn't bear out is refused", () => {

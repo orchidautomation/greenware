@@ -52,7 +52,8 @@ if (verb === "list") {
 }
 if (verb === "get") ok(state.audiences.find((a) => a.id === args[2]) ?? fail(6, "not_found", "No audience with that id"));
 if (verb === "fields" && args[2] === "list-values") {
-  const values = state.records.companies.flatMap((r) => r.deals ?? []).map((d) => d[args[3]!] ?? null);
+  const rows = entity === "deals" ? state.records.companies.flatMap((r) => r.deals ?? []) : state.records[entity].map((r) => r.fields);
+  const values = rows.map((d) => d[args[3]!] ?? null);
   ok({ data: [...new Set(values)].map((value) => ({ value, count: values.filter((v) => v === value).length })) });
 }
 if (verb === "fields") ok({ data: state.fields[entity] ?? [] });

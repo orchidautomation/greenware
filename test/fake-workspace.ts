@@ -97,7 +97,10 @@ export function fakeWorkspace(root: string, w: FakeWorkspace = messyWorkspace())
     bin,
     edit(change) {
       const now = JSON.parse(readFileSync(state, "utf8")) as FakeWorkspace;
+      const before = new Map(now.audiences.map((a) => [a.id, JSON.stringify(a)]));
       change(now);
+      // Clay dates an audience by its last edit, and gw reads one again only when that date moved.
+      for (const a of now.audiences) if (before.has(a.id) && before.get(a.id) !== JSON.stringify(a)) a.updatedAt = new Date().toISOString();
       writeFileSync(state, JSON.stringify(now));
     },
     calls: () => (existsSync(`${state}.calls`) ? readFileSync(`${state}.calls`, "utf8").trim().split("\n") : []),
