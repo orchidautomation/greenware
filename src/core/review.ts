@@ -25,6 +25,7 @@ import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
+import { readPlan } from "./plan-people.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -197,7 +198,7 @@ function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
     { text: `  ${signalEventCommand(ref)}${required ? `   then: gw retry ${ref}` : ""}` },
     { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
   ];
-  const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  const planText = existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "";
   const golden = standardsIn(dir).filter((s) => s.golden.length && standardApplies(planText, s.key))
     .map((s) => `${s.golden.map((g) => `${g.entityType} ${g.recordId}`).join(", ")} (std:${s.key})`);
   if (required && golden.length) lines.push({ text: `  include an event for each golden record: ${golden.join("; ")}`, tone: "warn" });
@@ -228,7 +229,7 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   const end = spec.findIndex((l, i) => i > at && /^## /.test(l));
   const assumptions = at < 0 ? [] : spec.slice(at + 1, end < 0 ? undefined : end);
   const planPath = join(playDir(f, play), "plan.md");
-  const plan = existsSync(planPath) ? readFileSync(planPath, "utf8").split("\n") : null;
+  const plan = existsSync(planPath) ? readPlan(planPath).split("\n") : null;
   const contract = readOptional(playDir(f, play), "contract.json", (raw) => Contract.parse(raw)).value;
   const ut = spec.findIndex((l) => l.trim() === ANSWERS_NOT_TESTED);
   const utEnd = spec.findIndex((l, i) => i > ut && /^## /.test(l));
@@ -292,7 +293,7 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   if (!existsSync(plan) || !planDescribesData(dir)) return [];
   const saved = suppressionLists(f, play.client);
   if (!saved.length) return [];
-  const used = planSuppressionLists(readFileSync(plan, "utf8"));
+  const used = planSuppressionLists(readPlan(plan));
   const unused = saved.filter((n) => !used.includes(n));
   if (!unused.length) return [];
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];

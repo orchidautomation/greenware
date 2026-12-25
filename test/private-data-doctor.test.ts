@@ -3,6 +3,10 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, join } from "node:path";
 import { ignoreLinesCheck, ignoreLinesFixed } from "../src/cli/ignore-lines.ts";
 import { FACTORY_GITIGNORE } from "../src/core/factory.ts";
+import { renderAudienceResolution } from "../src/core/audience-resolution.ts";
+import { hideFilter } from "../src/core/kept-filter.ts";
+import { hideClay } from "../src/core/private-data.ts";
+import type { AudienceRole } from "../src/core/schemas.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -75,6 +79,48 @@ test("a key in a file gw signed: doctor says to revoke it, never to edit the fil
   expect(check.detail).toContain(`plays/acme/${id}/snapshot.json (a key)`);
   expect(check.fix).toStartWith("revoke the key where it was made and put a new one in Clay; leave plays/acme/p-01/snapshot.json as it is");
   expect(JSON.stringify(check)).not.toContain(TOKEN);
+});
+
+describe("what an older gw wrote in a play's files", () => {
+  const PLAIN = "Winter-Zk7Qw9Lm2Xv5"; // a key with no shape of its own: only the setting it stands in says so
+  const filter = (value: unknown) => ({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "industry", dataPath: ["industry"], operator: "Equal", value: "Software" }, { type: "BinOp", key: "domain", dataPath: ["domain"], operator: "NotContain", value }] });
+  const role = (target: unknown) => ({ role: "suppression", entityType: "companies", target, expected: 10, candidates: [{ id: null, name: "new", verdict: "new", rank: 1, missing: [], extra: [], count: null, expected: 10, delta: null, standards: [], usedBy: [], pinnedBy: [] }], chosen: "new" }) as unknown as AudienceRole;
+
+  test("a key a snapshot holds under its name fails, with the advice to revoke it", () => {
+    t = tempFactory();
+    git("init", "-q");
+    write("plays/acme/p-01/snapshot.json", JSON.stringify({ triggerSettings: { trg_1: { inputs: { apiKey: PLAIN, source: "website" } } }, mac: "x" }));
+    git("add", "-A");
+    ignoreLinesFixed(t.f.root);
+    const check = ignoreLinesCheck(t.f)!;
+    expect(check.ok).toBe(false);
+    expect(check.detail).toContain("plays/acme/p-01/snapshot.json (a key)");
+    expect(check.fix).toStartWith("revoke the key where it was made");
+    expect(JSON.stringify(check)).not.toContain(PLAIN);
+    write("plays/acme/p-01/snapshot.json", JSON.stringify(hideClay({ triggerSettings: { trg_1: { inputs: { apiKey: PLAIN, source: "website" } } }, mac: "x" })));
+    expect(ignoreLinesCheck(t.f)).toBeNull(); // as gw writes it now
+  });
+
+  test("the companies who opted out, in audiences.json and research.md, are named, and the command stops tracking them", () => {
+    t = tempFactory();
+    git("init", "-q");
+    const target = filter(["globex.example", "initech.example"]);
+    const now = { roles: [role(hideFilter(target))] };
+    write("plays/acme/p-02/audiences.json", JSON.stringify(now));
+    write("plays/acme/p-02/research.md", `# Research\n\n${renderAudienceResolution({ roles: [role(target)] })}\n\nAsk jo@northwind.example.\n`);
+    git("add", "-A");
+    expect(ignoreLinesCheck(t.f)).toBeNull(); // as gw writes them now
+    write("plays/acme/p-01/audiences.json", JSON.stringify({ roles: [role(target)] }));
+    write("plays/acme/p-01/research.md", `# Research\n\n${renderAudienceResolution({ roles: [role(target)] }, "before")}\n`);
+    git("add", "-A");
+    const check = ignoreLinesCheck(t.f)!;
+    expect(check.detail).toContain("plays/acme/p-01/audiences.json (opt-outs), plays/acme/p-01/research.md (opt-outs)");
+    expect(check.detail).not.toContain("p-02");
+    expect(sh(check.fix!)).toBe(0);
+    git("add", "-A");
+    expect(git("ls-files").split("\n").filter((p) => p.startsWith("plays/acme/p-01/"))).toEqual([]);
+    expect(ignoreLinesCheck(t.f)).toBeNull();
+  });
 });
 
 test("a person's own build/ line that keeps the record of what was built out of git is named", () => {

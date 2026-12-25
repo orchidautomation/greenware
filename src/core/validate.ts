@@ -26,6 +26,7 @@ import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
+import { readPlan } from "./plan-people.ts";
 import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
@@ -61,9 +62,9 @@ function nothingToFix(dir: string): boolean {
   return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
 }
 
-function readOptionalJson(path: string): Record<string, unknown> | null {
+function readOptionalJson(path: string, read = (p: string) => readFileSync(p, "utf8")): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return JSON.parse(read(path)) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -112,7 +113,7 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
+    raw = JSON.parse(file === "prereqs.json" ? readPlan(path) : readFileSync(path, "utf8"));
   } catch (e) {
     errors.push(`${file} is not valid JSON: ${(e as Error).message}`);
     return null;
@@ -147,7 +148,7 @@ function checkFunctionReuse(dir: string, errors: string[]): void {
   } catch {
     return;
   }
-  const body = section(readFileSync(plan, "utf8"), "## Function reuse");
+  const body = section(readPlan(plan), "## Function reuse");
   for (const id of new Set([...body.matchAll(FUNCTION_ID)].map((m) => m[1]!))) {
     if (known.has(id)) continue;
     if (id.startsWith("wf_")) {
@@ -229,7 +230,7 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
     if (unnamed.length) {
       let todos = 0;
       try {
-        todos = (JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8")) as { external?: Array<{ key?: unknown }> }).external?.filter((x) => TABLE_TODO_KEY.test(String(x.key))).length ?? 0;
+        todos = (JSON.parse(readPlan(join(dir, "prereqs.json"))) as { external?: Array<{ key?: unknown }> }).external?.filter((x) => TABLE_TODO_KEY.test(String(x.key))).length ?? 0;
       } catch {
         /* the schema check reports a missing or broken prereqs.json */
       }
@@ -240,7 +241,7 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
   }
   const path = join(dir, "plan.md");
   if (existsSync(path)) {
-    for (const { role, origin } of audienceTable(section(readFileSync(path, "utf8"), "## Audiences")).rows) {
+    for (const { role, origin } of audienceTable(section(readPlan(path), "## Audiences")).rows) {
       if (!/^table\b/i.test(origin)) continue;
       const id = /^table: (t_[A-Za-z0-9]+)$/.exec(origin)?.[1];
       if (role !== "source" || !id || !uses.includes(`source:${id}`)) errors.push('plan.md: a table origin must be a source row with origin "table: t_ID" (a real Clay table id) and matching "source:t_ID" in prereqs.json existingTables, e.g. | source | Closed-won table | table: t_abc123 | ~40 |');
@@ -426,7 +427,7 @@ export function planDescribesData(dir: string): boolean {
   if (audiencesUnavailable(dir)) return true;
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return false;
-  const { rows } = audienceTable(section(readFileSync(plan, "utf8"), "## Audiences"));
+  const { rows } = audienceTable(section(readPlan(plan), "## Audiences"));
   const kinds = rows.map((r) => dataOrigin(r.origin));
   // A `table: t_ID` source is valid on either plan, so it never decides the vocabulary on its own.
   if (!kinds.every((k) => k !== null) || !kinds.some((k) => k !== "table")) return false;
@@ -438,7 +439,7 @@ export function planDescribesData(dir: string): boolean {
 function planDataSourceOrigins(dir: string): string[] {
   const plan = join(dir, "plan.md");
   if (!existsSync(plan) || !planDescribesData(dir)) return [];
-  return audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows
+  return audienceTable(section(readPlan(plan), "## Audiences")).rows
     .filter((r) => r.role.toLowerCase() === "source")
     .map((r) => dataOrigin(r.origin))
     .filter((k): k is (typeof NO_AUDIENCE_ORIGINS)[number] => k !== null);
@@ -464,7 +465,7 @@ function checkInPlaceUpdates(dir: string, errors: string[], prereqs: Prereqs | n
   const reviewed = new Set((prereqs?.audiences ?? []).map((a) => a.id));
   // Not the quoted text: the planner can't take back what it wrote there, and the plan doesn't promise it.
   const texts: Array<[string, string]> = ["plan.md", "needs-ruling.md"].flatMap((file): Array<[string, string]> =>
-    existsSync(join(dir, file)) ? [file === "plan.md" ? [file, readFileSync(join(dir, file), "utf8")] : ['prereqs.json "decisions"', readFileSync(join(dir, file), "utf8").replace(/^ *>.*$/gm, "")]] : []);
+    existsSync(join(dir, file)) ? [file === "plan.md" ? [file, readPlan(join(dir, file))] : ['prereqs.json "decisions"', readFileSync(join(dir, file), "utf8").replace(/^ *>.*$/gm, "")]] : []);
   for (const todo of prereqs?.external ?? []) texts.push([`prereqs.json to-do "${todo.key}"`, todo.what]);
   for (const [where, text] of texts) {
     for (const line of text.split("\n")) {
@@ -591,7 +592,7 @@ function checkAudienceKeys(dir: string, keyed: boolean, rows: AudienceRow[], err
 function checkAudiencePlan(dir: string, errors: string[], prereqs: Prereqs | null): void {
   const plan = join(dir, "plan.md");
   if (!existsSync(plan)) return;
-  const body = section(readFileSync(plan, "utf8"), "## Audiences");
+  const body = section(readPlan(plan), "## Audiences");
   if (!body) return; // the heading check reports a missing section
   const table = audienceTable(body);
   const rows = table.rows;
@@ -691,7 +692,7 @@ function checkDataPlan(dir: string, rows: AudienceRow[], errors: string[]): void
   if (!exported) errors.push(`plan.md "## Audiences" needs an output row with origin export (the run export): | output | [GREENWARE] result | export: deliverables/results.csv | ~25 per run |. Results meant for a Clay table go here too; the table is a person's to-do in prereqs.json external (key table.<name>)`);
   const prereqs = join(dir, "prereqs.json");
   try {
-    const p = JSON.parse(readFileSync(prereqs, "utf8")) as { audiences?: unknown[]; fields?: unknown[] };
+    const p = JSON.parse(readPlan(prereqs)) as { audiences?: unknown[]; fields?: unknown[] };
     if (p.audiences?.length) errors.push(`prereqs.json: lists audiences, which ${why}; write "audiences": []`);
     if (p.fields?.length) errors.push(`prereqs.json: lists Audiences fields, which ${why}; write "fields": []`);
   } catch {
@@ -842,7 +843,7 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   if (!existsSync(planPath) || !existsSync(join(dir, "questions.json"))) return;
   const q = checkJson(dir, "questions.json", QuestionsFile, []);
   if (!q) return;
-  const plan = readFileSync(planPath, "utf8");
+  const plan = readPlan(planPath);
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
   // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
@@ -931,7 +932,7 @@ function contractAssertions(dir: string): Array<{ id: string; tool: string; kind
  */
 export function checkGoldenTrigger(dir: string, triggers: readonly PlanTrigger[]): string[] {
   if (!triggers.length || triggers.some((t) => holdsRecordSamples(t.type) || t.type === SIGNAL_EVENT_TRIGGER)) return [];
-  const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  const planText = existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "";
   const errors: string[] = [];
   for (const s of standardsIn(dir)) {
     if (!s.golden.length || !standardApplies(planText, s.key)) continue;
@@ -955,7 +956,7 @@ export function checkGoldenTrigger(dir: string, triggers: readonly PlanTrigger[]
  */
 function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: string[]): void {
   const planFile = join(dir, "plan.md");
-  if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
+  if (!existsSync(planFile) || !section(readPlan(planFile), "## Graph")) return; // the heading check reports it
   const plan = planGraph(dir);
   if (!plan) {
     errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
@@ -1089,7 +1090,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         }
       }
       if (prereqs) errors.push(...tablePlanErrors(dir, prereqs.existingTables));
-      const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+      const planText = existsSync(join(dir, "plan.md")) ? readPlan(join(dir, "plan.md")) : "";
       if (prereqs) {
         // ORCHID-422: the trigger each role need produces, and a design whose triggers all lack a test dataset.
         errors.push(...triggerPlanErrors(prereqs.triggers, { dataPlan: planDescribesData(dir), sourceOrigins: planDataSourceOrigins(dir), assertions: contractAssertions(dir) }));
@@ -1122,7 +1123,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
           errors.push(`build.json: without Audiences the workflow needs a code node named "${RESULT_NODE}" holding each run's result (the run export reads it)`);
         }
         if (planDescribesData(dir) && existsSync(join(dir, "plan.md"))) {
-          for (const list of planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"))) {
+          for (const list of planSuppressionLists(readPlan(join(dir, "plan.md")))) {
             const nodeName = `[GREENWARE] suppress: ${list}`;
             if (!b.nodes.some((n) => n.name === nodeName && n.nodeType === "code")) {
               errors.push(`build.json: plan.md applies suppression list "${list}", so the workflow needs a code node named "${nodeName}" holding suppression/${list}.py verbatim`);
@@ -1175,7 +1176,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const published = readOptionalJson(join(dir, "published.json"));
       const workflowId = typeof published?.workflowId === "string" ? published.workflowId : null;
       if (workflowId && !runbook.includes(workflowId)) errors.push(`deliverables/README.md: "## Runbook" must name this workflow's ID (${workflowId}, from published.json), not a placeholder`);
-      const prereqs = readOptionalJson(join(dir, "prereqs.json"));
+      const prereqs = readOptionalJson(join(dir, "prereqs.json"), readPlan);
       for (const use of Array.isArray(prereqs?.existingTables) ? prereqs.existingTables : []) {
         const id = typeof use === "string" && use.startsWith("destination:") ? use.slice("destination:".length) : null;
         if (id && !runbook.includes(id)) errors.push(`deliverables/README.md: "## Runbook" must give table destination ${id} and its export command (gw export <client>/<play> --table ${id})`);

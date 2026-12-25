@@ -307,7 +307,7 @@ The first command finishes the move. The second stops both plays.
 
 `gw doctor` asks git which of the factory's logins, secrets and client data it would commit. In a git repository a login or the signing secret is a failure; everything else, or a factory that isn't in git yet, is a note.
 
-- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line, and changes nothing else.
+- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line. It changes nothing else but older event logs that hold private data (below).
 - "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
 - "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.

@@ -36,7 +36,7 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
                                lines are missing or undone further down: clients/*/clay-login/,
                                plays/*/*/deliverables/results.json
                                → gw doctor --fix
-                                 # adds the missing lines at the end and changes nothing else
+                                 # adds the missing lines at the end, and takes private data out of older event logs
 ```
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).

@@ -23,6 +23,8 @@ import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswer
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
+import { hidePeople } from "./private-data.ts";
+import { copiedMarkErrors, hidePeopleInPlan, showPeopleInPlan, wholePlanPrompt } from "./plan-people.ts";
 import { planListsMissing } from "./suppression.ts";
 import { audienceResolutionInputs, validateStage } from "./validate.ts";
 import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
@@ -1243,7 +1245,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play);
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + wholePlanPrompt(playDir(f, play), play.stage);
   const promptHash = sha256([prompt]);
   {
     const cur = ownedPlay(f, ref, run, key);
@@ -1343,11 +1345,19 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     takeBackAudienceResolution(dir, facts);
     for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(dir, name), "utf8")]));
   }
+  if (!recheck && play.stage === "plan") {
+    showPeopleInPlan(ctx.dir);
+    for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(ctx.dir, name), "utf8")]));
+  }
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).
   if (play.stage === "verify") rmSync(join(dirs.client, "gold"), { recursive: true, force: true });
   if (run.lost.aborted) ownedPlay(f, ref, run, key); // throws: another process has the play now
+  // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
+  const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
+  // However the run ended: a stopped play's files can be committed too.
+  if (play.stage === "plan" && run.lease.held()) hidePeopleInPlan(ctx.dir);
   if (result.interrupted || run.signal.aborted) {
     // Stopped by the caller's signal. interruptCurrentRun may have recorded it already (and released the lease).
     const cur = loadPlay(f, ref);
@@ -1369,8 +1379,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
     plannerWrote = found && !told && !lastTry;
   }
-  // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
-  const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
   // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
   const completionErrors = result.ok && play.stage === "research" && !unrewritten.length ? completeAudienceResolution(...audienceResolutionInputs(ctx.dir)) : [];
@@ -1432,6 +1440,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
+    if (!errors.length && play.stage === "plan") errors = copiedMarkErrors(ctx.dir);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...testCaseErrors(ctx.dir)];
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it.
@@ -1464,6 +1473,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     writeJson(join(playDir(f, play), RECHECK_FILE), signRecord(f.root, { stage: play.stage, startedAt: recheck?.startedAt ?? play.attempts.at(-1)!.startedAt, kept }));
     return setStatus(f, play, "blocked", message);
   }
+  // state.json is committed, and a check of the plan quotes what it refuses.
+  if (play.stage === "plan") errors = errors.map(hidePeople);
   if (errors.length) {
     play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);
     if (play.stage === "clarify") restoreFollowUpRound(f, play);

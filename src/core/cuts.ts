@@ -4,6 +4,7 @@ import { clayx, type ClayCallOptions } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { ledgerPath, readLedger } from "./ledger.ts";
+import { readPlan } from "./plan-people.ts";
 import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { loadPrereqs } from "./setup.ts";
 import { planExistingAudiences } from "./validate.ts";
@@ -88,7 +89,7 @@ export function previewCuts(f: Factory, ref: PlayRef): CutCount[] {
     cuts.push({ name: a.name, origin: "new", entityType: a.entityType, role: a.role ?? "source", expected: a.expectedCount ?? "", dsl: dsl.n, ast: ast.n, error: dsl.error ?? ast.error });
   }
   const plan = join(dir, "plan.md");
-  for (const a of existsSync(plan) ? planExistingAudiences(readFileSync(plan, "utf8")) : []) {
+  for (const a of existsSync(plan) ? planExistingAudiences(readPlan(plan)) : []) {
     const got = read(["audiences", "get", a.id]);
     const entityType = (got.json as { entityType?: unknown } | undefined)?.entityType;
     if (got.error || (entityType !== "people" && entityType !== "companies")) {

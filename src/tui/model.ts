@@ -7,6 +7,7 @@ import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { readPlan } from "../core/plan-people.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
@@ -135,9 +136,9 @@ export function tabWindow<T extends string>(tabs: readonly T[], active: T, width
   return [...(lo > 0 ? ["…" as const] : []), ...tabs.slice(lo, hi + 1), ...(hi < tabs.length - 1 ? ["…" as const] : [])];
 }
 
-function read(dir: string, file: string): string | null {
+function read(dir: string, file: string, text = (path: string) => readFileSync(path, "utf8")): string | null {
   const p = join(dir, file);
-  return existsSync(p) ? readFileSync(p, "utf8") : null;
+  return existsSync(p) ? text(p) : null;
 }
 
 /** A Mermaid file as box-drawing text fitted to `width` columns, or as an outline when no drawing fits (graph.ts). */
@@ -190,7 +191,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
       return md ? [markdownBlock(md, width)] : [{ text: "No spec yet. It appears after the Spec stage.", tone: "dim" }];
     }
     case "Plan": {
-      const md = read(dir, "plan.md");
+      const md = read(dir, "plan.md", readPlan);
       return md ? [markdownBlock(md, width)] : [{ text: "No plan yet. It appears after the Plan stage.", tone: "dim" }];
     }
     case "Graph": {

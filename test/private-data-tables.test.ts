@@ -6,14 +6,15 @@ import { ALWAYS_HIDDEN, NEVER_HIDDEN, PEOPLE_HIDDEN, SHORT, TEXT_KEPT } from "./
 const said = (value: unknown) => JSON.stringify(value);
 
 describe("what must never reach a model, in every shape it comes in (ORCHID-754)", () => {
-  for (const [what, value, gone] of ALWAYS_HIDDEN) {
+  for (const [what, value, ...gone] of ALWAYS_HIDDEN) {
     test(what, () => {
       const shown = said(hideClay(value));
-      expect(shown).not.toContain(gone);
+      expect(gone.filter((x) => shown.includes(x))).toEqual([]);
       expect(holdsMarker(shown)).toBe(true);
       expect(said(hideClay(JSON.parse(shown)))).toBe(shown); // run again on its own answer, nothing changes
       // The same inside a list, and as what `gw clay` prints.
-      expect(hideClayAnswer({ exitCode: 0, stdout: said({ data: [value] }), stderr: "" }).stdout).not.toContain(gone);
+      const { stdout } = hideClayAnswer({ exitCode: 0, stdout: said({ data: [value] }), stderr: "" });
+      expect(gone.filter((x) => stdout.includes(x))).toEqual([]);
     });
   }
 
