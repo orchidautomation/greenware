@@ -40,6 +40,7 @@ import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts
 import { clientArg, ideaCommand } from "./idea-input.ts";
 import { forReader } from "./next-words.ts";
 import { proposedStandardsLines } from "./proposed-standards.ts";
+import { sameWordsAgain } from "./shell.ts";
 import { gateMissing, refuseSplitRef } from "./slips.ts";
 import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
@@ -134,17 +135,19 @@ Run and watch
 
 Decide
   gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       answer a play's questions
       "-", "default", "skip" or "you decide" take the question's default;
       "idk" or "ask the client" leave it open and print a line to forward;
       "same as last time" reuses this client's one earlier answer. An answer can
       be changed while Clarify waits (the old one stays in questions.json);
-      --standing: holds for every later play of the client. A dash-leading
+      --standing: holds for every later play of the client. --not-a-secret (here
+      and on every command that keeps your words): you read what gw took for a
+      password, and it isn't one; a known key is always refused. A dash-leading
       answer goes after --:
       gw answer <ref> Q2 -- "-5 only"
   gw answer <client>/<play> reading "<what it should be>"
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, so the
       deliverable, blueprint and destinations are recomputed
@@ -156,7 +159,7 @@ Decide
         --accept-unverified "<reason>" | --accept-failed "<reason>"]
         [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
-        [--expect <gate hash>] [--no-run | --detach] [--json]
+        [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
       A --comment passes only when all of it is a plain yes ("looks good",
       "ship it"), or, at A, rulings on what is open. Anything else approves
@@ -178,7 +181,7 @@ Decide
       both hashes and the changed files, if the artifacts moved since
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
@@ -190,7 +193,7 @@ Decide
       only, never a prose ruling or a validation retry. Any other line is
       refused with it, unless --as-is leaves it on record, changing nothing
   gw accept <client>/<play> --comment "..." [--fix all|<ids>]
-        [--no-run | --detach] [--json]
+        [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
       Without --fix, accepts every needs-a-human finding as it is and
       continues. --fix sends findings back to Build with your comment as the
@@ -205,7 +208,7 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment "..."
-        [--approve [--as-is]] [--no-run | --detach] [--json]
+        [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
@@ -218,12 +221,13 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
-  gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+  gw todo done <client>/<play> <key> [--value "<value>"] [--not-a-secret]
+        [--json]
       record a to-do of yours as done
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
       reads them. A person's word: refused inside a play stage. Then gw retry
-  gw stop <client>/<play> --comment "why" [--force] [--json]
+  gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
 
@@ -282,6 +286,7 @@ Clients
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
+        [--not-a-secret]
       record a client decision
       (latest per key wins; agents read decisions.md)
       constraint.<slug> '<json>': machine-checked at Plan and Gate A, with
@@ -967,6 +972,8 @@ async function main(argv: string[], io: Io): Promise<number> {
   if (cmd === "skills") return (await import("./skills.ts")).skillsCommand(p, io);
 
   const f = loadFactory();
+  /** For the commands that keep a person's words: whether they said these hold no secret, and the command that says so. */
+  const vouched = () => ({ notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(argv) });
 
   switch (cmd) {
     case "client":
@@ -1399,7 +1406,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (p.bool("defaults")) {
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
           if (p.positional.length > 1) {
-            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(x)).join(" ")}). One question: gw answer ${refString(ref)} ${p.positional[1]} -`);
+            throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${p.positional.slice(1).map((x) => JSON.stringify(shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${shownBack(p.positional[1]!)} -`);
           }
           recorded = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
           acceptAllDefaults(f, ref);
@@ -1407,7 +1414,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"));
+            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched());
             said = done(`Recorded your correction of how the agent read ${name}`);
             then = "Decompose reads the idea again with it.";
           } catch (e) {
@@ -1419,7 +1426,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           const text = p.text();
           const byDefault = takesDefault(text);
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing") });
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched() });
           recorded = [id];
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
@@ -1467,6 +1474,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
+          vouched: vouched(),
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
@@ -1512,7 +1520,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
       let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        r = acceptFindingsRuled(f, ref, { comment, fix: fixes });
+        r = acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: vouched() });
       } catch (e) {
         return refused(f, io, ref, e);
       }
@@ -1529,7 +1537,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
+        reopenGate(f, ref, { gate, comment, vouched: vouched(), approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
@@ -1560,7 +1568,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<why>"');
       let play: PlayState;
       try {
-        play = stopPlay(f, ref, { comment, force: p.bool("force") });
+        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched() });
       } catch (e) {
         return refused(f, io, ref, e);
       }
@@ -1575,7 +1583,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { recordPersonTodoDone } = await import("../core/setup.ts");
       let rec: ReturnType<typeof recordPersonTodoDone>;
       try {
-        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null });
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched() });
       } catch (e) {
         return refused(f, io, ref, e);
       }
@@ -2133,7 +2141,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "decide") {
     const { decide } = await import("../core/decisions.ts");
-    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), entity: p.str("entity"), writable: p.bool("writable") });
+    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), vouched: { notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(argv) }, entity: p.str("entity"), writable: p.bool("writable") });
     if (d.field) {
       const { describeEntry } = await import("../core/fields.ts");
       console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);

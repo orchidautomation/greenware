@@ -2,6 +2,7 @@ import { writeArtifact } from "./artifacts.ts";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import { pipelineFor } from "./pipeline.ts";
@@ -270,8 +271,9 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
  * play's lease, so it can't race a stage that rewrites questions.json. When no open questions remain, a
  * waiting play becomes ready to continue.
  */
-export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; report?: (line: string) => void } = {}): QuestionsFile {
+export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; vouched?: Vouched; report?: (line: string) => void } = {}): QuestionsFile {
   refuseInStage("An answer");
+  refuseSecrets(answer, "This answer", opts.vouched);
   const words = answer?.trim() ? `${id}: ${answer.trim()}` : `${id}: <your answer>`;
   return withLeaseToChange(f, ref, words, { answers: true }, () => {
     const play = loadPlay(f, ref);

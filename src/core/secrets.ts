@@ -1,7 +1,7 @@
 /**
  * Passwords and keys pasted into an idea (ORCHID-757). An idea is written to the play's folder, goes into every stage's
  * prompt, and is often committed to git, so gw refuses one that holds a secret before anything is written. The refusal
- * names the kind of secret and never repeats it. Only ideas are checked so far; answers and gate comments are not.
+ * names the kind of secret and never repeats it. Answers, corrections, decisions and gate comments are checked the same way.
  *
  * A finding is certain or likely. Certain: a key's own shape (`sk-ant-…`, `AKIA…`), a private key, or a URL or header
  * that signs in; nothing a person writes about a play looks like that, so it is always refused. Likely: a word such as
@@ -420,6 +420,13 @@ export const SECRET_CODE = "contains_secret";
 /** The flag that says a person or an agent has read the line and it holds no secret. */
 export const NOT_A_SECRET = "--not-a-secret";
 
+/** What a person or an agent said about text that looked like it holds a secret, and the command that says it. */
+export interface Vouched {
+  /** `--not-a-secret`: they read the line, and it holds none. */
+  notASecret?: boolean;
+  goOn?: string;
+}
+
 /** Refused because the text holds a secret. The message never repeats it. */
 export class SecretError extends FactoryError {
   readonly code = SECRET_CODE;
@@ -429,7 +436,7 @@ export class SecretError extends FactoryError {
  * Throws when `text` holds a password or key. Call it before anything is written. `what` starts the sentence: "This
  * idea". With `notASecret` only a certain finding is refused; `goOn` is the command that says so, where there is one.
  */
-export function refuseSecrets(text: string | null | undefined, what: string, opts: { notASecret?: boolean; goOn?: string } = {}): void {
+export function refuseSecrets(text: string | null | undefined, what: string, opts: Vouched = {}): void {
   const found = text ? findSecrets(text) : [];
   const certain = found.filter((x) => x.certain);
   if (!found.length || (opts.notASecret && !certain.length)) return;

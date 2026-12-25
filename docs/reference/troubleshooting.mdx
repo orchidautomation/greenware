@@ -232,15 +232,18 @@ No client has that name. The error names the closest one or lists the ones you h
 
 ### "This idea looks like it holds …, so nothing was saved"
 
-The idea has something shaped like a password, an API key, a token, a private key or a link with a login in it. An idea is saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and on which line, and never prints it. Only ideas are checked for now: answers, decisions and gate comments are saved as you type them, so keep logins out of those yourself. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
+The idea has something shaped like a password, an API key, a token, a private key or a link with a login in it. An idea is saved in the play's files and sent to the agents, and a factory is often in git, so gw refuses before it writes anything. It says what kind it found and on which line, and never prints it. Answers, corrections, gate comments and reasons, stop comments, to-do values and client decisions are checked the same way. Take it out and run the command again. An agent never needs a tool's login: connect the tool in Clay, and name it in the idea ("push to our HubSpot"). If the key was already shared somewhere it shouldn't be, replace it in the tool that issued it.
 
 A meeting's own link, ID and passcode are fine, so a pasted calendar invite or call transcript goes through as it is.
 
-A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again:
+A known key, a private key or a link with a login in it is always refused. A word such as "password" with a value beside it may be a false alarm. Read the line gw names. If it holds no secret, answer `y` at a terminal, or run the command in `next:`, which adds `--not-a-secret`, and give it the same idea again. For an answer or a comment the command in `next:` is the one you ran, with `<the same words>` where yours go:
 
 ```text
 gw: This idea looks like it holds a password on line 1, so nothing was saved. …
 next: gw idea acme - --not-a-secret   # and the same idea again
+
+gw: This answer looks like it holds a password on line 1, so nothing was saved. …
+next: gw answer acme/lookalikes-01 Q1 "<the same words>" --not-a-secret
 ```
 
 ### "The idea names …, another client here, so it is saved and not started"

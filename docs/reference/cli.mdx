@@ -392,7 +392,7 @@ Lists the standards in force, then any that onboarding proposed and nobody has a
 ### gw client decide
 
 ```bash
-gw client decide <id> <key> "<value>" [--note "..."] [--writable] [--entity companies|people|deals] [--branch]
+gw client decide <id> <key> "<value>" [--note "..."] [--writable] [--entity companies|people|deals] [--branch] [--not-a-secret]
 ```
 
 Records a client decision. The latest per key wins; every stage reads `decisions.md`.
@@ -646,7 +646,7 @@ How the agent read your idea, and every question with its priority, status, defa
 ### gw answer
 
 ```bash
-gw answer <client>/<play> <Qn> "<answer>" [--standing] [--no-run | --detach] [--json]
+gw answer <client>/<play> <Qn> "<answer>" [--standing] [--not-a-secret] [--no-run | --detach] [--json]
 gw answer <client>/<play> <Qn> -              # take the default ("default" and "skip" do too)
 gw answer <client>/<play> --defaults          # every open question takes its default
 gw answer <client>/<play> reading "<what it should be>"
@@ -654,10 +654,12 @@ gw answer <client>/<play> reading "<what it should be>"
 
 Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
+Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value or a client decision holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done` and `client decide`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it.
+
 ### gw approve
 
 ```bash
-gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is] [--allow-table source:t_ID | destination:t_ID] [--update-audience <audseg_ID>]... [--waive-field-budget <token>] [--waive-field-map <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-no-standards] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--no-run | --detach] [--json]
+gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is] [--allow-table source:t_ID | destination:t_ID] [--update-audience <audseg_ID>]... [--waive-field-budget <token>] [--waive-field-map <token>] [--waive-gold "<reason>" | --reuse-waive-gold | --accept-unverified "<reason>" | --accept-failed "<reason>"] [--ack-no-standards] [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>] [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Approves a gate. A `--comment` passes only when all of it is a plain yes (`yes`, `looks good`, `ship it`, `go ahead`, `no objections`, 👍 and a short list like them), or, at Gate A, when every line is a ruling on something the gate left open. Anything else approves nothing, starts nothing, spends nothing and exits `1`, with two commands to choose from: the same `gw approve` with `--as-is`, and a `gw reject` with your words. `gw` never looks for a yes inside a longer sentence.
@@ -708,7 +710,7 @@ Every flag that records a person's justification goes through one check: a bare 
 ### gw reject
 
 ```bash
-gw reject <client>/<play> --gate A|B --comment "what to change" [--approve [--as-is] | --to <stage>] [--rows <ids>] [--no-run | --detach] [--json]
+gw reject <client>/<play> --gate A|B --comment "what to change" [--approve [--as-is] | --to <stage>] [--rows <ids>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Gate A defaults to Plan. `--to decompose|research|spec|plan` sends it back to that stage, and every stage from there runs again on your feedback: `decompose` when the reading of the idea is wrong (the deliverable and destination are recomputed, and Clarify asks again with your answers kept), `research` when a fact or an answer changed (lines like `Q4: <answer>` in the comment replace the assumed answers they name), `spec` when the spec or contract must change. A segment, function, routine or search goes back to Spec by default, or to `decompose`. A stage that leaves its file as it found it has redone nothing and fails with `<file> was not rewritten`; the run retries once with that error.
@@ -724,7 +726,7 @@ Segment and function plays go back to Spec from Gate A and to Build from Gate B.
 ### gw accept
 
 ```bash
-gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--no-run | --detach] [--json]
+gw accept <client>/<play> --comment "..." [--fix all|<ids>] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Rules on what Verify or Audit stopped on (a play in `manual` at either stage). Without `--fix`, accepts every needs-a-human finding as it is and continues; the `✓` line names each one it accepted. `--fix` sends findings back to Build with your comment as the ruling: `all` (every needs-a-human finding), or a comma-separated list of ids from `gw show` (`A3` at Verify, the assertion id; `F1,F2` at Audit, the finding's place in `audit.json`). An id can be a needs-a-human finding or a Build-fixable one (a blocker at Audit, a failed assertion Verify can fix). `--fix` rules only on what it names: a needs-a-human finding it doesn't name is not accepted. It stays unruled (`unruled` in `state.json`), the `✓` line says so, and Verify or Audit stops on it again after Build, even when its next run doesn't raise it. Gate B refuses approval while any is unruled. Build-fixable failures go back to Build whatever you rule, all of them together, so `--fix F1` sends them without ruling on anything a person must decide. A `--fix` round counts against `maxBuildLoops`. It is refused, and nothing is recorded, when: no build loop is left; an id the stage didn't raise as needs-a-human or Build-fixable is named (a suggestion's id included; the error lists the valid ids by kind); or it names a needs-a-human finding already ruled on for this draft. A plain accept is refused too while failures Build could fix remain and no loop is left; the error names `gw retry <play> --from build`. A ruling is a person's: `gw accept` is refused inside a stage session (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set), and stage agents are denied it. A finding accepted on an earlier snapshot and raised again with the same id and words carries its ruling to the new snapshot. Either way the ruling is recorded in your name and tied to the snapshot it was made on. Gate B shows the rulings about its own snapshot: which findings were accepted, which are sent to Build and not yet confirmed, and which a later passing run confirmed fixed; rulings about earlier drafts are counted, not shown. `--json` adds `ruling: {accepted, sent, buildFixable, pending}` (finding ids).
@@ -732,7 +734,7 @@ Rules on what Verify or Audit stopped on (a play in `manual` at either stage). W
 ### gw reopen
 
 ```bash
-gw reopen <client>/<play> --gate A|B --comment "..." [--approve [--as-is]] [--no-run | --detach] [--json]
+gw reopen <client>/<play> --gate A|B --comment "..." [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
 ```
 
 Voids a passed gate from a `blocked`, `manual` or stopped play (`gw stop` a running one first): back to the same revision stage as a rejection with your rulings as feedback. Gate A's `--approve` has the same scope, retry limits and `--as-is` as `gw reject` above, and is refused when Gate A's approval no longer covers the current artifacts. Only workflow Gate A supports `--approve`. `--json` has the same `answers` as `gw reject`.
@@ -748,7 +750,7 @@ Re-runs a `blocked` or `manual` play, resumes a stopped one where it was (one th
 ### gw todo done
 
 ```bash
-gw todo done <client>/<play> <key> [--value "<value>"] [--json]
+gw todo done <client>/<play> <key> [--value "<value>"] [--not-a-secret] [--json]
 ```
 
 Records a to-do of yours as done: one of the `external` items in the play's `prereqs.json` that only a person can do (create a signal, a table, a Slack channel). The engine writes `status: done`, the value, who and when into the play's `setup.json` and signs it again, so Build reads the value from there (a `sig_` id, a channel name, a URL). `--value` is optional (one line, at most 500 characters); leave it out when the to-do has no value. Recording it again replaces the value, and the play's events keep the old one.
@@ -760,7 +762,7 @@ Never edit `setup.json` (or any other engine-signed file) by hand: the engine ig
 ### gw stop
 
 ```bash
-gw stop <client>/<play> --comment "why" [--force] [--json]
+gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
 ```
 
 The comment says why, in words (a bare "ok" is refused). Takes a play off the active board. `gw retry` resumes it. The comment is also written to `feedback/stop-<timestamp>.md`, so the next stage to run after `gw retry` reads why the play was stopped: the play's status message is replaced by that retry, and the event log alone would not reach its agent. A play whose run is live is refused; `--force` stops the running stage (its agent process is killed) and then the play. An interrupted run needs no `--force`.

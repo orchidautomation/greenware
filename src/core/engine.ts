@@ -57,6 +57,7 @@ import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
 import { requireSubstance } from "./reasons.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from "./integrity.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
 import { blockedBuildStop } from "./blocked-build.ts";
@@ -766,16 +767,17 @@ export interface RulingOutcome {
  * ruled on for this draft, or that finds no build loop left, is refused before anything is recorded. A ruling is a
  * person's: it is refused inside a stage session.
  */
-export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): PlayState {
+export function acceptFindings(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[]; vouched?: Vouched }): PlayState {
   return acceptFindingsRuled(f, ref, d).play;
 }
 
 /** acceptFindings, with what it recorded for each finding (for the CLI's summary line). */
-export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): RulingOutcome {
+export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[]; vouched?: Vouched }): RulingOutcome {
   // Stage agents are denied gw accept (src/runner/headless.ts); this refuses it wherever the deny list doesn't reach.
   if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
+  refuseSecrets(d.comment, "--comment", d.vouched);
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 
@@ -1439,8 +1441,9 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
  * after 5 s), the attempt is recorded as interrupted, and the play stops.
  */
 /** `killGraceMs` (default KILL_GRACE_MS) is how long a forced stop waits between SIGTERM and SIGKILL. */
-export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number }): PlayState {
+export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: string; force?: boolean; killGraceMs?: number; vouched?: Vouched }): PlayState {
   refuseInStage("Stopping a play");
+  refuseSecrets(d.comment, "--comment", d.vouched);
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be stopped");
   if (before.status === "done" || before.status === "stopped") throw new FactoryError(`${refString(before)} is already ${before.status}.`);

@@ -67,7 +67,7 @@ Each client gets its own Clay login in its own `CLAY_CONFIG_HOME`, so two client
   gw: Clay workspace ws_demo is already pinned to client kestrel; one workspace belongs to one client. Add dupe without --workspace-id and run gw client login dupe to sign it in to its own workspace. Nothing was added.
   ```
 
-Connect the client's other tools (the CRM, the sequencer) in that Clay workspace, never by pasting a key into gw. Ideas are saved in the factory and read by agents, so `gw idea` refuses text that holds a password, API key or token before it saves anything, and says which kind it found. Only ideas are checked for now; keep logins out of answers and gate comments yourself.
+Connect the client's other tools (the CRM, the sequencer) in that Clay workspace, never by pasting a key into gw. Ideas are saved in the factory and read by agents, so `gw idea` refuses text that holds a password, API key or token before it saves anything, and says which kind it found. Answers, client decisions and gate comments are checked the same way.
 
 A known key, a private key or a link with a login in it is always refused. A word like "password" with a value after it may be a mistake, so gw names the line and, when it holds no secret, lets you go on: at a terminal it asks (Enter is no), and elsewhere it prints the command.
 
