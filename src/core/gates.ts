@@ -1672,7 +1672,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (problem) throw new FactoryError(problem.message);
   }
   // A to-do only a person can do, which Build needs: approving past it unseen only spends a Build that stops on it.
-  let acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []), refString(ref), (keys) => approveCommand(state, "A", { ...flags, ackTodos: [...(d.ackTodos ?? []), ...keys] }, d.comment, d.asIs === true)) : undefined;
+  let acknowledgedTodos = d.gate === "A" && d.decision === "approved" && state.deliverable === "workflow" ? acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []), refString(ref), (keys) => approveCommand(state, "A", { ...asShown(f, state, "A", flags), ackTodos: [...(d.ackTodos ?? []), ...keys] }, d.comment, d.asIs === true)) : undefined;
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "segment") saveSegment(f, ref, d.report);
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {

@@ -1528,7 +1528,7 @@ gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed
 ### "Gate A: Build needs a to-do only you can do"
 
 ```txt
-gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
+gw: Gate A: Build needs a to-do only you can do, and stops without it: crm.hubspot: Connect HubSpot in Clay, so Build can write to it. Do it before Build runs, and say you've seen it: gw approve acme/crm --gate A --ack-todo crm.hubspot --expect 4bdb7d13…. If Build runs first, it stops on it and gw retry acme/crm runs it again once done.
 ```
 
 The workflow needs an app Clay has no connection for, or Clay isn't logged in (`prereqs.json` `external`, `neededBy: build` with a `reason`). Nothing was approved or created. Do it, then run the command the error prints: it keeps the comment you typed and has `--ack-todo <key>` for each to-do. When your approval also left a decision open, one message names both and its one command settles both, so read each to-do it names before you run it. A key that isn't a pending Build to-do (a typo, or a `launch` one) is refused. A stage agent can't pass the flag, and a standing `gw reopen --approve` can't approve past it. If the to-do shouldn't be yours, reject Gate A with what to change.
