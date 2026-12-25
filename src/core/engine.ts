@@ -62,7 +62,7 @@ import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from 
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
-import { decisionErrors, decisionsFile, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
+import { decisionErrors, decisionsFile, putBackDecisions, renderDecisions, rulingText } from "./gate-decisions.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
@@ -1371,6 +1371,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);
+  const rulingBefore = rulingText(ctx.dir, play.deliverable);
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
   if (!recheck) sweepHarnessFiles(f);
@@ -1398,7 +1399,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
-  if (result.ok && play.stage === (buildsFunction(play.deliverable) ? "spec" : "plan")) renderDecisions(ctx.dir, play.deliverable);
+  if (result.ok && play.stage === (buildsFunction(play.deliverable) ? "spec" : "plan")) answerErrors.push(...renderDecisions(ctx.dir, play.deliverable, rulingBefore));
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the

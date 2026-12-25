@@ -191,3 +191,38 @@ test("a failed assertion a person accepted doesn't stop Verify again when it cit
   // Still counted as failed: publishing needs the person's reason.
   expect(play.statusMessage).toContain("--accept-failed");
 });
+
+test("a ruling covers a safety finding or a blocker only in the very words the person accepted, whatever the Audit cites", async () => {
+  const ref = await approved();
+  const safety = (over: Finding = {}) => human({ area: "safety", finding: "The sequence has no unsubscribe link", ...over });
+  await audit(ref, safety());
+  acceptFindings(t.f, ref, { comment: "The sender adds the link itself", by: "dana" });
+  const id = settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id.startsWith("audit."))!.id;
+  const again = () => decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "Run the checks again" });
+  // Raised again in the same words, in another place in the report.
+  again();
+  expect(await audit(ref, human({ severity: "suggestion", finding: "Shorter names" }), safety({ ruling: id }))).toMatchObject({ stage: "gate_b", status: "gate" });
+  // Another problem that cites it.
+  again();
+  const play = await audit(ref, safety({ finding: "The sequence launches on every run", ruling: id }));
+  expect(play).toMatchObject({ stage: "audit", status: "manual" });
+  expect(play.statusMessage).toContain("The sequence launches on every run");
+  resetForRetry(t.f, ref, "audit");
+  const blocker = await advance(t.f, ref, { runner: runner({ audit: () => [human({ severity: "blocker", finding: "A write fires after a failed lookup", ruling: id })] }), maxSteps: 1 });
+  expect(blocker).toMatchObject({ stage: "build" });
+});
+
+test("what a person accepted of one assertion never covers another, or a failure Build can fix", async () => {
+  const ref = await approved();
+  const failed = (over: Finding) => runner({ verify: () => ({ id: "A4", status: "failed", needsHuman: true, evidence: "no approval branch", fix: "Add the branch", ...over }) });
+  await advance(t.f, ref, { runner: failed({}), maxSteps: 30 });
+  acceptFindings(t.f, ref, { comment: "The approval lives in the other workflow", by: "dana" });
+  await advance(t.f, ref, { runner: runner({}), maxSteps: 30 });
+  const again = () => decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "Run the checks again" });
+  again();
+  const play = await advance(t.f, ref, { runner: failed({ id: "A2", fix: "Someone must grant access", ruling: "verify.A4" }), maxSteps: 30 });
+  expect(play).toMatchObject({ stage: "verify", status: "manual" });
+  expect(play.statusMessage).toContain("A2: Someone must grant access");
+  resetForRetry(t.f, ref, "verify");
+  expect(await advance(t.f, ref, { runner: failed({ needsHuman: false, fix: "Point the branch at the right step", ruling: "verify.A4" }), maxSteps: 1 })).toMatchObject({ stage: "build" });
+});

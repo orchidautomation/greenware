@@ -171,14 +171,26 @@ export function decisionsText(all: readonly GateDecision[]): string {
   return `${DECISIONS_TITLE}\n\nAnswer each by its number, with an option's name or your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
 }
 
-/** needs-ruling.md, for a person who opens the play's folder. Nothing reads it back while the plan has the data. */
-export function renderDecisions(dir: string, kind: Deliverable): void {
+/** needs-ruling.md as the decisions make it, for a person who opens the play's folder, or null when there are none. Nothing reads it back while the plan has the data. */
+export function rulingText(dir: string, kind: Deliverable): string | null {
   const all = gateDecisions(dir, kind);
-  const file = join(dir, "needs-ruling.md");
   // A tag in a viewer that renders Markdown could hide what follows it.
-  if (all.length) writeAtomic(file, decisionsText(all).replace(/<(?=[a-z/!?])/gi, "\\<"));
-  // One this wrote for an earlier attempt, whose decisions are gone.
-  else if (existsSync(file) && readFileSync(file, "utf8").startsWith(`${DECISIONS_TITLE}\n`)) rmSync(file);
+  return all.length ? decisionsText(all).replace(/<(?=[a-z/!?])/gi, "\\<") : null;
+}
+
+/**
+ * Write needs-ruling.md from the decisions. `before` is what they made it when the stage started: any other text is the
+ * planner's own, and may ask what no decision does, so it is never replaced or removed. It stays, with the error to
+ * send back.
+ */
+export function renderDecisions(dir: string, kind: Deliverable, before: string | null): string[] {
+  const file = join(dir, "needs-ruling.md");
+  const text = rulingText(dir, kind);
+  const now = existsSync(file) ? readFileSync(file, "utf8") : null;
+  if (now !== null && now !== before && now !== text) return text === null ? [] : [`needs-ruling.md isn't what ${decisionsFile(kind)} "decisions" says: Greenware writes that file. Put every question it asks in "decisions", then delete it`];
+  if (text !== null) writeAtomic(file, text);
+  else if (now !== null) rmSync(file);
+  return [];
 }
 
 const EXAMPLE = '{"id":"watch-scope","question":"Who is watched?","options":[{"id":"all","action":"approve","what":"Watch everyone at customer accounts"},{"id":"champions","action":"later","what":"Load the champion list, then watch only champions"}],"recommended":"all"}';

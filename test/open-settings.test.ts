@@ -1,9 +1,9 @@
 /** What a person owes a play (ORCHID-739): valid reasons to stop Build, the settings step, and Gate A decisions. */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { decisionErrors as errorsIn, renderDecisions } from "../src/core/gate-decisions.ts";
+import { decisionErrors as errorsIn, renderDecisions, rulingText } from "../src/core/gate-decisions.ts";
 import { dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
 import { testCaseErrors } from "../src/core/test-rows.ts";
 
@@ -177,16 +177,33 @@ describe("Gate A decisions", () => {
 
   test("needs-ruling.md is rendered from the decisions; one written by hand is refused", () => {
     const dir = play(decision("approve"));
-    renderDecisions(dir, "workflow");
+    renderDecisions(dir, "workflow", null);
     const text = readFileSync(join(dir, "needs-ruling.md"), "utf8");
     expect(text).toContain("1. Who is watched? (`watch-scope`)\n   - Recommended: `rec` Load the list first\n   - Or, in this version: `all` Watch everyone\n");
     expect(errorsIn(dir, "workflow")).toEqual([]);
     writeFileSync(join(dir, "prereqs.json"), JSON.stringify({}));
-    renderDecisions(dir, "workflow");
+    renderDecisions(dir, "workflow", text);
+    expect(existsSync(join(dir, "needs-ruling.md"))).toBe(false);
     expect(errorsIn(dir, "workflow")).toEqual([]);
     const byHand = play({}, { "needs-ruling.md": readFileSync(join(import.meta.dir, "../fixtures/plays/champion-change/needs-ruling.md"), "utf8") });
-    renderDecisions(byHand, "workflow");
+    expect(renderDecisions(byHand, "workflow", null)).toEqual([]);
     expect(errorsIn(byHand, "workflow")[0]).toContain('needs-ruling.md is written by Greenware from prereqs.json "decisions"');
+  });
+
+  test("a question the planner adds to needs-ruling.md itself is sent back, never dropped", () => {
+    const asked = (text: string) => `${text}\n2. **May it mail EU contacts?**\n   **Recommended:** No\n`;
+    const dir = play(decision("approve"));
+    expect(renderDecisions(dir, "workflow", null)).toEqual([]);
+    const file = join(dir, "needs-ruling.md");
+    const made = readFileSync(file, "utf8");
+    writeFileSync(file, asked(made));
+    // It stays until the planner deals with it, on the retry too.
+    for (const _ of [1, 2]) expect(renderDecisions(dir, "workflow", rulingText(dir, "workflow")).join()).toContain(`Put every question it asks in "decisions"`);
+    expect(readFileSync(file, "utf8")).toBe(asked(made));
+    // Dropping the decisions keeps the question as well, under the title Greenware uses.
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({}));
+    expect(renderDecisions(dir, "workflow", made)).toEqual([]);
+    expect(errorsIn(dir, "workflow")[0]).toContain("needs-ruling.md is written by Greenware");
   });
 });
 
@@ -196,6 +213,6 @@ test("the example in the plan prompt passes every check it teaches", () => {
   expect(openTodos(example)[0]!.setting?.name).toBe("fallback_owner_id");
   const contract = { schema: "greenware.contract/v1", play: "acme/x", assertions: [{ id: "A1", statement: "Customers go to their CSM", kind: "deterministic", evidence: "run", tool: "gw clay workflows test-data run", status: "pending" }] };
   const dir = play({ ...example, triggers: [{ name: "form", type: "webhook" }] }, { "contract.json": JSON.stringify(contract) });
-  renderDecisions(dir, "workflow");
+  renderDecisions(dir, "workflow", null);
   expect([...openPlanErrors(dir), ...errorsIn(dir, "workflow"), ...testCaseErrors(dir)]).toEqual([]);
 });

@@ -72,7 +72,7 @@ function decide(questions: string, recommendation: string, comment: string, sett
   const file = join(dir, "prereqs.json");
   const decisions = QUESTIONS[questions]!.map(([question, what], i) => ({ id: `d-${i + 1}`, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "other", action: "later", what: "Ask again next month" }], ...(settles && i === 0 ? { settles } : {}) }));
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions }));
-  renderDecisions(dir, "workflow");
+  renderDecisions(dir, "workflow", null);
   const reqs = join(dir, "requirements.json");
   const all = JSON.parse(readFileSync(reqs, "utf8"));
   all.requirements.push({ key: "consent.eu", decisions: [all.decisions[0].id], need: "Legal basis for EU contacts", status: "blocked", answer: "", source: "none", evidence: "", recommendation: RECOMMENDED[recommendation] || "ask" });
