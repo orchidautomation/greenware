@@ -11,6 +11,7 @@ import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
+import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -114,8 +115,9 @@ export async function runHere(f: Factory, ref: PlayRef): Promise<PlayState> {
     process.on(sig, h);
     return [sig, h] as const;
   });
+  let play: PlayState;
   try {
-    return await advance(f, ref, {
+    play = await advance(f, ref, {
       signal: ac.signal,
       onEvent: (type, data) => {
         if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
@@ -124,6 +126,8 @@ export async function runHere(f: Factory, ref: PlayRef): Promise<PlayState> {
   } finally {
     for (const [sig, h] of handlers) process.off(sig, h);
   }
+  await tellAboutWait(f, ref);
+  return play;
 }
 
 export function logPath(f: Factory, ref: PlayRef): string {
