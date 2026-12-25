@@ -12,6 +12,7 @@
 import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
+import { creditEstimate, spentCredits } from "./credits.ts";
 import type { Factory } from "./factory.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { cutShort, inspectRun } from "./lease.ts";
@@ -58,6 +59,9 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
   try {
     requireFiles(f, play);
     nextStep(f, play);
+    // And what its row on the board counts, so `gw doctor` finds every play the board leaves out.
+    creditEstimate(f, play);
+    spentCredits(f, play);
     return null;
   } catch (e) {
     return damageFrom(f, play, e);
