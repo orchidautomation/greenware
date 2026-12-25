@@ -22,6 +22,7 @@ import { askedIn, type Decision, followable, isNumberName, numberName, openInSpe
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
+import { playDamage } from "./inbox.ts";
 import { readLedger } from "./ledger.ts";
 import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
@@ -1230,6 +1231,15 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 
 const reportRulings = (rulings: AnswerRuling[], say: ((line: string) => void) | undefined) => rulings.forEach((r) => r.message.split("\n").forEach((line) => say?.(line)));
 
+/**
+ * No approval of a play with a file that can't be read, its client's ledger included: what was spent, and whether a call
+ * was cut short, must be on record. Asked before anything is read from Clay or created there.
+ */
+function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
+  const damage = playDamage(f, play);
+  if (damage) throw new FactoryError(`Gate ${gate}: nothing was approved, because ${refString(play)} is damaged (${damage.problem}). next: gw doctor`);
+}
+
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholder(d.comment, "--comment");
@@ -1252,6 +1262,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const instead = d.decision === "rejected" || state.status === "done" ? ` ${changeCommand(state, d.comment?.trim() || undefined, { answers: rulingAnswers(d.comment ?? "").answers.length > 0 })}` : "";
     throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.${instead}`);
   }
+  if (d.decision === "approved") refuseDamaged(f, state, d.gate);
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }

@@ -32,7 +32,7 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
-import { damagedPlays } from "../core/inbox.ts";
+import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
@@ -568,6 +568,9 @@ const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => reading
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
+  // What it needs can't be told, and its gate can't be approved.
+  const damage = playDamage(f, play);
+  if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   if (io.json) {
     io.emit(showJson(f, play));
     return 0;

@@ -29,7 +29,7 @@ import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-ma
 import { ignoreLinesCheck } from "./ignore-lines.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
-import { writeAtomic } from "../core/fsutil.ts";
+import { neverInGit, writeAtomic } from "../core/fsutil.ts";
 
 export interface Check {
   name: string;
@@ -351,6 +351,13 @@ function reopen(f: Factory, d: PlayDamage, folder: string): string | null {
   return /no permission to read/.test(d.problem) ? `chmod -R u+rwX '${join(f.root, folder).replaceAll("'", `'\\''`)}' (with sudo if another user owns it), then run gw doctor again` : null;
 }
 
+/** How to put a file back that is no longer readable as one. A ledger is never in git, so only a copy of it helps. */
+function putBack(file: string): string {
+  return neverInGit(file)
+    ? `fix ${file} by hand or put a backup of it there (it is never in git; a new, empty one forgets what this client's plays spent)`
+    : `fix ${file} by hand or restore it from git`;
+}
+
 /** A play one unreadable file stops: the file, what is wrong with it, and how to put it back. */
 function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   const inPlay = d.file?.startsWith("plays/");
@@ -362,7 +369,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       : d.file && !existsSync(join(f.root, d.file))
       ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
-      : `${d.file ? `fix ${d.file} by hand or restore it from git` : "fix the file the message is about"}, then run gw doctor again`),
+      : `${d.file ? putBack(d.file) : "fix the file the message is about"}, then run gw doctor again`),
   };
 }
 
@@ -370,7 +377,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
 function unreadableClientCheck(f: Factory, id: string, e: unknown): Check {
   const damage = damageFrom(f, { client: id, id }, e);
   const { file, problem } = damage;
-  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `fix ${file ?? `the file in clients/${id} the message is about`} by hand or restore it from git, then run gw doctor again` };
+  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `${putBack(file ?? `the file in clients/${id} the message is about`)}, then run gw doctor again` };
 }
 
 /** Remove the retired factory key only after preserving the original file, mirroring the trust fix's backup discipline. */
