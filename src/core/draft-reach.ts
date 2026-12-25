@@ -139,9 +139,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
   });
   if (nodeType === "agent") found.push(...agentWrites(body, facts));
-  // What a step calls says nothing about the rest of it when its type is unknown.
-  else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
-    found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
+  else if (!tools.length && !nodeReach(nodeType, []).inside) found.push({ why: "may write or send: Greenware can't tell what it does", kind: "unsure" });
   // One finding of a kind is enough to name the step.
   return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { id, name, ...x }])).values()];
 }
@@ -220,7 +218,7 @@ export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
   if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
   const id = ids[0];
   if (!id) {
-    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k, v]) => /claygent|mcp|browser/i.test(k) && v !== false);
+    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent|mcp/i.test(k));
     // Its own tools were judged as a step's are.
     return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
   }
