@@ -198,6 +198,18 @@ describe("the full factory on the Clay twin", () => {
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const approve = () => clayx(["approvals", "approve", req], { ...o, stage: "publish", draftWaitMs: 0 });
     const published = () => (clayx(["workflows", "get", snap.workflowId], { ...o, stage: "publish" }).json as { publishedSnapshotId: string | null }).publishedSnapshotId;
+    // Gate B isn't enough: the request has to be one that this play's own publish got.
+    expect(approve().stderr).toContain("Greenware has no record that approval request");
+    process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+    try {
+      expect(clayx(["workflows", "publish", snap.workflowId, "--no-launch-sequences"], { ...o, stage: "publish" }).stderr).toContain(req);
+    } finally {
+      delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    }
+    // With all of that in place it is still only the Publish stage's to approve, and nobody saves a rule for it.
+    for (const stage of ["build", "verify", "audit", "document"] as const) expect([stage, clayx(["approvals", "approve", req], { ...o, stage }).exitCode]).toEqual([stage, 77]);
+    expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
+    expect(published()).toBeNull();
     const hold = holdDrafts(t.f, "acme", "test", ["wf_other", "signals"], 0);
     if ("busy" in hold) throw new Error("nothing else holds it");
     expect(approve().stderr).toContain("draft_busy");
