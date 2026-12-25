@@ -51,6 +51,12 @@ export const personsWords = (name: string, feedback: string): string => {
   return name.startsWith("gate-A-rulings-") ? before(QUESTIONS_HEADING, theirs) : theirs;
 };
 
+/**
+ * Who a file in feedback/ speaks for. The engine writes them all: a person's words, what Clay said about the draft, or
+ * the findings of the stage that checked it. Only the first are rulings.
+ */
+export const feedbackFrom = (name: string): "person" | "clay" | "findings" => (/^(publish|gate_b)-\d+\.md$/.test(name) ? "clay" : /^(verify|audit)-\d+\.md$/.test(name) ? "findings" : "person");
+
 /** Every kind of line break as one: a file saved on Windows, or with a U+2028 in it, has the same lines. */
 const breaks = (text: string) => text.replace(/\r\n|[\r\u0085\u2028\u2029]/g, "\n");
 

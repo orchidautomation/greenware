@@ -41,7 +41,7 @@ One company you build for. **One client, one Clay login, one workspace.** The cl
 | `gold/` | holdouts: labeled records only the Verify stage reads |
 | `suppression/` | factory-held suppression lists, for [workspaces without Audiences](/guides/no-audiences) |
 | `reps/` | the client's sales reps, confirmed once by a person: CRM owner ID, name, work email, who left and who takes over. `reps.json` is engine-signed; `reps.py` is the workflow step made from it. Kept out of git, and never in a blueprint, an event or another client's play. See [Hand each account to its rep](/cookbook/route-to-reps#the-clients-rep-list) |
-| `ledger.jsonl` | every Clay call, with its class and result, and what each test run cost, which a play's spend is summed from, with the steps that test could run that may leave Clay; append-only. A call that never answered stays here as a `started` line until a person records what it did with `gw client resolve-call` |
+| `ledger.jsonl` | every Clay call, with its class and result, and what each test run cost, which a play's spend is summed from, with the steps that test could run that may leave Clay; append-only. A call that was cut off stays here as a `started` line, and one that timed out has no clear answer, until a person records what it did with `gw client resolve-call` |
 
 See [Onboarding a client](/guides/onboarding).
 
@@ -97,7 +97,7 @@ Each stage's output is checked by deterministic code (`src/core/validate.ts`), n
 
 **Clarify** answers what it can from your client context and Clay, and marks those `answered by agent`. It asks you every P0 question it couldn't answer (one that changes the graph, a contract assertion or a destination), however many there are, plus at most 5 P1/P2 questions a round (`maxQuestionsPerRound`). Each comes with a recommended default. It assumes the remaining P1/P2s with their defaults, and never assumes a P0. When you answer in your own words, Clarify runs another round to follow up on those answers, up to `maxClarifyRounds` (2) in all; the last round says so, and after it the play goes on to Research. Taking the defaults goes straight on. Gate A lists every answer nobody typed (`assumed: … (default)` or `(agent)`) with the command to change it.
 
-**Build → Verify → Audit** loops: a failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. After Audit passes, the play goes to Gate B with the draft in its test values. The plan's **go-live edits** (`golive.md`: for example a run mode switched to production, a batch size, a schedule's end date) are never in the tested draft: Gate B shows them in a "Will go live as" block, and Publish applies them after you approve, reads each one back, and refuses to publish on any difference.
+**Build → Verify → Audit** loops: a failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. After Audit passes, Clay validates the draft once more: one it fails goes back to Build the same way, and you aren't asked. Otherwise the play goes to Gate B with the draft in its test values. A draft that Clay still refuses to publish after you approve goes back to Build too, as long as Clay shows nothing live, and you approve the new one. The plan's **go-live edits** (`golive.md`: for example a run mode switched to production, a batch size, a schedule's end date) are never in the tested draft: Gate B shows them in a "Will go live as" block, and Publish applies them after you approve, reads each one back, and refuses to publish on any difference.
 
 ## Gates
 
