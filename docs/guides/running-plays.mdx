@@ -1011,7 +1011,12 @@ What happens depends on why:
 For a refused draft, `gw approve` runs on to the next question instead of stopping:
 
 ```text
-acme/p-01  Gate B · gate · Gate B: approve publishing wf_twin1 at snapshot snap_twin32 · … · asked again because the draft approved before never went live: Clay refused to publish it: Cannot publish: Node "Find similar companies" …
+✓ Approved Gate B for acme/p-01
+acme/p-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin36
+  · Publish then applies 1 go-live edit from golive.md (see "Will go live as")
+  · --ack-no-standards (no client standards apply) required
+  · asked again because the draft approved before never went live: Clay refused to publish it: Cannot publish:
+    Node "Find similar companies": input "limit" is not valid
 ```
 
 ### Changing a published workflow
@@ -1154,7 +1159,18 @@ gw resume --detach   # the same, all in the background
 One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It leaves the others alone and says why:
 
 ```text
-@@OUT@@
+$ gw resume
+resuming acme/lookalikes-01 (Decompose): its run died: no process holds its run lease
+acme/lookalikes-01  Clarify · waiting_human · 2 questions waiting for you (Clarify round 1 of 2)
+next: answer each one with gw answer acme/lookalikes-01 Qn "…" (- takes its default) → gw questions acme/lookalikes-01
+left acme/p-01 (Gate B): waits for your decision at Gate B
+left acme/tam-01 (Decompose): a person stopped it
+
+$ gw resume
+No run died, so nothing was resumed.
+left acme/p-01 (Gate B): waits for your decision at Gate B
+left acme/lookalikes-01 (Clarify): waits for you
+left acme/tam-01 (Decompose): a person stopped it
 ```
 
 A play that runs on another computer sharing the factory is left while that computer's heartbeat is less than two minutes old. Running `gw resume` again is harmless: a play that has moved on isn't picked up a second time. To have the machine do it by itself, see [Headless, cron and CI](/cookbook/headless-cron-and-ci).
