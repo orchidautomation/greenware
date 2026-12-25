@@ -1,0 +1,196 @@
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { writeAtomic } from "./fsutil.ts";
+import { followable, plain, short } from "./open-decisions.ts";
+import { buildsFunction } from "./pipeline.ts";
+import { isYes, oneLine } from "./reasons.ts";
+import { blockedRequirements } from "./requirements.ts";
+import type { Deliverable } from "./schemas.ts";
+
+/**
+ * The decisions a plan leaves to the person at Gate A, as data (ORCHID-775): `decisions` in a workflow's prereqs.json, or
+ * in a function's or routine's contract.json. Gate A asks these and reads nothing back out of prose; only a play planned
+ * before they existed is read by open-decisions.ts. The approval is bound to the file they are in.
+ *
+ * What they say is the planner's and trusted for nothing: every text is one clean line, text that could pass for
+ * Greenware's own is quoted, and the numbers, labels and headings around it are written here.
+ */
+
+/** What each answer to a Gate A decision means for this version of the plan. */
+export const DECISION_ACTIONS = {
+  approve: "works when the person approves this version as it stands",
+  later: "a better answer the person can move to after go-live",
+  replan: "needs a new version of the plan",
+  reject: "means not approving this version",
+  wait: "needs something done first",
+} as const;
+export type DecisionAction = keyof typeof DECISION_ACTIONS;
+
+const DecisionShape = z.object({
+  id: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "lowercase letters, digits, ., _ or -"),
+  question: z.string().trim().min(1),
+  options: z.array(z.object({
+    id: z.string().trim().min(1),
+    action: z.enum(Object.keys(DECISION_ACTIONS) as [DecisionAction, ...DecisionAction[]], { error: () => `action must be one of ${Object.entries(DECISION_ACTIONS).map(([k, v]) => `${k} (${v})`).join(", ")}` }),
+    what: z.string().trim().min(1),
+  })).min(1),
+  recommended: z.string().trim().min(1),
+  settles: z.string().trim().min(1).optional(),
+});
+
+export interface DecisionOption {
+  /** What the person can type to pick it, or null when the id can't be told from their own words. */
+  id: string | null;
+  action: DecisionAction;
+  what: string;
+}
+
+export interface GateDecision {
+  /** Its place in the list, from 1: Greenware's number, never the planner's. */
+  name: string;
+  /** The planner's own id, which names the same decision. Null when it can't be read. */
+  id: string | null;
+  question: string;
+  options: DecisionOption[];
+  /** The recommended option, when there is exactly one with that id. */
+  pick: DecisionOption | null;
+  /** Whether "as recommended" settles it: the option's action is `approve`, and its text doesn't say otherwise. */
+  follow: boolean;
+  /** The blocked requirement its answer settles. Null when it names none, or another decision claims it too. */
+  settles: { key: string; need: string } | null;
+}
+
+/** Text that could pass for what Greenware writes around it: a number, a heading, one of its labels, a command. */
+const LIKE_OURS = /(?:^|[^\p{L}\p{N}.])(?:#{1,6}\s|[QU]?\d{1,3}[.):](?:\s|$)|gw\s+[a-z]|--[a-z])|\b(?:recommended|as recommended|later|instead|or|settles?|options?|answers?|still open|decisions?|rulings?|gate [ab]|build follows)\b[^:.?!]{0,30}[:→]|→/iu;
+
+/** The planner's text as one clean line, in quotes when it could pass for Greenware's own. */
+export function plannerText(text: string): string {
+  const line = plain(oneLine(text)).replace(/<!--|-->/g, "").trim();
+  return LIKE_OURS.test(line) ? `"${line.replace(/"/g, "'")}"` : line;
+}
+
+/** An option id a person's words can't mean something else by: "no" or "wait" stay their own words. */
+const OPTION_ID = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
+const PLAIN_ANSWER = /^(?:no|nope|none|never|not|reject|stop|wait|later|approved?|recommended|as[-_]recommended|defaults?|same|tbd|unsure|\d+)$/i;
+const isOptionId = (id: string) => OPTION_ID.test(id) && !isYes(id) && !PLAIN_ANSWER.test(id);
+
+type Raw = Record<string, unknown>;
+
+/** The file a kind of play keeps its decisions in; null for one that has none. */
+const decisionsFile = (kind: Deliverable): string | null => (kind === "workflow" ? "prereqs.json" : buildsFunction(kind) ? "contract.json" : null);
+
+function rawDecisions(dir: string, kind: Deliverable): unknown {
+  const name = decisionsFile(kind);
+  if (!name || !existsSync(join(dir, name))) return undefined;
+  try {
+    return (JSON.parse(readFileSync(join(dir, name), "utf8")) as Raw | null)?.decisions;
+  } catch {
+    return undefined; // the file's own validation says so
+  }
+}
+
+/** Every decision the plan lists, in its order. One that can't be read is still asked: none is ever dropped. */
+export function gateDecisions(dir: string, kind: Deliverable): GateDecision[] {
+  const raw = rawDecisions(dir, kind);
+  if (raw === undefined || raw === null) return [];
+  const entries: unknown[] = Array.isArray(raw) ? raw : [raw];
+  const parsed = entries.map((d) => DecisionShape.safeParse(d));
+  const claims = parsed.flatMap((p) => (p.success && p.data.settles ? [p.data.settles] : []));
+  const blocked = blockedRequirements(dir);
+  return parsed.map((p, i): GateDecision => {
+    const name = String(i + 1);
+    if (!p.success) return { name, id: null, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
+    const { id, question, options, recommended, settles } = p.data;
+    const once = (x: string) => options.filter((o) => o.id === x).length === 1;
+    const clean = options.map((o): DecisionOption => ({ id: once(o.id) && isOptionId(o.id) ? o.id : null, action: o.action, what: plannerText(o.what) }));
+    const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
+    const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
+    return { name, id, question: plannerText(question), options: clean, pick: clean[at] ?? null, follow: at >= 0 && worksNow(options[at]!), settles: need ? { key: need.key, need: plannerText(need.need) } : null };
+  });
+}
+
+/** Its action says it works when this version is approved, and its text doesn't say the opposite. */
+const worksNow = (o: { action: DecisionAction; what: string }) => o.action === "approve" && !saysOtherwise(o.what);
+const saysOtherwise = (what: string) => !followable(plain(oneLine(what)), /\brecommend/i.test(what));
+
+const LABEL: Record<DecisionAction, string> = {
+  approve: "Or, in this version",
+  later: "Later, after go-live",
+  replan: "Instead, with a new plan",
+  reject: "Instead, not approving this version",
+  wait: "Instead, once something is done first",
+};
+
+const DECISIONS_TITLE = "# Decisions at Gate A";
+
+/** The decisions as the person reads them, on every surface. Written from the data each time it is shown. */
+export function decisionsText(all: readonly GateDecision[]): string {
+  const option = (o: DecisionOption, label: string) => `   - ${label}: ${o.id ? `\`${o.id}\` ` : ""}${o.what}`;
+  const example = all.find((d) => d.pick?.id && d.follow);
+  const lines = all.map((d) =>
+    [
+      `${d.name}. ${d.question}${d.id ? ` (\`${d.id}\`)` : ""}`,
+      ...(d.settles ? [`   - Settles the blocked requirement \`${d.settles.key}\`: ${d.settles.need}`] : []),
+      ...(d.pick ? [option(d.pick, d.follow ? "Recommended" : "Recommended, but it needs your own answer")] : []),
+      ...d.options.filter((o) => o !== d.pick).map((o) => option(o, LABEL[o.action])),
+    ].join("\n"));
+  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with an option's name or your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
+}
+
+/** needs-ruling.md, for a person who opens the play's folder. Nothing reads it back while the plan has the data. */
+export function renderDecisions(dir: string, kind: Deliverable): void {
+  const all = gateDecisions(dir, kind);
+  const file = join(dir, "needs-ruling.md");
+  // A tag in a viewer that renders Markdown could hide what follows it.
+  if (all.length) writeAtomic(file, decisionsText(all).replace(/<(?=[a-z/!?])/gi, "\\<"));
+  // One this wrote for an earlier attempt, whose decisions are gone.
+  else if (existsSync(file) && readFileSync(file, "utf8").startsWith(`${DECISIONS_TITLE}\n`)) rmSync(file);
+}
+
+const EXAMPLE = '{"id":"watch-scope","question":"Who is watched?","options":[{"id":"all","action":"approve","what":"Watch everyone at customer accounts"},{"id":"champions","action":"later","what":"Load the champion list, then watch only champions"}],"recommended":"all"}';
+
+/**
+ * What a new plan or spec must get right about its decisions. Run when its stage finishes, never at Gate A, where a
+ * decision that breaks one of these is asked and never settled by "as recommended".
+ */
+export function decisionErrors(dir: string, kind: Deliverable): string[] {
+  const file = decisionsFile(kind);
+  if (!file) return [];
+  const raw = rawDecisions(dir, kind);
+  const errors: string[] = [];
+  if (raw !== undefined && !Array.isArray(raw)) return [`${file}: decisions must be an array, e.g. [${EXAMPLE}]`];
+  const entries: unknown[] = raw ?? [];
+  const blocked = blockedRequirements(dir).map((r) => r.key);
+  const ids = new Set<string>();
+  const settled = new Map<string, string>();
+  entries.forEach((d, i) => {
+    const parsed = DecisionShape.safeParse(d);
+    if (!parsed.success) return void errors.push(`${file}: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${EXAMPLE}`);
+    const { id, options, recommended, settles } = parsed.data;
+    const at = `${file}: decision ${id}`;
+    if (ids.has(id)) errors.push(`${file}: two decisions have id "${id}"`);
+    ids.add(id);
+    for (const o of options) {
+      if (options.find((x) => x.id === o.id) !== o) errors.push(`${at} has two options with id "${o.id}"`);
+      else if (!isOptionId(o.id)) errors.push(`${at}: option id ${JSON.stringify(o.id)} must be a short name for what it does, like "hold-for-review": letters, digits, ., _ or -, and not a number or a word like yes, no, later or wait, which a person types as their own answer`);
+    }
+    if (settles) {
+      if (!blocked.includes(settles)) errors.push(`${at} settles "${settles}", which isn't a blocked requirement in requirements.json (${blocked.join(", ") || "none is blocked"}). Leave settles out`);
+      else if (settled.has(settles)) errors.push(`${at} and ${settled.get(settles)} both settle ${settles}: ask it once`);
+      settled.set(settles, id);
+    }
+    const pick = options.find((o) => o.id === recommended);
+    if (!pick) errors.push(`${at} recommends "${recommended}", which isn't one of its options (${options.map((o) => o.id).join(", ")})`);
+    else if (pick.action !== "approve") errors.push(`${at} recommends "${recommended}", whose action is ${pick.action} (${DECISION_ACTIONS[pick.action]}). The recommended answer must work when the person approves this version: plan a workable default, recommend that option with action "approve", and keep "${recommended}" as an option with action "later"`);
+    else if (saysOtherwise(pick.what)) errors.push(`${at} recommends "${recommended}" with action "approve", but its text reads as a no, a wait or a condition: "${short(oneLine(pick.what))}". Say what this version does once it is approved ("Hold them for review"). What has to happen first goes in another option, with action "later"`);
+  });
+  if (kind === "workflow") for (const key of blocked) if (!settled.has(key) && !errors.length) errors.push(`${file}: ${key} is blocked in requirements.json and no decision settles it. Add one with "settles":"${key}", and recommend what this version does without the answer`);
+  if (kind === "workflow" && !entries.length && existsSync(join(dir, "needs-ruling.md"))) {
+    errors.push(`needs-ruling.md is written by Greenware from ${file} "decisions". Delete it and put each question there, with a recommended answer that works if the person approves: ${EXAMPLE}`);
+  }
+  if (buildsFunction(kind) && existsSync(join(dir, "spec.md")) && /^#{2,6}\s+Open decisions\b/im.test(readFileSync(join(dir, "spec.md"), "utf8"))) {
+    errors.push(`spec.md: leave out "## Open decisions". Put each one in ${file} "decisions", and Greenware shows them to the person: ${EXAMPLE}`);
+  }
+  return errors;
+}
