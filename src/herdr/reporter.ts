@@ -6,13 +6,14 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { Changes, seePlays } from "../core/changes.ts";
 import { listPlays } from "../core/play.ts";
 import { askingNow, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { clientToken, playChrome, type ToastSnapshot, toastFor, toastSnapshot } from "./chrome.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
 import { AGENT_LABEL, SOURCE } from "./layout.ts";
-import { setWindowTitle } from "./socket.ts";
+import { paneFocused, setWindowTitle } from "./socket.ts";
 
 export interface ReportedState {
   state: AgentStatus;
@@ -40,6 +41,11 @@ export class ChromeReporter {
   private client = "";
   private focused = false;
   private windowTitle = "";
+  /** The title for the terminal window and the client's workspace, as of the last read. */
+  private title = "";
+  private workspace: { id: string; client: string } | null = null;
+  private siblings: Changes | null = null;
+  private asking = false;
   /** The maestro's pane, once the viewer knows it (its title follows the play too). */
   maestroPaneId: string | null = null;
 
@@ -83,31 +89,49 @@ export class ChromeReporter {
     if (toast) quietly(() => void h.notify(toast.title, toast.body, toast.sound));
     this.toast = snap;
 
-    const ws = play.herdr.workspaceId;
+    this.title = chrome.windowTitle;
+    this.workspace = play.herdr.workspaceId ? { id: play.herdr.workspaceId, client: play.client } : null;
+    this.siblings ??= new Changes((see) => seePlays(see, this.f, play.client, ["state.json"]));
+    this.idle(n, changed);
+  }
+
+  /** What can change while the play's own files don't: the client's other plays, and which pane has the focus. */
+  idle(n: number, changed = false): void {
+    const ws = this.workspace;
     if (ws && (changed || n % CLIENT_EVERY === 0)) {
       quietly(() => {
-        const token = clientToken(listPlays(this.f, play.client));
+        if (!this.siblings!.due() && !changed) return;
+        const token = clientToken(listPlays(this.f, ws.client));
         if (token !== this.client) {
-          h.reportWorkspaceMetadata(ws, { source: SOURCE, tokens: { gw_client: token } });
+          this.h.reportWorkspaceMetadata(ws.id, { source: SOURCE, tokens: { gw_client: token } });
           this.client = token;
         }
       });
     }
+    if (this.o.socketPath && (changed || n % FOCUS_EVERY === 0)) void this.followFocus(n % CLIENT_EVERY === 0);
+  }
 
-    if (this.o.socketPath && (changed || n % FOCUS_EVERY === 0)) {
-      quietly(() => {
-        const focused = h.paneFocused(this.paneId);
-        // The focused play owns the window title; it says it again now and then, as another play's
-        // viewer may have cleared it on its way out.
-        const say = focused && (!this.focused || chrome.windowTitle !== this.windowTitle || n % CLIENT_EVERY === 0);
-        const clear = !focused && this.focused;
-        if (say || clear) {
-          const title = say ? chrome.windowTitle : null;
-          setWindowTitle(this.o.socketPath!(), title).catch(() => {});
-          this.windowTitle = title ?? "";
-        }
-        this.focused = focused;
-      });
+  private async followFocus(repeat: boolean): Promise<void> {
+    if (this.asking) return;
+    this.asking = true;
+    try {
+      const socket = this.o.socketPath!();
+      // A Herdr whose socket doesn't answer this is asked through its CLI.
+      const focused = await paneFocused(socket, this.paneId).catch(() => this.h.paneFocused(this.paneId));
+      // The focused play owns the window title; it says it again now and then, as another play's
+      // viewer may have cleared it on its way out.
+      const say = focused && (!this.focused || this.title !== this.windowTitle || repeat);
+      const clear = !focused && this.focused;
+      if (say || clear) {
+        const title = say ? this.title : null;
+        setWindowTitle(socket, title).catch(() => {});
+        this.windowTitle = title ?? "";
+      }
+      this.focused = focused;
+    } catch {
+      /* Herdr hiccups must never stop the driver */
+    } finally {
+      this.asking = false;
     }
   }
 }

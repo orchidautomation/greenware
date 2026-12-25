@@ -1039,7 +1039,7 @@ test("2: a play another process is running says to stop it first, with the comma
   try {
     expect("busy" in lease).toBe(false);
     const said = refusal(() => reopenInAnotherProcess());
-    expect(said).toContain(`Stop it first: gw stop ${NAME} --force --comment "changing the plan" && gw reopen ${NAME} --gate A --comment "only US"`);
+    expect(said).toContain(`Stop it first: gw stop ${NAME} --force --comment "changing the plan" && gw reopen ${NAME} --gate A --no-run --comment "only US"`);
   } finally {
     if (!("busy" in lease)) lease.release();
     other.kill();

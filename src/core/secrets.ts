@@ -16,6 +16,7 @@
  */
 import { FactoryError } from "./fsutil.ts";
 import { printable } from "./printable.ts";
+import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
   /** Named for a person: "a Slack token". */
@@ -425,8 +426,10 @@ export const SECRET_CODE = "contains_secret";
 /** The flag that says a person or an agent has read the line and it holds no secret. */
 export const NOT_A_SECRET = "--not-a-secret";
 
-/** What a person or an agent said about text that looked like it holds a secret, and the command that says it. */
+/** The command some words were typed in: what the person said about a secret in them, and what a refusal may print of it. */
 export interface Vouched {
+  /** Every flag as typed, so a command printed in its place keeps them (typed-flags.ts). */
+  typed?: readonly TypedFlag[];
   /** `--not-a-secret`: they read the line, and it holds none. */
   notASecret?: boolean;
   goOn?: string;

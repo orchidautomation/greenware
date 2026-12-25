@@ -105,6 +105,8 @@ A stage you've passed shows `✓`. The current stage shows the play's state: `�
 
 In the Spec, Plan and Cost tabs, the play's documents read as formatted text with their tables drawn. The Graph tab shows the planned graph (approved at Gate A) and, once Build has run, the built draft, each labelled, and fits the pane: drawn when it fits, otherwise an outline of each step and where it goes. Pick a play and the board's **Now** panel shows what its state needs, in the same colors as the chrome below: its open questions with their defaults (amber; beside the inbox, a count and the assumed answers instead), the Gate A cost and what approving creates (amber), what the working stage is doing and the checks filling in (blue), why it stopped and the fix, or who stopped it and which play is running instead (red), or what was published and anything `gw check` found since (green). Each ends with the key that acts on it and the command. Play refs on the board are links: Ctrl-click one to focus that play's tab. See [the board](/guides/running-plays#the-board) for every panel.
 
+The board and the viewer show a change within about a second. Left open with nothing happening they use almost no CPU, so you can keep a tab open for every play: each looks at its files' times once a second and reads or draws only when one has moved, with a full read every minute in case a disk kept a time wrong. Waiting times (`9m`) move with that full read. When its terminal closes, the board or viewer exits. If the terminal closed without ending a viewer that was running a stage, that viewer runs on unseen, stage after stage, until the play needs you (a question, a gate, a failure) or is done, and then exits.
+
 The viewer's header reads the same way, with the legend under it when the pane is wide enough:
 
 ```txt
@@ -133,6 +135,8 @@ Herdr's own sidebar, tab bar, toasts and window title tell you whether anything 
 
 The rows, the counter and toasts live in Herdr's `config.toml`, so `gw herdr setup` asks first. It shows what it would add, saves `config.toml.bak-greenware-<time>` next to it, and writes only if `herdr config check` accepts the result; other plugins' rows (herdr-projects, usagebar) stay as they are. Without a terminal, add `--chrome` (rows and counter) and `--toasts`. `gw herdr setup --undo-chrome` takes the rows and the counter back out. Herdr's toast delivery is `off` by default, which is why toasts are a separate question.
 
+Toasts need Herdr open. Greenware's own [notices](/guides/running-plays#notices-when-a-play-needs-you) don't, and are on by default. If your toasts already reach your system's notifications, set `notices.desktop: false` in `factory.yaml` so you don't get both.
+
 To add them by hand, copy [`examples/herdr/chrome.toml`](https://github.com/orchidautomation/greenware/blob/main/examples/herdr/chrome.toml): add each row to the end of the rows you already have, then `herdr server reload-config`. Herdr 0.9.1 accepts per-agent rows only for its built-in agents, so Greenware's rows sit in the shared rows; they stay empty under other agents and workspaces.
 
 ## Keys and actions
@@ -145,6 +149,13 @@ Greenware's keys act on where you press them: in a play's tab they're about that
 | `prefix+y` review gates (popup) | This play's gate review, opened directly. Not at a gate: it says what the play needs instead, with the command | That client's plays at a gate | Every play at a gate |
 | `prefix+i` new idea (popup) | A new idea for this play's client; no client to pick | A new idea for that client | Pick the client (skipped when there's only one) |
 | `prefix+m` board | That client's board (the workspace's first tab) | That client's board | The factory board in its own tab, refreshing every 2 seconds |
+
+When the idea names another of your clients, `prefix+i` asks which one the play is for before it creates anything, as `gw idea` does. Enter keeps the client you were on, and closing the popup starts nothing:
+
+```
+This idea names Globex, another client here.
+Which client is the play for: acme or globex? [acme] ›
+```
 
 In the inbox popup Enter accepts a question's default and `s` skips it. The gates popup shows each play at Gate A or B with its cost, what approving creates and any warning, then asks `type approve · [r]eject · [s]kip`. A key only opens the review: nothing is decided until you type it, and approving takes the whole word `approve` (as on the board), never one key, and approving asks for anything the gate still needs first, such as gold data for a holdout check or a reason to waive it. Leave the answer blank and the play stays at its gate.
 

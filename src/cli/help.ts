@@ -3,6 +3,7 @@
  * A usage entry is a line `  gw <command> …` plus the deeper-indented lines under it.
  */
 import { closest } from "../core/fsutil.ts";
+import { ClientConfig } from "../core/schemas.ts";
 import { bold, dim, nextLine, termWidth, truncate, wrap } from "./format.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -51,19 +52,45 @@ export function suggestCommand(help: string, typed: string): string | null {
   return other ?? closest(typed, commandNames(help));
 }
 
-/** What `gw new …`, `gw list …` or `gw delete …` should have been, as typed otherwise; null for any other word. */
-export function otherWordCommand(argv: string[]): string | null {
+/** What a person calls the thing: "gw new play acme …", "gw delete client acme". No gw command takes the word. */
+const PLAY_WORD = /^(plays?|ideas?|workflows?)$/i;
+const CLIENT_WORD = /^(clients?|customers?)$/i;
+
+const NO_CLIENT_REMOVAL = "No gw command removes a client.";
+
+/** `gw delete client acme`, `gw client rm acme`, or `gw delete acme` when acme is a client: no command does that, so say so. Null for anything else. */
+export function removesClient(argv: readonly string[], isClient: (word: string) => boolean = () => false): string | null {
+  const [cmd = "", first, second] = argv.map((a) => a.toLowerCase());
+  const removes = (word: string | undefined) => word !== undefined && word !== "archive" && Object.hasOwn(OTHER_WORDS, word) && OTHER_WORDS[word] === "retire";
+  const id = cmd === "client" && removes(first) ? second : !removes(cmd) || !first ? null : CLIENT_WORD.test(first) ? second : isClient(first) ? first : null;
+  if (id === null) return null;
+  return `${NO_CLIENT_REMOVAL} Taking one out of the factory is for a person to do, by hand: the docs page has the steps.`;
+}
+
+/** What `gw new …`, `gw list …` or `gw delete …` should have been, as typed otherwise; null for any other word. Never a command that gw would refuse as it stands: what isn't known is a `<…>` to fill in. */
+export function otherWordCommand(argv: readonly string[]): string | null {
   const [cmd = "", ...typed] = argv;
   if (!Object.hasOwn(OTHER_WORDS, cmd.toLowerCase())) return null;
-  const to = OTHER_WORDS[cmd.toLowerCase()]!;
+  let to = OTHER_WORDS[cmd.toLowerCase()]!;
   // gw status only shows things; for the others the words after a # go along, and that command says what becomes of them.
-  const rest = to === "status" && typed.includes("#") ? typed.slice(0, typed.indexOf("#")) : typed;
-  if (rest[0] === "client" || rest[0] === "clients") {
-    if (to === "status") return "gw client list";
-    if (to === "idea") return `${gwCommand(["client", "add", ...rest.slice(1)])}${rest.length > 1 ? "" : " <id>"}`;
+  let rest = to === "status" && typed.includes("#") ? typed.slice(0, typed.indexOf("#")) : typed;
+  // `gw play list`: play was the thing, and the word after it says what to do.
+  const verb = rest[0]?.toLowerCase();
+  if (PLAY_WORD.test(cmd) && verb && Object.hasOwn(OTHER_WORDS, verb) && !PLAY_WORD.test(verb)) [to, rest] = [OTHER_WORDS[verb]!, rest.slice(1)];
+  if (rest[0] && CLIENT_WORD.test(rest[0])) {
+    const [, name, ...others] = rest;
+    if (to === "idea") return `gw client add ${name && !others.length && ClientConfig.shape.id.safeParse(name.toLowerCase()).success ? name.toLowerCase() : "<id>"}`;
+    return "gw client list";
   }
-  if (rest.length) return gwCommand([to, ...rest]);
-  return to === "idea" ? 'gw idea <client> "<raw idea>"' : to === "retire" ? "gw retire <client>/<play>" : "gw status";
+  if (rest[0] && PLAY_WORD.test(rest[0])) rest = rest.slice(1);
+  if (to === "idea") return rest.length ? gwCommand([to, ...rest]) : 'gw idea <client> "<raw idea>"';
+  // A flag of another tool (rm -rf, ls -la) means nothing here.
+  const hash = rest.indexOf("#") < 0 ? rest.length : rest.indexOf("#");
+  const [ref, ...more] = rest.slice(0, hash).filter((a) => !a.startsWith("-"));
+  const one = ref?.includes("/") && !more.length ? ref : undefined;
+  if (to === "retire") return one ? gwCommand([to, one, ...rest.filter((a) => a === "--confirm"), ...rest.slice(hash)]) : "gw retire <client>/<play>";
+  if (one) return gwCommand(["show", one]);
+  return gwCommand([to, ...(ref && !more.length ? [ref] : [])]);
 }
 
 /** A command's name in the overview: its words up to the first placeholder or flag (`client login`, `--version|-V`). */
@@ -158,7 +185,7 @@ export function usageErrorLines(help: string, message: string, argv: string[], s
   const usage = message.indexOf(" Usage:\n");
   if (usage < 0 && message.includes("\n")) return [message];
   let line = usage < 0 ? message : message.slice(0, usage);
-  let next = otherWordCommand(argv) ?? undefined;
+  let next = line.startsWith(NO_CLIENT_REMOVAL) ? "gw client list" : (otherWordCommand(argv) ?? undefined);
   const see = line.match(/^(.*?)\s*See `(gw [^`]+)`\.$/);
   if (see) [line, next] = [see[1]!, next ?? see[2]!];
   if (!next) {
