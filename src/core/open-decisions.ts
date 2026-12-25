@@ -1,4 +1,4 @@
-import { oneLine } from "./reasons.ts";
+import { oneLine, unsettled } from "./reasons.ts";
 
 /**
  * The decisions a plan or spec leaves to the person at Gate A, read out of the agent's prose by code, so an approval can
@@ -11,13 +11,37 @@ export interface Decision {
   name: string;
   /** On one line, without its recommendation. */
   question: string;
-  /** Null when none is given. */
+  /** Null when none is given. The planner's own sentence (`quoted`) when it can't be put as "recommended: …". */
   recommendation: string | null;
+  quoted?: boolean;
+  /** False for one that says no, waits or sets a condition: "as recommended" can't settle it. */
+  follow: boolean;
   /** Its heading or first sentence: a blocked requirement named there is what the question is about. */
   title: string;
   /** The recommendation is stated as one ("Recommendation: …", "I recommend …"), not the word in passing. */
   stated: boolean;
+  /** Where gw numbered it itself: `none`, the file gave it no number; `repeated`, the file uses a number more than once. */
+  numberedBy?: "none" | "repeated";
 }
+
+/** A question's number as both sides write it: `01` and `1` are the same, and so are `q3` and `Q3`. */
+export const numberName = (label: string): string => label.toUpperCase().replace(/\d+/g, (n) => String(Number(n)));
+/** Whether a decision goes by a number, not by a key or an audience cut's name. */
+export const isNumberName = (name: string): boolean => /^[QU]?\d+$/.test(name);
+
+/** Whether a question goes by an id, `Q3` or `U1`, which names something else in the play too. */
+const isId = (mark: string | null): boolean => /^[QU]/.test(mark ?? "");
+
+/** Heads the planner's questions in a gate's feedback file, under the person's rulings. */
+export const QUESTIONS_HEADING = "## Which question each number is";
+/** A feedback file without the planner's questions, for a check on what the person themselves named. */
+export const personsWords = (feedback: string): string => {
+  const at = feedback.lastIndexOf(`\n${QUESTIONS_HEADING}\n`);
+  return at < 0 ? feedback : feedback.slice(0, at);
+};
+
+/** Every kind of line break as one: a file saved on Windows, or with a U+2028 in it, has the same lines. */
+const breaks = (text: string) => text.replace(/\r\n|[\r\u0085\u2028\u2029]/g, "\n");
 
 /** `1.`, `**2)**`, `## Decision 3:`, `- Q4 —`, `| 5 |`: the mark in front, the number, what follows it. */
 const LABELLED = /^(\s*)(#{1,6}\s+|[-*+]\s+|\|\s*)?(?:\*\*|__)?(?:(?:decision|question|ruling)\s+)?#?([QU]?\d{1,3})(?:\*\*|__)?\s*(?:[.):](?=\s|\*|_|$)|\s[–—-]\s|\|)(?:\*\*|__)?\s*(.*)$/i;
@@ -26,51 +50,120 @@ const STATED = /\brecommend(?:ed|ation)?\b\W{0,4}:|\b(?:I|we) recommend\b/i;
 const NO_RECOMMENDATION = /\bno (?:recommendation|suggestion)\b/i;
 
 const plain = (text: string) => oneLine(text.replace(/\*\*|__|`/g, "").replace(/^\s*[-*+]\s+/gm, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1"));
-const short = (text: string, max = 160) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
+export const short = (text: string, max = 160) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
-function recommendationIn(text: string): { before: string; said: string } | null {
+/** The first recommendation in a text, to its end. */
+function recommended(text: string): { before: string; said: string } | null {
   const at = NO_RECOMMENDATION.test(text) ? null : RECOMMENDS.exec(text);
   const said = at ? text.slice(at.index + at[0].length).trim() : "";
   return at && said && !/^(?:none|n\/a)\b/i.test(said) ? { before: text.slice(0, at.index).trim(), said } : null;
 }
 
-function decision(name: string, heading: string, body: string[]): Decision {
-  const text = plain([heading, ...body].join("\n"));
-  const rec = recommendationIn(text);
-  // The bold words it opens with, or its first sentence.
-  const lead = heading.split(/\*\*|__/).find((x) => x.trim()) ?? "";
-  const title = plain(/^.*?[.?!](?=\s|$)/.exec(lead)?.[0] ?? lead);
-  return { name: name.toUpperCase(), question: short(rec?.before || (rec ? text : text.replace(NO_RECOMMENDATION, "").trim())), recommendation: rec && short(rec.said.replace(/\.$/, "")), title, stated: Boolean(rec) && STATED.test([heading, ...body].join("\n")) };
+/** The floor: "as recommended" never settles one of these, whatever the checks below make of it. */
+const NOT_TO_APPROVE = /\b(?:do not|don\W?t) approve\b|^reject\b/i;
+/** Says not to go on with the play itself, to wait, or to ask first: "don't approve", "hold off until …", "yes, once legal signs". */
+const PLAY = String.raw`(?:this|it|the (?:whole )?(?:play|plan|version|approval|gate|spec|design|build|workflow|function|routine|draft))\b`;
+const ENDS = String.raw`\s*(?:$|[.,;:!–—-])`;
+const NOT_NOW = [
+  /\b(?:do not|don\W?t|never|shouldn\W?t|should not|can\W?t|cannot|against|not to|not) (?:\w+ )?(?:approv(?:e|ing)|proceed(?:ing)?|go(?:ing)? (?:ahead|live)|publish(?:ing)?|ship(?:ping)?|launch(?:ing)?)\b/i,
+  new RegExp(String.raw`\b(?:do not|don\W?t|never|shouldn\W?t|should not|can\W?t|cannot|against|not) (?:build|run|start)(?:n?ing)?(?:\s+(?:${PLAY}|yet\b|now\b|anything\b)|${ENDS})`, "i"),
+  // "Hold rows with no domain" is an answer; "hold it" and "stop here" are about the play.
+  new RegExp(String.raw`^(?:reject|hold|stop|pause|wait|postpone|defer|cancel|drop|scrap)(?:ed|ing)?(?:${ENDS}|\s+(?:${PLAY}|(?:here|now|for|on|until|till|and|everything|at gate)\b))`, "i"),
+  new RegExp(String.raw`\b(?:rework|redo|revise|rethink|rewrite|send back|send) ${PLAY}|^(?:replan|rework)\b|\bno[- ]go\b|\bhold(?:ing)? off\b`, "i"),
+  /\b(?:not yet|not until|not before|contingent on|subject to|depends on|provided that|assuming|await(?:s|ing)?|waiting (?:on|for)|pending (?:the |a |your |their |our )?(?:legal|client|customer|approval|review|sign|decision|answer))\b/i,
+  /\b(?:needs?|get|gets|requires?|ask for|with) [^.;]*\b(?:sign[- ]?off|approval|permission|go-ahead)\b|\bonly (?:with|if|once|after|when)\b/i,
+  /^(?:yes|no|ok|okay|keep|go|proceed)\b[^.;]*\b(?:if|unless|once|after|until|when)\b/i,
+  /\b(?:if|unless|once|after|when|until|till|as long as)\b[^.;]*\b(?:agree|confirm|approve|sign|okay|object|decide|clear|accept)(?:s|d|ed)?\b/i,
+];
+
+/** Whether "as recommended" can settle a decision with this recommendation, `all` being the file's text from it on. In doubt it can't, and the person is asked. */
+export function followable(text: string, quoted = false, all = text): boolean {
+  if (text.length > 2000 || [text, all, short(all)].some((x) => NOT_TO_APPROVE.test(x))) return false;
+  if (quoted) return !/\b(?:not|never|nothing|cannot|neither|nor|hardly|against)\b|n['’]t\b/i.test(text) && !NOT_NOW.some((r) => r.test(text));
+  const first = /^.*?[.?!](?=\s|$)/.exec(text)?.[0] ?? text;
+  return !NOT_NOW.some((r) => r.test(text)) && !["open", "stop"].includes(unsettled(first) ?? "");
 }
 
-/** A name for each item without one: the next number nothing else has. */
-function numbered(items: { name: string | null; heading: string; body: string[] }[]): Decision[] {
-  const taken = new Set(items.map((i) => i.name?.toUpperCase()));
-  let next = 1;
-  const seen = new Set<string>();
-  return items.flatMap((i) => {
-    while (!i.name && taken.has(String(next))) next++;
-    const d = decision(i.name ?? String(next++), i.heading, i.body);
-    return seen.has(d.name) ? [] : (seen.add(d.name), [d]);
+type Said = Pick<Decision, "question" | "recommendation" | "quoted" | "follow" | "stated">;
+
+/** What a question's lines recommend, and their text without it. This decides what is shown, never what is asked. */
+function recommendationIn(lines: string[]): Said {
+  const text = lines.map(plain).filter(Boolean).join("\n");
+  const whole = plain(lines.join("\n"));
+  const all = recommended(whole)?.said;
+  if (!all) return { question: short(whole.replace(NO_RECOMMENDATION, "").trim()), recommendation: null, follow: false, stated: false };
+  const found = [...text.matchAll(new RegExp(RECOMMENDS, "gi"))];
+  const after = (m: RegExpExecArray) => text.slice(m.index + m[0].length);
+  const stated = STATED.test(lines.join("\n"));
+  // Taken apart only where it is a statement of its own. "I don't recommend raising it" and "25 is recommended: 50 breaks it" aren't.
+  const rec = found.find((m) => {
+    const [word] = m;
+    const before = text.slice(0, m.index);
+    if (["", ")"].includes(text.charAt(m.index + word.length))) return false;
+    if (/^(?:I|we)\b/i.test(word)) return !/(?:\b(?:not|never|nothing)\b|n['’]t\b)(?:\s+\w+){0,3}\s*$|(?:^|[.?!\n]\s*)(?:only )?(?:if|unless|once|until|when)\b[^.?!\n]*$/i.test(before);
+    return !before.trim() || /[.?!;:|·]\s*$/.test(before) || (/[,(–—-]\s*$/.test(before) && word.includes(":")) || (/\n\s*$/.test(before) && !/^[a-z]/.test(word));
+  });
+  if (rec) {
+    const said = oneLine(after(rec)).replace(/^(?:is|would be) (?:to )?/i, "");
+    return { question: short(oneLine(text.slice(0, rec.index)) || oneLine(text)), recommendation: short(said.replace(/\.$/, "")), follow: followable(said, false, all), stated };
+  }
+  const sentence = text.split(/(?<=[.?!])\s+|\n(?![a-z])/).find((s) => /\brecommend/i.test(s) && (!/\?\W*$/.test(s) || /\(recommended\)/i.test(s)));
+  return sentence ? { question: short((text.endsWith(sentence) && oneLine(text.slice(0, -sentence.length))) || oneLine(text)), recommendation: short(oneLine(sentence)), quoted: true, follow: followable(oneLine(sentence), true, all), stated } : { question: short(whole), recommendation: null, follow: false, stated };
+}
+
+/** A question as the file has it, before it has a name. */
+interface Item extends Said {
+  /** Its number in the file, or null. */
+  mark: string | null;
+  title: string;
+  /** The heading it stands under, which tells questions with the same number apart. */
+  under?: string;
+}
+
+function item(mark: string | null, heading: string, body: string[], under?: string): Item {
+  // The bold words it opens with, or its first sentence.
+  const lead = heading.split(/\*\*|__/).find((x) => x.trim()) ?? "";
+  return { mark: mark && numberName(mark), title: plain(/^.*?[.?!](?=\s|$)/.exec(lead)?.[0] ?? lead), under, ...recommendationIn([heading, ...body].join("\n").split("\n")) };
+}
+
+/**
+ * Every item with the name a ruling on it starts with: its number in the file, or the next number nothing else has. When
+ * the file uses a number twice, gw numbers them all, so no question hides behind another. `Q3` and `U1` name
+ * something else in the play, so their first use stays.
+ */
+function named(items: Item[]): Decision[] {
+  const own = items.map((x) => x.mark).filter((m) => m && !isId(m));
+  const repeated = new Set(own).size < own.length;
+  const kept = items.map(({ mark }, i) => (isId(mark) ? (items.findIndex((x) => x.mark === mark) === i ? mark : null) : repeated ? null : mark));
+  let next = 0;
+  return items.map(({ mark: _, under, ...rest }, i) => {
+    let name = kept[i];
+    if (!name) do name = String(++next); while (kept.includes(name));
+    return { ...rest, name, question: repeated && under ? short(`${under}: ${rest.question}`) : rest.question, ...(kept[i] ? {} : { numberedBy: repeated ? "repeated" as const : "none" as const }) };
   });
 }
 
-function tableRows(lines: string[]): Decision[] {
+function tableRows(lines: string[]): Item[] {
   const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map(plain);
   const rec = cells(lines.find((l) => /^\s*\|/.test(l) && /recommend/i.test(l)) ?? "").findIndex((c) => /recommend/i.test(c));
   return lines.flatMap((line) => {
     const name = LABELLED.exec(line)?.[3];
     if (!name) return [];
     const row = cells(line);
-    const own = recommendationIn(row.slice(1).join(" · "));
-    const said = rec > 0 ? row[rec] || null : own?.said ?? null;
-    return [{ name: name.toUpperCase(), question: short(rec > 0 ? row.filter((c, i) => i && i !== rec && c).join(" · ") : own?.before || row.slice(1).join(" · ")), recommendation: said, title: row[1] ?? "", stated: Boolean(said) }];
+    const said = row[rec] || null;
+    const quoted = /\brecommend/i.test(said ?? "");
+    const own = rec > 0 ? { question: short(row.filter((c, i) => i && i !== rec && c).join(" · ")), recommendation: said, quoted, follow: Boolean(said) && followable(said!, quoted), stated: Boolean(said) } : recommendationIn([row.slice(1).join(" · ")]);
+    return [{ mark: numberName(name), title: row[1] ?? "", ...own, stated: own.stated || RECOMMENDS.test(row.join(" ")) }];
   });
 }
 
 /** The questions in needs-ruling.md, by their number (or `Q3`, when that is how the planner listed them). Never empty for a file that says anything. */
 export function askedIn(text: string): Decision[] {
-  const lines = text.split(/\r?\n/);
+  return named(itemsIn(breaks(text)));
+}
+
+function itemsIn(text: string): Item[] {
+  const lines = text.split("\n");
   const marks = lines.map((line) => LABELLED.exec(line));
   const kind = (i: number) => (marks[i] ? (marks[i]![2]?.trim()[0] ?? "1") : "");
   const has = (k: string) => marks.some((_, i) => kind(i) === k);
@@ -89,20 +182,24 @@ export function askedIn(text: string): Decision[] {
     const asks = sections.filter((i, n) => /\?|recommend/i.test(lines.slice(i, sections[n + 1]).join("\n")));
     starts = asks.length ? asks : outermost(all.filter(isBullet));
   }
-  if (!starts.length) return numbered([{ name: null, heading: lines.filter((l) => !/^#/.test(l)).join("\n").trim() || text, body: [] }]);
-  const items = starts.map((at, n) => {
+  if (!starts.length) return [item("1", lines.filter((l) => !/^#/.test(l)).join("\n").trim() || text, [])];
+  const bodies = starts.map((at, n) => {
     const mark = marks[at];
     const body = lines.slice(at + 1, starts[n + 1]);
     // A list item ends at any heading; a heading's question at the next one of its level.
     const level = /^#*/.exec(lines[at]!)![0].length || 6;
     const end = body.findIndex((l) => new RegExp(`^#{1,${level}}\\s`).test(l));
-    return { name: mark?.[3] ?? null, heading: mark ? mark[4]! : lines[at]!.replace(/^\s*(?:#{1,6}|[-*+])\s+/, ""), body: end < 0 ? body : body.slice(0, end) };
+    const above = lines.slice(0, at).filter((l) => /^#{2,6}\s/.test(l) && !LABELLED.test(l)).at(-1);
+    return { mark: mark?.[3] ?? null, under: above && plain(above.replace(/^#+/, "")).replace(/:$/, ""), heading: mark ? mark[4]! : lines[at]!.replace(/^\s*(?:#{1,6}|[-*+])\s+/, ""), body: end < 0 ? body : body.slice(0, end) };
   });
-  const found = numbered(items);
-  // "Recommended: owner; no." once, under the last question, is for all of them.
+  const found = bodies.map((x) => item(x.mark, x.heading, x.body, x.under));
+  // "Recommended: owner; no." once, under the last question, is for all of them, unless a repeated number leaves that in doubt.
+  const own = found.flatMap((x) => x.mark ?? []);
+  const repeats = new Set(own).size < own.length;
   const last = found.at(-1)!;
-  const under = items.at(-1)!.body.findIndex((l, i, b) => /^\S/.test(l) && i > 0 && !b[i - 1]!.trim() && RECOMMENDS.test(l));
-  if (found.length > 1 && under >= 0 && last.recommendation && found.slice(0, -1).every((d) => !d.recommendation)) return found.map((d) => ({ ...d, recommendation: last.recommendation }));
+  const said = bodies.map((x) => recommended(plain([x.heading, ...x.body].join("\n")))?.said.replace(/\.$/, ""));
+  const under = bodies.at(-1)!.body.findIndex((l, i, b) => /^\S/.test(l) && i > 0 && !b[i - 1]!.trim() && RECOMMENDS.test(l));
+  if (found.length > 1 && !repeats && under >= 0 && last.recommendation && said.pop() && !said.some(Boolean)) return found.map((d) => ({ ...d, recommendation: last.recommendation, quoted: last.quoted, follow: last.follow }));
   return found;
 }
 
@@ -112,16 +209,15 @@ export function askedIn(text: string): Decision[] {
  * whose assumption asks for a ruling. Acceptance criteria are numbered too, and never one.
  */
 export function openInSpec(spec: string): Decision[] {
-  const found: Decision[] = [];
-  const add = (more: Decision[]) => found.push(...more.filter((d) => !found.some((x) => x.name === d.name)));
-  const sections = spec.split(/^(?=#{2,6}\s)/m).map((s) => ({ heading: /^#{2,6}\s+(.*)/.exec(s)?.[1] ?? "", body: s.replace(/^#{2,6}\s.*\n?/, "").trim() }));
+  const found: Item[] = [];
+  const sections = breaks(spec).split(/^(?=#{2,6}\s)/m).map((s) => ({ heading: /^#{2,6}\s+(.*)/.exec(s)?.[1] ?? "", body: s.replace(/^#{2,6}\s.*\n?/, "").trim() }));
   const states = (h: string) => /\bopen\b|\bdecisions?\b|\brulings?\b/i.test(h);
-  for (const { heading, body } of sections) if (states(heading) && body && !/^\W*(?:none|no|nothing|n\/a)\b/i.test(body)) add(askedIn(body));
-  for (const { heading, body } of sections) if (!states(heading) && !/acceptance|standards|assumptions/i.test(heading) && /^\s*(?:[-*+]\s+)?(?:\*\*)?\d+(?:\*\*)?[.):]/m.test(body)) add(askedIn(body).filter((d) => d.stated));
-  for (const line of spec.split("\n")) {
+  for (const { heading, body } of sections) if (states(heading) && body && !/^\W*(?:none|no|nothing|n\/a)\b/i.test(body)) found.push(...itemsIn(body));
+  for (const { heading, body } of sections) if (!states(heading) && !/acceptance|standards|assumptions/i.test(heading) && /^\s*(?:[-*+]\s+)?(?:\*\*)?\d+(?:\*\*)?[.):]/m.test(body)) found.push(...itemsIn(body).filter((d, _, all) => (isId(d.mark) ? all.find((x) => x.mark === d.mark)! : d).stated));
+  for (const line of breaks(spec).split("\n")) {
     const u = /^(?:[-*+]\s+)?(?:\*\*)?(U\d+)(?:\*\*)?\s*[:.–—-]\s*(.*)$/.exec(line.trim());
     const settledBy = u && /\b(?:decision|question)\s+#?(\d+)\b/i.exec(u[2]!)?.[1];
-    if (u && /\b(?:needs?|awaits?|asks? for|requires?|your)\b.*\b(?:ruling|decision)\b/i.test(u[2]!) && !/\bno (?:ruling|decision)\b/i.test(u[2]!) && !found.some((d) => d.name === settledBy)) add([decision(u[1]!, u[2]!, [])]);
+    if (u && /\b(?:needs?|awaits?|asks? for|requires?|your)\b.*\b(?:ruling|decision)\b/i.test(u[2]!) && !/\bno (?:ruling|decision)\b/i.test(u[2]!) && !found.some((d) => d.mark && (d.mark === numberName(u[1]!) || d.mark === numberName(settledBy ?? "")))) found.push(item(u[1]!, u[2]!, []));
   }
-  return found;
+  return named(found);
 }

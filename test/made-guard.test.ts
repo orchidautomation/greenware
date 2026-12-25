@@ -19,7 +19,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
-import { declareReadOnly } from "../src/core/read-only-functions.ts";
+import { declareReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -52,7 +52,14 @@ const functions = (byId: Record<string, { graph: unknown; published?: string }>)
   return args[1] === "snapshots" ? (args[4] === "s2" ? { id: "s2", workflow: { id: args[3] }, nodes, edges } : undefined) : args[1] === "graph" ? fn.graph : { publishedSnapshotId: version };
 };
 const none = () => undefined;
-const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: new Set(readOnly), client: "acme" });
+/** Clay's answers in a workspace where nothing live starts from Audiences, so a write there sets nothing off. */
+const quiet = (args: string[]) => (args.includes("list") ? { scope: "live", data: [] } : undefined);
+/** The same as cases of `fakeClayBin`, with the draft's own trigger. */
+const QUIET_BIN = [
+  `"workflows triggers") if [ "$3" = "list" ]; then echo '{"scope":"live","data":[]}'; else echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}'; fi;;`,
+  `"signals list"|"sequences list"|"ad-syncs list"|"tables list") echo '{"data":[]}';;`,
+];
+const factsOf = (switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none, readOnly: string[] = []): DraftFacts => ({ switches, read, readOnly: readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, read).seen })), client: "acme", play: "p" });
 const rule = (graph: unknown, switches: DraftFacts["switches"] = [], read: (a: string[]) => unknown = none) => eventRule(graph, ["trg_1", "tn"], factsOf(switches, read));
 
 /** A write behind a rules route on `run_mode` = live, whose value comes from `mode`. */
@@ -73,7 +80,12 @@ describe("what a signal event may be made from", () => {
   });
 
   test("an update can't add the made-up record, so the sample may run and no real record may", () => {
-    expect(rule(draft({ set: action("update-audiences-record") }))).toMatchObject({ use: "sample", why: expect.stringContaining('"set" writes to Audiences') });
+    const set = draft({ set: action("update-audiences-record") });
+    expect(rule(set, [], quiet)).toMatchObject({ use: "sample", why: expect.stringContaining('"set" writes to Audiences') });
+    // Something live could take the update on to a real person, so it leaves Clay like any other write (ORCHID-752).
+    const live = { id: "trg_9", triggerType: "audience_segment", status: "live", reactionSettings: { workflowId: "wf_other" } };
+    expect(rule(set, [], (args) => (args.includes("triggers") ? { scope: "live", data: [live] } : quiet(args)))).toMatchObject({ use: "none", why: expect.stringContaining("the live workflow wf_other starts from Audiences") });
+    expect(rule(set)).toMatchObject({ use: "none", why: expect.stringContaining("Clay didn't show every published trigger") });
   });
 
   test("a write inside a Repeat, on a branch, and after either", () => {
@@ -98,7 +110,7 @@ describe("what a signal event may be made from", () => {
 
   test("a table function counts as a write until a person says it only reads", () => {
     const table = draft({ table: { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_1", inputMappingConfig: {} }] } });
-    expect(rule(table)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so once with gw client read-only acme t_1' });
+    expect(rule(table)).toEqual({ use: "none", why: 'The step "table" calls the table function t_1, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_1 --play p' });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], none, ["t_1"]))).toEqual({ use: "records" });
     expect(eventRule(table, ["trg_1", "tn"], factsOf([], none, ["t_12"])).use).toBe("none");
   });
@@ -113,8 +125,13 @@ describe("what a signal event may be made from", () => {
     for (const v of [lit("live"), ref("{{run_mode}}"), undefined]) expect(rule(call(v), [], functions({ wf_fn: { graph: inside } }))).toMatchObject({ use: "none", why: expect.stringContaining('runs "task", which writes or sends outside Clay') });
   });
 
-  test("a step Greenware can't judge gets the made-up sample only", () => {
-    for (const body of [{ nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) expect(rule(draft({ odd: body as Body })).use).toBe("sample");
+  // What Greenware can't tell counts as leaving Clay, for a made-up sample as for a real record.
+  test("a step Greenware can't judge gets no made event: a Use AI step with an MCP connection, an action its catalog doesn't have", () => {
+    const useAi = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
+    for (const body of [useAi, { nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) {
+      expect(rule(draft({ odd: body as Body })).use).toBe("none");
+      for (const signal of [true, false]) expect(ungatedWrites(draft({ odd: body as Body }), factsOf(), signal)).toEqual([expect.stringContaining("nothing holds it off in a test")]);
+    }
   });
 
   // Review scene 1: 9 samples were made and run through an ungated Salesforce step.
@@ -285,6 +302,11 @@ const twin = (args: string[]) => {
   return JSON.parse(r.stdout);
 };
 const verifyCall = (play: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "verify", mode: "twin" });
+/** What Clay shows a person, as `gw client read-only` reads it. */
+const asPerson = (args: string[]): unknown => {
+  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
+  return r.exitCode === 0 ? r.json : undefined;
+};
 const refused = (r: { stderr: string }) => (JSON.parse(r.stderr) as { error: { code: string; message: string } }).error;
 const WRITE = (from: string) => JSON.stringify({ nodeType: "tool", name: "Save the new employer", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record", inputMappingConfig: {
   entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["domain"]), "recordFields|domain": ref("{{domain}}"),
@@ -349,7 +371,7 @@ describe("on simulated Clay", () => {
     const b = await advance(t.f, play, { runner });
     expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(twin(["workflows", "test-data", "list", wf]).data).toEqual([]);
-    const why = 'The step "Partner check" calls the table function t_suppress, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so once with gw client read-only acme t_suppress';
+    const why = 'The step "Partner check" calls the table function t_suppress, whose columns Greenware couldn\'t read in Clay, so it counts as a write. If it only reads, say so with gw client read-only acme t_suppress --play open';
     expect(prompts.verify).toContain(why);
     const note = `Greenware sent no made-up signal event: ${why}. What only such an event can show is not proven.`;
     const report = readFileSync(join(playDir(t.f, play), "verification.md"), "utf8");
@@ -357,9 +379,9 @@ describe("on simulated Clay", () => {
     expect(report).toContain("No test row was run.");
     const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
     expect(lines).toContain(note);
-    expect(lines).toContain('only if it changes nothing: gw client read-only acme t_suppress && gw reject acme/open --gate B --to verify --comment "test it now"');
+    expect(lines).toContain('only if it changes nothing: gw client read-only acme t_suppress --play open && gw reject acme/open --gate B --to verify --comment "test it now"');
 
-    declareReadOnly(t.f, "acme", "t_suppress", { note: "a lookup in our partner list" });
+    declareReadOnly(t.f, "acme", "t_suppress", { note: "a lookup in our partner list", play: "open", read: asPerson });
     decideGate(t.f, play, { gate: "B", decision: "rejected", to: "verify", comment: "test it now" });
     const again = await advance(t.f, play, { runner });
     expect(again).toMatchObject({ stage: "gate_b", status: "gate" });
@@ -550,7 +572,7 @@ describe("on simulated Clay", () => {
     const before = process.env.GW_CLAY_BIN;
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
       `"workflows graph") if [ -e "${seen}" ]; then echo '${JSON.stringify(changed)}'; else touch "${seen}"; echo '${JSON.stringify(clean)}'; fi;;`,
-      `"workflows triggers") echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}';;`,
+      ...QUIET_BIN,
       `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
       `"audiences get") echo '{"id":"aud","entityType":"companies"}';;`,
       `"audiences records") if [ "$3" = "get" ]; then echo '{"data":[{"recordId":555,"fields":{"domain":"real-client.example","org_name":"Real Client"}}]}'; else echo '{"data":[555]}'; fi;;`,
@@ -577,9 +599,7 @@ describe("on simulated Clay", () => {
     const before = process.env.GW_CLAY_BIN;
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, [
       `"workflows graph") echo '${JSON.stringify(draft({ set: UPSERT }, wf))}';;`,
-      // Nothing live starts from Audiences, so only the invented event stands in the way.
-      `"workflows triggers") if [ "$3" = "list" ]; then echo '{"scope":"live","data":[]}'; else echo '{"id":"trg_1","triggerType":"audience_signal","workflowNodeId":"tn"}'; fi;;`,
-      `"signals list"|"sequences list"|"ad-syncs list"|"tables list") echo '{"data":[]}';;`,
+      ...QUIET_BIN,
       `"workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;`,
       `"workflows test-data"|"workflows runs") echo '{"data":[]}';;`,
       `"approvals get") echo '{"id":"aar_1","action":"workflows.runs.test","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":[{"domain":"northwind.example"}]}}}';;`,
@@ -618,6 +638,9 @@ describe("a play that listens to no signal", () => {
     expect(await advance(t.f, play, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(readFileSync(join(playDir(t.f, play), "verification.md"), "utf8")).toContain("3 test rows were run: 3 real records. Greenware counted this itself");
     const other = await lookalikes("typed-test");
+    // A typed row follows the rule made events do: what its table function does, nobody can tell yet.
+    expect(refused(other.run(other.type({ domain: "bare.example" }))).message).toContain("--play typed-test");
+    declareReadOnly(t.f, "acme", "t_suppress", { play: "typed-test", read: asPerson });
     // What the row says about the mode changes nothing: the draft fixes it.
     for (const inputs of [{ domain: "bare.example" }, { domain: "typed.example", run_mode: "live" }]) expect(other.run(other.type(inputs)).stderr).toBe("");
   });
@@ -630,12 +653,14 @@ describe("a play that listens to no signal", () => {
     expect(run(seeded).stderr).toBe("");
   });
 
-  test("typed inputs never reach a step that writes, and still test one that only looks something up", async () => {
+  test("typed inputs never reach a step that writes or may, and test one a person says only looks something up", async () => {
     const { play, wf, first } = await lookalikes("step");
     const node = twin(["workflows", "nodes", "create", wf, "--input", WRITE(first())]).nodeId;
     const table = twin(["workflows", "nodes", "create", wf, "--input", TABLE(first())]).nodeId;
     const step = (id: string) => verifyCall(play, ["workflows", "nodes", "test", wf, id, "--inputs", '{"domain":"typed.example"}']);
     expect(refused(step(node)).code).toBe("made_event_write");
+    expect(refused(step(table)).code).toBe("made_event_write");
+    declareReadOnly(t.f, "acme", "t_suppress", { play: "step", read: asPerson });
     expect(step(table).exitCode).toBe(0);
   });
 });

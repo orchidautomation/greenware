@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval } from "./gates.ts";
+import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
@@ -133,13 +133,20 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const moved = todos.filter((x) => x.readAsLaunch && !x.done);
   if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
-  for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
   // A suggestion, never a stop: undeclared, it counts as a write, and what needs a test through it reaches Gate B unproven.
   const open = openDeclarations(f, play);
   if (open.length) {
     const one = open.length === 1;
-    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so, once for every play of ${play.client}. Clay doesn't show everything ${one ? "it does" : "they do"}, so Greenware counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
-    for (const x of open) lines.push(...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "warn" as const });
+    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Clay doesn't show everything ${one ? "it does" : "they do"}, so Greenware counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
+    for (const x of open) {
+      // Until Clay was asked, it isn't known whether one play is all it can hold for.
+      const every = x.shown?.whole === true;
+      lines.push(
+        { text: `  ${x.name === x.id ? "" : `${x.name}: `}you'd vouch that ${x.shown?.vouch ?? "nothing in it sends or changes anything, as it is set up now"}. It holds ${every ? `for every play of ${play.client}, until it changes in Clay` : "for this play, until Clay shows a change"}:` },
+        { text: `  ${readOnlyCommand(play.client, x.id, every ? undefined : play.id)}`, tone: "warn" as const },
+      );
+    }
   }
   return lines;
 }
@@ -270,13 +277,19 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
+/** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
+function questionLines(f: Factory, play: PlayState): ReviewLine[] {
+  const own = ownNumbers(openDecisions(f, play));
+  return own ? [{ text: `${own.why}:`, tone: "warn" }, ...own.lines.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];

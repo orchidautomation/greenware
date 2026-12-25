@@ -4,19 +4,24 @@ import { clayx } from "../clay/clayx.ts";
 import { claygentWrites, draftFacts, tableWrites } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { appendEvent, playDir, type PlayRef, readEvents } from "./play.ts";
-import { namesOf, readOnlyIds } from "./read-only-functions.ts";
+import { covers, loadReadOnly, namesOf, type Shown, whatClayShows } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
 
 /**
  * What a person can settle at Gate A about the functions and agents a plan reuses (ORCHID-739). No test of any play runs
  * through one that may write (ORCHID-752). Greenware asks Clay first, when the play reaches the gate, and the gate lists
- * only the ones Clay doesn't show in full: each counts as a write until a person says once, for every play of the
- * client, that it only reads (read-only-functions.ts).
+ * only the ones that doesn't settle: each counts as a write until a person says that it only reads, as it is now
+ * (read-only-functions.ts).
  *
  * A suggestion, never a stop: without the answer, what needs a test through it reaches Gate B unproven.
  */
 
-export interface Declaration { id: string; name: string }
+export interface Declaration {
+  id: string;
+  name: string;
+  /** What the person vouches for, and whether it holds for every play. Absent until Greenware has asked Clay. */
+  shown?: Shown;
+}
 
 /** The table functions and saved Claygents a plan names. */
 function reused(f: Factory, play: PlayRef): string[] {
@@ -48,7 +53,7 @@ export function checkDeclarations(f: Factory, play: PlayState): void {
     const agent = id.startsWith("c_");
     if (!(agent ? claygentWrites(id, facts) : tableWrites(id, facts)).some((x) => x.declare === id)) return [];
     const shown = agent ? (facts.read(["claygents", "get", id]) as { name?: unknown } | undefined)?.name : names?.get(id);
-    return [{ id, name: typeof shown === "string" && shown.trim() ? shown.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 100) : id }];
+    return [{ id, name: typeof shown === "string" && shown.trim() ? shown.replace(/[\s\p{Cc}]+/gu, " ").trim().slice(0, 100) : id, shown: whatClayShows(id, facts.read) }];
   });
   appendEvent(f, play, "note", { declarations: open });
 }
@@ -60,10 +65,14 @@ export function openDeclarations(f: Factory, play: PlayState): Declaration[] {
   if (!ids.length) return [];
   const names = namesOf(f, play.client);
   let open: Declaration[] = ids.map((id) => ({ id, name: names?.get(id) ?? id }));
+  let asked = "";
   for (const e of readEvents(f, play)) {
     const noted = e.type === "note" ? (e.data as { declarations?: unknown }).declarations : undefined;
-    if (Array.isArray(noted)) open = (noted as Partial<Declaration>[]).flatMap((x) => (typeof x.id === "string" && ids.includes(x.id) ? [{ id: x.id, name: typeof x.name === "string" ? x.name : x.id }] : []));
+    if (!Array.isArray(noted)) continue;
+    asked = e.ts;
+    open = (noted as Partial<Declaration>[]).flatMap((x) => (typeof x.id === "string" && ids.includes(x.id) ? [{ id: x.id, name: typeof x.name === "string" ? x.name : x.id, ...(x.shown ? { shown: x.shown } : {}) }] : []));
   }
-  const declared = readOnlyIds(f, play.client);
-  return open.filter((x) => !declared.has(x.id));
+  const { functions } = loadReadOnly(f, play.client);
+  // An answer given since fits what Clay showed then; whether it still does is read again before every test.
+  return open.filter((x) => !(x.shown && covers(functions, x.id, x.shown, play.id)) && !functions.some((d) => d.id === x.id && (!d.play || d.play === play.id) && d.at >= asked));
 }

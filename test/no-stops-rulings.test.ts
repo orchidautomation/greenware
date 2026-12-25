@@ -1,11 +1,12 @@
 /** What a person settled stays settled at Verify and Audit, and a new safety finding still stops the play (ORCHID-739). */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { settledItems } from "../src/core/blocked-build.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
+import { QUESTIONS_HEADING } from "../src/core/open-decisions.ts";
+import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -23,7 +24,7 @@ const edit = (ctx: StageContext, file: string, change: (v: any) => void) => {
   change(v);
   writeFileSync(p, JSON.stringify(v));
 };
-const decision = { id: "scope", question: "Who is watched?", recommended: "all", options: [{ id: "all", action: "approve", what: "Everyone at closed-won accounts" }, { id: "few", action: "later", what: "Only champions, once the list is loaded" }] };
+let decision = { id: "scope", question: "Who is watched?", recommended: "all", options: [{ id: "all", action: "approve", what: "Everyone at closed-won accounts" }, { id: "few", action: "later", what: "Only champions, once the list is loaded" }] };
 
 type Finding = Record<string, unknown>;
 let prompts: Record<string, string>;
@@ -80,6 +81,39 @@ test("a recommendation they took is named as what it says, and a ruling against 
   t.cleanup();
   const own = await told("1: only the three named accounts");
   expect(own).toBe("Who is watched?: only the three named accounts");
+});
+
+test("a question or an option that says recommend or suggest reaches Verify and Audit as the plan has it", async () => {
+  const wordy = { id: "tool", question: "Which model do you recommend for scoring, as Clay suggests one?", recommended: "small", options: [{ id: "small", action: "approve", what: "The small one, which Clay's guide recommends for lists under 1,000" }, { id: "big", action: "later", what: "The large one some suggest, after go-live" }] };
+  const was = decision;
+  decision = wordy;
+  try {
+    const ref = await approved("all as recommended");
+    const told = settledItems(t.f, loadPlay(t.f, ref)).find((x) => x.id === "decision.tool")!.what;
+    expect(told).toBe("Which model do you recommend for scoring, as Clay suggests one?: as recommended: The small one, which Clay's guide recommends for lists under 1,000");
+    // needs-ruling.md no longer matches the plan's decisions one for one: no text is passed on as a ruling on one.
+    writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Which? Recommended: a\n2. What? Recommended: b\n");
+    expect(settledItems(t.f, loadPlay(t.f, ref)).map((x) => x.id)).toEqual(["gold-waived", "gate-a"]);
+  } finally {
+    decision = was;
+  }
+});
+
+test("the planner's own question list, which Build gets, never reaches Verify or Audit as the person's words", async () => {
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "lookalikes", { id: "p" });
+  const plain: Runner = { name: "scripted", runStage: (ctx) => scripted.runStage(ctx) };
+  await advance(t.f, ref, { runner: plain });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: plain });
+  // An older plan's own file, whose sections each start at 1, so gw numbers the questions and lists them for Build.
+  writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "# Decisions\n\n## Targeting\n\n1. Which countries? Recommended: US\n\n## Cost\n\n1. Which model? Recommended: small\n");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment: "1: Canada; 2: small" });
+  const feedback = join(playDir(t.f, ref), "feedback");
+  expect(readdirSync(feedback).map((n) => readFileSync(join(feedback, n), "utf8")).join("\n")).toContain(QUESTIONS_HEADING);
+  const items = settledItems(t.f, loadPlay(t.f, ref));
+  expect(items.find((x) => x.id === "gate-a")!.what).toBe('their words at Gate A: "1: Canada; 2: small"');
+  expect(JSON.stringify(items)).not.toMatch(/Which question each number is|Which countries|Which model/);
 });
 
 test("when the facts changed, the play stops and names the ruling and the change", async () => {

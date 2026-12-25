@@ -490,7 +490,7 @@ The check read the function's contract but couldn't compare it: its workflow cou
 
 ### Plan fails on a Clay table: "with no id yet"
 
-The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
+The idea asked for results in a Clay table that doesn't exist yet. Workflows can't create tables or write rows, so Plan must send results to the run export and list creating each table as a person's to-do in `prereqs.json`: `{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch"}`. The error repeats this example, so `gw retry` normally fixes it. `existingTables` takes only real ids (`destination:t_abc123`); a table that exists is written `Existing Clay table t_ID (manual import)`. See [Results meant for a Clay table](/guides/no-audiences).
 
 ### Plan fails: "not a callable workflow function"
 
@@ -661,9 +661,11 @@ The draft's step "Create AE task" writes or sends outside Clay (salesforce-creat
 
 A test of this draft would really create the task. A step Greenware can't judge, such as an HTTP call, counts the same way. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. Only a value the draft fixes holds a step off, on every play. A play built by an older `gw` whose gate reads `run_mode` from the row meets this error the next time Build runs, and the retry fixes it. On a play that listens to a signal the check also covers writes to Audiences.
 
+A step that `may write or send: Greenware can't prove it only reads` is held to the same rule: a call to a web address, a Use AI step with tools or an MCP connection, or an action Clay's catalog doesn't list. Greenware counts what it can't tell as leaving Clay.
+
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
-The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
+The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), with what Clay showed of each, and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
 
 ### Document fails: "must say the workflow was …"
 
@@ -729,7 +731,7 @@ A plan names each node's data paths after `inputs:` and `outputs:`, for example 
 
 ### Plan fails on `neededBy`
 
-`neededBy` is one of `gate_a`, `build`, `verify`, `gate_b` or `launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `build` needs a `reason`, below.
+`neededBy` is one of `gate_a`, `build`, `verify`, `gate_b`, `launch` or `after_launch`. Leave it out for `launch` (before go-live), which is right for nearly everything. `after_launch` is for what can only be done once the workflow is live, like resuming its signal, and is the only one that doesn't hold the publish. `build` needs a `reason`, below.
 
 ### Plan fails: "says neededBy \"build\", but …"
 
@@ -867,7 +869,7 @@ What else is refused, and why:
 - **A step that sends or writes outside Clay, tested on its own,** with or without `--from-here`. A test of one step skips the live-run check before it, and `--inputs` and `--source-run` bring other values than the draft's. Test the steps before it, or run the whole draft.
 - **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
 
-When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress`. If you know it only reads, run it once: it holds for every play of the client. Gate A asks about the ones the plan reuses. One that first shows up in Build is listed at Gate B under "Never run for real", with the same command; run it, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
+When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress --play lookalikes-01`. If you know it only reads, run it. You vouch for it as it is now: when Clay shows a change, your word ends and you're asked again. Without `--play` in the printed command it holds for every play of the client; with it, for that play, because Clay doesn't show everything it does. Gate A asks about the ones the plan reuses. One that first shows up in Build is listed at Gate B under "Never run for real", with the same command; run it, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
 
 #### A write to Audiences
 
@@ -1319,14 +1321,14 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 The planner has questions for you (`needs-ruling.md`, which Greenware writes from the plan's `decisions`), a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
 
-`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or the planner recommends not approving. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
+`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
 gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
 
-If the planner listed its questions without numbers, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
+If the planner listed its questions without numbers, or used a number twice, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
 
 ### "Nothing was approved: … isn't a plain yes"
 
@@ -1335,7 +1337,7 @@ Your approval comment says more than yes, and approving starts Build, publishes,
 - `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
 - `gw reject … --comment "…"` sends the play back with your words, so the change is made.
 
-To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`).
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`). A line that rules on a number the file doesn't have (`7: weekly`) is refused too; with `--as-is` it goes to Build as you typed it, and answers nothing that is open.
 
 `… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
@@ -1346,8 +1348,9 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… doesn't say what you decide`: it is empty, a question, "tbd", "ask the client", an emoji, or the `<your ruling>` placeholder still in the command.
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
-- `… takes a recommendation the planner didn't give` or `… not to approve`: "as recommended" has nothing an approval can follow. Say what you decide.
-- `… runs several numbers together`: in `1. yes 2. no`, the `2.` could belong to the first answer. Put `;` between them.
+- `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
+- `… is a second answer to a number the file uses more than once`: the file's sections each start at 1, so `gw` can't tell which question you mean. Use the numbers after `Still open:`.
+- `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.

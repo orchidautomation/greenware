@@ -21,7 +21,7 @@ import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { owedLines } from "../core/owed.ts";
+import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { assertNotRetired, createPlay, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
@@ -287,13 +287,14 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client read-only <id> [<function-or-agent-id>] [--note "..."]
-        [--revoke] [--json]
+  gw client read-only <id> [<function-or-agent-id>] [--play <play>]
+        [--note "..."] [--revoke] [--json]
       say that a table function (t_...) or a saved Claygent (c_...) only
-      reads, once for every play of the client. Used only where Clay doesn't
-      show what it does: it never overrides a column or a tool that writes.
-      A wrong declaration could let a test send something real. Without an
-      id, list the declared ones; --revoke takes one back
+      reads, as it is now. It holds for every play of the client until it
+      changes in Clay; when Clay doesn't show it in full, for the --play
+      you name. It never overrides a column or a tool that writes. A wrong
+      declaration could let a test send something real. Without an id, list
+      the declared ones; --revoke takes one back
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--json]
       record what a Clay call that never answered did, once you have
@@ -1595,7 +1596,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; Build reads it from there`));
+      const late = notLiveYet(f, ref).has(rec.key);
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; ${late ? "the workflow is already live without it" : "Build reads it from there"}`));
+      if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;
     }
@@ -2149,20 +2152,29 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       if (problem) throw new FactoryError(problem);
       if (io.json) io.emit({ command: "client read-only", client: cid, functions });
       else if (!functions.length) console.log(`${cid} has declared no table function or Claygent read-only.`);
-      else console.log(table(["ID", "NAME", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
+      else console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
       return 0;
     }
     const revoke = p.bool("revoke");
-    const r = declareReadOnly(f, cid, given, { note: p.str("note"), revoke });
+    const named = p.str("play");
+    const play = named === undefined ? undefined : loadPlay(f, parseRef(named.includes("/") ? named : `${cid}/${named}`));
+    if (play && play.client !== cid) throw new UsageError(`${named} isn't a play of ${cid}`);
+    const { clayx } = await import("../clay/clayx.ts");
+    const read = (args: string[]): unknown => {
+      const answer = clayx(args, { factory: f, client: loadClient(f, cid), stage: "human", ...(play ? { play } : {}), mode: f.config.clay });
+      return answer.exitCode === 0 ? answer.json : undefined;
+    };
+    const r = declareReadOnly(f, cid, given, { read, note: p.str("note"), revoke, ...(play ? { play: play.id } : {}) });
     if (io.json) {
-      io.emit({ command: "client read-only", client: cid, id: r.id, readOnly: !revoke, changed: r.changed });
+      io.emit({ command: "client read-only", client: cid, id: r.id, readOnly: !revoke, changed: r.changed, ...(revoke ? {} : { play: r.play ?? null, vouched: r.vouch }) });
       return 0;
     }
     const called = r.name ? `${r.name} (${r.id})` : r.id;
+    const holds = r.play ? `in ${cid}/${r.play}` : `in every play of ${cid}`;
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
-      : r.changed ? `${green("✓")} ${called} counts as read-only in every play of ${cid}, wherever Clay doesn't show what it does. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only for ${cid}.`);
-    if (!revoke) note(`Greenware takes your word for this: ${WRONG_DECLARATION}. If it changes and starts to write: gw client read-only ${cid} ${r.id} --revoke`);
+      : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only ${holds}, as it is now.`);
+    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: gw client read-only ${cid} ${r.id} --revoke`);
     return 0;
   }
   if (sub === "resolve-call") {

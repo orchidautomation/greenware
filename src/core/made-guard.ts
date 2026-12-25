@@ -4,8 +4,7 @@ import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { isRealOrigin } from "./coverage.ts";
-import { leavesClay } from "./test-guard.ts";
-import { type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, KNOWN, type ReadJson, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, leavesClay, type ReadJson, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
@@ -20,13 +19,15 @@ import { lacksTestDataset } from "./trigger-plan.ts";
  * an agent typed, say things that never happened. A test runs every step for real, so before one runs, Greenware reads
  * the draft itself and finds every step the trigger can reach that isn't held off:
  *
- *   - one known to send or write outside Clay      → no made event at all, not even a made-up sample
+ *   - one that may leave Clay (leavesClay)         → no made event at all, not even a made-up sample. What Greenware
+ *                                                    can't tell counts; a function or an agent Clay doesn't show in
+ *                                                    full does until a person declares it (read-only-functions.ts)
  *   - one that saves to Audiences                  → none either: a made-up person would be saved
- *   - a function or an agent Clay doesn't show in
- *     full                                         → counts as a write, until a person declares it (read-only-functions.ts)
- *   - an update to an Audiences record, or a step
- *     Greenware can't judge                        → the made-up sample only, never a real record
+ *   - an update to an Audiences record             → the made-up sample only, never a real record; and none when
+ *                                                    something live may start from Audiences (inATest)
  *   - none of these                                → a real record
+ *
+ * Rows an agent typed and tests of one step follow the same rule, on every play.
  *
  * What a step does, and which steps a run reaches, is read by draft-reach.ts. This file decides what that allows.
  *
@@ -40,21 +41,20 @@ const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Arra
 const list = (v: unknown): Raw[] => (Array.isArray(v) ? v.filter(isRecord) : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 
-const nameOf = (w: WriteStep) => `"${w.name.replace(/\s+/g, " ").slice(0, 100)}"`;
+const nameOf = (w: WriteStep) => `"${w.name.replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 100)}"`;
 
 /** The heaviest of these, the first of its kind: the one a rule and a message are about. */
-const WEIGHT: Record<WriteKind, number> = { unsure: 0, changes: 1, unread: 2, unproven: 3, saves: 4, sends: 5 };
+const WEIGHT: Record<WriteKind, number> = { changes: 0, unsure: 1, unread: 2, unproven: 3, saves: 4, spreads: 5, sends: 6 };
 const heaviest = (steps: readonly WriteStep[]): WriteStep | null => steps.reduce<WriteStep | null>((w, s) => (!w || WEIGHT[s.kind] > WEIGHT[w.kind] ? s : w), null);
 /** What not even a made-up sample may run through. */
-const NO_SAMPLE: ReadonlySet<WriteKind> = new Set(["sends", "saves", "unproven", "unread"]);
+const stopsSample = (w: WriteStep): boolean => leavesClay(w) || w.kind === "saves";
 
 /**
  * Why Build isn't done: every step that writes or sends and that a test would really run (ORCHID-739). On a signal that
  * is every write, because its tests run on invented events. Any other play is tested on real records, so what counts is
- * what could leave Clay by itself, as the test guard counts it (ORCHID-752). A save to Audiences that something live
- * starts from isn't Build's to fix: the test guard keeps tests away from it. Only what the draft itself fixes holds one off, on
- * every play. A function or an agent Clay doesn't show isn't Build's to fix, and only a person can settle it; Gate A and
- * Gate B say how, and until then the test guard keeps every test away from it.
+ * what may leave Clay by itself. A save to Audiences that something live starts from isn't Build's to fix: tests are
+ * kept away from it when they run (`inATest`). Only what the draft itself fixes holds one off, on every play. A function
+ * or an agent Clay doesn't show isn't Build's mistake; Gate A and Gate B say what to do about it.
  */
 export function ungatedWrites(graph: unknown, facts: DraftFacts, signal: boolean): string[] {
   const writes = draftWrites(graph, null, facts).filter((w) => w.kind !== "unproven" && w.kind !== "unread" && (signal || leavesClay(w)));
@@ -73,11 +73,13 @@ export const stricter = (a: EventRule, b: EventRule): EventRule => (RANK[b.use] 
 
 /** What an event sent to this trigger may be made from, for the draft in `graph`. */
 export function eventRule(graph: unknown, trigger: readonly string[], facts: DraftFacts): EventRule {
-  const writes = draftWrites(graph, trigger, facts);
+  const found = draftWrites(graph, trigger, facts);
+  // What else is live is read only when it decides.
+  const writes = found.some(stopsSample) ? found : inATest(found, facts);
   const worst = heaviest(writes);
   if (!worst) return { use: "records" };
-  if (!NO_SAMPLE.has(worst.kind)) return { use: "sample", why: whyNot(worst) };
-  const others = [...new Set(writes.filter((w) => NO_SAMPLE.has(w.kind) && w !== worst && w !== UNREAD).map(nameOf))].filter((n) => n !== nameOf(worst));
+  if (!stopsSample(worst)) return { use: "sample", why: whyNot(worst) };
+  const others = [...new Set(writes.filter((w) => stopsSample(w) && w !== worst && w !== UNREAD).map(nameOf))].filter((n) => n !== nameOf(worst));
   return { use: "none", why: `${whyNot(worst)}${others.length ? `. The same goes for ${others.slice(0, 5).join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}` : ""}` };
 }
 
@@ -179,8 +181,8 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
   if (call.nodeId !== undefined) return call.human && call.command !== "approvals approve" ? null : stepRefusal(f, play, call, readGraph(), made, draftFacts(f, play, read), signalPlay);
 
   const first = readGraph();
-  // Nothing in it is known to write, whatever a row says: the usual draft of a play without a signal.
-  if (!signalPlay && isRecord(first) && !draftWrites(first, null, draftFacts(f, play, read)).some((w) => KNOWN.has(w.kind))) return null;
+  // Nothing in it can write, whatever a row says.
+  if (!signalPlay && isRecord(first) && !draftWrites(first, null, draftFacts(f, play, read)).length) return null;
   const triggers = draftTriggers(first, read, false);
   if (!triggers) return made.some((e) => e.recordId !== null) || !call.human ? unreadable("the draft") : null;
   const theirs = new Set([...signalEventRowIds(f, play.client, refString(play), f.config.clay), ...personRowIds(f, play.client, refString(play), f.config.clay)]);
@@ -216,9 +218,8 @@ export function madeEventRefusal(f: Factory, play: PlayRef, call: TestCall, read
       if (rule.use === "records" || (rule.use === "sample" && sample)) continue;
       return { code: "made_event_write", retryable: false, hint: HINT, message: `${rule.why}. This test holds an event nobody observed${sample ? "" : " on a record that isn't Greenware's sample: the run could save an invented fact to a real person or company"}` };
     }
-    // On a play without a signal only a known write counts: its tests run on real records, and a lookup in a table
-    // function is an ordinary step of one.
-    const worst = heaviest(draftWrites(graph, trigger.ids, facts).filter((w) => KNOWN.has(w.kind) || (signalPlay && NO_SAMPLE.has(w.kind))));
+    // A typed row may name a real record, so an update counts too.
+    const worst = heaviest(draftWrites(graph, trigger.ids, facts));
     if (worst) return { code: "made_event_write", retryable: false, hint: HINT, message: `${whyNot(worst)}. This test holds a row that an agent typed, so what it says may never have happened: the run could save or send it` };
   }
   return null;
@@ -235,7 +236,7 @@ function stepRefusal(f: Factory, play: PlayRef, call: TestCall, graph: unknown, 
   const row = !call.typed && call.sourceRun ? readLedger(f, play.client).calls.flatMap((c) => (c.play === refString(play) ? c.testRuns ?? [] : [])).find((r) => r.runId === call.sourceRun)?.rowId : undefined;
   if (row && signalEventRowIds(f, play.client, refString(play), f.config.clay).has(row)) return null;
   const sample = !!row && made.some((e) => e.rowId === row && e.recordId === null);
-  const worst = heaviest(writes.filter((w) => (call.typed || !call.sourceRun ? KNOWN.has(w.kind) || (signalPlay && NO_SAMPLE.has(w.kind)) : sample ? NO_SAMPLE.has(w.kind) : true)));
+  const worst = heaviest(sample ? inATest(writes, facts).filter(stopsSample) : writes);
   if (!worst) return null;
   return {
     code: "made_event_write", retryable: false, hint: HINT,

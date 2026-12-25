@@ -183,7 +183,7 @@ test("the switches a play declares decide whether a test run of the draft would 
   t = tempFactory();
   play({ standards: [CRM()] });
   const switches = declaredWriteSwitches(join(t.f.root, "play"));
-  const outside = (nodes: unknown, declared: DoorSwitch[]) => draftWrites({ nodes, summary: { edges: [] } }, null, { switches: declared, readOnly: new Set(), client: "acme", read: () => undefined }).map((s) => s.name);
+  const outside = (nodes: unknown, declared: DoorSwitch[]) => draftWrites({ nodes, summary: { edges: [] } }, null, { switches: declared, readOnly: [], client: "acme", play: "p", read: () => undefined }).map((s) => s.name);
   const graph = (production: unknown, dryRun: unknown) => [{
     id: "n12", name: "save to CRM", nodeType: "subworkflow_call", subworkflowId: "wf_crmsave01",
     inputMappingConfig: { Production: { type: "static", value: production }, "Dry Run": { type: "static", value: dryRun } },

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type DraftFacts, draftWrites, type ReadJson, snapshotGraph, startsFromAudiences, STAYS_IN_CLAY, stepWrites, type WriteStep } from "./draft-reach.ts";
+import { type DraftFacts, draftWrites, inATest, leavesClay, type ReadJson, snapshotGraph, stepWrites, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
@@ -16,19 +16,12 @@ import type { PlayRef } from "./play.ts";
  * runs something is sent. It reads the draft as it is now, judges every step the command would run, and reads the draft
  * again: a draft that changed in between was not the one judged.
  *
- * What a step does and which steps a run reaches is read by draft-reach.ts. The policy is here: every finding refuses
- * the test, except a write to Clay's own Audiences while nothing live in the workspace starts from them. Build's check
- * of its draft uses it too (made-guard.ts `ungatedWrites`), but for that exception: what else is live isn't the draft's.
+ * What a step does, which steps a run reaches and what counts as leaving Clay (`leavesClay`, `inATest`) is in
+ * draft-reach.ts, for this guard, the rule about invented events (made-guard.ts) and Build's check of its draft alike.
  */
 
-/** Whether what a step may do could leave Clay by itself. What Greenware can't tell counts. A write to Audiences could still set off something live: `leaving`. */
-export const leavesClay = (w: WriteStep): boolean => !STAYS_IN_CLAY.has(w.kind);
-
-/** Those of these that could leave Clay, a write to Audiences with what it could set off. The workspace is read only for one of those, and `facts.read` keeps the answers for the whole judgment. */
-function leaving(writes: readonly WriteStep[], facts: DraftFacts): WriteStep[] {
-  const starts = writes.every(leavesClay) ? null : startsFromAudiences(facts.read);
-  return writes.flatMap((w) => (leavesClay(w) ? [w] : starts ? [{ ...w, why: `${w.why}, and ${starts}` }] : []));
-}
+/** Those of these a test may not run. `facts.read` keeps Clay's answers for the whole judgment. */
+const leaving = (writes: readonly WriteStep[], facts: DraftFacts): WriteStep[] => inATest(writes, facts).filter(leavesClay);
 
 /** What a command runs. */
 export type Runs =
@@ -172,7 +165,7 @@ export function testRefusal(call: TestCall, guard: TestGuard): TestRefusal | nul
   }
   guard.judged?.(proven, refused);
   if (outside.length) return writesOutside(before, wf, scope, outside, call, retry);
-  const other = guard.also?.((args) => (args.join(" ") === graphOf(wf).join(" ") ? before : guard.read(args)));
+  const other = guard.also?.((args) => (args.join(" ") === graphOf(wf).join(" ") ? before : facts.read(args)));
   if (other) return other;
   const after = draftOf(guard.read, wf);
   if (!after) return unverifiable("the draft's graph could not be read a second time, so it may have changed since it was checked");

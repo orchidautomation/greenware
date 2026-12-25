@@ -239,7 +239,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typ
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
 /** The value a mapped input holds as a literal (`{type:"static", value}`), or undefined when it is a reference or unset. */
-const literal = (v: unknown) => (isRecord(v) && v.type === "static" ? v.value : undefined);
+export const literal = (v: unknown) => (isRecord(v) && v.type === "static" ? v.value : undefined);
 
 /** What nodeFacts adds to a Use AI step it read and found to be Classify: it sorts into fixed categories and has no tools. */
 const CLASSIFY = "?useCase=decision";
@@ -293,7 +293,7 @@ function insideClayTool(tool: string): boolean {
 const toolName = (tool: string) => tool.replace(/^clay_action:[^/]*\//, "").replace(CLASSIFY, "");
 
 /** A tool is a call to a function: a table function by its table id, a workflow function by its subworkflow id. */
-const isCallTo = (tool: string, id: string) => tool.startsWith(`clay_function:${id}/`) || tool.startsWith(`clay_function:function:${id}/`) || tool === `subworkflow:${id}`;
+export const isCallTo = (tool: string, id: string) => tool.startsWith(`clay_function:${id}/`) || tool.startsWith(`clay_function:function:${id}/`) || tool === `subworkflow:${id}`;
 
 /** The door of an edit to a declared write switch's input on a node that calls the switched function, or null. */
 function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readonly DoorSwitch[]): { door: Door; why: string } | null {

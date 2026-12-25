@@ -4,13 +4,22 @@ import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkDeclarations, openDeclarations } from "../src/core/declarations.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { declareReadOnly, loadReadOnly, readOnlyIds } from "../src/core/read-only-functions.ts";
-import { PACKAGE_ROOT } from "../src/core/factory.ts";
+import { covers, declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
+import { clayx } from "../src/clay/clayx.ts";
+import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
+/** Clay as a person's login reads it. */
+const read = (args: string[]): unknown => {
+  const r = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: t.f.config.clay });
+  return r.exitCode === 0 ? r.json : undefined;
+};
+/** A table shown in full: one HTTP column with this method. */
+const table = (method: string, more: object[] = []) => () => ({ data: [{ id: "f_1", type: "action", name: "Partner list", updatedAt: "1", settings: { actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputsBinding: [{ name: "method", formulaText: method }] } }, ...more] });
+const ids = () => loadReadOnly(t.f, "acme").functions.map((x) => x.id);
 const file = () => join(t.f.root, "clients", "acme", "read-only-functions.json");
 const catalog = () => writeFileSync(join(t.f.root, "clients", "acme", "functions.json"), JSON.stringify({ functions: [{ id: "function:t_suppress", name: "Suppression check" }, { id: "t_other", name: "Other" }] }));
 /** A plan for a play on a signal, with these rows under Function reuse. */
@@ -20,17 +29,40 @@ const plan = (play: PlayRef, reuse: string, primitives = "") => {
   copyFileSync(join(PACKAGE_ROOT, "fixtures/plays/champion-change/prereqs.json"), join(dir, "prereqs.json"));
 };
 
-test("declared once, it holds for every play of that client and no other, until it is taken back", () => {
+test("declared of a table Clay shows in full, it holds for every play of that client and no other, until it changes or is taken back", () => {
   t = tempFactory();
   catalog();
-  expect(declareReadOnly(t.f, "acme", "function:t_suppress", { note: "a lookup", by: "pat" })).toEqual({ id: "t_suppress", name: "Suppression check", changed: true });
-  expect(declareReadOnly(t.f, "acme", "t_suppress").changed).toBe(false);
+  const vouch = '"Partner list" (http-api-v2) sends nothing and changes nothing, as that column is set up now';
+  expect(declareReadOnly(t.f, "acme", "function:t_suppress", { note: "a lookup", by: "pat", play: "asks", read: table("GET") })).toEqual({ id: "t_suppress", name: "Suppression check", vouch, changed: true });
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") }).changed).toBe(false);
+  const holds = (now: () => unknown) => covers(loadReadOnly(t.f, "acme").functions, "t_suppress", whatClayShows("t_suppress", now), "any");
+  expect([holds(table("GET")), holds(table("POST")), holds(table("GET", [{ id: "f_2", type: "basic", name: "New", settings: {} }]))]).toEqual([true, false, false]);
+  // Said again of what it is now, it replaces the old word.
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { read: table("POST") }).changed).toBe(true);
+  expect([holds(table("GET")), holds(table("POST")), ids().length]).toEqual([false, true, 1]);
+  declareReadOnly(t.f, "acme", "t_suppress", { note: "a lookup", by: "pat", read: table("GET") });
   expect(loadReadOnly(t.f, "acme").functions).toMatchObject([{ id: "t_suppress", name: "Suppression check", note: "a lookup", by: "pat" }]);
   const play = createPlay(t.f, "acme", "lookalikes", { id: "later" });
   plan(play, "| suppression | `function:t_suppress` |\n| other | t_other |\n| spare | t_spare | not used |");
   expect(openDeclarations(t.f, play)).toEqual([{ id: "t_other", name: "Other" }]);
-  expect(declareReadOnly(t.f, "acme", "t_suppress", { revoke: true }).changed).toBe(true);
-  expect(readOnlyIds(t.f, "acme").size).toBe(0);
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read }).changed).toBe(true);
+  expect(ids()).toEqual([]);
+});
+
+test("declared of one Clay doesn't show in full, it holds for the play it names, and another play asks again", () => {
+  t = tempFactory();
+  catalog();
+  expect(() => declareReadOnly(t.f, "acme", "t_suppress", { read: () => undefined })).toThrow("gw client read-only acme t_suppress --play <play>");
+  expect(declareReadOnly(t.f, "acme", "t_suppress", { read: () => undefined, play: "one" })).toMatchObject({ play: "one", changed: true });
+  const mine = createPlay(t.f, "acme", "lookalikes", { id: "one" });
+  const next = createPlay(t.f, "acme", "lookalikes", { id: "two" });
+  for (const p of [mine, next]) plan(p, "| suppression | t_suppress |");
+  expect([openDeclarations(t.f, mine).length, openDeclarations(t.f, next).length]).toEqual([0, 1]);
+  declareReadOnly(t.f, "acme", "t_suppress", { read: () => undefined, play: "two" });
+  expect([openDeclarations(t.f, mine).length, openDeclarations(t.f, next).length]).toEqual([0, 0]);
+  // Taking it back takes back every word about it.
+  declareReadOnly(t.f, "acme", "t_suppress", { revoke: true, read });
+  expect(ids()).toEqual([]);
 });
 
 test("only a person can say it, only of a function that is there, and an edited file says nothing", () => {
@@ -39,26 +71,27 @@ test("only a person can say it, only of a function that is there, and an edited 
   for (const key of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) {
     process.env[key] = "x";
     try {
-      expect(() => declareReadOnly(t.f, "acme", "t_suppress")).toThrow("a person's to decide");
+      expect(() => declareReadOnly(t.f, "acme", "t_suppress", { read })).toThrow("a person's to decide");
     } finally {
       delete process.env[key];
     }
   }
   expect(existsSync(file())).toBe(false);
-  expect(() => declareReadOnly(t.f, "acme", "wf_1")).toThrow("reads its steps itself");
-  expect(() => declareReadOnly(t.f, "acme", "t_nope")).toThrow("isn't in acme's function catalog");
-  expect(() => declareReadOnly(t.f, "acme", "../x")).toThrow("isn't the id of a table function");
-  declareReadOnly(t.f, "acme", "t_suppress");
+  expect(() => declareReadOnly(t.f, "acme", "wf_1", { read })).toThrow("reads its steps itself");
+  expect(() => declareReadOnly(t.f, "acme", "t_nope", { read })).toThrow("isn't in acme's function catalog");
+  expect(() => declareReadOnly(t.f, "acme", "../x", { read })).toThrow("isn't the id of a table function");
+  declareReadOnly(t.f, "acme", "t_suppress", { read: table("GET") });
   writeFileSync(file(), readFileSync(file(), "utf8").replace("t_suppress", "t_other"));
-  expect(readOnlyIds(t.f, "acme").size).toBe(0);
-  expect(() => declareReadOnly(t.f, "acme", "t_other")).toThrow("edited by hand");
+  expect(ids()).toEqual([]);
+  expect(() => declareReadOnly(t.f, "acme", "t_other", { read })).toThrow("edited by hand");
 });
 
 test("a saved Claygent is declared by its own id, which no catalog holds", () => {
   t = tempFactory();
   catalog();
-  expect(declareReadOnly(t.f, "acme", "c_abc123", { by: "pat" })).toEqual({ id: "c_abc123", changed: true });
-  expect(readOnlyIds(t.f, "acme")).toEqual(new Set(["c_abc123"]));
+  const agent = () => ({ id: "c_abc123", version: { id: "v2", number: 2 }, prompt: "Label it", tools: [] });
+  expect(declareReadOnly(t.f, "acme", "c_abc123", { by: "pat", read: agent })).toEqual({ id: "c_abc123", changed: true, vouch: "this agent sends nothing and changes nothing, with no tools now, at version 2 and at the older ones a step may still use" });
+  expect(ids()).toEqual(["c_abc123"]);
 });
 
 describe("Gate A asks only about what Clay doesn't show", () => {
@@ -82,12 +115,16 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     const play = createPlay(t.f, "acme", "lookalikes", { id: "asks" });
     plan(play, "| a | t_reads |\n| b | t_writes |\n| c | t_http |\n| d | t_closed |", "4. Agent (Claygent `c_first1`): label\n5. Agent (Claygent `c_older3`): research");
     checkDeclarations(t.f, play);
-    expect(openDeclarations(t.f, play)).toEqual([{ id: "t_http", name: "t_http" }, { id: "t_closed", name: "t_closed" }, { id: "c_older3", name: "Old agent" }]);
+    expect(openDeclarations(t.f, play)).toMatchObject([{ id: "t_http", name: "t_http" }, { id: "t_closed", name: "t_closed" }, { id: "c_older3", name: "Old agent" }]);
     expect(asked(play)).toEqual([
       expect.stringContaining("Nothing waits for this. Say it only of one that changes nothing and sends nothing: a wrong declaration could let a test send something real."),
-      "  gw client read-only acme t_http", "  gw client read-only acme t_closed", "  gw client read-only acme c_older3",
+      "  gw client read-only acme t_http --play asks", "  gw client read-only acme t_closed --play asks", "  gw client read-only acme c_older3 --play asks",
     ]);
-    declareReadOnly(t.f, "acme", "c_older3");
+    // Each says what the person vouches for, and for how long.
+    const shown = gateReviewLines(t.f, loadPlay(t.f, play), "A").map((l) => l.text);
+    expect(shown).toContain('  you\'d vouch that "Partner list" (http-api-v2) sends nothing and changes nothing, as that column is set up now. It holds for this play, until Clay shows a change:');
+    expect(shown).toContain("  Old agent: you'd vouch that this agent sends nothing and changes nothing, with no tools now, at version 3 and at the older ones a step may still use. It holds for this play, until Clay shows a change:");
+    declareReadOnly(t.f, "acme", "c_older3", { read, play: "asks" });
     expect(asked(play)).toHaveLength(3);
   });
 
@@ -104,10 +141,11 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     expect(openDeclarations(t.f, champion("closed")).map((x) => x.id)).toEqual(["t_suppress"]);
     clay([`"tables columns") echo '${JSON.stringify({ data: [column("Find", "lookup-audiences-record")] })}';;`]);
     expect(openDeclarations(t.f, champion("shown"))).toEqual([]);
-    // Said once, it holds for the client's next play too.
+    // Clay shows nothing of it, so the word given for one play isn't used for the next.
     clay();
-    declareReadOnly(t.f, "acme", "t_suppress");
-    expect(openDeclarations(t.f, champion("next"))).toEqual([]);
+    declareReadOnly(t.f, "acme", "t_suppress", { read, play: "closed" });
+    expect(openDeclarations(t.f, loadPlay(t.f, { client: "acme", id: "closed" }))).toEqual([]);
+    expect(openDeclarations(t.f, champion("next")).map((x) => x.id)).toEqual(["t_suppress"]);
   });
 
   test("a play that listens to no signal is asked too, because no test of it runs through a function that may write (ORCHID-752)", () => {
@@ -117,8 +155,8 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     plan(play, "| a | t_reads |\n| d | t_closed |");
     writeFileSync(join(playDir(t.f, play), "prereqs.json"), readFileSync(join(playDir(t.f, play), "prereqs.json"), "utf8").replaceAll("audience_signal", "audience_scheduled"));
     checkDeclarations(t.f, play);
-    expect(openDeclarations(t.f, play)).toEqual([{ id: "t_closed", name: "t_closed" }]);
-    expect(asked(play)).toEqual([expect.stringContaining("won't run a test through it"), "  gw client read-only acme t_closed"]);
+    expect(openDeclarations(t.f, play).map((x) => x.id)).toEqual(["t_closed"]);
+    expect(asked(play)).toEqual([expect.stringContaining("won't run a test through it"), "  gw client read-only acme t_closed --play plain"]);
     // A plan that reuses nothing costs no read and is asked nothing.
     const bare = createPlay(t.f, "acme", "lookalikes", { id: "bare" });
     plan(bare, "None.");

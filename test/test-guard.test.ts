@@ -15,6 +15,7 @@ import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { ungatedWrites } from "../src/core/made-guard.ts";
 import { signRecord } from "../src/core/integrity.ts";
+import { whatClayShows } from "../src/core/read-only-functions.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -241,9 +242,11 @@ const nodeTest = (id: string, ...rest: string[]) => call("workflows nodes test",
 /** `answers`: what each read returns, by its words after `clay`. A list is used up one read at a time. */
 function guard(answers: Record<string, unknown>, { switches = [], readOnly = [], ...over }: Partial<TestGuard> & { switches?: DoorSwitch[]; readOnly?: string[] } = {}): TestGuard & { reads: string[] } {
   const reads: string[] = [];
+  // Declared for this play, as Clay shows each here.
+  const declared = readOnly.map((id) => ({ id, by: "pat", at: "2026-01-01T00:00:00Z", play: "p", seen: whatClayShows(id, (args) => answers[args.join(" ")] ?? null).seen }));
   const left = new Map(Object.entries(answers).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v]));
   return {
-    reads, facts: (read: ReadJson): DraftFacts => ({ switches, readOnly: new Set(readOnly), client: "acme", read }), ownRun: (id) => id === "wfr_own", inputs: (v) => { try { return JSON.parse(v); } catch { return undefined; } }, ...over,
+    reads, facts: (read: ReadJson): DraftFacts => ({ switches, readOnly: declared, client: "acme", play: "p", read }), ownRun: (id) => id === "wfr_own", inputs: (v) => { try { return JSON.parse(v); } catch { return undefined; } }, ...over,
     read: (args) => {
       const key = args.join(" ");
       reads.push(key);
@@ -417,7 +420,7 @@ describe("what is inside a function or Claygent", () => {
   test("what Clay doesn't show, a person may declare once; what it does show wins", () => {
     for (const [node, id] of [[table(), "t_1"], [agent(), "cg_1"]] as const) {
       const r = testRefusal(WHOLE, on(graph(node)))!;
-      expect([r.code, r.message.includes(`gw client read-only acme ${id}`)]).toEqual(["test_writes_outside", true]);
+      expect([r.code, r.message.includes(`gw client read-only acme ${id} --play p`)]).toEqual(["test_writes_outside", true]);
       expect(testRefusal(WHOLE, on(graph(node), {}, { readOnly: [id] }))).toBeNull();
     }
     expect(steps(testRefusal(WHOLE, on(graph(table()), columns(column("send-slack-message")), { readOnly: ["t_1"] })))).toEqual(["f"]);
@@ -555,7 +558,7 @@ describe("a write to Audiences, and what live in the workspace it could set off"
     expect(testRefusal(nodeTest("find", "--inputs", "{}"), before)).toBeNull();
     expect([lists(plain), lists(before)]).toEqual([[], []]);
     const asked: string[] = [];
-    expect(ungatedWrites(SAVE, { switches: [], readOnly: new Set(), client: "acme", read: (args) => void asked.push(args.join(" ")) }, false)).toEqual([]);
+    expect(ungatedWrites(SAVE, { switches: [], readOnly: [], client: "acme", play: "p", read: (args) => void asked.push(args.join(" ")) }, false)).toEqual([]);
     expect(asked).toEqual([]);
   });
 
@@ -714,7 +717,7 @@ describe("the shipped sample plans, as the drafts Build is told to leave", () =>
     for (const draft_ of [inbound(), champion()]) {
       expect(testRefusal(WHOLE, on(draft_, {}, { readOnly: ["t_suppress"] }))).toBeNull();
       const r = testRefusal(WHOLE, on(draft_))!;
-      expect([steps(r), r.message.includes("gw client read-only acme t_suppress")]).toEqual([["Check suppression"], true]);
+      expect([steps(r), r.message.includes("gw client read-only acme t_suppress --play p")]).toEqual([["Check suppression"], true]);
     }
   });
   test("once golive.md's value is in the draft, no test runs it", () => {

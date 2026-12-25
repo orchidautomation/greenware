@@ -173,7 +173,7 @@ describe("what a test run would reach outside Clay, for the guard", () => {
   /** Every step that may leave Clay: in a run of the whole graph, or in a test from `start` on. */
   const outsideSteps = (nodes: unknown, edges: unknown, switches: DoorSwitch[] = [], start?: string): WriteStep[] | null => {
     const graph = { nodes, summary: { edges } };
-    const facts = { switches, readOnly: new Set<string>(), client: "acme", read: () => undefined };
+    const facts = { switches, readOnly: [], client: "acme", play: "p", read: () => undefined };
     return (start === undefined ? draftWrites(graph, null, facts) : stepWrites(graph, start, true, facts))?.filter(leavesClay) ?? null;
   };
   const node = (id: string, name: string, after: string[], extra: Record<string, unknown>) => ({ id, name, incomingEdges: after.map((sourceNode) => ({ sourceNode })), ...extra });

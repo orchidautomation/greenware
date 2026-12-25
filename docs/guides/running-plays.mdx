@@ -260,10 +260,10 @@ The draft you tested held an empty value, so Build puts yours in and Verify test
 
 ### What still needs you at Gate B
 
-Some to-dos have no value: connect Slack, load the champion list, confirm which Salesforce org is connected. Greenware first asks Clay about the ones Clay can answer, and records those done itself (a connection that exists, a named audience with members). Gate B opens with the rest, before anything else:
+Some to-dos have no value: connect Slack, load the champion list, confirm which Salesforce org is connected. Greenware first asks Clay about the ones Clay can answer. It records one done itself only when the to-do is exactly "Connect Slack" and Clay has the connection. A to-do that says anything more ("Connect Salesforce, and confirm it's the production org") stays open for you to confirm, with what Clay showed beside it. Gate B opens with every open one, before anything else:
 
 ```txt
-Still needs you: 2 things, and 1 holds the publish
+Still needs you: 2 things, and they hold the publish
   slack.connect: Connect Slack in Clay
     until then: no step that uses slack works. Clay has no slack connection
     once it's done: gw todo done acme/p slack.connect
@@ -271,17 +271,24 @@ Still needs you: 2 things, and 1 holds the publish
   slack.channel: Create the #ae-lookalikes Slack channel
     until then: the plan doesn't say what depends on it
     once it's done: gw todo done acme/p slack.channel
+    to publish without it, approve with --ack-todo slack.channel
 ```
 
-A connection, a list or an account the live workflow can't work without **holds the publish**. Do it and approve, or say in the same command that you publish without it:
+Every open to-do **holds the publish**, unless the plan marked it for after go-live (`neededBy` `after_launch`, such as resuming the signal that starts the workflow) or as optional. Do it and approve, or say in the same command that you publish without it:
 
 ```bash
-gw approve acme/p --gate B --accept-unverified "No gold history" --ack-todo slack.connect
+gw approve acme/p --gate B --accept-unverified "No gold history" --ack-todo slack.connect --ack-todo slack.channel
 ```
 
 When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
 
-What is still open after the publish stays in `gw show`, on the board, and under "Still to do, by a person" in `ops.md` and `deliverables/README.md`. `gw todo done` takes it out of all four.
+What is still open after the publish stays in `gw show`, on the board, and under "Still to do, by a person" in `ops.md` and `deliverables/README.md`. `gw todo done` takes it out of all four. A value is the exception: recorded after the publish, it isn't in the live workflow, so the to-do stays listed with the command that starts the play to put it in:
+
+```txt
+  slack.owner: Say who gets the handoffs
+    until then: the live workflow doesn't have the value: it was recorded on 2026-09-02, after the publish
+    to put it in: gw idea acme "change acme/p: use the value recorded for slack.owner"
+```
 
 A play planned by an older Greenware may say a to-do is due before Build or before Gate A. It is read as due before go-live, and `gw show` says so. Approving Gate A no longer marks such a to-do done.
 
@@ -345,14 +352,16 @@ These events are made, not observed. They can pass an assertion, but they never 
 | The draft Greenware reads | The events |
 |---|---|
 | Every step only reads, or each write is held off by a value the draft fixes | Made from real records |
-| A step it can't judge, or one that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
-| A step known to write or send outside Clay, one that would add a record to Audiences, or a function or an agent Clay doesn't show in full, with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
+| A step that only updates an Audiences record that exists, while Clay shows that nothing live in the workspace starts from Audiences ([what counts](/reference/troubleshooting#a-write-to-audiences)) | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
+| A step that writes or sends outside Clay, one that would add a record to Audiences, one that updates a record there while something live may start from it, or anything Greenware can't tell that about (an action or a connection it doesn't know, any call to a web address, a function or an agent Clay doesn't show in full), with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
 
-A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it.
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that a code step works out: only a step whose whole code is one `return` of an object written out, with the value typed in, counts as fixed. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes or sends outside Clay is never tested on its own, and one that writes to Audiences never on something invented.
 
-You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
+A row an agent types is held to the same rule on every play, because what it says may never have happened.
+
+You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay, or one Greenware can't tell that about, can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
 
 ```txt
 The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a
@@ -368,12 +377,12 @@ A made-up event names nobody. When a plan's test case holds a CRM id, a phone nu
 **What Clay doesn't show counts as a write until you say it only reads.** Reading a table's columns needs a Clay Enterprise plan, some columns don't say what they do, and Clay shows only the current version of a Claygent. When a play reaches Gate A, Greenware asks Clay first and lists only what it couldn't settle:
 
 ```txt
-If this only reads, say so, once for every play of acme. Clay doesn't show everything it does, so Greenware counts it as a write and won't run a test through it. Nothing waits for this. Say it only of one that changes nothing and sends nothing: a wrong declaration could let a test send something real.
-  Suppression check:
-  gw client read-only acme t_suppress
+If this only reads, say so. Clay doesn't show everything it does, so Greenware counts it as a write and won't run a test through it. Nothing waits for this. Say it only of one that changes nothing and sends nothing: a wrong declaration could let a test send something real.
+  Suppression check: you'd vouch that nothing in it sends or changes anything, as it is set up now. Clay shows Greenware none of its columns. It holds for this play, until Clay shows a change:
+  gw client read-only acme t_suppress --play job-change
 ```
 
-Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. Take it back with `--revoke` if it starts to write.
+Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. You vouch for it as it is now: when Clay shows another column, setting, version, tool or prompt, your word no longer counts and you're asked again. Where Clay doesn't show all of that, it holds for the one play. Take it back with `--revoke`.
 
 An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
 
@@ -584,11 +593,13 @@ gw approve acme/lookalikes-01 --gate A --comment "1-3 as recommended; 4: use the
 ```
 
 - To finish quickly, rule on what you want changed and take the rest: `1: no; rest as recommended`. `all as recommended` takes every recommendation.
-- `1: no`, `1. no` and `1) no` are the same. `Q1:` is one of Clarify's questions, not question 1.
+- `1: no`, `01: no`, `1. no`, `1) no` and `(1) no` are the same. `Q1:` is one of Clarify's questions, not question 1.
+- When the file uses a number twice, or gives a question none, `gw` numbers the questions itself. `gw show`, the popup and the board list them with those numbers; use them. Build gets the list too, so it can't mix two questions up.
+- A file numbered in a way `gw` doesn't read, such as `(1)` or `D1.`, counts as one question. Answer all of it: a ruling on a number `gw` doesn't know is refused, and the command it prints sends it to Build as you typed it.
 - A requirement is named by its key (`consent.eu`), an audience cut with no records by its name (`[GREENWARE] Deal cut: run on the empty cut`), and an open question by its number. When a question starts with a blocked requirement's key, answering it answers both.
 - On a function or routine plan, answer the spec's open decisions the same way, by number: `1: return null when nothing matches`.
 - When you rule twice on the same one, the later ruling counts.
-- `as recommended` needs a recommendation to take. Where the planner gave none, or recommends not approving, say what you decide.
+- `as recommended` needs a recommendation to take. Where the planner gave none, or recommends waiting, a condition or not going on ("I don't recommend raising it", "hold off until legal signs"), say what you decide.
 
 If you leave one out, nothing is approved. The message lists what is still open with its recommendation, and prints one command that keeps what you typed and takes the recommendation for the rest. Change any answer in it before you run it:
 
@@ -604,6 +615,15 @@ Build follows, on each open decision:
   1. Keep the 25 cap per seed? → no
   2. Mail EU contacts? → as recommended: no
   3. Post to Slack? → as recommended: yes
+```
+
+For a file whose sections each start at 1, `gw show` prints:
+
+```txt
+The file uses a number more than once, so gw numbered its questions. Rule on them by these numbers:
+  1. Targeting: Which countries? (recommended: US)
+  2. Targeting: Keep the cap? (recommended: yes)
+  3. Cost: Which model? (recommended: small)
 ```
 
 In the popup and the board you can type the rulings one at a time. They add up, and what is still open stays on screen until you've answered it.
@@ -806,7 +826,7 @@ After Publish, `ops.md` has a **First live check** with the same steps: pick two
 Each line gives the reason Greenware had for not running the step. For a function or an agent that Clay doesn't show in full, it ends with the command that settles it. Gate A asks about the ones the plan reuses; one that Build added shows up here first:
 
 ```txt
-  "Partner check": is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so once with gw client read-only acme c_partner
+  "Partner check": is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play lookalikes-01
 ```
 
 Run it only if the function or agent changes nothing and sends nothing, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`. Or approve, and try the step with the first live check.

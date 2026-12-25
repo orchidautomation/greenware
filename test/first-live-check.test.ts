@@ -91,7 +91,7 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
   expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).not.toContain("c_partner");
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
-  const why = "is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so once with gw client read-only acme c_partner";
+  const why = "is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play late";
   expect(report(ref).neverRun).toEqual([{ name: "Partner check", why }]);
   expect(lines(ref)).toContain(`  "Partner check": ${why}`);
 });

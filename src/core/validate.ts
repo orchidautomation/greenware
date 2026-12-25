@@ -1,6 +1,7 @@
 import { loadGoLive } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { personsWords } from "./open-decisions.ts";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
 import { checkStandardConstraints } from "./standard-constraints.ts";
@@ -233,7 +234,7 @@ export function tablePlanErrors(dir: string, uses: string[]): string[] {
         /* the schema check reports a missing or broken prereqs.json */
       }
       if (todos < unnamed.length) {
-        errors.push(`prereqs.json: the breakdown asks for results in ${unnamed.length} Clay table${unnamed.length === 1 ? "" : "s"} with no id yet (${unnamed.join("; ")}), and workflows can't create tables or write rows. Send results to the run export (deliverables/results.csv) and add one person's to-do per table to "external", e.g. {"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"launch"}; leave it out of existingTables. A table that already exists is named "Existing Clay table t_ID (manual import)" with destination:t_ID in existingTables.`);
+        errors.push(`prereqs.json: the breakdown asks for results in ${unnamed.length} Clay table${unnamed.length === 1 ? "" : "s"} with no id yet (${unnamed.join("; ")}), and workflows can't create tables or write rows. Send results to the run export (deliverables/results.csv) and add one person's to-do per table to "external", e.g. {"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch"}; leave it out of existingTables. A table that already exists is named "Existing Clay table t_ID (manual import)" with destination:t_ID in existingTables.`);
       }
     }
   }
@@ -846,7 +847,7 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
-    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => readFileSync(join(feedback, name), "utf8")).join("\n")
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")
     : "";
   const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
   for (const x of q.questions.filter(humanAnswered)) {
