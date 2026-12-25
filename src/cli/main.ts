@@ -314,14 +314,16 @@ Clients
       gh pr create commands (gw never pushes)
   gw client decisions <id>
       the decisions in force
-  gw client read-only <id> [<function-or-agent-id>] [--play <play>]
+  gw client read-only <id> [<function-agent-or-address>] [--play <play>]
         [--note "..."] [--not-a-secret] [--revoke] [--json]
       say that a table function (t_...) or a saved Claygent (c_...) only
-      reads, as it is now. It holds for every play of the client until it
-      changes in Clay; when Clay doesn't show it in full, for the --play
-      you name. It never overrides a column or a tool that writes. A wrong
-      declaration could let a test send something real. Without an id, list
-      the declared ones; --revoke takes one back
+      reads, as it is now, or that a GET to a web address ("https://...")
+      only looks something up. It holds for every play of the client until
+      it changes in Clay, and an address for that address only; when Clay
+      doesn't show it in full, for the --play you name. It never overrides
+      a column or a tool that writes. A wrong declaration could let a test
+      send something real. Without an id, list the declared ones; --revoke
+      takes one back
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--json]
       record what a Clay call that never answered did, once you have
@@ -2237,16 +2239,17 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "read-only") {
-    const { declareReadOnly, loadReadOnly, overNow, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
+    const { declareReadOnly, loadReadOnly, overNow, readOnlyCommand, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
+    const { isAddress } = await import("../core/lookup-address.ts");
     const given = p.positional[1];
     // Without an id the command only lists: a note, a play or --revoke with it was meant for one, and would be dropped unsaid.
     const lost = given ? [] : [...(["note", "play"] as const).filter((k) => p.str(k) !== undefined), ...(p.bool("revoke") ? ["revoke"] : [])];
-    if (lost.length) throw new UsageError(`gw client read-only ${cid} with ${lost.map((k) => `--${k}`).join(" and ")} needs the function or agent it is about, so nothing was saved: gw client read-only ${cid} <function-or-agent-id>. gw client read-only ${cid} alone lists what is declared.`);
+    if (lost.length) throw new UsageError(`gw client read-only ${cid} with ${lost.map((k) => `--${k}`).join(" and ")} needs the function, agent or address it is about, so nothing was saved: gw client read-only ${cid} <function-agent-or-address>. gw client read-only ${cid} alone lists what is declared.`);
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);
       if (io.json) io.emit({ command: "client read-only", client: cid, functions });
-      else if (!functions.length) console.log(`${cid} has declared no table function or Claygent read-only.`);
+      else if (!functions.length) console.log(`${cid} has declared no table function, Claygent or web address read-only.`);
       else {
         console.log(table(["ID", "NAME", "HOLDS FOR", "BY", "ON", "NOTE"], functions.map((x) => [x.id, x.name ?? "", x.ended ? `over (${x.play ?? "every play"})` : x.play ?? "every play", dim(x.by), dim(x.at.slice(0, 10)), x.note ?? ""]), { flex: 1 }));
         for (const x of functions) if (x.ended) note(`${x.id}${x.play ? ` in ${x.play}` : ""}: ${overNow(x)}. A play that needs it asks again.`);
@@ -2267,8 +2270,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const holds = r.play ? `in ${cid}/${r.play}` : `in every play of ${cid}`;
     console.log(revoke
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
-      : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only ${holds}, as it is now.`);
-    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: gw client read-only ${cid} ${r.id} --revoke`);
+      : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}${isAddress(r.id) ? ", for a step whose draft fixes GET, this address and its headers." : ", until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write."}` : `${called} is already declared read-only ${holds}${isAddress(r.id) ? "" : ", as it is now"}.`);
+    if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: ${readOnlyCommand(cid, r.id)} --revoke`);
     return 0;
   }
   if (sub === "resolve-call") {
