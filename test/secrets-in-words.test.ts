@@ -4,7 +4,7 @@
  * feedback/, which are committed and read by agents.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sameWordsAgain } from "../src/cli/shell.ts";
@@ -12,12 +12,13 @@ import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
 import { approvalWords, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
 import { recordTodoDone } from "../src/core/setup.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { factoryAtGateA } from "./helpers.ts";
 
 setDefaultTimeout(90_000);
 
@@ -160,6 +161,32 @@ test("the gates popup never prints a secret back, at any of its prompts", async 
   for (const out of [twice, choosing, rejecting]) expect(out).not.toContain(PASSWORD);
   expect(holding(f.root, PASSWORD)).toEqual([]);
   expect(loadPlay(f, ref).status).toBe("gate");
+});
+
+test("a secret in a ruling is refused before the ruling is placed, also one --as-is would pass on; ordinary rulings go to Build", async () => {
+  const t = await factoryAtGateA();
+  dirs.push(t.f.root);
+  const ref = { client: "acme", id: "p-01" };
+  writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Keep the 25 cap? Recommended: yes.\n2. Mail EU contacts? Recommended: no.\n");
+  const files = () => readdirSync(playDir(t.f, ref), { recursive: true }).sort().join("\n");
+  const before = [files(), readFileSync(join(playDir(t.f, ref), "events.jsonl"), "utf8")];
+  const approve = (comment: string, more: { asIs?: boolean; vouched?: Said } = {}) => decideGate(t.f, ref, { gate: "A", decision: "approved", comment, ...more });
+  // On a number the file has, on one it doesn't, on two lines, and with a key where the person let the words stand.
+  for (const [comment, more] of [
+    [`1: yes; 2: use the ops login, password: ${PASSWORD}`, {}],
+    [`1: yes; 2: no; 7: use the ops login, password: ${PASSWORD}`, { asIs: true }],
+    [`1: yes; 2: no\n7: password:\n${PASSWORD}`, { asIs: true }],
+    [`1: yes; 2: no; 7: send it with ${KEY}`, { asIs: true, vouched: { notASecret: true } }],
+  ] as const) {
+    const e = thrown(() => approve(comment, more));
+    expect(e).toBeInstanceOf(SecretError);
+    for (const secret of [PASSWORD, KEY]) expect((e as Error).message).not.toContain(secret);
+    expect([files(), readFileSync(join(playDir(t.f, ref), "events.jsonl"), "utf8")]).toEqual(before);
+  }
+  approve("1: yes; 2: no, and leave password reset emails out; 7: weekly", { asIs: true });
+  expect(loadPlay(t.f, ref).stage).toBe("build");
+  expect(holding(playDir(t.f, ref), "leave password reset emails out")).not.toEqual([]);
+  expect(holding(playDir(t.f, ref), "7: weekly")).not.toEqual([]);
 });
 
 test("the real commands, on a play that waits for answers and at a gate: nothing printed, nothing saved", () => {
