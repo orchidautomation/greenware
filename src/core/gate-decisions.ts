@@ -52,6 +52,8 @@ export interface GateDecision {
   name: string;
   /** The planner's own id, which names the same decision. Null when it can't be read. */
   id: string | null;
+  /** Whether a person can type the id to answer it: it reads as nothing else, a number least of all. */
+  typed: boolean;
   question: string;
   options: DecisionOption[];
   /** The recommended option, when there is exactly one with that id. */
@@ -79,6 +81,9 @@ const isOptionId = (id: string) => OPTION_ID.test(id) && !isYes(id) && !PLAIN_AN
 
 type Raw = Record<string, unknown>;
 
+/** An id of two parts or more, `watch-scope`, that no other decision or requirement has. "question-2" could be the second one. */
+const canBeTyped = (id: string, taken: readonly string[]) => /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$/.test(id) && !/^(?:question|decision|ruling|option|[qu])[._-]?\d/.test(id) && !taken.includes(id);
+
 /** The file a kind of play keeps its decisions in; null for one that has none. */
 export const decisionsFile = (kind: Deliverable): string | null => (kind === "workflow" ? "prereqs.json" : buildsFunction(kind) ? "contract.json" : null);
 
@@ -102,13 +107,13 @@ export function gateDecisions(dir: string, kind: Deliverable): GateDecision[] {
   const blocked = blockedRequirements(dir);
   return parsed.map((p, i): GateDecision => {
     const name = String(i + 1);
-    if (!p.success) return { name, id: null, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
+    if (!p.success) return { name, id: null, typed: false, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
     const { id, question, options, recommended, settles } = p.data;
     const once = (x: string) => options.filter((o) => o.id === x).length === 1;
     const clean = options.map((o): DecisionOption => ({ id: once(o.id) && isOptionId(o.id) ? o.id : null, action: o.action, what: plannerText(o.what) }));
     const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
     const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
-    return { name, id, question: plannerText(question), options: clean, pick: clean[at] ?? null, follow: at >= 0 && worksNow(options[at]!), settles: need ? { key: need.key, need: plannerText(need.need) } : null };
+    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow: at >= 0 && worksNow(options[at]!), settles: need ? { key: need.key, need: plannerText(need.need) } : null };
   });
 }
 
@@ -158,7 +163,7 @@ export function decisionsText(all: readonly GateDecision[]): string {
   const example = all.find((d) => d.pick?.id && d.follow);
   const lines = all.map((d) =>
     [
-      `${d.name}. ${d.question}${d.id ? ` (\`${d.id}\`)` : ""}`,
+      `${d.name}. ${d.question}${d.id && d.typed ? ` (\`${d.id}\`)` : ""}`,
       ...(d.settles ? [`   - Settles the blocked requirement \`${d.settles.key}\`: ${d.settles.need}`] : []),
       ...(d.pick ? [option(d.pick, d.follow ? "Recommended" : "Recommended, but it needs your own answer")] : []),
       ...d.options.filter((o) => o !== d.pick).map((o) => option(o, LABEL[o.action])),

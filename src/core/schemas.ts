@@ -111,6 +111,8 @@ export const Ruling = z.object({
   findingText: z.string().optional(),
   /** The snapshot the finding was raised on; null on a play recorded before rulings were keyed by snapshot. */
   snapshotId: z.string().nullable(),
+  /** The hash of the Gate A approval it was given under: a later plan's A3 is another assertion (settledItems). */
+  plan: z.string().optional(),
   /** `--fix` entries: "sent" to Build until a later run passes without raising the finding, then "fixed". */
   state: z.enum(["sent", "fixed"]).optional(),
   /** The snapshot a later passing run confirmed the fix on. */
@@ -697,6 +699,22 @@ export const ClaySignals = z.object({ data: z.array(z.object({
 })) });
 
 /** The engine's record of an applied prereqs.json (setup.json). */
+/**
+ * What a to-do asked when it was recorded done, beside its wording: the record answers that and nothing else. A replan
+ * that changes any of it leaves the to-do open (standing, setup.ts).
+ */
+export const TodoAsks = z.object({
+  mode: z.enum(["live", "twin"]),
+  workspace: z.string(),
+  required: z.boolean(),
+  reason: z.string().optional(),
+  connection: z.string().optional(),
+  setting: z.object({ name: z.string(), where: z.string(), kind: z.string() }).optional(),
+  /** The prereqs.json `signals` entry the to-do stands for. */
+  signal: z.record(z.string(), z.unknown()).optional(),
+});
+export type TodoAsks = z.infer<typeof TodoAsks>;
+
 export const SetupRecord = z.object({
   appliedAt: z.string(),
   /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
@@ -720,6 +738,8 @@ export const SetupRecord = z.object({
     /** Who recorded a person's to-do done, and when (`gw todo done`); absent on gate_a ones and older records. */
     doneBy: z.string().optional(),
     doneAt: z.string().optional(),
+    /** What it asked when it was recorded done; absent on a record from before this was kept. */
+    asks: TodoAsks.optional(),
   })),
 });
 export type SetupRecord = z.infer<typeof SetupRecord>;

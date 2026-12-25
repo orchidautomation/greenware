@@ -1,26 +1,28 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
-import { oneLine, rulingAnswers, visible } from "./reasons.ts";
+import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
-import { loadPrereqs, personTodos } from "./setup.ts";
+import { leftoverSignals, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
+import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
-import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
+import { type DraftSteps, draftStepLines, draftSteps, madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
+import { personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { openDeclarations } from "./declarations.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
@@ -61,6 +63,14 @@ export function plainText(text: string): string {
 }
 
 const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ...l, text: plainLine(l.text) }));
+
+/** The longest to-do Gate A shows whole. A condition at its end is what the person has to see, so a longer one says where the rest is. */
+const MAX_TODO = 1000;
+/** Shows a play's to-do texts on one line each. */
+const todoText = (f: Factory, play: PlayRef) => (text: string): string => {
+  const t = oneLine(text);
+  return t.length <= MAX_TODO ? t : `${t.slice(0, MAX_TODO).trimEnd()}… (${t.length - MAX_TODO} more characters: read all of it before you approve, in ${relative(f.root, join(playDir(f, play), "prereqs.json"))} under "external")`;
+};
 
 function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
@@ -108,31 +118,55 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   for (const r of prereqs.fieldMapRequest ?? []) lines.push({ text: `  asks for a field-map exception: ${r.field} duplicates fields.${r.concept}: ${cut(r.reason)}`, tone: "warn" });
   // To-dos only a person can do. A gate_a one is confirmed by approving; Build stops on a build one that isn't done,
   // and approving needs --ack-todo for each. Later ones are listed so nothing a person owes comes as a surprise.
+  const whole = todoText(f, play);
   const todos = personTodos(f, play);
   // Signals the engine creates once Gate A is approved: approving is what authorizes the exact create shown, paused.
   if (prereqs.signals.length) {
     const ref = `${play.client}/${play.id}`;
-    lines.push({ text: `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : "these signals"} paused, once, before Build (prereqs.json signals):`, tone: "heading" });
+    const states = new Map(prereqs.signals.map((s) => [s.key, signalNow(f, play, s)]));
+    const creates = [...states.values()].filter((x) => x.state === "none").length;
+    lines.push({ text: creates ? `Approving also has the engine create ${prereqs.signals.length === 1 ? "this signal" : creates === prereqs.signals.length ? "these signals" : "the ones here that don't exist yet,"} paused, once, before Build (prereqs.json signals):` : "The signals this plan listens to (prereqs.json signals):", tone: "heading" });
     for (const s of prereqs.signals) {
-      const done = todos.find((x) => x.key === s.key)?.done;
+      const now = states.get(s.key)!;
+      const done = now.state === "same";
       const watched = ((s.input.segmentIds as unknown[]) ?? []).map((id) => String(id).replace(/^audience:/, "")).join(", ");
-      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : ""}`, tone: done ? "dim" : "warn" });
+      lines.push({ text: `  ${s.key}: ${s.type} "${s.name}" watching ${watched}${s.schedule ? `, ${s.schedule}` : ""}${done ? " (already created)" : now.state === "changed" ? " (CHANGED since its signal was made)" : ""}`, tone: done ? "dim" : "warn" });
       // Whole, never cut: this is exactly what approving authorizes (prereqs.json is hashed into the approval).
-      if (!done) lines.push({ text: `    clay signals create --type ${s.type} --name '${s.name}' --input '${JSON.stringify(s.input)}'${s.schedule ? ` --schedule ${s.schedule}` : ""}${s.filter ? ` --filter '${JSON.stringify(s.filter)}'` : ""}`, tone: "dim" });
+      if (now.state === "none") lines.push({ text: `    ${signalCommand(s)}`, tone: "dim" });
+      if (now.state === "unconfirmed") lines.push({ text: `    An earlier create of it may have reached Clay and was never confirmed, so approving doesn't send it again. Look in gw clay signals list; if it's there: gw todo done ${ref} ${s.key} --value "<its sig_ id>"`, tone: "warn" });
+      if (now.state !== "changed" && now.state !== "unknown") continue;
+      const { keep, replace } = settleSignal(play, s.key, now);
+      lines.push({ text: `    was: ${now.was ? signalCommand(now.was) : "nothing on file says which config its signal was made with"}`, tone: "warn" });
+      lines.push({ text: `    now: ${signalCommand(s)}`, tone: "warn" });
+      lines.push({ text: `    The old signal${now.id || now.trigger ? ` (${[now.id, now.trigger].filter(Boolean).join(", trigger ")})` : ""} is still in Clay, unchanged: gw never updates or deletes one. Approving is refused until you settle it, so nothing is made twice:`, tone: "warn" });
+      lines.push({ text: `      keep the old one for this plan: ${keep}`, tone: "warn" });
+      lines.push({ text: `      or delete it, and approving creates the new one paused: ${replace}`, tone: "warn" });
     }
     lines.push({ text: `  Its price is unknown until it's created: read it in Clay, then decide whether to resume it. Resuming spends and is yours alone (gw action ${ref} --confirm -- signals resume <its td_ id>); nothing resumes, updates or deletes it for you.`, tone: "dim" });
     lines.push({ text: "  If Clay holds the create for approval, that is one more Clay prompt (aar_…) to approve in Clay.", tone: "dim" });
   }
+  for (const x of leftoverSignals(f, play, prereqs.signals)) {
+    lines.push({ text: `  An earlier plan's signal for ${x.key} (${[x.id, x.trigger].filter(Boolean).join(", trigger ")}) is not in this plan. If you haven't deleted it, it is still in Clay and stays as it is: gw action ${play.client}/${play.id} --confirm -- signals delete ${x.trigger}`, tone: "warn" });
+  }
+  const reopened = reopenedTodos(f, play);
+  if (reopened.length) {
+    lines.push({ text: `You recorded ${reopened.length === 1 ? "this" : "these"} for an earlier plan, and what ${reopened.length === 1 ? "it asks" : "they ask"} has changed, so ${reopened.length === 1 ? "it is" : "they are"} open again:`, tone: "heading" });
+    for (const x of reopened) {
+      lines.push({ text: `  ${x.key}: ${whole(x.what)}. Since then: ${whole(x.why)}`, tone: "warn" });
+      lines.push({ text: `    if what you recorded still holds: gw todo done ${play.client}/${play.id} ${x.key}${x.value === null ? "" : ` --value ${quoteArg(x.value)}`}`, tone: "dim" });
+    }
+  }
   const soon = todos.filter((x) => x.neededBy === "build" && !x.done && !x.engine);
   if (soon.length) {
     lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
-    for (const x of soon) lines.push({ text: `  ${x.key} (Build needs it: approve with --ack-todo ${x.key}): ${cut(x.what)}`, tone: "warn" });
+    for (const x of soon) lines.push({ text: `  ${x.key} (Build needs it: approve with --ack-todo ${x.key}): ${whole(x.what)}`, tone: "warn" });
   }
-  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${cut(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
+  for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${whole(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
   const moved = todos.filter((x) => x.readAsLaunch && !x.done);
   if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
-  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of later) lines.push({ text: `  later, for a person (${x.neededBy === "after_launch" ? "after go-live" : `needed by ${x.neededBy}`}): ${x.key}: ${whole(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${whole(x.setting.where)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  for (const x of personRowUses(playDir(f, play))) lines.push({ text: `  ${x.text}`, tone: x.warn ? "warn" : "dim" });
   // A suggestion, never a stop: undeclared, it counts as a write, and what needs a made event reaches Gate B unproven.
   const open = openDeclarations(f, play);
   if (open.length) {
@@ -382,6 +416,8 @@ export interface GateBReport {
   madeEvents?: { text: string; rowIds: string[] };
   /** Why those events hold no real record, or why there were none; `fix` is the command that makes them testable. */
   madeEventsNote?: { text: string; fix?: string };
+  /** Workflows: the steps no test of something invented ran through, and those that stay off after go-live. */
+  draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
   audit: { verdict: "pass" | "changes_requested"; findings: { id: string; area: string; severity: string; finding: string; fix?: string }[] } | null;
   /** A person's rulings about this snapshot (see currentRulings): accepted, sent to Build and not yet confirmed, and confirmed fixed by a later passing run. */
@@ -492,6 +528,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
+    ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what}` })) : [],
@@ -527,6 +564,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     );
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
+  for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : x.warn ? { tone: "warn" as const } : {}) });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

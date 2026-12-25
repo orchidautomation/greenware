@@ -2,11 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { writeAtomic } from "./fsutil.ts";
+import { sha256, writeAtomic } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
 import { CONNECTIONS, holdsEveryRow, neededForGoLive, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
+import { pipelineFor } from "./pipeline.ts";
 import { loadPrereqs, loadSetup, type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
 
 /**
@@ -85,12 +86,16 @@ function withoutText(x: PersonTodo, planned: string | undefined, everyRow: strin
   return "the plan doesn't say what depends on it";
 }
 
-/** What the last read in Clay said about each to-do it couldn't record done. */
+/** What a check was about: a replan can keep the key and ask for something else. */
+const checked = (x: Pick<PersonTodo, "key" | "what" | "connection">) => sha256([x.key, oneLineOf(x.what), x.connection ?? ""]).slice(0, 16);
+
+/** What the last read in Clay said about each to-do it couldn't record done, while the plan still asks the same. */
 function lastChecks(f: Factory, play: PlayRef): Map<string, string> {
+  const now = new Map(personTodos(f, play).map((x) => [x.key, checked(x)]));
   const out = new Map<string, string>();
   for (const e of readEvents(f, play)) {
     const checks = e.type === "note" ? (e.data as { todoChecks?: unknown }).todoChecks : undefined;
-    if (Array.isArray(checks)) for (const c of checks as { key?: unknown; said?: unknown }[]) if (typeof c.key === "string" && typeof c.said === "string") out.set(c.key, c.said);
+    if (Array.isArray(checks)) for (const c of checks as { key?: unknown; said?: unknown; about?: unknown }[]) if (typeof c.key === "string" && typeof c.said === "string" && c.about === now.get(c.key)) out.set(c.key, c.said);
   }
   return out;
 }
@@ -120,7 +125,10 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
   if (!todos.length) return [];
   const planned = new Map(openTodos(rawPrereqs(playDir(f, play))).map((x) => [x.key, x]));
   const checks = lastChecks(f, play);
-  const gateB = loadApproval(f, play, "B");
+  // An approval of an earlier draft acknowledged that one: at Gate B or before it, nothing is acknowledged yet.
+  const { stage, deliverable } = loadPlay(f, play);
+  const order = pipelineFor(deliverable).map((s) => s.id);
+  const gateB = order.indexOf(stage) > order.indexOf("gate_b") ? loadApproval(f, play, "B") : null;
   const acked = new Set(gateB?.decision === "approved" ? gateB.acknowledgedTodos ?? [] : []);
   const owed = todos.map((x): OwedTodo => {
     const plan = planned.get(x.key);
@@ -219,7 +227,9 @@ export function checkOwedTodos(f: Factory, play: PlayState): void {
 export function noteChecks(f: Factory, play: PlayRef, checks: { key: string; said: string; done: boolean }[]): void {
   const before = lastChecks(f, play);
   const fresh = checks.filter((c) => before.get(c.key) !== c.said);
-  if (fresh.length) appendEvent(f, play, "note", { todoChecks: fresh });
+  if (!fresh.length) return;
+  const about = new Map(personTodos(f, play).map((x) => [x.key, checked(x)]));
+  appendEvent(f, play, "note", { todoChecks: fresh.map((c) => ({ ...c, about: about.get(c.key) })) });
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

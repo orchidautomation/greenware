@@ -290,7 +290,10 @@ test("Gate A approved with rulings: the ruling is on the approval and in feedbac
   expect(text).toContain("by sam");
   expect(text).toContain("1: ratify as recommended");
   expect(text).toContain("answer the planner's questions in needs-ruling.md");
-  expect(text).not.toContain("Waive never-contact-customers"); // the planner's text is never relabelled as the person's
+  // The planner's text is there to say what "1" is, under its own heading, and never as the person's.
+  const [rulings, questions] = text.split("## Which question each number is");
+  expect(rulings).not.toContain("Waive never-contact-customers");
+  expect(questions).toContain("the planner's, not a ruling");
 });
 
 test("gw reject --approve at Gate A: replans with the ruling and approves the replan", async () => {

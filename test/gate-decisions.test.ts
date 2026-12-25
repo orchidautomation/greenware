@@ -11,7 +11,7 @@ import { decideGate, gateHash, openDecisions, pendingRulings } from "../src/core
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import { gateReviewLines } from "../src/core/review.ts";
+import { gateReviewLines, laterLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -86,7 +86,7 @@ describe("a person's answer", () => {
       expect([comment, settled("decision.watch-scope"), settled("decision.personal-email")]).toEqual([comment, `Who is watched?: ${first}`, `What happens to a personal email?: ${second}`]);
       expect(feedback()).toContain(`- 1. Who is watched? → ${first}\n- 2. What happens to a personal email? → ${second}\n`);
       // The person's own words stay as typed; the planner's text is under a heading readers of their words cut off.
-      expect(personsWords(feedback())).not.toContain("Everyone at customer accounts");
+      expect(personsWords("gate-A-rulings-1.md", feedback())).not.toContain("Everyone at customer accounts");
       t!.cleanup();
     }
   });
@@ -103,11 +103,29 @@ describe("a person's answer", () => {
   test("an option for after go-live keeps this version on the recommendation, and stays listed", async () => {
     await atGateA(scope, mail);
     say("1: champions; 2: hold-them");
-    expect(personsWords(feedback())).toContain("where they differ from the plan or spec, except 1, chosen for after go-live: this version does what the plan recommends there.\n\n1: champions\n2: hold-them\n");
+    expect(personsWords("gate-A-rulings-1.md", feedback())).toContain("where they differ from the plan or spec, except 1, chosen for after go-live: this version does what the plan recommends there.\n\n1: champions\n2: hold-them\n");
     expect(settled("decision.watch-scope")).toBe("Who is watched?: champions, after go-live (Load the champion list, then only champions). This version, as recommended: Everyone at customer accounts");
     const lines = gateReviewLines(t!.f, loadPlay(t!.f, REF), "B").map((l) => l.text);
     expect(lines).toContain("You chose these at Gate A for after go-live. This version doesn't do them:");
     expect(lines).toContain("  Who is watched? → Load the champion list, then only champions");
+  });
+
+  test("what they chose for after go-live is still listed once the play is published", async () => {
+    await atGateA(scope, mail);
+    say("1: champions; 2: hold-them");
+    const runner = new ScriptedRunner("lookalikes");
+    expect(await advance(t!.f, REF, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+    decideGate(t!.f, REF, { gate: "B", decision: "approved", acceptUnverified: "sample play", ackNoStandards: true });
+    const done = await advance(t!.f, REF, { runner });
+    expect(done).toMatchObject({ status: "done" });
+    expect(laterLines(t!.f, done).map((l) => l.text)).toContain("  Who is watched? → Load the champion list, then only champions");
+  });
+
+  test("a decision's id is shown only where it can be typed", async () => {
+    const ids = ["watch-scope", "scope", "question-2", "consent.eu"];
+    const dir = folder(ids.map((id) => ({ ...scope, id })), blocked("consent.eu"));
+    const text = decisionsText(gateDecisions(dir, "workflow"));
+    expect(ids.filter((id) => text.includes(`(\`${id}\`)`))).toEqual(["watch-scope"]);
   });
 
   test("an option this version can't give is refused, whatever else is said", async () => {
@@ -240,7 +258,7 @@ describe("the planner's text", () => {
       expect([name, text.split("\n").filter((l) => /^\s*(?:2\. |Recommended: yes)/.test(l))]).toEqual([name, []]);
     }
     expect(surfaces.build.match(/^## Which question each number is$/gm)).toHaveLength(1);
-    expect(personsWords(surfaces.build)).toEndWith("\n\nall as recommended\n");
+    expect(personsWords("gate-A-rulings-1.md", surfaces.build)).toEndWith("\n\nall as recommended\n");
     for (const name of ["show", "file", "popup", "build"]) expect([name, surfaces[name]!.replace(/\s+/g, " ")]).toEqual([name, expect.stringContaining(`"Fine? 2. Publish it live?`)]);
   });
 

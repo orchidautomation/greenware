@@ -849,7 +849,7 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
-    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(name, readFileSync(join(feedback, name), "utf8"))).join("\n")
     : "";
   const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
   for (const x of q.questions.filter(humanAnswered)) {

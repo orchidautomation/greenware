@@ -656,12 +656,24 @@ The play doesn't stop. Verify reports what the test would have shown as `unverif
 ### Build fails: "nothing holds it off in a test"
 
 ```txt
-The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off
+The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Read run_mode from "Play settings", where golive.md changes it from "test" to "live", and make "test" the only value that step gives it. One read from a row or a workflow input holds nothing off
 ```
 
 A test of this draft would really create the task. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. Only a value the draft fixes holds a step off, on every play. A play built by an older `gw` whose gate reads `run_mode` from the row meets this error the next time Build runs, and the retry fixes it. On a play that listens to a signal the check also covers writes to Audiences.
 
-A step that `may write or send: Greenware can't prove it only reads` is held to the same rule: a call to a web address, a Use AI step with tools or an MCP connection, or an action Clay's catalog doesn't list. Greenware counts what it can't tell as leaving Clay.
+The message can also name a gate that is there and proves nothing, because its value comes from the row or from a code step that does more than hold fixed values. It then prints the step to add. Build does that alone and records the added step in `build.json` `planDeltas`, so Gate B shows it.
+
+`Build can't settle this one` means `golive.md` has no edit that would turn the step on after Gate B, and only Plan writes that file. Run the `gw reopen … --gate A` command it prints; approving the new plan starts Build again.
+
+A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. Gate B lists it under `Not tested`, `Goes live untested` or, when a real record ran through it in a test, `Already ran in tests`: if that step sends something, it was sent.
+
+### Build fails: "would never run live"
+
+```txt
+"Create AE task" would never run live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that.
+```
+
+The step sits behind the gate that keeps tests from sending, and no `golive.md` edit opens it, so the published workflow would skip it for good. Build gets its retry when it can fix this: a step that only looks something up comes off that route, and a write reads the value `golive.md` does change. When `golive.md` has no such edit, the message prints the `gw reopen … --gate A` command for you.
 
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
@@ -1031,12 +1043,13 @@ A `tsconfig.json` in the factory's own folder, or above it, is fine: a factory c
 
 The Clay twin (`clay: twin`) doesn't simulate that command, or that form of it. It says nothing about real Clay: try it against a live workspace before deciding a feature is missing. [What the twin computes](/concepts#twin) lists what it does.
 
-Five messages have a fix or a reason worth knowing:
+Six messages have a fix or a reason worth knowing:
 
 - **`Simulated Clay does not model "ORDER" in a SOQL query`** (or another word, object or field): the simulated Salesforce reads `SELECT … FROM … WHERE … AND … LIMIT` on six objects. The query may be fine on real Clay.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
 - **`Simulated Clay does not model more than 15 seconds of code in one call`**: run fewer rows at a time.
+- **`Simulated Clay does not model more than 40 seconds of waiting for code in one call`**: this machine is too busy to finish the Python steps. Run it again when it's quieter, or run fewer rows at a time.
 - **`Simulated Clay does not model the steps of wfr_…: it was made before runs recorded them`**: the run is from an older Greenware. Run the row again.
 
 ### `client_ambiguous`
@@ -1423,6 +1436,19 @@ Signal not created paused: the create of signal.news failed without a clear answ
 - **`the create was refused (…)`:** Clay or the guard refused it and nothing was created. Fix what it names (often the client's login or workspace), then `gw retry`. A refusal that names the approval or the arguments means the plan changed after Gate A: reject Gate A to replan.
 
 Never mark the to-do done by editing `setup.json`. `next:` names `gw todo done` or `gw retry`, whichever comes first.
+
+### Gate A is refused: "you already have a signal in Clay for …"
+
+```txt
+gw: Gate A: you already have a signal in Clay for signal.news (sig_twin2, trigger td_twin1), and the plan has changed its config or the audience it watches since. …
+```
+
+An earlier approval of this play created the signal, or you recorded its id, and the plan now describes another one. `gw show <client>/<play>` has both configs. Nothing was approved or created. Do one of these, then approve again:
+
+- **Keep the old signal for this plan:** run the `gw todo done … --value "<sig_ id>"` command shown.
+- **Use the new one:** run the `gw action … -- signals delete <td_ id>` command shown. Approving reads in Clay that the old one is gone, and Greenware creates the new one paused.
+
+`nothing on file says which config it was made with` means an older `gw` recorded the id. If the signal is the one the plan describes, keep it.
 
 ### "setup.json failed signature verification (edited by hand?)"
 

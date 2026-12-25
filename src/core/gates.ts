@@ -440,7 +440,7 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
   const spec = join(playDir(f, ref), "spec.md");
   const inSpec = !data.length && buildsFunction(play.deliverable) && existsSync(spec) ? openInSpec(readFileSync(spec, "utf8")) : [];
   /** An id names its decision only where it can't be read as a number, or as something else that is open. */
-  const canName = (id: string) => /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$/.test(id) && !numberedAs(`${id}: x`) && !THE_REST.test(id) && ![...pending.blocked.map((r) => r.key), ...keys.map((k) => k.name)].includes(id) && data.filter((d) => d.id === id).length === 1;
+  const canName = (id: string) => !numberedAs(`${id}: x`) && !THE_REST.test(id) && !keys.some((k) => k.name === id);
   return [
     ...data.map((d): OpenDecision => ({
       name: d.name,
@@ -448,7 +448,7 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
       recommendation: d.pick && short(d.pick.what),
       follow: d.follow,
       asked: true,
-      keys: [...(d.id && canName(d.id) ? [d.id] : []), ...(d.settles ? [d.settles.key] : [])],
+      keys: [...(d.id && d.typed && canName(d.id) ? [d.id] : []), ...(d.settles ? [d.settles.key] : [])],
       options: d.options,
     })),
     ...[...questions, ...inSpec].map((q) => {
@@ -781,6 +781,9 @@ function answersIn(line: string, open: OpenDecision[]): string[] {
   return [...parts, line.slice(from).trim()];
 }
 
+/** A question whose own words recommend something: "yes to all" could mean either answer, so it settles nothing. */
+const RECOMMENDS = /\b(?:recommend|suggest)/i;
+
 /**
  * Which of the words rule on something Gate A left open: they name it first, by the number or key it has in
  * needs-ruling.md, requirements.json, the audience counts or a function's or routine's spec. Words gw can't place are
@@ -803,7 +806,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   };
   /** What the words name that is open, and what they say about it; null when they name nothing open. */
   const read = (text: string): { label: string; names: string[]; answer: string } | null => {
-    if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || /^yes\b/i.test(d.recommendation ?? ""))))) return { label: "", names: [], answer: text };
+    if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || (/^yes\b/i.test(d.recommendation ?? "") && !(d.options && RECOMMENDS.test(d.question))))))) return { label: "", names: [], answer: text };
     for (const d of open) {
       for (const key of keysOf(d)) {
         const said = text.startsWith(key) ? NAMED.exec(text.slice(key.length)) : null;

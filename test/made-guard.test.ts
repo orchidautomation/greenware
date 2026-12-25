@@ -11,9 +11,10 @@ import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { addMadeEvents } from "../src/core/made-events.ts";
+import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
+import { addMadeEvents, draftStepLines, type DraftSteps } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, loadMadeEvents, madeEventRefusal, ungatedWrites } from "../src/core/made-guard.ts";
+import { eventRule, loadMadeEvents, madeEventRefusal, neverLiveErrors, staysOff, ungatedWrites, unjudged, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -110,11 +111,13 @@ describe("what a signal event may be made from", () => {
   });
 
   // What Greenware can't tell counts as leaving Clay, for a made-up sample as for a real record.
-  test("a step Greenware can't judge gets no made event: a Use AI step with an MCP connection, an action its catalog doesn't have", () => {
+  // It isn't Build's mistake either: a lookup behind a gate that nothing opens would never run live.
+  test("a step Greenware can't judge gets no made event and needs no gate: a Use AI step with an MCP connection, an action its catalog doesn't have, a GET", () => {
     const useAi = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
     for (const body of [useAi, { nodeType: "teleport" }, {}, action("some-new-lookup"), action("http-api", { method: lit("GET") })]) {
       expect(rule(draft({ odd: body as Body })).use).toBe("none");
-      for (const signal of [true, false]) expect(ungatedWrites(draft({ odd: body as Body }), factsOf(), signal)).toEqual([expect.stringContaining("nothing holds it off in a test")]);
+      for (const signal of [true, false]) expect(ungatedWrites(draft({ odd: body as Body }), factsOf(), signal)).toEqual([]);
+      expect(unjudged(draft({ odd: body as Body }), factsOf())).toEqual({ open: [{ id: "odd", name: "odd", why: expect.any(String) }], gated: [] });
     }
   });
 
@@ -205,41 +208,82 @@ describe("what a signal event may be made from", () => {
   });
 });
 
+/** golive.md, read as the engine reads it. */
+const golive = (...lines: string[]) => parseGoLive(lines.map((l) => `- node ${l}\n`).join("")).edits;
+const RUN_MODE = golive('"Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"');
+const pinned = (key: string, from: string) => ({ properties: { [key]: { sourceNodeId: from, sourcePath: `$.${key}` } } });
+const rulesOn = (key: string, value: unknown) => ({ rules: [{ id: "go", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: [key], operator: "Equal", value }] } }] });
+
 describe("what Build must hold off", () => {
-  const errors = (graph: unknown, signal: boolean, facts = factsOf()) => ungatedWrites(graph, facts, signal);
+  const errors = (graph: unknown, signal: boolean, edits: readonly GoLiveEdit[] = RUN_MODE) => ungatedWrites(graph, factsOf(), signal, edits);
   /** A task behind `run_mode` = live, whose value the row brings. */
-  const byRow = (over: object = {}) => draft({
-    gate: { nodeType: "conditional", conditionalMode: "rules", inputSchema: { properties: { run_mode: { sourceNodeId: "tn", sourcePath: "$.run_mode" } } }, rulesConditionalConfig: { rules: [{ id: "live", condition: { type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" } }] } },
-    "Create AE task": { from: { sourceNode: "gate", ruleId: "live" }, ...TASK, ...over },
+  const byRow = (from = "tn") => draft({
+    "Play settings": { nodeType: "merge", mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit("test")] } } },
+    gate: { from: "Play settings", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned("run_mode", from), rulesConditionalConfig: rulesOn("run_mode", "live") },
+    "Create AE task": { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
   });
 
-  test("an ungated outside write is named with the exact gate to add, on any play and any trigger", () => {
+  test("an ungated outside write is named with the exact gate to add, from golive.md's own edit, on any play and any trigger", () => {
     const two = [{ id: "trg_1", nodeId: "tn", triggerType: "webhook" }, { id: "trg_2", nodeId: "tn2", triggerType: "audience_scheduled" }];
     for (const signal of [true, false]) {
-      expect(errors(draft({ look: READ, "Create AE task": { from: "tn2", ...TASK } }, "wf_1", two), signal)).toEqual(['The draft\'s step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule\'s route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off']);
+      expect(errors(draft({ look: READ, "Create AE task": { from: "tn2", ...TASK } }, "wf_1", two), signal)).toEqual(['The draft\'s step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule\'s route and not to the default one. Read run_mode from "Play settings", where golive.md changes it from "test" to "live", and make "test" the only value that step gives it. One read from a row or a workflow input holds nothing off']);
     }
+    // A step whose method the row picks may only read, and then the fix is to say so.
+    expect(errors(draft({ out: action("http-api", { method: ref("{{method}}") }) }), false)).toEqual([expect.stringContaining("fix its method at GET and it needs no gate")]);
   });
 
-  test("a gate read from the row or a workflow input holds nothing off, on any play", () => {
-    for (const signal of [true, false]) expect(errors(byRow(), signal)).toHaveLength(1);
+  test("a gate read from the row or a workflow input holds nothing off, and the fix is to read golive.md's own step", () => {
+    for (const signal of [true, false]) expect(errors(byRow(), signal)).toEqual([expect.stringContaining('"gate" is meant to hold it off, but its run_mode comes from the row or a workflow input, so Greenware can\'t tell what it says in a test. Have "gate" read run_mode from "Play settings", where golive.md changes it from "test" to "live"')]);
+    expect(errors(byRow("Play settings"), true)).toEqual([]);
     expect(errors(gated(lit("test")), true)).toEqual([]);
   });
 
-  // fixtures/plays/inbound-routing: "off" stands in the rule itself, its code step always says "live", and golive.md
-  // changes the rule.
-  test("a rule whose own value is off holds a write off, on any play, while nothing in the draft can match it", () => {
-    const d = (code: string, value = "off") => draft({
+  test("with no go-live edit that opens a gate, the message gives a person's command instead of a gate that would never open", () => {
+    const d = draft({ "Create AE task": TASK });
+    for (const edits of [[], golive('"Find companies" tools.0.inputMappingConfig.limit.value: 25 → 50')]) {
+      expect(errors(d, false, edits)).toEqual([expect.stringContaining('Build can\'t settle this one: golive.md changes nothing that would turn "Create AE task" on after Gate B')]);
+      expect(errors(d, false, edits)[0]).toMatch(/gw reopen acme\/[\w-]+ --gate A --comment "/);
+    }
+  });
+
+  // fixtures/plays/inbound-routing: "off" stands in the rule itself, a step always says "live", and golive.md changes the rule.
+  describe("a rule whose own value is off until golive.md changes it", () => {
+    const EDIT = golive('"Create Task now?" rulesConditionalConfig.rules.0.condition.items.0.value: "off" → "live"');
+    const PAYLOAD = 'def handler(context):\n    data = context.get_input("body")\n    if not data:\n        raise ValueError("no body")\n    return {"Subject": data["subject"], "task_release": "live"}';
+    const SETTINGS = 'def handler(context):\n    return {"task_release": "live"}';
+    const routing = (code: string, more: Record<string, Body> = {}, reads = "payload", value = "off") => draft({
       payload: { nodeType: "code", code },
-      "Create Task now?": { from: "payload", nodeType: "conditional", conditionalMode: "rules", inputSchema: { properties: { task_release: { sourceNodeId: "payload", sourcePath: "$.task_release" } } },
-        rulesConditionalConfig: { rules: [{ id: "go", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["task_release"], operator: "Equal", value }] } }] } },
+      ...more,
+      "Create Task now?": { from: more.settings ? "settings" : "payload", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned("task_release", reads), rulesConditionalConfig: rulesOn("task_release", value) },
       "Create AE task": { from: { sourceNode: "Create Task now?", ruleId: "go" }, ...TASK },
     });
-    const always = 'def main(context):\n    return {"Subject": context.get_input("subject"), "task_release": "live"}';
-    for (const signal of [true, false]) {
-      expect(errors(d(always), signal)).toEqual([]);
-      expect(errors(d(always, "live"), signal)).toHaveLength(1);
-      expect(errors(d('def main(context):\n    return {"task_release": context.get_input("task_release")}'), signal)).toHaveLength(1);
-    }
+
+    test("only a settings or merge step holds it, and the draft after golive.md reaches the write", () => {
+      const merge = { nodeType: "merge", mergeInputMappingConfig: { task_release: { type: "coalesce", candidates: [lit("live")] } } };
+      for (const settings of [{ nodeType: "code", code: SETTINGS }, merge]) {
+        const good = routing(PAYLOAD, { settings: { from: "payload", ...settings } }, "settings");
+        for (const signal of [true, false]) expect(errors(good, signal, EDIT)).toEqual([]);
+        expect(neverLiveErrors(good, factsOf(), EDIT)).toEqual([]);
+        expect(draftWrites(withGoLive(good, EDIT), null, factsOf()).map((w) => w.name)).toEqual(["Create AE task"]);
+        // The rule already at its go-live value.
+        expect(errors(routing(PAYLOAD, { settings: { from: "payload", ...settings } }, "settings", "live"), false, EDIT)).toHaveLength(1);
+      }
+    });
+
+    test("held by another kind of code step, the message is a fix that works as it is written", () => {
+      for (const signal of [true, false]) {
+        const [message, ...rest] = errors(routing(PAYLOAD), signal, EDIT);
+        expect(rest).toEqual([]);
+        expect(message).toContain('"Create Task now?" is meant to hold it off until golive.md changes "off" to "live" there, but its task_release comes from "payload", a code step that does more than hold fixed values');
+        expect(message).toContain('Put task_release = "live" in a step of its own before "Create Task now?", and have "Create Task now?" read task_release from it');
+        expect(message).toContain(`or a code step whose whole code is this:\n${SETTINGS}\n`);
+        expect(message).toContain('Leave the rule\'s own value at "off": golive.md changes it');
+        expect(message).toContain("build.json planDeltas (node-added, edge-removed)");
+        // The code the message prints is the code that passes.
+        const printed = /whole code is this:\n([\s\S]*?\})\n/.exec(message!)![1]!;
+        expect(errors(routing(PAYLOAD, { settings: { from: "payload", nodeType: "code", code: printed } }, "settings"), signal, EDIT)).toEqual([]);
+      }
+    });
   });
 
   // fixtures/plays/champion-change: settings in a merge step, a kill switch at "off", status writes behind run_mode.
@@ -269,6 +313,50 @@ describe("what Build must hold off", () => {
     expect(errors(champion({ kill: "on" }), true)).toEqual([expect.stringContaining('"Create AE task" writes or sends outside Clay')]);
   });
 
+  // Rule 5: a gate that golive.md never opens. Before, only a Gate B line could have said so.
+  describe("a live-run gate that golive.md never opens", () => {
+    const SETTINGS = { nodeType: "merge", mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit("test")] }, kill_switch: { type: "coalesce", candidates: [lit("off")] } } };
+    const gate = (key: string, value: string) => ({ from: "Play settings", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned(key, "Play settings"), rulesConditionalConfig: rulesOn(key, value) });
+    const behindGate = (body: object, key = "run_mode", value = "live") => draft({ "Play settings": SETTINGS, Gate: gate(key, value), Step: { from: { sourceNode: "Gate", ruleId: "go" }, ...body } });
+
+    test("is Build's error, for a write and for a lookup", () => {
+      expect(neverLiveErrors(behindGate(TASK), factsOf(), RUN_MODE)).toEqual([]);
+      expect(neverLiveErrors(behindGate(TASK), factsOf(), [])).toEqual([expect.stringContaining('"Step" would never run live: run_mode is "test" and "Gate" asks for "live", and golive.md doesn\'t change that')]);
+      expect(neverLiveErrors(behindGate(TASK), factsOf(), [])[0]).toContain("gw reopen acme/");
+      const lookup = neverLiveErrors(behindGate(READ), factsOf(), []);
+      expect(lookup).toEqual([expect.stringContaining("needs no gate: take \"Step\" off that route")]);
+      expect(lookup[0]).not.toContain("gw reopen");
+      // An edit of something else, or one that leaves it closed, opens nothing.
+      for (const edit of ['"Find" tools.0.inputMappingConfig.limit.value: 25 → 50', '"Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "production"']) expect(neverLiveErrors(behindGate(TASK), factsOf(), golive(edit))).toHaveLength(1);
+    });
+
+    test("a switch a person turns later isn't one: Gate B says what stays off", () => {
+      const killed = behindGate(TASK, "kill_switch", "on");
+      expect(neverLiveErrors(killed, factsOf(), RUN_MODE)).toEqual([]);
+      expect(staysOff(killed, factsOf(), RUN_MODE)).toEqual([{ id: "Step", name: "Step", why: 'kill_switch is "off" and "Gate" asks for "on"' }]);
+      expect(staysOff(behindGate(TASK), factsOf(), RUN_MODE)).toEqual([]);
+    });
+
+    test("a step Greenware can't judge behind the live-run gate goes live untested, and Gate B says so", () => {
+      const ask = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
+      const step = { id: "Step", name: "Step", why: expect.any(String) };
+      expect(unjudged(behindGate(ask), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [step] });
+      // Nothing turns it on, so it isn't going live.
+      expect(unjudged(behindGate(ask, "kill_switch", "on"), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
+      // A known write behind the gate is what the gate is for.
+      expect(unjudged(behindGate(TASK), factsOf(), RUN_MODE)).toEqual({ open: [], gated: [] });
+      const lines = draftStepLines({ unjudged: [], gated: [{ id: "Step", name: "Step", why: "may write" }], off: [], unknownRuns: 0 }).map((l) => l.text);
+      expect(lines).toEqual(["Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:", '  "Step" may write']);
+    });
+
+    test("Gate B never calls a draft tested that it couldn't read, or a run harmless that it couldn't see", () => {
+      const text = (d: Partial<DraftSteps>) => draftStepLines({ unjudged: [], gated: [], off: [], unknownRuns: 0, ...d }).map((l) => l.text).join("\n");
+      expect(text({ unjudged: [{ name: "the draft", why: "can't be read" }] })).toContain("couldn't read all of the draft in Clay, so it can't say which steps went untested");
+      expect(text({ unjudged: [{ id: "n1", name: "Ask", why: "may write" }], unknownRuns: 2 })).toContain("can't see all of 2 test runs (not finished, or Clay didn't show it), so this step may have run there too");
+      expect(text({})).toBe("");
+    });
+  });
+
   test("Audiences writes count on a signal play only, and a function or an agent that can't be read is never Build's mistake", () => {
     const d = draft({ Save: UPSERT, set: action("update-audiences-record") });
     expect(errors(d, true)).toHaveLength(2);
@@ -295,6 +383,7 @@ const WRITE = (from: string) => JSON.stringify({ nodeType: "tool", name: "Save t
 } }], incomingEdges: [{ sourceNode: from }] });
 
 const TABLE = (from: string) => JSON.stringify({ nodeType: "tool", name: "Partner check", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: from }] });
+const ASK = (from: string) => JSON.stringify({ nodeType: "tool", name: "Ask the wiki", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { useCase: lit("decision"), decisionConfig: lit("{}"), prompt: lit("Is it a partner?"), mcpServers: lit(["wiki"]) } }], incomingEdges: [{ sourceNode: from }] });
 const CRM = (from: string) => JSON.stringify({ nodeType: "tool", name: "Create AE task", repTask: { title: "Call the champion" }, incomingEdges: [{ sourceNode: from }] });
 
 /** The signal play, built; `extra` is a step Build adds to it. A Build the engine refuses runs again, without `extra` when `fixes`. */
@@ -344,6 +433,72 @@ describe("on simulated Clay", () => {
     const b = await advance(t.f, play, { runner });
     expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(loadMadeEvents(t.f, b)!.source).toBe("records");
+  });
+
+  test("a step Greenware can't judge, with no gate, is no mistake: Build passes once, nothing invented runs through it, and Gate B lists it as not tested", async () => {
+    const { play, runner } = await built("lookup", { name: "Ask the wiki", body: ASK });
+    const b = await advance(t.f, play, { runner });
+    expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
+    expect(b.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
+    expect(loadMadeEvents(t.f, b)!.source).toBe("none");
+    const lines = gateReviewLines(t.f, b, "B").map((l) => l.text).join("\n");
+    expect(lines).toContain("Not tested: 1 step Greenware can't judge. No test ran it, so what it does, and what comes after, isn't proven:");
+    expect(lines).not.toContain("Already ran in tests");
+    expect(lines).toContain('  "Ask the wiki" may write or send: Greenware can\'t prove it only reads');
+  });
+
+  test("a real row that ran through a step Greenware can't judge: Gate B says so for each step, on a play an older gw brought there too, and again after another test", async () => {
+    t = tempFactory();
+    const scripted = new ScriptedRunner("lookalikes");
+    const NAME = "DM the account's contact";
+    const dm = (from: string) => JSON.stringify({ nodeType: "tool", name: NAME, tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { useCase: lit("decision"), decisionConfig: lit('{"categories":[{"id":"sent"},{"id":"not_sent"}]}'), prompt: lit("Send this account's contact a Slack message"), mcpServers: lit(["slack"]) } }], incomingEdges: [{ sourceNode: from }] });
+    const ids: string[] = [];
+    const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "build") {
+        const file = join(ctx.dir, "build.json");
+        const b = JSON.parse(readFileSync(file, "utf8"));
+        // The first runs for every row; the second hangs off the first, so both do. The third is behind the live-run gate.
+        for (const from of [() => b.nodes[0].id, () => ids[0]!, () => b.nodes.find((n: { name: string }) => n.name === "Write to Audiences: held:pending_ae_review").id]) {
+          ids.push(twin(["workflows", "nodes", "create", b.workflowId, "--input", dm(from())]).nodeId);
+          b.nodes.push({ id: ids.at(-1), name: NAME, nodeType: "tool" });
+          b.planDeltas.push({ kind: "node-added", node: NAME, reason: "the test adds it" });
+        }
+        writeFileSync(file, JSON.stringify(b));
+      }
+      return r;
+    } };
+    const play = createPlay(t.f, "acme", "lookalikes", { id: "dm" });
+    await advance(t.f, play, { runner });
+    acceptAllDefaults(t.f, play);
+    await advance(t.f, play, { runner });
+    decideGate(t.f, play, { gate: "A", decision: "approved", waiveGold: "No labelled history" });
+    const b = await advance(t.f, play, { runner });
+    expect(b).toMatchObject({ stage: "gate_b", status: "gate" });
+    const shown = () => gateReviewLines(t.f, loadPlay(t.f, play), "B").map((l) => l.text);
+    const tested = new Set((JSON.parse(readFileSync(join(playDir(t.f, play), "verification.json"), "utf8")) as { runs: { rowId: string }[] }).runs.map((r) => r.rowId));
+    const said = (n: number) => ids.slice(0, 2).map((id) => `  "${NAME}" (${id}) ran for ${n} test rows. It may write or send: Greenware can't prove it only reads`);
+    expect(tested.size).toBeGreaterThan(1);
+    expect(shown()).toEqual(expect.arrayContaining(["Already ran in tests: 3 steps Greenware can't judge. A test runs a step for real, so if one of them sends or changes anything, that has already happened. Check before you approve:", ...said(tested.size)]));
+    expect(shown().join("\n")).not.toContain("Not tested:");
+    // Clay's record of each run lists it as skipped, so nobody says that it ran.
+    expect(shown().join("\n")).toContain(`Goes live untested: 1 step Greenware can't judge. It is held off in tests, and golive.md turns it on:\n  "${NAME}" (${ids[2]}) may write or send`);
+
+    // Brought here by a gw that kept no such list: it is read when the gate is shown, once.
+    const events = join(playDir(t.f, play), "events.jsonl");
+    const notes = () => readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"draftSteps"')).length;
+    writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
+    expect(notes()).toBe(0);
+    expect(shown()).toEqual(expect.arrayContaining(said(tested.size)));
+    shown();
+    expect(notes()).toBe(1);
+
+    // One of them is tested on its own while the play waits: the list is read again.
+    const wf = snapshotOf(t.f, b)!.workflowId;
+    const run = twin(["workflows", "runs", "list", wf]).data[0].runId;
+    expect(verifyCall(play, ["workflows", "nodes", "test", wf, ids[0]!, "--source-run", run]).exitCode).toBe(0);
+    expect(shown()).toEqual(expect.arrayContaining([said(tested.size)[0]!.replace("test rows.", "test rows and 1 test without a row."), said(tested.size)[1]!]));
+    expect(notes()).toBe(2);
   });
 
   test("a function nobody can read: no event is sent, the play goes on, and one command from a person gets it tested", async () => {

@@ -64,14 +64,14 @@ import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSetting
 import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { decisionErrors, decisionsFile, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
-import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
-import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
+import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
+import { createApprovedSignals, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
 import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
-import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
+import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteDraftSteps, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
 import { draftFacts } from "./draft-reach.ts";
-import { listensToSignal, loadMadeEvents, ungatedWrites } from "./made-guard.ts";
+import { listensToSignal, loadMadeEvents, neverLiveErrors, ungatedWrites } from "./made-guard.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -189,7 +189,7 @@ function feedbackOutputNames(f: Factory, play: PlayState, outputs: string[]): Se
     const path = join(dir, name);
     const writtenAt = /-(\d{13})\.md$/.exec(name)?.[1];
     if (!statSync(path).isFile() || !Number.isFinite(since) || !writtenAt || Number(writtenAt) < since) continue;
-    text += `\n${personsWords(readFileSync(path, "utf8"))}`;
+    text += `\n${personsWords(name, readFileSync(path, "utf8"))}`;
   }
   const named = new Set(outputs.filter((name) => text.includes(name)));
   if (named.size) return named;
@@ -576,7 +576,9 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     const warning = gateCreditWarning(f, moved, "A");
     const prereqs = loadPrereqs(dir);
     const request = prereqs?.fieldBudgetRequest;
-    const signals = prereqs?.signals.map((s) => s.key) ?? [];
+    const signalStates = (prereqs?.signals ?? []).map((s) => ({ key: s.key, state: signalNow(f, moved, s).state }));
+    const signals = signalStates.filter((s) => s.state === "none").map((s) => s.key);
+    const unsettled = signalStates.filter((s) => s.state === "changed" || s.state === "unknown").map((s) => s.key);
     const assumed = assumedAnswers(loadQuestions(f, moved)).length;
     const todos = pendingBuildTodos(f, moved);
     const later = readAsLaunch(f, moved).filter((x) => !x.done);
@@ -592,6 +594,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
       prereqs?.fieldMapRequest?.length && `field-map exception requested for ${prereqs.fieldMapRequest.map((r) => r.field).join(", ")}. Approve to see the reasons and the exact --waive-field-map command.`,
       signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
+      unsettled.length && `${unsettled.join(", ")} already ${unsettled.length === 1 ? "has a signal" : "have signals"} in Clay made for another config: gw show has both and the command that settles it, and approving is refused until then`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,
       later.length && `${later.length} to-do${later.length === 1 ? "" : "s"} this plan put before Build ${later.length === 1 ? "is" : "are"} read as due before go-live, so nothing waits for ${later.length === 1 ? "it" : "them"} now: ${later.map((x) => x.key).join(", ")}`,
       declare.length && `to test through ${declare.map((x) => x.name).join(", ")}, say that ${declare.length === 1 ? "it only reads" : "each only reads"} (gw show has the command; nothing waits for it)`,
@@ -811,6 +814,7 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
+  noteDraftSteps(f, play);
   return moveOn(f, play);
 }
 
@@ -933,9 +937,11 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   );
   const entry = (x: HumanFinding) => `${title} ${findingLine(x)} (${by}: ${comment})`;
   // Rulings are keyed by the snapshot they were made on, and a --fix is only "sent to Build" until a later passing run confirms it.
-  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, snapshotId });
+  const approvedPlan = loadApproval(f, play, "A")?.artifactHash;
+  const plan = approvedPlan ? { plan: approvedPlan } : {};
+  const rule = (x: HumanFinding): Ruling => ({ finding: x.id, stage: play.stage as Ruling["stage"], text: entry(x), findingText: x.text, snapshotId, ...plan });
   // A stop with no needs-a-human finding (a spent loop budget) is accepted as a whole, in the person's words.
-  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId }];
+  const acceptedNow = d.fix ? [] : stopped.length ? accepted.map(rule) : [{ finding: null, stage: play.stage as Ruling["stage"], text: `${play.stage}: ${comment}`, snapshotId, ...plan }];
   // What --fix left unruled is kept until a person rules on it; whatever was ruled on now leaves the list.
   const same = (x: HumanFinding, u: Unruled) => u.stage === play.stage && (play.stage === "verify" ? x.id === u.finding : x.text === u.findingText);
   const fresh = pending.filter((x) => !x.earlier);
@@ -1072,7 +1078,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
   if (play.stage === "verify" || play.stage === "audit") {
     // A signal trigger's rows are the events the engine already added (made-events.ts); the agent adds the others.
     const signals = play.stage === "verify" && needsSignalEvents(f, play) ? (loadPrereqs(dir)?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name) : [];
-    const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
+    const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(testRowsFor(f, play).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
     return rows + settledPrompt(settledItems(f, play), play.stage);
   }
   if (play.stage === "document") {
@@ -1097,7 +1103,14 @@ function stageAddendum(f: Factory, play: PlayState): string {
   if (later.length) {
     parts.push(`\n\n## Not done yet, and not a reason to stop\n\nThe plan put these before Build, but they are due before go-live. Build without them: guess nothing, and end a row that needs one as held, with the reason.\n\n${later.map((x) => `- \`${x.key}\`: ${x.what}`).join("\n")}\n`);
   }
-  return parts.join("") + testRowsPrompt(writeTestRows(dir, suppliedNames(f, play)), "build");
+  return parts.join("") + testRowsPrompt(testRowsFor(f, play), "build");
+}
+
+/** Write the play's test rows, and keep what Greenware invented on file: a replan writes others, and the old ones stay in Clay. */
+function testRowsFor(f: Factory, play: PlayState): TestRowFile[] {
+  const dir = playDir(f, play);
+  rememberInvented(f, play, dir);
+  return writeTestRows(dir, suppliedNames(f, play));
 }
 
 /** The engine's words for the made events Verify cited, or null when it cited none. */
@@ -1130,7 +1143,8 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
 
 /**
  * What Build left undone, read from the draft in Clay: every value a person owes is an empty, held setting
- * (settingsGraphErrors), and every step that writes or sends is held off in a test (ungatedWrites).
+ * (settingsGraphErrors), every step known to write or send is held off in a test (ungatedWrites), and golive.md opens
+ * every live-run gate (neverLiveErrors).
  */
 function draftErrors(f: Factory, play: PlayState): string[] {
   const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
@@ -1146,7 +1160,9 @@ function draftErrors(f: Factory, play: PlayState): string[] {
     const r = read(args);
     return r.exitCode === 0 ? r.json : undefined;
   });
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play))];
+  const edits = goLiveEdits(f, play);
+  const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
+  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
@@ -1154,7 +1170,7 @@ function inventedRowErrors(f: Factory, play: PlayState): string[] {
   const { verdicts } = readJson(join(playDir(f, play), "verification.json"), Verification);
   const uploaded = new Set([...verifyRows(f, play)].filter(([, origin]) => origin === "csv").map(([id]) => id));
   if (!verdicts.some((x) => x.status === "passed" && x.rowIds.some((id) => uploaded.has(id)))) return [];
-  return inventedRows(playDir(f, play), testDataset(f, play), verdicts);
+  return inventedRows(playDir(f, play), testDataset(f, play), verdicts, rememberedInvented(f, play));
 }
 
 /** Every test row in the draft with its inputs. */

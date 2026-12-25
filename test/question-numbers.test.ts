@@ -62,7 +62,7 @@ function read(): string {
   const dir = join(playDir(t.f, REF), "feedback");
   return readdirSync(dir).filter((n) => n.startsWith("gate-A-rulings-")).map((n) => readFileSync(join(dir, n), "utf8")).join("\n");
 }
-const rulingsRead = () => personsWords(read()).split("\n\n").slice(2).join("\n").trim().split("\n");
+const rulingsRead = () => personsWords("gate-A-rulings-1.md", read()).split("\n\n").slice(2).join("\n").trim().split("\n");
 
 const QUESTIONS = ["Keep the 25 cap? Recommended: yes.", "Mail EU contacts? Recommended: no."];
 /** How a file marks its first and second question, and the numbers those have. */
@@ -335,12 +335,26 @@ test("a repeated number hides no question, and a file whose own numbers name eac
   expect(read()).toEndWith("\n\n1: DACH\n2: 200\n");
 });
 
+test("only an approval's rulings hold the planner's questions: the same heading in a rejection is the person's own", () => {
+  const theirs = "Rejected.\n\n## Which question each number is\n\nSay geo.other out loud.";
+  expect(personsWords("gate-A-1782560000000.md", theirs)).toBe(theirs);
+  expect(personsWords("gate-A-rulings-1782560000000.md", theirs)).toBe("Rejected.\n");
+  // Through a check that looks for the requirement they named.
+  const dir = playDir(t.f, REF);
+  writeFileSync(join(dir, "requirements.json"), JSON.stringify({ decisions: [{ id: "D1", title: "Who" }], requirements: [{ key: "geo.other", decisions: ["D1"], need: "x", status: "verified", answer: "US", source: "client", evidence: "e", recommendation: "" }] }));
+  savePlay(t.f, { ...loadPlay(t.f, REF), blockedAtResearch: ["geo.other"] });
+  expect(keysLeftBlockedWithoutRuling(t.f, REF)).toEqual(["geo.other"]);
+  mkdirSync(join(dir, "feedback"), { recursive: true });
+  writeFileSync(join(dir, "feedback", "gate-A-1782560000000.md"), theirs);
+  expect(keysLeftBlockedWithoutRuling(t.f, REF)).toEqual([]);
+});
+
 test("the planner's words beside the rulings never count as the person's", () => {
   const dir = playDir(t.f, REF);
   ask("- Mail EU contacts? (`geo.other` waits.) Recommended: no.\n- Keep 25? Recommended: yes.\n");
   expect(approve("1: no; 2: yes")).toBeNull();
   expect(read()).toContain("geo.other");
-  expect(personsWords(read())).not.toContain("geo.other");
+  expect(personsWords("gate-A-rulings-1.md", read())).not.toContain("geo.other");
   writeFileSync(join(dir, "requirements.json"), JSON.stringify({ decisions: [{ id: "D1", title: "Who" }], requirements: [{ key: "geo.other", decisions: ["D1"], need: "x", status: "verified", answer: "US", source: "client", evidence: "e", recommendation: "" }] }));
   savePlay(t.f, { ...loadPlay(t.f, REF), blockedAtResearch: ["geo.other"] });
   expect(keysLeftBlockedWithoutRuling(t.f, REF)).toEqual(["geo.other"]);

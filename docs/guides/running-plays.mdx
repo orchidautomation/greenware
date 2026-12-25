@@ -358,20 +358,49 @@ These events are made, not observed. They can pass an assertion, but they never 
 | A step that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
 | A step that writes or sends outside Clay, one that would add a record to Audiences, or anything Greenware can't tell that about (an action or a connection it doesn't know, any call to a web address, a function or an agent Clay doesn't show in full), with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
 
-A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that a code step works out: only a step whose whole code is one `return` of an object written out, with the value typed in, counts as fixed. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` until `golive.md` changes it, while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that comes from an ordinary code step, however sure it looks: only a settings step counts, whose whole code is `def handler(context):` and one `return` of an object with every value typed in. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented.
 
 A row an agent types is held to the same rule on every play, because what it says may never have happened.
 
-You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay, or one Greenware can't tell that about, can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
+Build is held to the writes Greenware knows. When a test can reach a step known to send, enroll or write outside Clay, on any play, Build fails its check, is told the step and the exact fix, and tries again:
 
 ```txt
 The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a
 test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that
-rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let
-golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off
+rule's route and not to the default one. Read run_mode from "Play settings", where golive.md changes it from "test" to
+"live", and make "test" the only value that step gives it. One read from a row or a workflow input holds nothing off
 ```
+
+When the gate is there but its value comes from a code step that does more than hold fixed values, the message gives the step to add, with its code:
+
+```txt
+"Create Task now?" is meant to hold it off until golive.md changes "off" to "live" there, but its task_release comes from
+"Build Task payload", a code step that does more than hold fixed values, so Greenware can't tell what it says in a test.
+Put task_release = "live" in a step of its own before "Create Task now?", and have "Create Task now?" read task_release
+from it. That step is a merge step, or a code step whose whole code is this:
+def handler(context):
+    return {"task_release": "live"}
+```
+
+**The gate has to open at go-live.** Build also fails when a step would still be shut off after `golive.md`'s edits, because it would never run and nobody would notice. A switch a person turns later, like a kill switch, isn't an error: Gate B says `Stays off after go-live` with its name.
+
+**A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. Greenware sends no made event and no typed row through such a step, and Gate B lists each one no test ran:
+
+```txt
+Not tested: 1 step Greenware can't judge. No test ran it, so what it does, and what comes after, isn't proven:
+  "Look up the domain" calls a web address, and Greenware can't prove that it only reads
+```
+
+A test on a real record does run it, and a test runs a step for real. Gate B then says so, with the step and how many test rows went through it, counted from Clay's own record of the runs:
+
+```txt
+Already ran in tests: 1 step Greenware can't judge. A test runs a step for real, so if it sends or changes anything, that has already happened. Check before you approve:
+  "DM the account's contact" ran for 3 test rows. It may write or send: Greenware can't prove it only reads
+```
+
+A step that golive.md turns on is listed under `Goes live untested`. Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list the first time you open it.
 
 A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
 
@@ -457,6 +486,21 @@ signals (prereqs.json, approved at Gate A)
 ```
 
 The create runs once per play and to-do, only on a current Gate A approval: an edited `prereqs.json`, plan or spec voids the approval and nothing is created. If Clay doesn't confirm the signal is paused, holds the create for approval, or may have made it without answering, the play stops before Build with `Signal not created paused:` and what to do. A create that may have reached Clay is never sent again ([Troubleshooting](/reference/troubleshooting)). A standing `--approve` can't approve a plan with signals: you approve it yourself.
+
+If a replan changes a signal that already exists, Gate A shows both and is refused until you settle it, so the workflow never listens to a signal you didn't approve and nothing is created twice:
+
+```txt
+  signal.news: JobPost "[GREENWARE] news-lookalikes-01: hiring" watching …, daily (CHANGED since its signal was made)
+    was: clay signals create --type News --name '[GREENWARE] news-lookalikes-01: funding news' … --schedule weekly
+    now: clay signals create --type JobPost --name '[GREENWARE] news-lookalikes-01: hiring' … --schedule daily
+    The old signal (sig_twin2, trigger td_twin1) is still in Clay, unchanged: gw never updates or deletes one. …
+      keep the old one for this plan: gw todo done acme/news-lookalikes-01 signal.news --value "sig_twin2"
+      or delete it, and approving creates the new one paused: gw action acme/news-lookalikes-01 --confirm -- signals delete td_twin1
+```
+
+A signal the plan didn't change is not created again: Greenware reads it back in Clay before Build.
+
+The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
 
 Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`), because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 

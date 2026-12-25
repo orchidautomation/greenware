@@ -71,7 +71,7 @@ describe("a person's Clarify answers bind Plan (ORCHID-297)", () => {
     t = tempFactory();
     const ref = await toPlan();
     await advance(t.f, ref, { runner: planner(deviating), maxSteps: 10 });
-    expect(planErrors(ref)).toContain(`plan.md lists Q1 under "## Deviations from your answers", so needs-ruling.md must ask for the person's ruling on Q1 (they answered "${ANSWER}")`);
+    expect(planErrors(ref)).toContain(`plan.md lists Q1 under "## Deviations from your answers", so a prereqs.json decision must ask for the person's ruling on Q1, naming it in its question (they answered "${ANSWER}")`);
   }, 120_000);
 
   test("a declared deviation stops Gate A for the person's ruling; once they rule on it, a replan needs no new ruling", async () => {

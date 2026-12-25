@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { isRealOrigin } from "./coverage.ts";
-import { type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, leavesClay, type ReadJson, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, isKnown, leavesClay, neverLive, type ReadJson, settingsStep, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
+import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
@@ -30,8 +32,8 @@ import { lacksTestDataset } from "./trigger-plan.ts";
  *
  * What a step does, and which steps a run reaches, is read by draft-reach.ts. This file decides what that allows.
  *
- * Build is held to this first (ungatedWrites), so a finished draft rarely meets it in Verify. It is applied again when
- * the events are made (made-events.ts), and in clayx just before anything asks Clay to run one, because Build may have
+ * Build is held to the writes Greenware knows first (ungatedWrites), so a finished draft rarely meets those in Verify.
+ * It is applied again, and strictly, when the events are made (made-events.ts), and in clayx just before anything asks Clay to run one, because Build may have
  * changed the draft in between.
  */
 
@@ -48,16 +50,128 @@ const heaviest = (steps: readonly WriteStep[]): WriteStep | null => steps.reduce
 /** What not even a made-up sample may run through. */
 const stopsSample = (w: WriteStep): boolean => leavesClay(w) || w.kind === "saves";
 
+// ---------------------------------------------------------------------------------------------------------------------
+// What Build is held to
+
+const LIVE = /^(?:live|prod|production)$/i;
+const TEST = /^(?:test|testing|dry[\s_-]?run|draft|sandbox|staging)$/i;
+const OFF = /^(?:off|no|none|never|false|disabled|closed|hold|held|paused)$/i;
+const LIVE_KEY = /run[\s_-]?mode|(?:^|[\s_-])(?:live|production)(?:$|[\s_-])/i;
+const says = (is: RegExp, v: unknown) => typeof v === "string" && is.test(v.trim());
+
 /**
- * Why Build isn't done: every step that writes or sends and that a test would really run (ORCHID-739). On a signal that
- * is every write, because its tests run on invented events. Any other play is tested on real records, so what counts is
- * what may leave Clay. Only what the draft itself fixes holds one off, on every play. A function or an agent nobody
- * can read isn't Build's mistake; Gate A and Gate B say what to do about it.
+ * Whether a check is the live-run one, which golive.md has to turn: it asks for "live", or holds the step off with its
+ * own value until then. A kill switch that a person turns later isn't one.
  */
-export function ungatedWrites(graph: unknown, facts: DraftFacts, signal: boolean): string[] {
-  const writes = draftWrites(graph, null, facts).filter((w) => w.kind !== "unproven" && w.kind !== "unread" && (signal || leavesClay(w)));
-  return [...new Map(writes.map((w) => [`${w.name}\n${w.why}`, w])).values()].map((w) => `The draft's step ${nameOf(w)} ${w.why}, and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with ${nameOf(w)} wired to that rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live. A run_mode read from a row or a workflow input holds nothing off`);
+export const isLiveRun = (c: Check): boolean =>
+  c.onDefault
+    ? says(TEST, c.wanted) || (c.operator === "NotEqual" && says(LIVE, c.wanted)) || (c.operator === "False" && LIVE_KEY.test(c.input))
+    : says(LIVE, c.wanted) || (c.operator === "True" && LIVE_KEY.test(c.input)) || (says(OFF, c.wanted) && says(LIVE, c.held));
+
+/** The draft with golive.md's edits of its steps, as Publish leaves it. An edit that doesn't fit is left out: Build's own check names it. */
+export function withGoLive(graph: unknown, edits: readonly GoLiveEdit[]): unknown {
+  if (!isRecord(graph)) return graph;
+  return { ...graph, nodes: list(graph.nodes).map((n) => edits.reduce<unknown>((body, e) => {
+    if (e.target.kind !== "node" || e.target.name !== n.name) return body;
+    try {
+      return withValueAt(body, e.path, e.to);
+    } catch {
+      return body;
+    }
+  }, n)) };
 }
+
+const quote = (s: string) => `"${s.replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 100)}"`;
+const names = (all: readonly string[]) => `${all.slice(0, 5).join(", ")}${all.length > 5 ? ` and ${all.length - 5} more` : ""}`;
+
+/** What golive.md gives Build to hold a step off with: the value it changes, in a gate's own rule or in a step before one. */
+interface Switch { edit: GoLiveEdit; step: string; input?: string }
+const switchesOf = (edits: readonly GoLiveEdit[]): Switch[] => edits.flatMap((edit): Switch[] => {
+  if (edit.target.kind !== "node") return [];
+  const step = edit.target.name;
+  if (edit.path[0] === "rulesConditionalConfig") return [{ edit, step }];
+  const input = edit.path.find((_, i) => /^(?:merge)?inputMappingConfig$/i.test(edit.path[i - 1] ?? ""));
+  return input && (LIVE_KEY.test(input) || says(LIVE, edit.to)) ? [{ edit, step, input }] : [];
+});
+
+/** How Build holds a step off, with the exact steps and values. Only golive.md, which Gate A approved, can turn it on again. */
+function howToHold(graph: unknown, w: WriteStep, edits: readonly GoLiveEdit[], ref: string): string {
+  const switches = switchesOf(edits);
+  const checks = w.id ? checksBefore(graph, w.id) : [];
+  const step = nameOf(w);
+  const source = (c: Check) => (!c.from ? "the row or a workflow input" : `${quote(c.from.name)}${c.from.nodeType === "code" ? ", a code step that does more than hold fixed values" : ""}`);
+  // A code step can fail and leave the value empty, so only a merge step keeps a rule true.
+  const own = (c: Check, value: unknown) => (c.onDefault ? "a merge step. " : `a merge step, or a code step whose whole code is this:\n${settingsStep(c.input, value)}\n`);
+  for (const c of checks) {
+    const opens = switches.find((s) => s.step === c.gate && isDeepStrictEqual(s.edit.from, c.wanted));
+    if (opens) return `${quote(c.gate)} is meant to hold it off until golive.md changes ${JSON.stringify(c.wanted)} to ${JSON.stringify(opens.edit.to)} there, but its ${c.input} comes from ${source(c)}, so Greenware can't tell what it says in a test. Put ${c.input} = ${JSON.stringify(opens.edit.to)} in a step of its own before ${quote(c.gate)}, and have ${quote(c.gate)} read ${c.input} from it. That step is ${own(c, opens.edit.to)}Leave the rule's own value at ${JSON.stringify(c.wanted)}: golive.md changes it. List the new step and the connection it replaces in build.json planDeltas (node-added, edge-removed)`;
+  }
+  for (const c of checks) {
+    const sets = switches.find((s) => s.input && inputKey(s.input) === inputKey(c.input) && s.step !== c.gate);
+    if (sets) return `${quote(c.gate)} is meant to hold it off, but its ${c.input} comes from ${source(c)}, so Greenware can't tell what it says in a test. Have ${quote(c.gate)} read ${c.input} from ${quote(sets.step)}, where golive.md changes it from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}, and make ${JSON.stringify(sets.edit.from)} the only value that step gives it`;
+  }
+  const [sets] = switches.filter((s) => s.input);
+  if (sets) return `Reach it only through a rules conditional: one rule, ${sets.input} Equal ${JSON.stringify(sets.edit.to)}, with ${step} wired to that rule's route and not to the default one. Read ${sets.input} from ${quote(sets.step)}, where golive.md changes it from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}, and make ${JSON.stringify(sets.edit.from)} the only value that step gives it. One read from a row or a workflow input holds nothing off`;
+  const [opens] = switches;
+  if (opens) return `golive.md turns ${quote(opens.step)} on: reach ${step} only through that rule's route, not through the default one`;
+  return `Build can't settle this one: golive.md changes nothing that would turn ${step} on after Gate B, and only Plan writes golive.md. A person runs: gw reopen ${ref} --gate A --comment "hold ${step.replaceAll('"', "'")} off until go-live, with an edit in golive.md"`;
+}
+
+/**
+ * Why Build isn't done: every step known to send or write that a test would really run (ORCHID-739). On a signal that is
+ * every write, because its tests run on invented events. Any other play is tested on real records, so what counts is
+ * what is known to leave Clay. Only what the draft itself fixes holds one off, on every play.
+ *
+ * A step Greenware can't judge isn't Build's mistake: a lookup put behind a gate that nothing opens would never run
+ * live, which is worse than one that was never tested. Nothing invented runs through it, and Gate B says so (unjudged).
+ */
+export function ungatedWrites(graph: unknown, facts: DraftFacts, signal: boolean, edits: readonly GoLiveEdit[] = []): string[] {
+  const writes = draftWrites(graph, null, facts).filter((w) => isKnown(w) && (signal || leavesClay(w)));
+  return [...new Map(writes.map((w) => [`${w.name}\n${w.why}`, w])).values()].map((w) =>
+    `The draft's step ${nameOf(w)} ${w.why}, and nothing holds it off in a test. ${/isn't fixed at GET/.test(w.why) ? "If it only looks something up, fix its method at GET and it needs no gate. Otherwise: " : ""}${howToHold(graph, w, edits, `${facts.client}/${facts.play}`)}`);
+}
+
+/** A step of the finished draft, with what Gate B has to say of it. */
+export interface ToldStep {
+  /** None when the draft itself is what can't be read. */
+  id?: string;
+  name: string;
+  why: string;
+}
+/** One line for each step, by its id: two steps may share a name. */
+const eachStep = (all: readonly ToldStep[]): ToldStep[] => [...new Map([...all].reverse().map((w) => [w.id ?? w.name, { ...(w.id ? { id: w.id } : {}), name: w.name, why: w.why }])).values()].reverse();
+
+/**
+ * What Greenware can't judge in a finished draft, for Gate B. No made event and no typed row runs through it. `gated` is
+ * reached only once golive.md's edits are in, so no test reaches it and Publish still turns it on.
+ */
+export function unjudged(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[] = []): { open: ToldStep[]; gated: ToldStep[] } {
+  const of = (g: unknown) => eachStep(draftWrites(g, null, facts).filter((w) => !isKnown(w)));
+  const open = of(graph);
+  const seen = new Set(open.map((w) => w.id ?? w.name));
+  return { open, gated: edits.length ? of(withGoLive(graph, edits)).filter((w) => !seen.has(w.id ?? w.name)) : [] };
+}
+
+const heldBy = (c: Check) => `${c.input} is ${JSON.stringify(c.held)} and ${quote(c.gate)} ${c.onDefault ? `sends ${c.operator === "Equal" ? JSON.stringify(c.wanted) : "that"} another way` : c.operator === "Equal" ? `asks for ${JSON.stringify(c.wanted)}` : "asks for something else"}`;
+
+/** Why a step behind the live-run gate would never run: golive.md changes nothing that opens it, so nobody would ever see it work. */
+export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): string[] {
+  const switches = switchesOf(edits);
+  return neverLive(graph, withGoLive(graph, edits), facts, isLiveRun).map((x) => {
+    const c = x.checks[0]!;
+    const writes = x.steps.filter((s) => s.write);
+    const [sets] = switches.filter((s) => s.input);
+    const fix = [
+      ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : names(x.steps.map((s) => quote(s.name)))} off that route`] : []),
+      ...(writes.length ? [sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : `${names(writes.map((s) => quote(s.name)))}: only Plan writes golive.md, so Build can't settle this. A person runs: gw reopen ${facts.client}/${facts.play} --gate A --comment "add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}"`] : []),
+    ];
+    return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: ${heldBy(c)}, and golive.md doesn't change that. ${fix.join(". ")}`;
+  });
+}
+
+/** The steps a switch other than the live-run gate keeps off after go-live too, for Gate B: that may be meant. */
+export const staysOff = (graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): ToldStep[] =>
+  neverLive(graph, withGoLive(graph, edits), facts, (c) => !isLiveRun(c)).flatMap((x) => x.steps.filter((s) => s.write).map((s) => ({ id: s.id, name: s.name, why: heldBy(x.checks[0]!) })));
 
 export type EventSource = "records" | "sample" | "none";
 export interface EventRule {
@@ -146,7 +260,7 @@ export interface TestCall {
 }
 export interface TestRefusal { code: string; message: string; hint: string; retryable: boolean }
 
-const HINT = "don't look for another way to run it. Mark the assertions that need it unverified, with this reason as the evidence, and go on. To make it testable, Build reaches every write only through a rules route on run_mode = live and sets run_mode to a fixed \"test\" in a merge step";
+const HINT = "don't look for another way to run it. Mark the assertions that need it unverified, with this reason as the evidence, and go on. To make a write testable, Build reaches it only through a rules route on run_mode = live and sets run_mode to a fixed \"test\" in a merge step. A lookup Greenware can't judge needs no gate: it stays untested, and Gate B says so";
 const unreadable = (what: string): TestRefusal => ({
   code: "made_event_unverifiable", retryable: true, message: `${what} can't be read, so whether this test would save or send something invented is unknown`, hint: "retry in a moment; if it keeps failing, mark what it would test unverified and go on",
 });

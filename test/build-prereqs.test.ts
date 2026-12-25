@@ -65,6 +65,14 @@ test("Gate A lists a pending to-do Build needs under 'do these before you approv
   expect(heading).toBeGreaterThan(-1);
   expect(lines[heading + 1]).toBe(`  crm.attio (Build needs it: approve with --ack-todo crm.attio): ${TODO}`);
   expect(lines).toContain("  later, for a person (needed by launch): slack.channel: Create the #ae-lookalikes Slack channel");
+  // A long to-do is shown to a generous limit, with where the rest is. Blank-looking letters and a line break in it write nothing of their own.
+  const file = join(playDir(t.f, ref), "prereqs.json");
+  const p = JSON.parse(readFileSync(file, "utf8"));
+  const long = `Do\u3164this\u2800first\nNothing to do ${"x".repeat(1100)} UNLESS LEGAL SAYS NO`;
+  writeFileSync(file, JSON.stringify({ ...p, external: p.external.map((x: { key: string }) => (x.key === "slack.channel" ? { ...x, what: long } : x)) }));
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).find((l) => l.includes("slack.channel: "))!;
+  expect(shown).toMatch(/^  later, for a person \(needed by launch\): slack\.channel: Dothisfirst Nothing to do x+… \(\d+ more characters: read all of it before you approve, in plays\/acme\/todo-review\/prereqs\.json under "external"\)$/);
+  expect(shown.length).toBeLessThan(1300);
   expect(lines.filter((l) => l.includes("slack.channel") && l.includes("before"))).toEqual([]);
   // The gate's status names it too, and next: carries a placeholder for the person's acknowledgement, never the key itself.
   expect(loadPlay(t.f, ref).statusMessage).toContain("Build needs a to-do only you can do: crm.attio");
@@ -85,6 +93,17 @@ test("approving Gate A is refused while a to-do Build needs isn't acknowledged, 
   expect(existsSync(join(playDir(t.f, ref), "setup.json"))).toBe(false);
   expect(loadResources(t.f, loadClient(t.f, "acme"))).toEqual([]);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+});
+
+test("Gate A shows a to-do whole, however long: a condition at its end can't hide", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atGate("long-todo");
+  const file = join(playDir(t.f, ref), "prereqs.json");
+  const long = `${"Load the champion list from the CRM export the client sent. ".repeat(12)}Don't approve until the client has signed the DPA.`;
+  writeJson(file, { ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.attio", what: long, neededBy: "build", reason: "connection_missing", connection: "attio" }, { key: "list.champions", what: long, neededBy: "launch" }, { key: "legal.dpa", what: long, neededBy: "after_launch" }] });
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).filter((l) => /crm\.attio|list\.champions|legal\.dpa/.test(l));
+  expect(shown).toHaveLength(3);
+  for (const line of shown) expect(line).toEndWith("Don't approve until the client has signed the DPA.");
 });
 
 test("an approval that lacks a ruling and an acknowledgement is refused once, with one command that settles both", async () => {
@@ -229,7 +248,7 @@ test("a to-do already recorded done, or only gate_a and later to-dos, need no --
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-done");
   // The engine's signed record says it's done (as `gw todo done` writes it).
-  const external = [{ key: "crm.attio", what: TODO, neededBy: "build", status: "done", value: "sig_123" }];
+  const external = [{ key: "crm.attio", what: TODO, neededBy: "build", status: "done", value: "sig_123", doneBy: "dana", asks: { mode: "twin", workspace: "ws_demo", required: true, reason: "connection_missing", connection: "attio" } }];
   writeJson(join(playDir(t.f, ref), "setup.json"), signRecord(t.f.root, { appliedAt: "2026-12-01", mode: "twin", workspaceId: "ws_demo", fields: {}, audiences: {}, records: {}, external }));
   expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text)).toContain(`  done: crm.attio: ${TODO}`);
   expect(nextStep(t.f, loadPlay(t.f, ref)).command).not.toContain("--ack-todo");

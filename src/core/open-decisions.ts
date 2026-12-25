@@ -34,8 +34,12 @@ const isId = (mark: string | null): boolean => /^[QU]/.test(mark ?? "");
 
 /** Heads the planner's questions in a gate's feedback file, under the person's rulings. */
 export const QUESTIONS_HEADING = "## Which question each number is";
-/** A feedback file without the planner's questions, for a check on what the person themselves named. */
-export const personsWords = (feedback: string): string => {
+/**
+ * A feedback file without the planner's questions, for a check on what the person themselves named. Only the file an
+ * approval's rulings go in has them; in any other, the same heading is something the person wrote.
+ */
+export const personsWords = (name: string, feedback: string): string => {
+  if (!name.startsWith("gate-A-rulings-")) return feedback;
   const at = feedback.lastIndexOf(`\n${QUESTIONS_HEADING}\n`);
   return at < 0 ? feedback : feedback.slice(0, at);
 };
