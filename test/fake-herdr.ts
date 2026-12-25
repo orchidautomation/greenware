@@ -8,6 +8,11 @@
 //   "version": "<x.y.z>" (what `--version` prints, as "herdr x.y.z"; without it, nothing),
 //   "serverVersion": "<x.y.z>" (the running server's version: `status server` prints it, and `plugin link` checks it; defaults to "version"),
 //   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
+//   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
+//     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
+//   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
+//   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
+//   "failPrompt" / "failWaitedPrompt": "<code>" (what `agent prompt` answers without, and with, --wait),
 //   "foreground": {"<pane id>": [["argv0", "arg", ...], ...]} (what `pane process-info` reports; without it the command is unknown)}
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 
@@ -26,13 +31,44 @@ const err = (code: string) => {
 const next = () => ++state.n;
 const save = () => writeFileSync(statePath, JSON.stringify(state));
 // Panes remember their tab (a split joins its target's), so closing a tab closes its panes and the agents in them.
-const pane = (id: string) => ({ pane_id: id, tab_id: state.paneTab?.[id] ?? "w1:t1", workspace_id: "w1", agent_status: "unknown" });
+const tabOf = (id: string): string => state.paneTab?.[id] ?? script.restored?.[id]?.tab ?? "w1:t1";
+const label = (id: string) => state.paneLabels?.[id] ?? script.restored?.[id]?.label;
+// The focus is the server's, one pane in the whole session; a tab has it when one of its panes does.
+const focus = (): string | undefined => state.focus ?? script.focus;
+const pane = (id: string) => ({ pane_id: id, tab_id: tabOf(id), workspace_id: tabOf(id).split(":")[0], agent_status: "unknown", focused: focus() === id, ...(label(id) ? { label: label(id) } : {}) });
+/** A tab's panes from left to right (top to bottom), so a test can see where a pane ended up. */
+const row = (tab: string): string[] => ((state.rows ??= {})[tab] ??= []);
+const putAfter = (id: string, target: string | undefined, tab: string) => {
+  for (const r of Object.values(state.rows ?? {}) as string[][]) if (r.includes(id)) r.splice(r.indexOf(id), 1);
+  const r = row(tab);
+  if (target && !r.includes(target)) r.push(target);
+  r.splice(target ? r.indexOf(target) + 1 : r.length, 0, id);
+};
+const agentAt = (id: string) => Object.entries(state.agents).find(([, p]) => p === id)?.[0];
+const screen = (name: string | undefined): string => (name && (script.screens?.[name] ?? script.screens?.["*"])) || "ready";
+// The prompt box as Claude Code draws it: its own suggestion is dim behind an inverse cursor, a person's text is plain.
+const BOX: Record<string, [text: string, ansi: string]> = {
+  ready: ["❯ ", "❯\u00a0\x1b[7m \x1b[0m"],
+  working: ["❯ ", "❯\u00a0\x1b[7m \x1b[0m"],
+  draft: ["❯ hold on, first", "❯\u00a0hold on, first\x1b[7m \x1b[0m"],
+  suggested: ['❯ Try "fix the plan"', '❯\u00a0\x1b[7mT\x1b[0m\x1b[2mry "fix the plan"\x1b[0m'],
+};
+const SCREEN: Record<string, string> = {
+  asking: "Bash command\n  gw approve acme/p-01 --gate A\nDo you want to proceed?\n❯ 1. Yes\n  2. No",
+  trust: "Quick safety check: Is this a project you created or one you trust?\n❯ 1. Yes, I trust this folder",
+  setup: "Select login method:\n❯ 1. Claude account with subscription",
+  other: "",
+};
+const screenText = (name: string, ansi: boolean) => BOX[screen(name)]?.[ansi ? 1 : 0] ?? SCREEN[screen(name)] ?? "";
 const place = (id: string, tab: string | undefined) => {
-  if (tab) state.paneTab = { ...(state.paneTab ?? {}), [id]: tab };
+  if (!tab) return;
+  state.paneTab = { ...(state.paneTab ?? {}), [id]: tab };
+  row(tab).push(id);
 };
 const gone = (id: string) => script.gonePanes?.includes(id) || state.gone?.includes(id);
 const closePane = (id: string) => {
   state.gone = [...(state.gone ?? []), id];
+  for (const r of Object.values(state.rows ?? {}) as string[][]) if (r.includes(id)) r.splice(r.indexOf(id), 1);
   for (const [name, p] of Object.entries(state.agents)) if (p === id) delete state.agents[name];
 };
 const [a, b] = args;
@@ -53,27 +89,34 @@ else if (a === "plugin" && b === "link" && serverVersion && script.minPluginVers
 else if (a === "workspace" && b === "create") {
   const id = `w${next()}`;
   state.labels = { ...(state.labels ?? {}), [id]: args[args.indexOf("--label") + 1] };
-  out({ workspace: { workspace_id: id, label: state.labels[id] }, root_pane: pane(`w1:p${next()}`) });
+  const root = `${id}:p${next()}`;
+  place(root, `${id}:t1`);
+  state.tabs = { ...(state.tabs ?? {}), [`${id}:t1`]: "1" };
+  out({ workspace: { workspace_id: id, label: state.labels[id] }, root_pane: pane(root) });
 } else if (a === "workspace" && b === "get") {
   // Workspaces this fake created keep their label; "workspaces" in the script are ones someone else owns.
   const label = state.labels?.[args[2]!] ?? script.workspaces?.[args[2]!];
   if (script.workspaces && label === undefined) err("workspace_not_found");
   else out({ workspace: { workspace_id: args[2], label: label ?? `gw:${args[2]}` } });
 }
-else if (a === "tab" && b === "list") out({ tabs: (script.tabList ?? []).map((t: Record<string, unknown>) => ({ workspace_id: args[args.indexOf("--workspace") + 1], focused: false, pane_count: 1, agent_status: "unknown", ...t })) });
+else if (a === "tab" && b === "list") out({ tabs: (script.tabList ?? Object.entries({ ...(script.tabs ?? {}), ...(state.tabs ?? {}) }).filter(([id]) => id.split(":")[0] === args[args.indexOf("--workspace") + 1]).map(([id, label]) => ({ tab_id: id, label }))).map((t: Record<string, unknown>) => ({ workspace_id: args[args.indexOf("--workspace") + 1], focused: false, pane_count: 1, agent_status: "unknown", ...t })) });
 else if (a === "tab" && b === "create") {
-  const id = `w1:t${next()}`;
+  const ws = args[args.indexOf("--workspace") + 1]!;
+  const id = `${ws}:t${next()}`;
   state.tabs = { ...(state.tabs ?? {}), [id]: args[args.indexOf("--label") + 1] };
-  const root = `w1:p${next()}`;
+  const root = `${ws}:p${next()}`;
   place(root, id);
   out({ tab: { tab_id: id, label: state.tabs[id] }, root_pane: pane(root) });
 } else if (a === "tab" && b === "get") {
   // Tabs this fake created keep their label; "tabs" in the script are ones already open (someone else's, or a play's from before).
   const label = state.tabs?.[args[2]!] ?? script.tabs?.[args[2]!];
   if (label === undefined) err("tab_not_found");
-  else out({ tab: { tab_id: args[2], label } });
+  else out({ tab: { tab_id: args[2], label, focused: Boolean(focus()) && !gone(focus()!) && tabOf(focus()!) === args[2] } });
 }
-else if (a === "tab" && b === "close") {
+else if (a === "tab" && b === "rename") {
+  state.tabs = { ...(state.tabs ?? {}), [args[2]!]: args[3] };
+  console.log("");
+} else if (a === "tab" && b === "close") {
   for (const [p, t] of Object.entries(state.paneTab ?? {})) if (t === args[2]) closePane(p);
   delete state.tabs?.[args[2]!];
   console.log("");
@@ -82,23 +125,62 @@ else if (a === "tab" && b === "close") {
   console.log("");
 } else if (a === "pane" && b === "get" && gone(args[2]!)) err("pane_not_found");
 else if (a === "pane" && b === "get") out({ pane: pane(args[2]!) });
-else if (a === "pane" && b === "process-info") {
+else if (a === "pane" && b === "list") {
+  const ids = [...new Set([...Object.keys(state.paneTab ?? {}), ...Object.keys(script.restored ?? {})])].filter((id) => !gone(id));
+  const ws = args[args.indexOf("--workspace") + 1];
+  out({ panes: ids.map(pane).filter((p) => !args.includes("--workspace") || p.workspace_id === ws), type: "pane_list" });
+} else if (a === "pane" && b === "rename") {
+  state.paneLabels = { ...(state.paneLabels ?? {}), [args[2]!]: args[3] };
+  console.log("");
+} else if (a === "pane" && b === "move") {
+  // A pane never moves within its tab, and --no-focus leaves the person where they are.
+  const id = args[2]!;
+  const to = args.includes("--new-tab") ? `${tabOf(id).split(":")[0]}:t${next()}` : args[args.indexOf("--tab") + 1]!;
+  if (gone(id)) err("pane_not_found");
+  else if (tabOf(id) === to) out({ changed: false, reason: "same_tab" });
+  else {
+    state.paneTab = { ...(state.paneTab ?? {}), [id]: to };
+    putAfter(id, args.includes("--target-pane") ? args[args.indexOf("--target-pane") + 1] : undefined, to);
+    if (!args.includes("--no-focus")) state.focus = id;
+    out({ changed: true, pane: pane(id) });
+  }
+} else if (a === "pane" && b === "process-info") {
   // "foreground": {"<pane id>": [[argv...], ...]} answers like Herdr 0.9.5; without it, like an older Herdr that lacks the command.
   const id = args[args.indexOf("--pane") + 1]!;
   if (!script.foreground) err("unknown_command");
-  else out({ process_info: { pane_id: id, foreground_processes: (script.foreground[id] ?? []).map((argv: string[], i: number) => ({ pid: 100 + i, name: argv[0]!.split("/").pop(), argv0: argv[0], argv })) }, type: "pane_process_info" });
-} else if (a === "pane" && b === "read") console.log(script.paneText ?? "$ ");
+  else out({ process_info: { pane_id: id, ...(script.shellPids?.[id] ? { shell_pid: script.shellPids[id] } : {}), foreground_processes: (script.foreground[id] ?? []).map((argv: string[], i: number) => ({ pid: i === 0 && script.shellPids?.[id] ? script.shellPids[id] : 100 + i, name: argv[0]!.split("/").pop(), argv0: argv[0], argv })) }, type: "pane_process_info" });
+} else if (a === "pane" && b === "read") {
+  const at = agentAt(args[2]!);
+  console.log(script.paneTexts?.[args[2]!] ?? script.paneText ?? (at && script.screens ? screenText(at, args.includes("ansi")) : "$ "));
+}
 else if (a === "pane" && b === "split") {
-  const id = `w1:p${next()}`;
-  place(id, state.paneTab?.[args[2]!]);
+  const from = args[2]!;
+  const id = `${tabOf(from).split(":")[0]}:p${next()}`;
+  state.paneTab = { ...(state.paneTab ?? {}), [id]: tabOf(from) };
+  putAfter(id, from, tabOf(from));
   out({ pane: pane(id) });
 }
-else if (a === "pane" && b === "swap") out({ type: "ok" });
+// Real Herdr takes the person's focus to the swapped panes, wherever they were (ORCHID-781).
+else if (a === "pane" && b === "swap") {
+  state.focus = args[args.indexOf("--source-pane") + 1] ?? args[2];
+  out({ type: "ok" });
+}
+else if (a === "agent" && b === "explain") {
+  const name = args[2] ?? "";
+  if (!state.agents[name]) err("agent_not_found");
+  else {
+    // Herdr calls Claude's first-run screens idle too: only the prompt box's own rule tells them apart.
+    const box = BOX[screen(name)];
+    console.log(JSON.stringify({ state: screen(name) === "asking" || screen(name) === "trust" ? "blocked" : screen(name) === "working" ? "working" : "idle", evaluated_rules: [{ region: "prompt_box_body", state: "idle", matched: Boolean(box), evidence: { region_preview: box?.[0] ?? "" } }] }));
+  }
+}
 else if (a === "agent" && b === "get") {
   const p = state.agents[args[2] ?? ""];
   if (p) out({ agent: { name: args[2], agent_status: "idle", pane_id: p } });
   else err("agent_not_found");
 } else if (a === "agent" && b === "start" && script.failStartPrefix && args[2]?.startsWith(script.failStartPrefix)) err("agent_start_failed");
+else if (a === "agent" && b === "prompt" && !args.includes("--wait") && (screen(args[2]) === "asking" || screen(args[2]) === "trust")) err("agent_blocked");
+else if (a === "agent" && b === "prompt" && !args.includes("--wait") && script.failPrompt) err(script.failPrompt);
 else if (a === "agent" && b === "prompt" && !args.includes("--wait")) out({ agent: { name: args[2], agent_status: "working", pane_id: state.agents[args[2] ?? ""] ?? "w1:p9" } });
 else if (a === "agent" && b === "start") {
   if (script.startUntilFile) {
@@ -113,7 +195,8 @@ else if (a === "agent" && b === "start") {
   else if (state.starts <= (script.inputFailedStarts ?? 0)) err("agent_start_input_failed");
   else if (script.startNotReady && state.starts === (script.busyStarts ?? 0) + 1) err("agent_not_ready");
   else out({ agent: { name: args[2], agent_status: "idle", pane_id: "w1:p9" } });
-} else if (a === "agent" && b === "prompt") {
+} else if (a === "agent" && b === "prompt" && script.failWaitedPrompt) err(script.failWaitedPrompt);
+else if (a === "agent" && b === "prompt") {
   const statuses: string[] = script.promptStatus ?? ["done"];
   const s = statuses[Math.min(state.prompts, statuses.length - 1)];
   state.prompts++;

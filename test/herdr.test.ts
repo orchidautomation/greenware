@@ -183,11 +183,16 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
     process.env.FAKE_HERDR_CWD = playDir(t.f, play);
-    const { herdr, calls } = fake({ startNotReady: true, promptStatus: ["blocked", "done"], onPrompt: `cp "${decompose}"/* .` });
-    const next = await advance(t.f, play, { runner: new HerdrRunner(herdr), maxSteps: 1 });
+    const at = { startNotReady: true, promptStatus: ["blocked", "done"], onPrompt: `cp "${decompose}"/* .` };
+    const { herdr, calls } = fake({ ...at, screens: { "*": "asking" } });
+    const run = advance(t.f, play, { runner: new HerdrRunner(herdr, 50), maxSteps: 1 });
+    await until(() => loadPlay(t.f, play).attention === "Claude Code needs you in the stage pane");
+    expect(calls().some((x) => x[0] === "agent" && x[1] === "prompt")).toBe(false); // nothing typed at a prompt
+    process.env.FAKE_HERDR_SCRIPT = JSON.stringify(at); // the person answers it
+    const next = await run;
     expect(next.stage).toBe("clarify");
     expect(next.attention).toBeUndefined(); // cleared after the human unblocked it
-    expect(calls().filter((x) => x[0] === "agent" && x[1] === "wait").length).toBeGreaterThanOrEqual(2);
+    expect(calls().filter((x) => x[0] === "agent" && x[1] === "wait")).toHaveLength(1);
     const notes = readFileSync(join(playDir(t.f, play), "events.jsonl"), "utf8");
     expect(notes).toContain("Claude Code needs you in the stage pane");
   });
@@ -447,7 +452,12 @@ describe("the maestro (a pane you talk to about the play)", () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     const { herdr, calls } = fake();
-    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 6, intervalMs: 5, render: () => {} });
+    // The questions come after the introduction, as they do when a stage takes minutes (one that waits covers them itself).
+    const later: typeof advance = async (...a) => {
+      await until(() => calls().some((x) => x[0] === "agent" && x[1] === "prompt"));
+      return advance(...a);
+    };
+    await runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 60, intervalMs: 20, render: () => {}, advance: later });
     expect(loadPlay(t.f, play).status).toBe("waiting_human"); // scripted Decompose + Clarify ran
     const c = calls();
     const name = maestroName(play);
@@ -461,7 +471,9 @@ describe("the maestro (a pane you talk to about the play)", () => {
     const path = c.findIndex((x) => x[0] === "pane" && x[1] === "run" && x[2] === maestroPaneId && x[3] === shimExportCommand(t.f));
     expect(path).toBeGreaterThan(-1);
     expect(path).toBeLessThan(c.indexOf(starts[0]!));
-    expect(c).toContainEqual(["pane", "swap", "--source-pane", "w1:p1", "--target-pane", maestroPaneId]); // maestro moved to the left
+    // The viewer moves to the maestro's right, never by a swap, which takes the person's focus (ORCHID-781).
+    expect(c.find((x) => x[0] === "pane" && x[1] === "move" && x.includes("--target-pane"))).toEqual(["pane", "move", "w1:p1", "--tab", "w1:t1", "--split", "right", "--target-pane", maestroPaneId, "--ratio", "0.45", "--no-focus"]);
+    expect(c.some((x) => x[0] === "pane" && x[1] === "swap")).toBe(false);
     const sent = c.filter((x) => x[0] === "agent" && x[1] === "prompt" && x[2] === name).map((x) => x[3]!);
     expect(sent[0]).toContain("Introduce yourself");
     const questionMessages = sent.filter((x) => x.includes(`gw questions acme/${play.id}`));

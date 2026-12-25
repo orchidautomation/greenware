@@ -1,0 +1,439 @@
+/**
+ * ORCHID-781: a person keeps Herdr open for days, restarts it, closes tabs and switches clients, and every window still
+ * shows the right play, client and state. Herdr is the stand-in (test/fake-herdr.ts), which answers as a real 0.9.5 did:
+ * Claude's sign-in screen reads idle, a prompt refuses a message, a swap moves the focus, a restart leaves plain shells.
+ */
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { join } from "node:path";
+import { acquireLease } from "../src/core/lease.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
+import type { PlayState } from "../src/core/schemas.ts";
+import { type ClaudeScreen, claudeScreen, onlySuggested } from "../src/herdr/claude-ready.ts";
+import { Herdr } from "../src/herdr/cli.ts";
+import { restoreBoards } from "../src/herdr/commands.ts";
+import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, openClientBoard } from "../src/herdr/layout.ts";
+import { ensureMaestro, maestroName } from "../src/herdr/maestro.ts";
+import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
+import { backAtPrompt, bareShell, onlyPrompt, paneUse, typedSince } from "../src/herdr/pane-use.ts";
+import { ChromeReporter } from "../src/herdr/reporter.ts";
+import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
+import { HerdrRunner } from "../src/runner/herdr.ts";
+import type { StageContext, StageRunResult } from "../src/runner/types.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+setDefaultTimeout(60_000);
+
+const FAKE = join(import.meta.dir, "fake-herdr.ts");
+let t: TempFactory;
+let ref: PlayRef;
+let log: string;
+const shells: { kill: () => void }[] = [];
+beforeEach(() => {
+  t = tempFactory();
+  ref = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-01" });
+  log = join(t.f.root, "herdr-calls.log");
+  writeFileSync(log, "");
+  process.env.FAKE_HERDR_LOG = log;
+  script({});
+});
+afterEach(() => {
+  delete process.env.HERDR_SOCKET_PATH;
+  for (const s of shells.splice(0)) s.kill();
+  t?.cleanup();
+});
+
+const script = (s: Record<string, unknown>) => (process.env.FAKE_HERDR_SCRIPT = JSON.stringify(s));
+const herdr = () => new Herdr({ bin: FAKE });
+const calls = () => readFileSync(log, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as string[]);
+const of = (a: string, b: string) => calls().filter((c) => c[0] === a && c[1] === b);
+/** What was typed into Claude, first line only. */
+const told = () => of("agent", "prompt").map((c) => c[3]!.split("\n")[0]!);
+const set = (patch: Partial<PlayState>) => savePlay(t.f, { ...loadPlay(t.f, ref), ...patch });
+const notes = () => readEvents(t.f, ref).filter((e) => e.type === "note").map((e) => e.data as Record<string, unknown>);
+async function until(what: () => boolean, ms = 15_000) {
+  for (const end = Date.now() + ms; !what(); ) {
+    if (Date.now() > end) throw new Error("waited too long");
+    await Bun.sleep(20);
+  }
+}
+
+/** A real interactive shell at its prompt in a terminal of its own, as Herdr leaves one in a pane after a restart. */
+async function shell(): Promise<{ pid: number; type: (s: string) => void }> {
+  let seen = "";
+  const proc = Bun.spawn(["bash", "--norc", "--noprofile", "-i"], { env: { ...process.env, PS1: "$ " }, terminal: { cols: 80, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
+  shells.push({ kill: () => proc.kill(9) });
+  await until(() => seen.includes("$ "));
+  return { pid: proc.pid, type: (s) => proc.terminal!.write(s) };
+}
+/** The person typed in it, long after it started (only the terminal's read time says so). */
+const typedIn = (pid: number) => utimesSync(readlinkSync(`/proc/${pid}/fd/0`), new Date(Date.now() + 60_000), new Date());
+const linux = existsSync("/proc/self/stat");
+
+/** Run the play's window for `ticks` looks; `at` runs before a look. */
+const drive = (h: Herdr, paneId: string, ticks: number, at: Record<number, () => void> = {}, screens: string[] = []) => {
+  let n = 0;
+  return runWatch(t.f, ref, {
+    drive: true,
+    herdr: h,
+    paneId,
+    maxTicks: ticks,
+    get intervalMs() {
+      at[++n]?.();
+      return 1;
+    },
+    render: (s) => void screens.push(s),
+  });
+};
+
+describe("the maestro's news", () => {
+  test("held at a permission prompt, and only the news that is still true goes out once it's answered", async () => {
+    set({ stage: "gate_a", status: "gate" });
+    const name = maestroName(ref);
+    const h = herdr();
+    writeMaestroRecord(t.f, ref, { pane: "w1:pM", introDue: false, told: null });
+    const at = (screen: string) => script({ agents: { [name]: "w1:pM" }, screens: { [name]: screen } });
+    at("asking");
+    const screens: string[] = [];
+    await drive(h, "w1:p1", 24, { 8: () => void set({ stage: "gate_b", status: "gate" }), 14: () => at("ready") }, screens);
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toContain("reached Gate B");
+    expect(screens.some((s) => s.includes("The maestro has news waiting: answer the question in its pane"))).toBe(true);
+    expect(screens.at(-1)).not.toContain("news waiting");
+    // A viewer that starts again repeats nothing.
+    await drive(h, "w1:p1", 6);
+    expect(told()).toHaveLength(1);
+    // Nor does it lose what came while it was away.
+    set({ status: "stopped", statusMessage: "Stopped by a test" });
+    await drive(h, "w1:p1", 6);
+    expect(told()).toHaveLength(2);
+    expect(told()[1]).toContain("is stopped");
+  });
+
+  test("nothing is typed into Claude's sign-in, theme or trust screen, nor over the person's own text; the window says why", async () => {
+    set({ stage: "gate_a", status: "gate" });
+    const play = ensurePlayTab(t.f, herdr(), ref);
+    for (const [screen, says] of [["setup", "Claude Code needs you to sign in"], ["trust", "asks whether you trust"], ["draft", "send or clear what you typed"]] as const) {
+      script({ screens: { "*": screen } });
+      const screens: string[] = [];
+      await drive(herdr(), play.herdr.viewerPaneId!, 5, {}, screens);
+      expect(told()).toEqual([]);
+      expect(screens.join("\n").replace(/\s+/g, " ")).toContain(says);
+    }
+    script({ screens: { "*": "suggested" } });
+    await drive(herdr(), play.herdr.viewerPaneId!, 5);
+    expect(told()).toHaveLength(1); // the introduction, which covers the gate it opened at
+    expect(told()[0]).toContain("Introduce yourself");
+  });
+
+  test("while Claude isn't signed in, the play's row in Herdr says the person is needed", async () => {
+    t.f.config.herdr.maestro = true;
+    set({ stage: "document", status: "done" }); // idle by itself
+    const play = ensurePlayTab(t.f, herdr(), ref);
+    script({ screens: { "*": "setup" } });
+    await drive(herdr(), play.herdr.viewerPaneId!, 5);
+    const reported = of("pane", "report-agent").map((c) => [c[c.indexOf("--state") + 1], c[c.indexOf("--message") + 1]]);
+    expect(reported.at(-1)![0]).toBe("blocked");
+    expect(reported.at(-1)![1]).toContain("sign in");
+  });
+
+  test("a message Herdr keeps failing on is given up and noted; later news still goes out", async () => {
+    set({ stage: "gate_a", status: "gate" });
+    writeMaestroRecord(t.f, ref, { pane: "w1:pM", introDue: false, told: null });
+    const agents = { [maestroName(ref)]: "w1:pM" };
+    script({ agents, failPrompt: "agent_prompt_stalled" });
+    await drive(herdr(), "w1:p1", 16);
+    expect(told()).toHaveLength(3);
+    expect(notes().filter((n) => n.maestro === "not told")).toHaveLength(1);
+    script({ agents });
+    set({ stage: "gate_b", status: "gate" });
+    await drive(herdr(), "w1:p1", 4);
+    expect(told().at(-1)).toContain("reached Gate B");
+  });
+
+  test("while news waits, the maestro is looked at over the socket: no process starts and no file is read", async () => {
+    set({ stage: "gate_a", status: "gate" });
+    const name = maestroName(ref);
+    script({ agents: { [name]: "w1:pM" } });
+    writeMaestroRecord(t.f, ref, { pane: "w1:pM", introDue: false, told: null });
+    const asked: string[] = [];
+    const sock = join(t.f.root, "h.sock");
+    const answers: Record<string, unknown> = {
+      "agent.explain": { explain: { state: "blocked", evaluated_rules: [] } },
+      "pane.read": { read: { text: "Do you want to proceed?" } },
+      "pane.get": { pane: { pane_id: "w1:p1", tab_id: "w1:t1", focused: false } },
+      "tab.get": { tab: { tab_id: "w1:t1", focused: false } },
+    };
+    const server = createServer((c) => c.on("data", (d) => {
+      const { method } = JSON.parse(String(d)) as { method: string };
+      asked.push(method);
+      c.end(`${JSON.stringify({ id: "x", result: answers[method] ?? {} })}\n`);
+    }));
+    await new Promise<void>((r) => server.listen(sock, r));
+    process.env.HERDR_SOCKET_PATH = sock;
+    try {
+      let early = 0;
+      await drive(herdr(), "w1:p1", 40, { 10: () => void (early = calls().length) });
+      expect(calls().length).toBe(early);
+      expect(asked.filter((m) => m === "agent.explain").length).toBeGreaterThan(5);
+      expect(told()).toEqual([]);
+    } finally {
+      server.close();
+    }
+  });
+});
+
+test("what a Claude pane shows, from Herdr's rules and its screen", async () => {
+  script({ agents: { a: "w1:p5" } });
+  const seen: Record<string, ClaudeScreen> = {};
+  for (const s of ["ready", "working", "suggested", "draft", "asking", "trust", "setup", "other"]) {
+    script({ agents: { a: "w1:p5" }, screens: { a: s } });
+    seen[s] = await claudeScreen(herdr(), "a", "w1:p5");
+  }
+  expect(seen).toEqual({ ready: "ready", working: "ready", suggested: "ready", draft: "draft", asking: "asking", trust: "trust", setup: "setup", other: "other" });
+  expect(await claudeScreen(herdr(), "nobody", "w1:p5")).toBe("gone");
+  // Dim text that isn't behind Claude's cursor, and colors whose numbers look like styles, are a person's.
+  expect(onlySuggested("❯ \x1b[38;2;2;2;2mhello\x1b[0m\x1b[7m \x1b[0m")).toBe(false);
+  expect(onlySuggested("no prompt here")).toBe(false);
+});
+
+describe("a shell gw made, and whether anybody uses it", () => {
+  test("the prompt it started at, and the prompt it is back at", () => {
+    expect(["$ \n\n", "Last login: today\nme@box ~ %\n", "~/x\n❯ \n"].map(onlyPrompt)).toEqual([true, true, true]);
+    expect(["", "$ ls", "$ ls\na b\n$ \n", "Password:"].map(onlyPrompt)).toEqual([false, false, false, false]);
+    const c = "'/f/gw' board --client 'acme'";
+    expect(backAtPrompt(`$ ${c}\nbye\n$ \n`, c)).toBe(true);
+    expect([`$ ${c}\n`, `$ ${c}\nbye\n$ ls\nx\n$ \n`, `$ ${c}\nbye\n$ rm -rf`, "$ \n"].map((s) => backAtPrompt(s, c))).toEqual([false, false, false, false]);
+    expect([["-zsh"], ["bash", "-l"], ["bash", "deploy.sh"], ["sh", "-c", "read x"], ["vim"]].map((argv) => bareShell({ name: "", argv }))).toEqual([true, true, false, false, false]);
+  });
+
+  test.if(linux)("a real one: unused until somebody types in it or leaves something running", async () => {
+    const s = await shell();
+    const h = herdr();
+    const pane = "w1:p7";
+    const at = (text: string) => script({ restored: { [pane]: { tab: "w1:t2" } }, foreground: { [pane]: [["bash", "-i"]] }, shellPids: { [pane]: s.pid }, paneTexts: { [pane]: text } });
+    at("$ ");
+    expect(typedSince(s.pid)).toBe(false);
+    expect(paneUse(h, pane)).toBe("unused");
+    at("$ half a comm");
+    expect(paneUse(h, pane)).toBe("in_use");
+    at("$ ");
+    typedIn(s.pid);
+    expect(typedSince(s.pid)).toBe(true);
+    expect(paneUse(h, pane)).toBe("in_use");
+    const busy = await shell();
+    busy.type("sleep 30 &\n");
+    script({ restored: { [pane]: { tab: "w1:t2" } }, foreground: { [pane]: [["bash", "-i"]] }, shellPids: { [pane]: busy.pid }, paneTexts: { [pane]: "$ " } });
+    await until(() => paneUse(h, pane) === "in_use");
+    script({ gonePanes: [pane] });
+    expect(paneUse(h, pane)).toBe("gone");
+  });
+
+  test("a Herdr that can't say what runs there counts as in use", () => {
+    script({ restored: { "w1:p7": { tab: "w1:t2" } }, paneTexts: { "w1:p7": "$ " } });
+    expect(paneUse(herdr(), "w1:p7")).toBe("in_use");
+  });
+});
+
+describe("after a Herdr restart", () => {
+  /** The play's tab as a restart leaves it: every pane a shell, the maestro's still titled. */
+  const restored = (pid: number, old: string, more: Record<string, unknown> = {}) => {
+    const play = loadPlay(t.f, ref);
+    return { restored: { [play.herdr.viewerPaneId!]: { tab: play.herdr.tabId! }, [old]: { tab: play.herdr.tabId!, label: "maestro · Gate A review" } }, foreground: { [old]: [["bash", "-i"]] }, shellPids: { [old]: pid }, paneTexts: { [old]: "$ " }, ...more };
+  };
+  const inTab = () => {
+    const p = loadPlay(t.f, ref);
+    return herdr().paneList(p.herdr.workspaceId!).filter((x) => x.tab_id === p.herdr.tabId).map((x) => x.pane_id);
+  };
+
+  test.if(linux)("the old maestro's shell is closed, so the tab keeps two panes however often Herdr restarts", async () => {
+    const s = await shell();
+    let play = ensurePlayTab(t.f, herdr(), ref);
+    writeMaestroRecord(t.f, ref, { pane: "w1:p90", introDue: false, told: null });
+    script(restored(s.pid, "w1:p90"));
+    const m = await ensureMaestro(t.f, herdr(), play, play.herdr.viewerPaneId!);
+    expect(of("pane", "close").map((c) => c[2])).toEqual(["w1:p90"]);
+    expect(inTab().sort()).toEqual([play.herdr.viewerPaneId!, m.paneId].sort());
+    expect(readMaestroRecord(t.f, ref)).toEqual({ pane: m.paneId, introDue: true, told: null });
+    play = loadPlay(t.f, ref);
+  });
+
+  test.if(linux)("one somebody typed in, one gw has no record of, and one without gw's title all stay, and the play says so", async () => {
+    const s = await shell();
+    typedIn(s.pid);
+    const play = ensurePlayTab(t.f, herdr(), ref);
+    writeMaestroRecord(t.f, ref, { pane: "w1:p90", introDue: false, told: null });
+    script(restored(s.pid, "w1:p90"));
+    await ensureMaestro(t.f, herdr(), play, play.herdr.viewerPaneId!, { oldPaneWaitMs: 1 });
+    expect(of("pane", "close")).toEqual([]);
+    expect(notes().find((n) => n.maestro === "left an old pane")!.panes).toEqual(["w1:p90"]);
+    expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 })).toContain("Left an old maestro pane open");
+  });
+
+  test.if(linux)("a client's board runs again in its own shell, once, and never over what somebody typed", async () => {
+    const fresh = await shell();
+    const h = herdr();
+    const ws = ensureClientWorkspace(t.f, h, "acme");
+    const board = of("pane", "run")[0]![2]!;
+    const at = (pid: number, text = "$ ") => script({ foreground: { [board]: [["bash", "-i"]] }, shellPids: { [board]: pid }, paneTexts: { [board]: text } });
+    const runs = () => of("pane", "run").length;
+    at(fresh.pid, "$ half a comm");
+    await restoreBoards(t.f, h, 0);
+    expect(runs()).toBe(1);
+    at(fresh.pid);
+    await restoreBoards(t.f, h, 0);
+    expect(of("pane", "run").at(-1)!.slice(2)).toEqual([board, clientBoardCommand(t.f, "acme")]);
+    script({ foreground: { [board]: [["bun", "main.ts", "board", "--client", "acme"]] } });
+    await restoreBoards(t.f, h, 0);
+    expect(runs()).toBe(2);
+    // The key goes to the board that runs, and past a shell in use to a new tab with the board in it.
+    openClientBoard(t.f, h, "acme", ws);
+    expect([runs(), of("tab", "create").length, of("tab", "focus").length]).toEqual([2, 0, 1]);
+    typedIn(fresh.pid);
+    at(fresh.pid);
+    openClientBoard(t.f, h, "acme", ws);
+    expect(of("tab", "create")).toHaveLength(1);
+    expect(of("pane", "run").at(-1)![2]).not.toBe(board);
+    expect(of("tab", "focus").at(-1)![2]).not.toBe(of("tab", "focus")[0]![2]);
+  });
+
+  test("a tab the person added a pane to stays, with that pane, when its play is opened again", () => {
+    const h = herdr();
+    const play = ensurePlayTab(t.f, h, ref);
+    const own = h.paneSplit(play.herdr.viewerPaneId!, { direction: "right", cwd: t.f.root });
+    h.paneClose(play.herdr.viewerPaneId!);
+    const next = ensurePlayTab(t.f, h, ref);
+    expect(next.herdr.tabId).not.toBe(play.herdr.tabId);
+    expect(of("tab", "close")).toEqual([]);
+    expect(h.paneExists(own)).toBe(true);
+    expect(notes().find((n) => n.herdr === "left a tab open")!.panes).toEqual([own]);
+  });
+});
+
+test("starting a play leaves the person where they are, with the maestro left of the board", async () => {
+  const h = herdr();
+  script({ focus: "w9:p1" });
+  const play = ensurePlayTab(t.f, h, ref);
+  const m = await ensureMaestro(t.f, h, play, play.herdr.viewerPaneId!);
+  const state = JSON.parse(readFileSync(`${log}.state.json`, "utf8")) as { focus?: string; rows: Record<string, string[]> };
+  expect(state.focus).toBeUndefined();
+  expect(state.rows[play.herdr.tabId!]).toEqual([m.paneId, play.herdr.viewerPaneId!]);
+});
+
+test("the terminal's title keeps the play while the person types to its maestro", async () => {
+  const h = herdr();
+  const play = ensurePlayTab(t.f, h, ref);
+  const viewer = play.herdr.viewerPaneId!;
+  const m = h.paneSplit(viewer, { direction: "right", cwd: t.f.root });
+  const titles: (string | null)[] = [];
+  let focus = viewer;
+  const sock = join(t.f.root, "h.sock");
+  const server = createServer((c) => c.on("data", (d) => {
+    const { method, params } = JSON.parse(String(d)) as { method: string; params: { title?: string } };
+    if (method.startsWith("client.window_title")) titles.push(params.title ?? null);
+    const inTab = focus === viewer || focus === m;
+    const result = method === "pane.get" ? { pane: { pane_id: viewer, tab_id: play.herdr.tabId, focused: focus === viewer } } : method === "tab.get" ? { tab: { tab_id: play.herdr.tabId, focused: inTab } } : {};
+    c.end(`${JSON.stringify({ id: "x", result })}\n`);
+  }));
+  await new Promise<void>((r) => server.listen(sock, r));
+  const chrome = new ChromeReporter(t.f, h, viewer, { socketPath: () => sock });
+  try {
+    chrome.tick(play, { state: "idle" }, "?", 0);
+    await until(() => titles.length === 1);
+    for (const at of [m, m]) {
+      focus = at;
+      chrome.idle(3);
+      await Bun.sleep(80);
+    }
+    expect(titles).toEqual([expect.stringContaining("acme/p-01")]);
+    focus = "w9:p1";
+    chrome.idle(3);
+    await until(() => titles.length === 2);
+    expect(titles[1]).toBeNull();
+  } finally {
+    server.close();
+  }
+});
+
+describe("a stage's pane", () => {
+  const attention: (string | null)[] = [];
+  const run = (more: Partial<StageContext> = {}): Promise<StageRunResult> => {
+    attention.length = 0;
+    return new HerdrRunner(herdr(), 20, 20, 50).runStage({
+      factory: t.f,
+      play: loadPlay(t.f, ref),
+      stage: "research",
+      dir: playDir(t.f, ref),
+      attempt: 1,
+      previousErrors: [],
+      prompt: "x",
+      model: "sonnet",
+      env: {},
+      setAttention: (a) => void attention.push(a),
+      updateHerdr: (patch) => void set({ herdr: { ...loadPlay(t.f, ref).herdr, ...patch } }),
+      ...more,
+    });
+  };
+  const closePane = () => herdr().paneClose(loadPlay(t.f, ref).herdr.stagePaneId!);
+
+  test("closed before its agent is up: the stage stops within seconds and says so", async () => {
+    script({ startUntilFile: join(t.f.root, "never") });
+    const r = run();
+    await until(() => of("agent", "start").length === 1);
+    const from = Date.now();
+    closePane();
+    expect(await r).toEqual({ ok: false, error: "Research's pane was closed before the stage finished, so the stage stopped. gw retry acme/p-01 runs the stage again" });
+    expect(Date.now() - from).toBeLessThan(5000);
+    expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
+  });
+
+  test("an agent that ended is said in words, not Herdr's code; its pane stays to be looked at", async () => {
+    script({ failWaitedPrompt: "agent_not_running" });
+    expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. gw retry acme/p-01 runs the stage again" });
+    expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeDefined();
+  });
+
+  test("a Claude that isn't signed in gets nothing typed; the play asks for the sign-in, then the stage starts by itself", async () => {
+    script({ screens: { "*": "setup" } });
+    const r = run();
+    await until(() => attention.length > 0);
+    expect(attention[0]).toContain("sign in");
+    expect(told()).toEqual([]);
+    script({ screens: { "*": "ready" } });
+    expect((await r).ok).toBe(true);
+    expect(told()).toHaveLength(1);
+    expect(attention.at(-1)).toBeNull();
+  });
+});
+
+describe("the play's view", () => {
+  const view = (width: number) => renderPlay(t.f, loadPlay(t.f, ref), { color: false, width, height: 60 });
+
+  test("a run nobody holds reads stopped, not running", () => {
+    set({ stage: "research", status: "running" });
+    expect(view(100)).toContain("Research stopped partway");
+    expect(view(100)).toContain("next: gw retry acme/p-01");
+    expect(view(100)).not.toContain("is running");
+    if (!("info" in acquireLease(t.f, ref, "run-1"))) throw new Error("expected the lease");
+    expect(view(100)).toContain("Research is running.");
+  });
+
+  test("a finished play points at its deliverables", () => {
+    set({ stage: "document", status: "done" });
+    expect(view(100)).not.toContain("deliverables");
+    mkdirSync(join(playDir(t.f, ref), "deliverables"), { recursive: true });
+    writeFileSync(join(playDir(t.f, ref), "deliverables", "README.md"), "# x\n");
+    expect(view(100)).toContain("plays/acme/p-01/deliverables/README.md");
+  });
+
+  test("a long command breaks between words and still pastes as one", () => {
+    const command = `gw approve acme/p-01 --gate A --comment "keep the cap at 25" --waive-gold 'none yet'`;
+    const lines = commandLines(command, 34);
+    expect(lines.length).toBeGreaterThan(2);
+    for (const l of lines) expect(l.length).toBeLessThanOrEqual(34);
+    const args = (c: string) => Bun.spawnSync(["sh", "-c", `gw() { printf '%s\\n' "$@"; }\n${c}`]).stdout.toString();
+    expect(args(lines.join("\n"))).toBe(args(command));
+    expect(commandLines("gw show acme/p-01", 80)).toEqual(["gw show acme/p-01"]);
+  });
+});

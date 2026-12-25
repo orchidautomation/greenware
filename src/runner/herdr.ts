@@ -2,6 +2,9 @@ import { join } from "node:path";
 import { shimExportCommand, shimPath } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
+import { type ClaudeScreen, claudeScreen } from "../herdr/claude-ready.ts";
+import { refString } from "../core/play.ts";
+import { stageDef } from "../core/pipeline.ts";
 import { ensurePlayTab, herdrFor, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
@@ -44,7 +47,7 @@ const SETTLED: AgentStatus[] = ["idle", "done"];
 
 const ABORTED = Symbol("aborted");
 
-/** `p`, or ABORTED as soon as `signal` aborts (the Herdr call itself is left to fail once its pane closes). */
+/** `p`, or ABORTED as soon as `signal` aborts (what `p` still does is left to end by itself). */
 function untilAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T | typeof ABORTED> {
   if (!signal) return p;
   if (signal.aborted) {
@@ -189,10 +192,9 @@ function watchPaneTools(h: Herdr, pane: string, ctx: StageContext, everyMs: numb
 
 /**
  * While an agent starts, watch its pane for Claude Code's folder trust prompt and say so on the play at
- * once, instead of looking like a running stage until the start times out. Returns a stop function that
- * reports whether the prompt was seen.
+ * once, instead of looking like a running stage until the start times out. Returns a stop function.
  */
-function watchForTrustPrompt(h: Herdr, pane: string, ctx: StageContext, everyMs: number): () => boolean {
+function watchForTrustPrompt(h: Herdr, pane: string, ctx: StageContext, everyMs: number): () => void {
   let seen = false;
   let stopped = false;
   const tick = async () => {
@@ -208,9 +210,41 @@ function watchForTrustPrompt(h: Herdr, pane: string, ctx: StageContext, everyMs:
   void tick();
   return () => {
     stopped = true;
-    return seen;
   };
 }
+
+/** What a play says while its stage pane's Claude can't take the stage's instructions yet, and only the person can change that. */
+const STAGE_WAITS: Record<Exclude<ClaudeScreen, "ready" | "gone">, string> = {
+  trust: TRUST_ATTENTION,
+  setup: "Claude Code needs you to sign in (or finish its setup) in the stage pane. The stage starts by itself once it's ready",
+  asking: "Claude Code needs you in the stage pane",
+  draft: "The stage waits to start: send or clear what you typed in its pane",
+  other: "The stage waits to start: Greenware can't tell whether Claude Code in its pane is ready. Look at the stage pane",
+};
+
+/** How long a screen gw doesn't know may stay before the play says so: Claude Code takes a moment to draw. */
+const UNKNOWN_FOR_MS = 10_000;
+/** How often a stage's pane is looked at, over Herdr's socket, to see that it was closed. */
+const CLOSED_POLL_MS = 1_000;
+
+/** Aborts once Herdr says the pane is gone. `stop` ends the watch. */
+function watchPaneClosed(h: Herdr, pane: string, everyMs: number): { signal: AbortSignal; stop: () => void } {
+  const closed = new AbortController();
+  let stopped = false;
+  void (async () => {
+    while (!stopped) {
+      await Bun.sleep(everyMs);
+      if (!stopped && (await h.paneGone(pane))) {
+        closed.abort();
+        return;
+      }
+    }
+  })().catch(() => {});
+  return { signal: closed.signal, stop: () => void (stopped = true) };
+}
+
+/** Herdr's words for an agent that ended while something waited for it. */
+const AGENT_ENDED = new Set(["agent_not_running", "agent_not_found", "pane_not_found"]);
 
 /** What to do about a Herdr failure the person can fix (a stage agent that never started says nothing else). */
 export function herdrHint(e: HerdrError): string {
@@ -230,7 +264,34 @@ export class HerdrRunner implements Runner {
     private readonly trustPollMs = 2_000,
     /** How often a running stage pane's transcript is read for tool uses. */
     private readonly toolPollMs = 1_000,
+    private readonly closedPollMs = CLOSED_POLL_MS,
   ) {}
+
+  /**
+   * Wait until the stage's Claude takes a message, saying on the play what it waits for. Herdr calls Claude's sign-in
+   * and theme screens idle, so without this the stage's instructions were typed into them (ORCHID-781).
+   */
+  private async untilReady(h: Herdr, name: string, pane: string, ctx: StageContext, signal: AbortSignal, timeoutMs: number): Promise<"ready" | "gone" | "timeout"> {
+    const start = Date.now();
+    let told: string | null = null;
+    let gone = 0;
+    for (let looks = 1; !signal.aborted; looks++) {
+      const screen = await claudeScreen(h, name, pane);
+      if (screen === "ready") {
+        // Also a trust question answered while the agent started.
+        if (told !== null || looks === 1) ctx.setAttention?.(null);
+        return "ready";
+      }
+      // Herdr may need a moment to know an agent it has just started.
+      gone = screen === "gone" ? gone + 1 : 0;
+      if (gone >= 3) return "gone";
+      const says: string | null = screen === "gone" || (screen === "other" && (told !== null || Date.now() - start < UNKNOWN_FOR_MS)) ? told : STAGE_WAITS[screen];
+      if (says !== null && says !== told) ctx.setAttention?.((told = says));
+      if (Date.now() - start > timeoutMs) return "timeout";
+      await Bun.sleep(looks < 10 ? Math.min(500, this.trustPollMs) : this.trustPollMs);
+    }
+    return "gone";
+  }
 
   async runStage(ctx: StageContext): Promise<StageRunResult> {
     const h = this.herdr ?? herdrFor(ctx.factory);
@@ -239,6 +300,11 @@ export class HerdrRunner implements Runner {
     // viewer (`gw watch --drive`) runs the stage in its own process, and a signal to it (its pane closing) would
     // skip the `finally` below, so the file is also removed on exit and on a signal.
     const uninstallExit = removeStageSettingsOnExit(ctx);
+    let stopWatchingPane = () => {};
+    // The person closed the stage's pane: the stage stopped, and only they start it again.
+    const title = stageDef(ctx.stage).title;
+    const again = `gw retry ${refString(ctx.play)} runs the stage again`;
+    let closedPane: ((e: unknown) => Promise<StageRunResult | null>) | null = null;
     try {
       const play = ensurePlayTab(ctx.factory, h, ctx.play);
       // One working pane per play (layout.ts): the previous attempt's, if it is still up, makes way for this
@@ -279,45 +345,58 @@ export class HerdrRunner implements Runner {
       };
       if (ctx.signal?.aborted) return interrupted();
 
+      const closing = watchPaneClosed(h, pane, this.closedPollMs);
+      stopWatchingPane = closing.stop;
+      const closed = (): StageRunResult => {
+        ctx.setAttention?.(null);
+        ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
+        return { ok: false, error: `${title}'s pane was closed before the stage finished, so the stage stopped. ${again}` };
+      };
+      const cut = () => (ctx.signal?.aborted ? interrupted() : closed());
+      const ended = (): StageRunResult => failed(`Claude Code ended in ${title}'s pane before the stage finished. ${again}`);
+      closedPane = async (e) => {
+        if (closing.signal.aborted || (await h.paneGone(pane))) return closed();
+        return e instanceof HerdrError && AGENT_ENDED.has(e.code) ? ended() : null;
+      };
+      const signal = ctx.signal ? AbortSignal.any([ctx.signal, closing.signal]) : closing.signal;
+
       const stopWatching = watchForTrustPrompt(h, pane, ctx, this.trustPollMs);
       try {
-        if ((await untilAbort(h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx)), ctx.signal)) === ABORTED) {
-          stopWatching();
-          return interrupted();
-        }
-        // The person accepted the prompt while the start waited: the stage runs on.
-        if (stopWatching()) ctx.setAttention?.(null);
+        if ((await untilAbort(h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx), undefined, signal), signal)) === ABORTED) return cut();
       } catch (e) {
-        stopWatching();
         if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
-          return failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);
+          return (await closedPane(e)) ?? failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);
         }
+        // Not ready: it runs, and waits for the person (usually Claude Code's folder trust prompt. Accepting it in the
+        // pane trusts this play's folder only; trusting the factory root, gw doctor --fix, covers every play).
         if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
-        // Usually Claude Code's folder trust prompt. Accepting it in the pane trusts this play's folder only;
-        // trusting the factory root (gw doctor --fix) covers every play.
-        ctx.setAttention?.(TRUST_PROMPT.test(await h.paneText(pane)) ? TRUST_ATTENTION : "Claude Code needs you in the stage pane");
-        const s = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
-        if (s === ABORTED) return interrupted();
-        if (!SETTLED.includes(s)) return failed(`stage agent did not become ready (${s})`);
-        ctx.setAttention?.(null);
+      } finally {
+        stopWatching();
       }
+      const ready = await untilAbort(this.untilReady(h, name, pane, ctx, signal, timeout), signal);
+      if (ready === ABORTED) return cut();
+      if (ready === "gone") return (await closedPane(null)) ?? ended();
+      if (ready === "timeout") return failed(`Claude Code never became ready in ${title}'s pane, so nothing was sent to it. Look at the pane, then ${again}`);
       ctx.onEvent?.("agent.tool", { name: "herdr.agent.start", input: { agent: name, pane } });
 
       const stopWatchingTools = watchPaneTools(h, pane, ctx, this.toolPollMs);
       let status: AgentStatus | typeof ABORTED;
       try {
         status = await untilAbort(
-          h.agentPrompt(name, `Read ${promptFile} and follow its instructions exactly. Write your outputs to files in this folder, then stop.`, [...SETTLED, "blocked"], timeout),
-          ctx.signal,
+          h.agentPrompt(name, `Read ${promptFile} and follow its instructions exactly. Write your outputs to files in this folder, then stop.`, [...SETTLED, "blocked"], timeout, signal),
+          signal,
         );
         while (status === "blocked") {
           ctx.setAttention?.("The stage agent is waiting for you in its pane");
-          status = await untilAbort(h.agentWait(name, SETTLED, timeout), ctx.signal);
+          status = await untilAbort(h.agentWait(name, SETTLED, timeout, signal), signal);
         }
       } finally {
         await stopWatchingTools();
       }
-      if (status === ABORTED) return interrupted();
+      if (status === ABORTED) return cut();
+      stopWatchingPane();
+      // A pane closed at the last moment can read as an agent that settled.
+      if (!SETTLED.includes(status) && (await h.paneGone(pane))) return closed();
       ctx.setAttention?.(null);
       ctx.onEvent?.("agent.result", { ok: SETTLED.includes(status), status, agent: name });
       // A pane that ended oddly stays up for inspection; the next attempt replaces it.
@@ -327,9 +406,12 @@ export class HerdrRunner implements Runner {
       ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
       return { ok: true, sessionId: name };
     } catch (e) {
+      const known = e instanceof HerdrError ? await closedPane?.(e) : null;
+      if (known) return known;
       if (e instanceof HerdrError) return { ok: false, error: `herdr ${e.code}: ${e.message}${herdrHint(e)}` };
       throw e;
     } finally {
+      stopWatchingPane();
       uninstallExit();
       removeStageSettings(ctx);
     }

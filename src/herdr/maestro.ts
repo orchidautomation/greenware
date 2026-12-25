@@ -6,11 +6,12 @@ import { writeAtomic } from "../core/fsutil.ts";
 import { heldFor, heldPlay, isHeld } from "../core/hold.ts";
 import { nextStep, renderNext } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { appendEvent, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { type Herdr, HerdrError } from "./cli.ts";
 import { PLAY_LAYOUT } from "./layout.ts";
-import { maestroName } from "./maestro-settings.ts";
+import { maestroDir, maestroName, readMaestroRecord, writeMaestroRecord } from "./maestro-settings.ts";
+import { paneUse } from "./pane-use.ts";
 
 export { maestroName };
 
@@ -65,7 +66,7 @@ export function maestroBrief(f: Factory, play: PlayState): string {
  */
 export function maestroArgs(f: Factory, play: PlayState): string[] {
   const deniedReads = [`${f.root}/.greenware/**`, `${f.root}/clients/*/.clay/**`, `${f.root}/clients/*/gold/**`];
-  const dir = join(f.root, ".greenware", "maestro", `${play.client}--${play.id}`);
+  const dir = maestroDir(f, play);
   const brief = join(dir, "brief.md");
   const settingsFile = join(dir, "settings.json");
   writeAtomic(brief, `${maestroBrief(f, play)}\n`);
@@ -171,18 +172,48 @@ export function maestroPane(h: Herdr, ref: PlayRef): string | null {
   return a?.pane_id && h.paneExists(a.pane_id) ? a.pane_id : null;
 }
 
+/** A fresh maestro's first message. */
+export const maestroIntro = (ref: string): string =>
+  `[greenware] Introduce yourself in one line, then run \`gw show ${ref}\` and tell the user in a few lines where the play stands and what, if anything, needs them.`;
+
 export interface MaestroHandle {
   name: string;
   paneId: string;
-  /** True when this call started it (and sent the intro); false when an existing maestro was reused. */
+  /** True when this call started it; false when an existing maestro was reused. */
   started: boolean;
 }
 
+/** A restored shell needs a moment to reach its prompt: how often, and how far apart, the old pane is looked at. */
+const OLD_PANE_LOOKS = 5;
+const OLD_PANE_WAIT_MS = 1000;
+
 /**
- * Find the play's maestro or start it to the right of the viewer. A fresh maestro introduces the play.
- * A maestro stuck on Claude Code's folder trust prompt is left for the user; it gets messages once ready.
+ * A Herdr restart leaves the maestro's pane as a plain shell, still titled "maestro" (ORCHID-781). Close it before a new
+ * maestro opens, but only the pane gw recorded, in the play's own tab, still carrying gw's title, with a shell in it that
+ * nobody has used. Any other pane titled so stays, and the play's activity says so.
  */
-export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewerPaneId: string): Promise<MaestroHandle> {
+async function clearOldMaestro(f: Factory, h: Herdr, play: PlayState, tab: string, waitMs: number): Promise<void> {
+  const titled = h.paneList(tab.split(":")[0]!).filter((p) => p.tab_id === tab && /^maestro(?: ·|$)/.test(p.label ?? ""));
+  if (!titled.length) return;
+  const ours = readMaestroRecord(f, play)?.pane;
+  const left: string[] = [];
+  for (const { pane_id: pane } of titled) {
+    let use = pane === ours ? paneUse(h, pane, { command: shimExportCommand(f) }) : "in_use";
+    for (let i = 1; pane === ours && use === "in_use" && i < OLD_PANE_LOOKS; i++) {
+      await Bun.sleep(waitMs);
+      use = paneUse(h, pane, { command: shimExportCommand(f) });
+    }
+    if (use === "unused") h.paneClose(pane);
+    else if (use === "in_use") left.push(pane);
+  }
+  if (left.length) appendEvent(f, play, "note", { maestro: "left an old pane", panes: left });
+}
+
+/**
+ * Find the play's maestro or start it to the left of the viewer. Nothing is typed into it here: its introduction and every
+ * later message wait until its Claude is ready (MaestroMail).
+ */
+export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewerPaneId: string, o: { oldPaneWaitMs?: number } = {}): Promise<MaestroHandle> {
   const name = maestroName(play);
   const live = maestroPane(h, play);
   if (live) return { name, paneId: live, started: false };
@@ -199,11 +230,14 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
     const { why, fix } = unmatchableFolderText(folder);
     throw new Error(`the maestro did not start: ${why}. ${fix}`);
   }
+  const tab = h.paneTab(viewerPaneId);
+  if (tab) await clearOldMaestro(f, h, play, tab, o.oldPaneWaitMs ?? OLD_PANE_WAIT_MS);
   // The maestro takes the left (the conversation the user lives in); the viewer moves to the right,
-  // where stage panes open under it. Herdr splits only right or down, so split right, then swap.
+  // where stage panes open under it. Herdr splits only right or down, so split right, then move the viewer past it.
   const paneId = h.paneSplit(viewerPaneId, { ...PLAY_LAYOUT.maestro, cwd: playDir(f, play), env: { GW_HOME: f.root, GW_CLIENT: play.client, PATH: `${ensureShim(f)}:${process.env.PATH ?? ""}`, PWD: playDir(f, play) } });
+  writeMaestroRecord(f, play, { pane: paneId, introDue: true, told: null });
   try {
-    h.paneSwap(viewerPaneId, paneId);
+    if (tab) h.paneToRightOf(viewerPaneId, paneId, tab, PLAY_LAYOUT.maestro.ratio);
   } catch {
     /* cosmetic: the maestro stays on the right */
   }
@@ -217,9 +251,8 @@ export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewe
   try {
     await h.agentStart(name, "claude", paneId, maestroArgs(f, play), 60_000);
   } catch (e) {
-    if (e instanceof HerdrError && e.code === "agent_not_ready") return { name, paneId, started: true };
-    throw e;
+    // It started, and waits for the person (its folder trust question).
+    if (!(e instanceof HerdrError) || e.code !== "agent_not_ready") throw e;
   }
-  h.agentSend(name, `[greenware] Introduce yourself in one line, then run \`gw show ${refString(play)}\` and tell the user in a few lines where the play stands and what, if anything, needs them.`);
   return { name, paneId, started: true };
 }

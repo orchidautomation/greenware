@@ -12,6 +12,7 @@ import { checkCachePath } from "../src/core/check.ts";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { acquireLease } from "../src/core/lease.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Herdr } from "../src/herdr/cli.ts";
@@ -36,6 +37,12 @@ afterEach(() => {
 const runner = () => new ScriptedRunner("lookalikes");
 const text = (lines: { text: string }[]) => lines.map((l) => l.text).join("\n");
 const last = (lines: { text: string }[]) => lines.filter((l) => l.text).at(-1)!.text.trim();
+
+/** This process runs the play, as a stage's run does: without that, it stopped partway (ORCHID-781). */
+function held<T extends PlayRef>(play: T): T {
+  if (!("info" in acquireLease(t.f, play, "run-1"))) throw new Error("expected the lease");
+  return play;
+}
 
 async function atClarify(id = "la-01", client = "acme"): Promise<PlayRef> {
   const ref = createPlay(t.f, client, "lookalikes off last 45 days of closed-won", { id });
@@ -136,7 +143,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const ref = await atGateB();
     // Put the play back in Verify, running, as it is while the stage agent works.
     const p = loadPlay(t.f, ref);
-    const running = setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "running");
+    const running = held(setStatus(t.f, savePlay(t.f, { ...p, stage: "verify" }), "running"));
     const lines = nowLines(t.f, running);
     expect(lines[0]).toEqual({ text: "◐ Verify is running. Nothing needed from you.", tone: "work" });
     expect(text(lines)).toMatch(/^Checks \d+ of \d+ decided$/m);
@@ -191,7 +198,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
   test("an unreadable contract while building is a plain line, not a crash", async () => {
     t = tempFactory();
     const ref = await atGateB();
-    const p = setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build" }), "running");
+    const p = held(setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build" }), "running"));
     writeFileSync(join(playDir(t.f, ref), "contract.json"), "{ half written");
     expect(text(nowLines(t.f, p))).toContain("The contract is being written…");
   });
@@ -308,7 +315,7 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
     const stopped = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
     stopPlay(t.f, stopped, { by: "sam", comment: "Client paused the project" });
     const running = createPlay(t.f, "acme", "route inbound demo requests to the right AE", { id: "la-02" });
-    setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, running), stage: "research" }), "running");
+    held(setStatus(t.f, savePlay(t.f, { ...loadPlay(t.f, running), stage: "research" }), "running"));
     const done = createPlay(t.f, "acme", "score last quarter's churned accounts", { id: "la-03" });
     setStatus(t.f, loadPlay(t.f, done), "done");
     return { stopped, running, done };
@@ -345,7 +352,7 @@ describe("the board opens on the play that matters now (ORCHID-303)", () => {
   test("a play waiting on questions beats a running one, and a manual one listed above it", async () => {
     t = tempFactory();
     const running = createPlay(t.f, "acme", "route inbound demo requests to the right AE", { id: "la-00" });
-    setStatus(t.f, loadPlay(t.f, running), "running");
+    held(setStatus(t.f, loadPlay(t.f, running), "running"));
     await atClarify("la-01");
     const manual = createPlay(t.f, "acme", "score last quarter's churned accounts", { id: "la-02" });
     setStatus(t.f, loadPlay(t.f, manual), "manual", "Plan failed validation 2 times: no cost estimate");
@@ -489,7 +496,7 @@ describe("the Log tab and Now share one local clock, with the day and zone named
     process.env.TZ = tz;
     setSystemTime(new Date("2026-12-02T20:00:00Z"));
     const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "la-01" });
-    const play = savePlay(t.f, { ...loadPlay(t.f, ref), stage: "research", status: "running" });
+    const play = held(savePlay(t.f, { ...loadPlay(t.f, ref), stage: "research", status: "running" }));
     writeFileSync(join(playDir(t.f, ref), "events.jsonl"), events.map((e) => JSON.stringify({ play: "acme/la-01", ...e })).join("\n") + "\n");
     return play;
   }

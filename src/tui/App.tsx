@@ -16,9 +16,9 @@ import { playUrl } from "../herdr/chrome.ts";
 import { Changes, seeBoard } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines, detailLines, readBoard, readInbox, reviewOnDisk } from "./panel.ts";
+import { clientLines, detailLines, readBoard, readInbox, readStopped, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, initialSelection, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -115,7 +115,10 @@ type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | 
 export function App(props: { factory: Factory; actions: BoardActions; refreshMs?: number; client?: string; links?: boolean }) {
   const f = props.factory;
   const links = props.links ?? !process.env.NO_COLOR;
-  const [model, setModel] = createSignal<BoardModel>(loadBoard(f, Date.now(), props.client));
+  const first = readBoard(f, props.client);
+  const [model, setModel] = createSignal<BoardModel>(first.model);
+  /** Why some play's row and the credit totals may be out of date (the file that can't be read), or "". */
+  const [unread, setUnread] = createSignal(first.unread);
   const [tick, setTick] = createSignal(0);
   const [view, setView] = createSignal<View>(props.client ? "client" : "board");
   const [tab, setTab] = createSignal<DetailTab>("Now");
@@ -163,29 +166,24 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
-  /** Why some play's row may be out of date, or "". */
-  let unread = "";
   const refresh = () => {
     const read = readBoard(f, props.client, model());
     setModel((was) => keepModel(was, read.model));
+    setUnread(read.unread);
     setTick((n) => n + 1);
     startCursors();
-    // Named once, where it stays until the next key; `a` names it again.
-    if (read.unread === unread) return;
-    if (notice() === unread) setNotice("");
-    unread = read.unread;
-    if (!notice()) setNotice(unread);
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
-  // The client panel names runs whose process died, which moves no file.
+  // A run whose process died moves no file, and every view says that it stopped.
   const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
-  const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => (view() === "client" ? runs() : inPanel() ? shownRef() : ""));
+  const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => `${runs()} ${inPanel() ? shownRef() : ""}`);
   const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
   const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, readInbox(f, props.client))));
+  const stopped = createMemo((was: ReturnType<typeof readStopped> | undefined) => (tick(), keepItems(was, readStopped(f, rows()))));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -225,7 +223,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** `a`: read everything again, with the play's review in the panel. False, with the reason, when that can't be read. */
   const readAgain = (): boolean => {
     refresh();
-    setNotice(unread);
+    setNotice("");
     if (shown()?.status !== "gate") return true;
     if (view() === "client") setView("board");
     setTab("Review");
@@ -424,7 +422,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate), hash: recordGatePreview(f, row.play, gate) });
     }
     if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
-    if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
+    if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });
 
   const header = () => {
@@ -441,7 +439,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const all = parts.map((p) => p[1]).join("  ");
     // A narrow pane drops the zero counts: what is there is what you read.
     const stats = name.length + 1 + all.length <= dims().width ? all : parts.filter((p) => p[0]).map((p) => p[1]).join("  ") || "nothing running";
-    const credits = `${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
+    const credits = `${unread() ? "may be out of date: " : ""}${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
     // A narrow pane keeps the counts and drops the credits (the Cost tab has them).
     return { text: name, stats, credits: name.length + stats.length + credits.length + 2 <= dims().width ? credits : "" };
   };
@@ -475,7 +473,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   const tabBar = (active: View) =>
     (props.client ? (["board", "inbox", "gates", "client"] as const) : (["board", "inbox", "gates"] as const)).map((v, i) => ({
-      label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length})` : v === "gates" ? `Gates (${gates().length})` : "Client"} `,
+      label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length + stopped().length})` : v === "gates" ? `Gates (${gates().length})` : "Client"} `,
       on: v === active,
     }));
 
@@ -519,8 +517,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" width={leftWidth()} border borderStyle="rounded" borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
-            <Show when={inbox().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
+            <Show when={inbox().length + stopped().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
               <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (questionList = r)}>
+                <For each={stopped()}>
+                  {(item) => (
+                    <box flexDirection="column" paddingBottom={1}>
+                      <text fg={C.accent} attributes={BOLD} wrapMode="word">{` ${item.play ?? item.client}`}</text>
+                      <box paddingLeft={3} flexDirection="column">
+                        <text fg={C.bad} wrapMode="word">{`✗ ${item.title}`}</text>
+                        <Show when={item.next}>
+                          <text fg={C.dim} wrapMode="word">{`next: ${item.next}`}</text>
+                        </Show>
+                      </box>
+                    </box>
+                  )}
+                </For>
                 <For each={inbox()}>
                   {(item, i) => {
                     const on = () => i() === questions.index();
@@ -589,8 +600,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
                         <For each={r.cells}>{(cell) => <span style={tint(cellColor(cell))}>{cell === " " ? "·" : cell}</span>}</For>
                         <span style={tint(C.fg)}>{` ${stageWords(r.play, r.cells, leftWidth() - 5 - r.cells.length)}`}</span>
                       </text>
-                      <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
-                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.play.attention ?? statusCell(r.play)}`, leftWidth() - 2)}
+                      <text fg={r.dead ? C.bad : (STATUS_COLOR[r.play.status] ?? C.dim)} wrapMode="none">
+                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.dead ? statusCell(r.play, null, { state: "stale", reason: "" }) : (r.play.attention ?? statusCell(r.play))}`, leftWidth() - 2)}
                       </text>
                     </box>
                   );
@@ -615,7 +626,10 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         </Show>
       </box>
 
-      <Show when={notice()}>
+      <Show when={unread()}>
+        <text fg={C.warn} wrapMode="word" flexShrink={0}>{unread()}</text>
+      </Show>
+      <Show when={notice() && notice() !== unread()}>
         <text fg={C.warn} wrapMode="word" flexShrink={0}>{notice()}</text>
       </Show>
       <Show when={mode().kind === "approve"}>
