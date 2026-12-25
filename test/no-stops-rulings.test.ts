@@ -55,7 +55,7 @@ async function approved(comment = "1: everyone, and keep the 25 cap"): Promise<P
   await advance(t.f, ref, { runner: runner({}) });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: runner({}) });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment, asIs: true });
   return ref;
 }
 const human = (over: Finding = {}): Finding => ({ area: "simplify", severity: "needs_human", finding: "It watches everyone, not only champions", ...over });
@@ -110,7 +110,7 @@ test("the planner's own question list, which Build gets, never reaches Verify or
   await advance(t.f, ref, { runner: plain });
   // An older plan's own file, whose sections each start at 1, so gw numbers the questions and lists them for Build.
   writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "# Decisions\n\n## Targeting\n\n1. Which countries? Recommended: US\n\n## Cost\n\n1. Which model? Recommended: small\n");
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment: "1: Canada; 2: small" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", comment: "1: Canada; 2: small", asIs: true });
   const feedback = join(playDir(t.f, ref), "feedback");
   expect(readdirSync(feedback).map((n) => readFileSync(join(feedback, n), "utf8")).join("\n")).toContain(QUESTIONS_HEADING);
   const items = settledItems(t.f, loadPlay(t.f, ref));

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { sha256 } from "../src/core/fsutil.ts";
+import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -238,6 +240,25 @@ describe("Verify keeps earlier acceptances, keyed by snapshot (GREE-14 #17)", ()
     expect(play.accepted![0]!.text).toContain("allowance 200");
   }, 90_000);
 
+  test("a finding accepted under another plan is asked again, word for word the same or not (ORCHID-775)", async () => {
+    t = tempFactory();
+    const ref = await toGateA();
+    const verify: Override = verifyWith((v) => (v[1] = { id: "A2", status: "failed", needsHuman: true, evidence: "over the ceiling", fix: "Accept or reject the 180-credit overrun" }));
+    const run = () => advance(t.f, ref, { runner: withOverrides({ verify }), maxSteps: 30 });
+    await run();
+    expect(acceptFindings(t.f, ref, { comment: "The overrun is fine.", by: "sam" }).accepted).toMatchObject([{ finding: "A2", plan: loadApproval(t.f, ref, "A")!.artifactHash }]);
+    // The same draft and the same words, once with the ruling given on this plan and once on another.
+    const again = (plan?: string) => {
+      const play = loadPlay(t.f, ref);
+      savePlay(t.f, { ...play, stage: "verify", status: "ready", accepted: play.accepted!.map((x) => (plan ? { ...x, plan } : x)) });
+      return run();
+    };
+    expect((await again()).stage).toBe("gate_b");
+    const play = await again("a hash of another plan");
+    expect(play).toMatchObject({ stage: "verify", status: "manual" });
+    expect(play.statusMessage).toContain("A2: Accept or reject the 180-credit overrun");
+  }, 90_000);
+
   test("a finding whose text changed is asked again", async () => {
     t = tempFactory();
     const ref = await toGateA();
@@ -319,3 +340,37 @@ describe("the Audit loop comes from finding severities (GREE-14 #20)", () => {
     expect(fixList).not.toContain("pick the sender name");
   }, 60_000);
 });
+
+test("a row Greenware wrote and someone uploaded never passes Verify, whichever read of the test rows fails (ORCHID-775)", async () => {
+  t = tempFactory();
+  const ref = await toGateA();
+  // The rows the scripted Verify ran, as Clay shows them after a CSV upload of ones Greenware wrote.
+  let failAt = 0;
+  const uploaded: Override = async (ctx) => {
+    const r = await scripted.runStage(ctx);
+    const path = join(t.f.root, ".greenware", "twin", "state.json");
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    const wrote: unknown[] = [];
+    JSON.stringify(state, (key, value) => {
+      if (key === "testRows") for (const row of value) (row.origin = "csv"), wrote.push(row.inputs);
+      return value;
+    });
+    writeFileSync(path, JSON.stringify(state));
+    const dir = join(t.f.root, ".greenware", "invented-rows");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, `${sha256([refString(ref)])}.json`), JSON.stringify(wrote));
+    injectFault(t.f.root, { command: "workflows test-data list", kind: "error", exitCode: 1, code: "bad", message: "no", skip: failAt });
+    return r;
+  };
+  await advance(t.f, ref, { runner: withOverrides({ verify: uploaded }), maxSteps: 1 });
+  const said: string[] = [];
+  for (failAt = 0; failAt < 4; failAt++) {
+    clearFaults(t.f.root);
+    savePlay(t.f, { ...loadPlay(t.f, ref), stage: "verify", status: "ready" });
+    const play = await advance(t.f, ref, { runner: withOverrides({ verify: uploaded }), maxSteps: 1 });
+    expect([failAt, play.stage, play.attempts.at(-1)!.outcome]).toEqual([failAt, "verify", "flawed"]);
+    said.push(play.attempts.at(-1)!.errors.join());
+  }
+  expect(said[0]).toContain("Cannot read the test dataset");
+  expect(said[3]).toContain("Greenware wrote in test-rows/, uploaded as a CSV");
+}, 60_000);

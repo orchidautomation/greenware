@@ -214,16 +214,21 @@ function itemsIn(text: string): Item[] {
   return found;
 }
 
+/** A section about decisions that puts none to anyone: no question mark, no recommendation, nothing left to a person. */
+const settledText = (heading: string, body: string): boolean =>
+  !/\bopen\b/i.test(heading) && !/[?\uff1f]/.test(body) && !RECOMMENDS.test(body) && !/\b(?:tbd|tbc|undecided|unresolved|you|your)\b|\b(?:needs?|awaits?|asks? for|requires?)\b.*\b(?:ruling|decision)\b/i.test(body);
+
 /**
  * The decisions a function's or routine's spec.md leaves to Gate A: everything under a heading that says so, a numbered
  * item elsewhere that comes with a recommendation (specs written before the heading existed), and each Decompose unknown
- * whose assumption asks for a ruling. Acceptance criteria are numbered too, and never one.
+ * whose assumption asks for a ruling. Acceptance criteria are numbered too, and never one. `besideData`: the spec's
+ * decisions are data, so text under "## Design decisions" that asks and recommends nothing is what was settled.
  */
-export function openInSpec(spec: string): Decision[] {
+export function openInSpec(spec: string, besideData = false): Decision[] {
   const found: Item[] = [];
   const sections = breaks(spec).split(/^(?=#{2,6}\s)/m).map((s) => ({ heading: /^#{2,6}\s+(.*)/.exec(s)?.[1] ?? "", body: s.replace(/^#{2,6}\s.*\n?/, "").trim() }));
   const states = (h: string) => /\bopen\b|\bdecisions?\b|\brulings?\b/i.test(h);
-  for (const { heading, body } of sections) if (states(heading) && body && !/^\W*(?:none|no|nothing|n\/a)\b/i.test(body)) found.push(...itemsIn(body));
+  for (const { heading, body } of sections) if (states(heading) && body && !/^\W*(?:none|no|nothing|n\/a)\b/i.test(body) && !(besideData && settledText(heading, body))) found.push(...itemsIn(body));
   for (const { heading, body } of sections) if (!states(heading) && !/acceptance|standards|assumptions/i.test(heading) && /^\s*(?:[-*+]\s+)?(?:\*\*)?\d+(?:\*\*)?[.):]/m.test(body)) found.push(...itemsIn(body).filter((d, _, all) => (isId(d.mark) ? all.find((x) => x.mark === d.mark)! : d).stated));
   for (const line of breaks(spec).split("\n")) {
     const u = /^(?:[-*+]\s+)?(?:\*\*)?(U\d+)(?:\*\*)?\s*[:.–—-]\s*(.*)$/.exec(line.trim());

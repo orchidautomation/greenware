@@ -187,7 +187,7 @@ describe("Gate A decisions", () => {
     const dir = play(decision("approve"));
     const first = renderDecisions(dir);
     const text = read(dir);
-    expect(text).toContain("1. Who is watched? (`watch-scope`)\n   - Recommended: `rec` Load the list first\n   - Or, in this version: `all` Watch everyone\n");
+    expect(text).toContain("1. Who is watched? (`watch-scope`)\n   - Recommended (builds this version): `rec` Load the list first\n   - Or (builds this version): `all` Watch everyone\n");
     expect(errorsIn(dir, "workflow")).toEqual([]);
     // Reworded by an attempt that never finished: what is there is still Greenware's own.
     plan(dir, { decisions: [{ ...decision("approve").decisions[0], question: "Whose jobs are watched?" }] });

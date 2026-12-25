@@ -52,7 +52,7 @@ const ruling = () => readFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "u
 /** needs-ruling.md for these questions, less its line on how to answer. */
 const asked = () => ruling().split("\n\n").slice(2).join("\n\n").trimEnd();
 /** How gw shows an answer about the planner's text back, before it lets it approve. */
-const SHOWN_BACK = /Nothing was approved yet: Build would be told exactly this about what the planner wrote/;
+const SHOWN_BACK = /Nothing was approved yet: Build would be told exactly this, in your words/;
 const errors = () => loadPlay(t.f, ref).attempts.filter((a) => a.stage === "plan").map((a) => a.errors);
 const approve = (comment?: string, asIs?: true) => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labelled history", ...(comment ? { comment } : {}), ...(asIs ? { asIs } : {}) });
 const AT_GATE_A = { stage: "gate_a", status: "gate" };
@@ -113,7 +113,7 @@ for (const [name, own] of SHAPES) {
 for (const own of ["", " \n", "None", "None.\n", "Nothing to rule on\n"]) {
   test(`a file that says ${JSON.stringify(own)} adds nothing`, async () => {
     expect(await run((d) => { asks(d, MODEL); byHand(d, own); })).toMatchObject(AT_GATE_A);
-    expect(asked()).toBe("1. Which model scores them?\n   - Recommended: `do-it` The small one");
+    expect(asked()).toBe("1. Which model scores them?\n   - Recommended (builds this version): `do-it` The small one");
     expect(existsSync(join(playDir(t.f, ref), PLANNER_FILE))).toBe(false);
     approve("all as recommended");
   });
@@ -126,7 +126,7 @@ test("a planner that writes the file itself is told once to use decisions, with 
   expect(errors()[0]![0]).not.toMatch(/\b(?:delete|remove|empty|move)\b/i);
   expect(text(PLANNER_FILE)).toBe(EU_FILE);
   // Asked in decisions too, and the person still sees where it came from.
-  expect(asked()).toBe("1. May it mail EU contacts?\n   - Recommended: `do-it` Leave them out\n\n2. The planner also wrote this. Is everything in it settled by the decisions above, or what should happen?\n   > # Needs a ruling\n   >\n   > 1. May it mail EU contacts? Recommended: Leave them out");
+  expect(asked()).toBe("1. May it mail EU contacts?\n   - Recommended (builds this version): `do-it` Leave them out\n\n2. The planner also wrote this. Is everything in it settled by the decisions above, or what should happen?\n   > # Needs a ruling\n   >\n   > 1. May it mail EU contacts? Recommended: Leave them out");
   approve("1 as recommended; 2: yes");
 });
 
@@ -136,7 +136,7 @@ test("a decision reworded by an attempt that never finished leaves nothing in th
   expect(errors()[0]!.join("\n")).not.toContain("needs-ruling.md");
   resetForRetry(t.f, ref);
   expect(await run((d) => asks(d, { ...SCOPE, question: "Which people are watched?" }))).toMatchObject(AT_GATE_A);
-  expect(asked()).toBe("1. Which people are watched?\n   - Recommended: `do-it` Everyone at closed-won accounts");
+  expect(asked()).toBe("1. Which people are watched?\n   - Recommended (builds this version): `do-it` Everyone at closed-won accounts");
   expect(existsSync(join(playDir(t.f, ref), PLANNER_FILE))).toBe(false);
 });
 
@@ -244,11 +244,15 @@ test("a standing approval of the next plan never goes past text nobody answered"
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
   await run((d) => { asks(d, SCOPE); byHand(d, EU_FILE); }, (d) => asks(d, SCOPE));
-  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Plan limit: cap 25 -> 10", approveReplan: true });
-  expect(await run((d) => {
+  const send = (comment: string) => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment, approveReplan: true });
+  expect(() => send("Plan limit: cap 25 -> 10; 1: yes")).toThrow("a replan could drop them: 2. The planner also wrote");
+  // Text the replan itself brings back stops it too.
+  send("Plan limit: cap 25 -> 10; 1: yes; 2: yes");
+  const capped = (d: string) => {
     asks(d);
     for (const f of ["plan.md", "prereqs.json"]) writeFileSync(join(d, f), readFileSync(join(d, f), "utf8").replaceAll("25", "10"));
-  })).toMatchObject(AT_GATE_A);
+  };
+  expect(await run((d) => { capped(d); byHand(d, EU_FILE); }, capped)).toMatchObject(AT_GATE_A);
   expect(openDecisions(t.f, ref).map((d) => d.question)).toEqual([expect.stringContaining("planner-questions.md")]);
 });
 

@@ -876,9 +876,13 @@ Build stops for a person only when Clay has no connection for an app the workflo
 Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a recommended option that works when you approve (`"action": "approve"`). "Don't approve this version" isn't one. The planner picks a workable default and offers the better answer as `"action": "later"`.
 
 - `… but its text reads as a no, a wait or a condition`: the option is marked as fine to approve, and its words say the opposite ("Don't build this", "Only once legal signs"). The words must say what this version does once it's approved.
+- `option … has action "approve", but its text reads as a no, a wait or a condition`: the same, for an option that isn't the recommended one.
+- `option … has action "approve", but its name reads as a no or a wait`: an option called `not-yet` or `on-hold` can't be one that starts Build.
+- `options … differ only in case or punctuation`, or the same about two decisions: nobody could say which one they meant.
+- `contract.json: a workflow's decisions go in prereqs.json`: a workflow's questions are asked from `prereqs.json` only, so the ones in `contract.json` would never reach you.
 - `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
 
-A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
+A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. Text under a heading such as `## Decisions` or `## Rulings` that only states what was settled is fine. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
 
 `you wrote needs-ruling.md yourself` means the planner put its questions in that file, which Greenware writes from `decisions`. Greenware keeps all of that text in `planner-questions.md`, writes the file again, and gives the text to the next attempt, which puts its questions in `decisions`. You have nothing to clean up, and Plan doesn't fail over it again. At Gate A you see the whole text under one more question, [The planner also wrote this](/guides/running-plays#when-the-planner-needs-a-ruling), and answer it yourself. A play that an earlier version left stuck on `needs-ruling.md` goes on with `gw retry <client>/<play>`.
 
@@ -1421,7 +1425,7 @@ The planner has questions for you (the plan's `decisions`), a requirement is blo
 `Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or one that says no, waits or sets a condition. `(the planner wrote: "…")` is the planner's own sentence, where `gw` can't shorten it without changing what it says. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "1: named; rest as recommended"
 gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
 
@@ -1438,6 +1442,14 @@ To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go
 
 `… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
+### "Nothing was approved yet: Build would be told exactly this, in your words"
+
+Your answer to one of the plan's decisions isn't an option's name, a plain yes or `as recommended`, so it is your own words. Build follows them as you typed them, and `gw` doesn't judge whether "none of it" is an instruction or a no. It shows them next to the question and approves nothing yet. If they say what should happen, run the command it prints, which adds `--as-is` (`as is` in the popup and on the board). If you meant an option, type its name. If you meant no, run the `gw reject` command.
+
+### "Nothing was approved. … names …, which this version can't give"
+
+You picked an option that doesn't start Build, or used its name in your own words. The message says what the option does and how to get it: `gw reject` for one that sends the plan back, `gw stop` for one that stops here, and nothing at all for one that waits: leave the gate open, and approve once it's done. `--as-is` doesn't get past it. An option whose text says the opposite of what it does (`has a text that says otherwise`) can't be picked either: answer in your own words, or send the plan back.
+
 ### "Nothing was approved: … still needs your decision"
 
 A line of your comment starts with the number or key of an open decision and doesn't decide it, so nothing was approved, started or recorded. The message says which line, and why:
@@ -1446,7 +1458,6 @@ A line of your comment starts with the number or key of an open decision and doe
 - `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
 - `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
 - `… takes a recommendation the planner didn't give` or `… that says no, waits or sets a condition`: "as recommended" has nothing an approval can follow. Say what you decide.
-- `… picks an option this version of the plan can't give`: the option needs a new plan, or something done first. Pick another, or reject with your words.
 - `… is a second answer to a number the file uses more than once`: the file's sections each start at 1, so `gw` can't tell which question you mean. Use the numbers after `Still open:`.
 - `… runs several numbers together`: in `1. yes 2. no` or `1: opted in 2: no`, the `2` could belong to the first answer. Put `;` between them.
 - `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).

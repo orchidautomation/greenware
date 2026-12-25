@@ -399,7 +399,7 @@ test("a ruling that decides nothing can't be approved past on the board, with as
 test("an answer about the planner's text is shown back on the board, and counts only with as is (ORCHID-775)", async () => {
   const { ref, say, until } = await refusedOnBoard("1: none of it", undefined, undefined, "People who opted out are in the list.");
   await say("approve");
-  await until("nothing else answers that");
+  await until("approve alone");
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   await say("as is");
   await until("Approved");

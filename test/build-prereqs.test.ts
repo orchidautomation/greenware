@@ -114,7 +114,7 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "ask-again", action: "later", what: "Ask again next month" }] });
   writeJson(join(dir, "prereqs.json"), { ...prereqs, decisions: [decision("cap", "Keep the 25 cap per seed?", "Yes, 25"), decision("eu", "Include EU contacts?", "No, US only")] });
   renderDecisions(dir, "workflow");
-  const refusal = (d: { comment?: string; ackTodos?: string[] }) => {
+  const refusal = (d: { comment?: string; ackTodos?: string[]; asIs?: true }) => {
     try {
       decideGate(t.f, ref, { gate: "A", decision: "approved", ...d });
     } catch (e) {
@@ -127,13 +127,13 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   expect(both).toContain(`Build also needs a to-do only you can do, and stops until it is done: crm.attio: ${TODO}.`);
   expect(both).toContain('gw approve acme/todo-and-ruling --gate A --comment "all as recommended" --ack-todo crm.attio.');
   // What was already given stays in the command, and only what is missing is named.
-  expect(refusal({ comment: "1: no" })).toContain('--comment "1: no; rest as recommended" --ack-todo crm.attio.');
+  expect(refusal({ comment: "1: no" })).toContain('--comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
   const acked = refusal({ ackTodos: ["crm.attio"] });
   expect(acked).not.toContain("Build also needs");
   expect(acked).toContain('--comment "all as recommended" --ack-todo crm.attio.');
-  const ruled = refusal({ comment: "1: no; rest as recommended" });
+  const ruled = refusal({ comment: "1: no; rest as recommended", asIs: true });
   expect(ruled).toStartWith("Gate A: Build needs a to-do only you can do");
-  expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio.');
+  expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
   // Words that aren't a yes print two commands; the approving one settles the to-do too.
   expect(refusal({ comment: "yes, but slowly" })).toContain("--ack-todo crm.attio --as-is");
   expect(loadApproval(t.f, ref, "A")).toBeNull();

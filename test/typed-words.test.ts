@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
@@ -437,7 +437,8 @@ test("rulings: the popup keeps what is settled and asks only for the rest", asyn
   expect(out).toContain('Your rulings so far: "1: no"');
   expect(asked[1]).toContain("type your ruling on 2");
   expect(out).toContain("1. Cap per seed. Keep 25? → no");
-  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: no\n2: yes\n3: weekly");
+  // The words that decided nothing stay on record, as on the board, and Build never gets them.
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe(`1: no\n2: yes\n3: weekly\n${setAside("2: ask the client")}`);
   expect(feedback()).toEndWith("\n\n1: no\n2: yes\n3: weekly\n");
   t.cleanup();
   // At the rulings prompt too, and a partial answer there is finished rather than dropped.

@@ -2240,6 +2240,9 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "read-only") {
     const { declareReadOnly, loadReadOnly, overNow, WRONG_DECLARATION } = await import("../core/read-only-functions.ts");
     const given = p.positional[1];
+    // Without an id the command only lists: a note, a play or --revoke with it was meant for one, and would be dropped unsaid.
+    const lost = given ? [] : [...(["note", "play"] as const).filter((k) => p.str(k) !== undefined), ...(p.bool("revoke") ? ["revoke"] : [])];
+    if (lost.length) throw new UsageError(`gw client read-only ${cid} with ${lost.map((k) => `--${k}`).join(" and ")} needs the function or agent it is about, so nothing was saved: gw client read-only ${cid} <function-or-agent-id>. gw client read-only ${cid} alone lists what is declared.`);
     if (!given) {
       const { functions, problem } = loadReadOnly(f, cid);
       if (problem) throw new FactoryError(problem);

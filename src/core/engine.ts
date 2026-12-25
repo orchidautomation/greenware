@@ -69,7 +69,7 @@ import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGra
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { datasetRows, needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteDraftSteps, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
 import { draftFacts } from "./draft-reach.ts";
@@ -757,7 +757,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "verify") {
     play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
     applyVerification(f, play);
-    const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
+    const ruled = carryRulings(f, play, humanFindings(f, play), loadApproval(f, play, "A")?.artifactHash, reopenedIds(f, play));
     play = ruled.play;
     const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
     const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
@@ -769,7 +769,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "audit") {
     noteCreditFindings(f, play);
-    const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
+    const ruled = carryRulings(f, play, humanFindings(f, play), loadApproval(f, play, "A")?.artifactHash, reopenedIds(f, play));
     play = ruled.play;
     const open = openFindings(f, play, ruled.open);
     if (open.length) return stopForRuling(f, play, open, (p) => confirmFixes(f, p, "audit", () => true));
@@ -1195,18 +1195,10 @@ function draftErrors(f: Factory, play: PlayState): string[] {
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
 function inventedRowErrors(f: Factory, play: PlayState): string[] {
   const { verdicts } = readJson(join(playDir(f, play), "verification.json"), Verification);
-  const uploaded = new Set([...verifyRows(f, play)].filter(([, origin]) => origin === "csv").map(([id]) => id));
+  const rows = datasetRows(f, play);
+  const uploaded = new Set(rows.filter((r) => r.origin === "csv").map((r) => r.id));
   if (!verdicts.some((x) => x.status === "passed" && x.rowIds.some((id) => uploaded.has(id)))) return [];
-  return inventedRows(playDir(f, play), testDataset(f, play), verdicts, rememberedInvented(f, play));
-}
-
-/** Every test row in the draft with its inputs. */
-function testDataset(f: Factory, play: PlayState): { id: string; origin?: string; inputs?: unknown }[] {
-  const workflowId = snapshotOf(f, play)?.workflowId;
-  if (!workflowId) return [];
-  const read = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "verify", play, mode: f.config.clay }).json;
-  const graph = read(["workflows", "graph", "get", workflowId]) as { summary?: { triggers?: { id?: string }[] } } | undefined;
-  return (graph?.summary?.triggers ?? []).flatMap((t) => (t.id ? (read(["workflows", "test-data", "list", workflowId, "--trigger", t.id]) as { data?: { id: string; origin?: string; inputs?: unknown }[] } | undefined)?.data ?? [] : []));
+  return inventedRows(playDir(f, play), rows, verdicts, rememberedInvented(f, play));
 }
 
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {

@@ -65,7 +65,7 @@ const MAIN_APPROVES: Record<string, Record<string, number[]>> = {
   "a no": { "a default": [6], "a yes": [6] },
 };
 
-function decide(questions: string, recommendation: string, comment: string, settles?: string): string | null {
+function decide(questions: string, recommendation: string, comment: string, settles?: string, asIs?: true): string | null {
   const dir = playDir(t.f, REF);
   rmSync(dir, { recursive: true, force: true });
   cpSync(kept(), dir, { recursive: true });
@@ -79,7 +79,7 @@ function decide(questions: string, recommendation: string, comment: string, sett
   if (!RECOMMENDED[recommendation]) all.requirements.at(-1).recommendation = "";
   writeFileSync(reqs, JSON.stringify(all));
   try {
-    decideGate(t.f, REF, { gate: "A", decision: "approved", comment: comment || undefined });
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment: comment || undefined, asIs });
     return null;
   } catch (e) {
     if (!(e instanceof FactoryError)) throw e;
@@ -94,13 +94,20 @@ test("a question that mentions a blocked requirement after its first sentence do
   expect(loadPlay(t.f, REF).stage).toBe("gate_a");
 });
 
+/** Whether it approves, at once or after the person has seen their own words shown back. */
+const approves = (q: string, r: string, w: string, settles?: string): boolean => {
+  const refused = decide(q, r, w, settles);
+  return refused === null || (refused.includes("Build would be told exactly this, in your words") && decide(q, r, w, settles, true) === null);
+};
+
 test("whatever main refuses, this refuses", () => {
   const looser: string[] = [];
   const stricter: string[] = [];
   for (const q of Object.keys(QUESTIONS)) for (const r of Object.keys(RECOMMENDED)) for (const [i, w] of WORDS.entries()) {
     const approved = decide(q, r, w) === null;
     const onMain = MAIN_APPROVES[q]?.[r]?.includes(i) ?? false;
-    if (approved !== onMain) (approved ? looser : stricter).push([q, r, w].join(" | "));
+    if (approved && !onMain) looser.push([q, r, w].join(" | "));
+    if (onMain && !approves(q, r, w)) stricter.push([q, r, w].join(" | "));
   }
   expect(looser).toEqual([]);
   // main took a requirement's key in a question's title as its answer. The plan now says so itself, in `settles`.
@@ -109,6 +116,6 @@ test("whatever main refuses, this refuses", () => {
 
 test("a question that settles the requirement answers it, on the same words as main", () => {
   for (const r of Object.keys(RECOMMENDED).filter((x) => MAIN_APPROVES["named first"]![x])) {
-    expect([r, WORDS.flatMap((w, i) => (decide("named first", r, w, "consent.eu") === null ? [i] : []))]).toEqual([r, MAIN_APPROVES["named first"]![r]!]);
+    expect([r, WORDS.flatMap((w, i) => (approves("named first", r, w, "consent.eu") ? [i] : []))]).toEqual([r, MAIN_APPROVES["named first"]![r]!]);
   }
 });

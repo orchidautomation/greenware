@@ -29,6 +29,15 @@ export const DECISION_ACTIONS = {
 } as const;
 export type DecisionAction = keyof typeof DECISION_ACTIONS;
 
+/** What picking an option does, beside each one at Gate A: Greenware's words, so text that disagrees with its action shows. */
+export const PICKING: Record<DecisionAction, string> = {
+  approve: "builds this version",
+  later: "builds, and this waits until after go-live",
+  replan: "sends the plan back",
+  reject: "stops here",
+  wait: "waits here until that is done",
+};
+
 const DecisionShape = z.object({
   id: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "lowercase letters, digits, ., _ or -"),
   question: z.string().trim().min(1),
@@ -46,8 +55,13 @@ type PlanAsks = NonNullable<PlayState["planAsks"]>;
 export interface DecisionOption {
   /** What the person can type to pick it, or null when the id can't be told from their own words. */
   id: string | null;
+  /** Its id without case or punctuation (bareId), to find it in a person's own words. */
+  key: string;
   action: DecisionAction;
   what: string;
+  /** Whether approving this version gives it: its action says so, and its text doesn't say the opposite. */
+  gives: boolean;
+  recommended?: true;
 }
 
 export interface GateDecision {
@@ -70,7 +84,7 @@ export interface GateDecision {
 }
 
 /** Text that could pass for what Greenware writes around it: a number, a heading, one of its labels, a command. */
-const LIKE_OURS = /(?:^|[^\p{L}\p{N}.])(?:#{1,6}\s|[QU]?\d{1,3}[.):](?:\s|$)|gw\s+[a-z]|--[a-z])|\b(?:recommended|as recommended|later|instead|or|settles?|options?|answers?|still open|decisions?|rulings?|gate [ab]|build follows|first asked|asked this)\b[^:.?!]{0,30}[:→]|→/iu;
+const LIKE_OURS = /\((?:builds|sends the plan back|stops here|waits here)\b|(?:^|[^\p{L}\p{N}.])(?:#{1,6}\s|[QU]?\d{1,3}[.):](?:\s|$)|gw\s+[a-z]|--[a-z])|\b(?:recommended|as recommended|later|instead|or|settles?|options?|answers?|still open|decisions?|rulings?|gate [ab]|build follows|first asked|asked this)\b[^:.?!]{0,30}[:→]|→/iu;
 
 /** The planner's text as one clean line, in quotes when it could pass for Greenware's own. */
 export function plannerText(text: string): string {
@@ -81,19 +95,48 @@ export function plannerText(text: string): string {
 /** An option id a person's words can't mean something else by: "no" or "wait" stay their own words. */
 const OPTION_ID = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
 const PLAIN_ANSWER = /^(?:no|nope|none|never|not|not[-_]now|reject|stop|wait|later|skip|pass|cancel|kill|abort|halt|park|defer|approved?|recommended|as[-_]recommended|defaults?|same|tbd|unsure|\d+)$/i;
-/** "hold" alone is a person asking to wait; "hold-for-review" can only be the option. */
-const isOptionId = (id: string) => OPTION_ID.test(id) && !isYes(id) && !PLAIN_ANSWER.test(id) && (/[-_.]/.test(id) || !asksToWait(id));
+/** An id that itself refuses or waits, whatever the option does: `not-yet`, `on-hold`, `no-go`, `nah`, `wait-for-legal`. */
+const REFUSAL_ID = /^(?:nah|no go|not (?:yet|now|approved)|(?:on|put on) hold|(?:wait|waiting|hold off|until|pending)(?: .*)?|(?:do not|dont) (?:build|approve|ship|go|publish|launch|proceed|run|start)(?: .*)?)$/;
+const spaced = (id: string) => bare(id).toLowerCase().replace(/[-_.]+/g, " ");
+/**
+ * "hold" alone is a person asking to wait; "hold-for-review" can only be the option. One that approves can't be named
+ * like a refusal: a person who types `not-yet` must never start Build.
+ */
+const isOptionId = (id: string, action: DecisionAction) =>
+  OPTION_ID.test(id) && !isYes(bare(id)) && !PLAIN_ANSWER.test(bare(id)) && (/[-_.]/.test(bare(id)) || !asksToWait(id)) && !(action === "approve" && REFUSAL_ID.test(spaced(id)));
+
+/** Quotes, backticks, brackets, emphasis and end punctuation around what was typed: `` `after-legal` ``, "territory", (dont-ship), *dont-ship*, dont-ship, */
+const AROUND = "\\s\"'`\u201c\u201d\u201e\u2018\u2019\u201a\u00ab\u00bb()\\[\\]{}<>*_~";
+const EDGES = new RegExp(`^[${AROUND}]+|[${AROUND}.,:;!\u2026]+$`, "gu");
+export const bare = (text: string): string => text.normalize("NFKC").replace(EDGES, "");
+/** An id without case or punctuation: `dont-ship`, `Dont_Ship` and "don't ship" are one. */
+export const bareId = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** The option a person picked: what they typed is its id, and nothing else but what stands around it. */
+export const optionNamed = (options: readonly DecisionOption[], typed: string): DecisionOption | undefined => {
+  const said = bare(typed).toLowerCase();
+  return said ? options.find((o) => o.id !== null && bare(o.id).toLowerCase() === said) : undefined;
+};
+
+/** The options whose id is somewhere in a person's words, as whole words: "dont-ship please", "please don't ship". */
+export function optionsIn(options: readonly DecisionOption[], words: string): DecisionOption[] {
+  const parts = words.normalize("NFKC").toLowerCase().replace(/['\u2019`]/g, "").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const runs = new Set(parts.flatMap((_, i) => parts.slice(i, i + 12).map((_, n) => parts.slice(i, i + n + 1).join(""))));
+  return options.filter((o) => o.key && runs.has(o.key));
+}
 
 type Raw = Record<string, unknown>;
 
 /** An id of two parts or more, `watch-scope`, that no other decision or requirement has. "question-2" could be the second one. */
-const canBeTyped = (id: string, taken: readonly string[]) => /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$/.test(id) && !/^(?:question|decision|ruling|option|[qu])[._-]?\d/.test(id) && !taken.includes(id);
+const canBeTyped = (id: string, taken: readonly string[]) => /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$/.test(id) && !/^(?:question|decision|ruling|option|[qu])[._-]?\d/.test(id) && !taken.some((x) => bareId(x) === bareId(id));
 
 /** The file a kind of play keeps its decisions in; null for one that has none. */
 export const decisionsFile = (kind: Deliverable): string | null => (kind === "workflow" ? "prereqs.json" : buildsFunction(kind) ? "contract.json" : null);
 
-function rawDecisions(dir: string, kind: Deliverable): unknown {
-  const name = decisionsFile(kind);
+const contractDecisions = (dir: string): unknown => decisionsIn(dir, "contract.json");
+const rawDecisions = (dir: string, kind: Deliverable): unknown => decisionsIn(dir, decisionsFile(kind));
+
+function decisionsIn(dir: string, name: string | null): unknown {
   if (!name || !existsSync(join(dir, name))) return undefined;
   try {
     return (JSON.parse(readFileSync(join(dir, name), "utf8")) as Raw | null)?.decisions;
@@ -120,11 +163,13 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
     const name = String(i + 1);
     if (!p.success) return { name, id: null, typed: false, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
     const { id, question, options, recommended, settles } = p.data;
-    const once = (x: string) => options.filter((o) => o.id === x).length === 1;
-    const clean = options.map((o): DecisionOption => ({ id: once(o.id) && isOptionId(o.id) ? o.id : null, action: o.action, what: plannerText(o.what) }));
+    const once = (x: string) => options.filter((o) => bareId(o.id) === bareId(x)).length === 1;
     const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
+    const follow = at >= 0 && worksNow(options[at]!);
+    // One for after go-live leaves this version on the recommendation, so that one has to stand by itself.
+    const clean = options.map((o, i): DecisionOption => ({ id: once(o.id) && isOptionId(o.id, o.action) ? o.id : null, key: bareId(o.id), action: o.action, what: plannerText(o.what), gives: o.action === "later" ? follow : worksNow(o), ...(i === at ? { recommended: true as const } : {}) }));
     const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
-    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow: at >= 0 && worksNow(options[at]!), settles: need ? { key: need.key, need: plannerText(need.need) } : null };
+    return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow, settles: need ? { key: need.key, need: plannerText(need.need) } : null };
   });
 }
 
@@ -132,13 +177,11 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
 const worksNow = (o: { action: DecisionAction; what: string }) => o.action === "approve" && !saysOtherwise(o.what);
 const saysOtherwise = (what: string) => !followable(plain(oneLine(what)), /\brecommend/i.test(what));
 
-const LABEL: Record<DecisionAction, string> = {
-  approve: "Or, in this version",
-  later: "Later, after go-live",
-  replan: "Instead, with a new plan",
-  reject: "Instead, not approving this version",
-  wait: "Instead, once something is done first",
-};
+/** What stands before an option at Gate A: which answer it is, and what picking it does. */
+function label(o: DecisionOption, recommended: DecisionOption | null, follow: boolean): string {
+  const does = o.action === "approve" && !o.gives ? "its text says otherwise, so it can't be picked" : o.action === "later" && !o.gives ? "can't be picked: the recommendation doesn't work in this version" : PICKING[o.action];
+  return `${o === recommended ? (follow ? "Recommended" : "Recommended, but it needs your own answer") : o.action === "approve" ? "Or" : o.action === "later" ? "Later" : "Instead"} (${does})`;
+}
 
 /** Put `file`'s decisions back as they were in `before` (its text), when they differ. Whether it had to. */
 export function putBackDecisions(dir: string, file: string, before: string | null): boolean {
@@ -186,16 +229,16 @@ export function quotedAside(aside: string, indent = ""): string {
 
 /** The decisions as the person reads them, on every surface, with the planner's own text (`aside`) under its question. Written from the data each time it is shown. */
 export function decisionsText(all: readonly GateDecision[], aside?: string): string {
-  const option = (o: DecisionOption, label: string) => `   - ${label}: ${o.id ? `\`${o.id}\` ` : ""}${o.what}`;
+  const option = (o: DecisionOption, d: GateDecision) => `   - ${label(o, d.pick, d.follow)}: ${o.id ? `\`${o.id}\` ` : ""}${o.what}`;
   const example = all.find((d) => d.pick?.id && d.follow);
   const lines = all.map((d) =>
     d.planners ? `${d.name}. ${ASIDE} ${asideAsks(all.length - 1)}\n${quotedAside(aside ?? "", "   ")}` : [
       `${d.name}. ${d.question}${d.id && d.typed ? ` (\`${d.id}\`)` : ""}`,
       ...(d.settles ? [`   - Settles the blocked requirement \`${d.settles.key}\`: ${d.settles.need}`] : []),
-      ...(d.pick ? [option(d.pick, d.follow ? "Recommended" : "Recommended, but it needs your own answer")] : []),
-      ...d.options.filter((o) => o !== d.pick).map((o) => option(o, LABEL[o.action])),
+      ...(d.pick ? [option(d.pick, d)] : []),
+      ...d.options.filter((o) => o !== d.pick).map((o) => option(o, d)),
     ].join("\n"));
-  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with ${all.some((d) => d.options.length) ? "an option's name or " : ""}your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
+  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with ${all.some((d) => d.options.length) ? "an option's name or " : ""}your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}.${example ? ` \`${example.name}: yes\` takes the recommendation.` : ""} Greenware shows your own words back before they count. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
 }
 
 /** needs-ruling.md as the decisions make it, for a person who opens the play's folder, or null when there are none. Nothing reads it back while the plan has the data. */
@@ -277,18 +320,26 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
   if (raw !== undefined && !Array.isArray(raw)) return [`${file}: decisions must be an array, e.g. [${EXAMPLE}]`];
   const entries: unknown[] = raw ?? [];
   const blocked = blockedRequirements(dir).map((r) => r.key);
+  // Gate A asks a workflow's decisions from prereqs.json alone, so these would be neither asked nor refused.
+  if (kind === "workflow" && contractDecisions(dir) !== undefined) errors.push(`contract.json: a workflow's decisions go in ${file} "decisions", not here, or nobody is asked them. Move them there and take "decisions" out of contract.json`);
   const ids = new Set<string>();
+  const taken = new Map<string, string>();
   const settled = new Map<string, string>();
   entries.forEach((d, i) => {
     const parsed = DecisionShape.safeParse(d);
     if (!parsed.success) return void errors.push(`${file}: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${EXAMPLE}`);
     const { id, options, recommended, settles } = parsed.data;
     const at = `${file}: decision ${id}`;
-    if (ids.has(id)) errors.push(`${file}: two decisions have id "${id}"`);
+    const same = taken.get(bareId(id));
+    if (same) errors.push(same === id ? `${file}: two decisions have id "${id}"` : `${file}: decisions "${same}" and "${id}" differ only in punctuation. Give each its own name`);
     ids.add(id);
+    taken.set(bareId(id), id);
     for (const o of options) {
-      if (options.find((x) => x.id === o.id) !== o) errors.push(`${at} has two options with id "${o.id}"`);
-      else if (!isOptionId(o.id)) errors.push(`${at}: option id ${JSON.stringify(o.id)} must be a short name for what it does, like "hold-for-review": letters, digits, ., _ or -, and not a number or a word like yes, no, hold or later, which a person types as their own answer`);
+      const first = options.find((x) => bareId(x.id) === bareId(o.id))!;
+      if (first !== o) errors.push(first.id === o.id ? `${at} has two options with id "${o.id}"` : `${at}: options "${first.id}" and "${o.id}" differ only in case or punctuation, so nobody can say which one is meant. Give each its own name`);
+      else if (o.action === "approve" && REFUSAL_ID.test(spaced(o.id))) errors.push(`${at}: option "${o.id}" has action "approve", but its name reads as a no or a wait. Name it for what this version does, like "hold-for-review", or give it the action it has`);
+      else if (!isOptionId(o.id, o.action)) errors.push(`${at}: option id ${JSON.stringify(o.id)} must be a short name for what it does, like "hold-for-review": letters, digits, ., _ or -, and not a number or a word like yes, no, hold or later, which a person types as their own answer`);
+      if (o.id !== recommended && o.action === "approve" && saysOtherwise(o.what)) errors.push(`${at}: option "${o.id}" has action "approve", but its text reads as a no, a wait or a condition: "${short(oneLine(o.what))}". Say what this version does when the person picks it, or give it the action it has: ${Object.entries(DECISION_ACTIONS).filter(([k]) => k !== "approve").map(([k, v]) => `${k} (${v})`).join(", ")}`);
     }
     if (settles) {
       if (!blocked.includes(settles)) errors.push(`${at} settles "${settles}", which isn't a blocked requirement in requirements.json (${blocked.join(", ") || "none is blocked"}). Leave settles out`);
@@ -305,8 +356,8 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
     errors.push(`spec.md: leave out "## Open decisions". Put each one in ${file} "decisions", and Greenware shows them to the person: ${EXAMPLE}`);
   } else if (entries.length) {
     // Gate A asks the data and nothing else, so a question that is only in the text would never be asked.
-    for (const q of openInSpec(namedAway(spec, ids))) {
-      errors.push(`spec.md asks the person something ${file} "decisions" doesn't: "${short(q.question)}". Gate A asks only what is in "decisions": put it there. If a decision there already asks it, write that decision's id in backticks on its U line. If it is settled, state it as an assumption, under a heading that doesn't say open, decision or ruling`);
+    for (const q of openInSpec(namedAway(spec, ids), true)) {
+      errors.push(`spec.md asks the person something ${file} "decisions" doesn't: "${short(q.question)}". Gate A asks only what is in "decisions": put it there. If a decision there already asks it, write that decision's id in backticks on its U line. If it is settled, state what was settled, with no question and no recommendation`);
     }
   }
   return errors;
