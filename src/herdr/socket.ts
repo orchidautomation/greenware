@@ -32,6 +32,13 @@ export function socketRequest(socketPath: string, method: string, params: Record
   });
 }
 
+/** Whether a pane has the focus, asked over the socket: a viewer asks every few seconds, too often to start `herdr` for. */
+export async function paneFocused(socketPath: string, paneId: string): Promise<boolean> {
+  const r = (await socketRequest(socketPath, "pane.get", { pane_id: paneId })) as { pane?: { focused?: unknown } } | undefined;
+  if (typeof r?.pane?.focused !== "boolean") throw new Error("herdr socket pane.get: no focused in the answer");
+  return r.pane.focused;
+}
+
 /** The Factory view: Greenware plays first, ordered by what needs a human most. */
 export function factoryViewParams(source: string): Record<string, unknown> {
   return {

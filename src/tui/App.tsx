@@ -13,9 +13,11 @@ import { holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
+import { boardFiles, Changes } from "../core/changes.ts";
+import { keepItems, keepModel } from "./keep.ts";
 import { clientLines } from "./now.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -161,15 +163,18 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
   const refresh = () => {
-    setModel(loadBoard(f, Date.now(), props.client));
+    setModel((was) => keepModel(was, loadBoard(f, Date.now(), props.client)));
     setTick((n) => n + 1);
     startCursors();
   };
-  const timer = setInterval(refresh, props.refreshMs ?? 1000);
+  /** Looks at the files' times every second, and reads and draws only when one moved. */
+  const inPanel = () => (view() === "client" ? null : shown());
+  const changes = new Changes(() => boardFiles(f, props.client, inPanel()), () => (inPanel() ? shownRef() : ""));
+  const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const inbox = createMemo(() => (tick(), inboxItems(f, props.client)));
+  const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, inboxItems(f, props.client))));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -193,6 +198,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const play = shown();
     return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: !rows().length ? "No plays yet. Press n to drop in a raw idea." : (view() === "inbox" ? inbox() : view() === "gates" ? gates() : rows()).length ? GONE : "Nothing here needs you.", tone: "dim" as const }];
   });
+  const detailKept = createMemo((was: DetailLine[] | undefined) => keepItems(was, detail()));
   /** Keep the selection in view as j/k move it. */
   let playList: ScrollBoxRenderable | undefined;
   let questionList: ScrollBoxRenderable | undefined;
@@ -367,6 +373,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       if (acts) return setMode({ kind: "answer", ref: item.ref, qid: item.question.id });
       return;
     }
+    // What a person is about to approve is read now, not when a file was last seen to move.
+    if (k === "a") refresh();
     const row = view() === "gates" ? gates()[plays.index()] : current();
     if (!row) return ["a", "x", "r"].includes(k) && (view() === "gates" ? gates() : rows()).length ? say(GONE) : undefined;
     const gate = gateOf(row.play);
@@ -561,7 +569,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
               <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
             </box>
             <scrollbox flexGrow={1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
-              <For each={detail()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
+              <For each={detailKept()}>{(line) => (line.md !== undefined ? <markdown content={line.md} syntaxStyle={mdStyle} conceal tableOptions={{ borderStyle: "rounded", widthMode: "full", wrapMode: "word", columnFitter: "balanced" }} /> : <Line line={line} wrap={view() === "client" || tab() !== "Log"} />)}</For>
             </scrollbox>
           </box>
         </Show>
