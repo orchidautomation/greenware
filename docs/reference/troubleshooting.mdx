@@ -878,6 +878,7 @@ Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a reco
 - `… but its text reads as a no, a wait or a condition`: the option is marked as fine to approve, and its words say the opposite ("Don't build this", "Only once legal signs"). The words must say what this version does once it's approved.
 - `option … has action "approve", but its text reads as a no, a wait or a condition`: the same, for an option that isn't the recommended one.
 - `option … has action "approve", but its name reads as a no or a wait`: an option called `not-yet` or `on-hold` can't be one that starts Build.
+- `yes is …, which isn't one of its options` or `… but that option says no`: `yes` names the option a plain yes to the question means.
 - `options … differ only in case or punctuation`, or the same about two decisions: nobody could say which one they meant.
 - `contract.json: a workflow's decisions go in prereqs.json`: a workflow's questions are asked from `prereqs.json` only, so the ones in `contract.json` would never reach you.
 - `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
@@ -1442,9 +1443,11 @@ To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go
 
 `… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
 
-### "Nothing was approved yet: Build would be told exactly this, in your words"
+### "Nothing was approved yet: Build would be told exactly this"
 
-Your answer to one of the plan's decisions isn't an option's name, a plain yes or `as recommended`, so it is your own words. Build follows them as you typed them, and `gw` doesn't judge whether "none of it" is an instruction or a no. It shows them next to the question and approves nothing yet. If they say what should happen, run the command it prints, which adds `--as-is` (`as is` in the popup and on the board). If you meant an option, type its name. If you meant no, run the `gw reject` command.
+Your answer to one of the plan's decisions isn't an option's name or `as recommended`, so it is your own words. Build follows them as you typed them, and `gw` doesn't judge whether "none of it" is an instruction or a no. It shows them next to the question and approves nothing yet. If they say what should happen, run the command it prints, which adds `--as-is` (`as is` in the popup and on the board). If you meant an option, type its name. If you meant no, run the `gw reject` command.
+
+`yes → "…" (the recommended option …)` is the same for a plain yes. The plan doesn't say which option a yes means, and the recommended one can say the opposite of what the question asks. Read the option, then run the command, or type the name of the one you want.
 
 ### "Nothing was approved. … names …, which this version can't give"
 

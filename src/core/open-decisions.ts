@@ -80,19 +80,53 @@ const NOT_NOW = [
   new RegExp(String.raw`\b(?:do not|don\W?t|never|shouldn\W?t|should not|can\W?t|cannot|against|not) (?:build|run|start)(?:n?ing)?(?:\s+(?:${PLAY}|yet\b|now\b|anything\b)|${ENDS})`, "i"),
   // "Hold rows with no domain" is an answer; "hold it" and "stop here" are about the play.
   new RegExp(String.raw`^(?:reject|hold|stop|pause|wait|postpone|defer|cancel|drop|scrap)(?:ed|ing)?(?:${ENDS}|\s+(?:${PLAY}|(?:here|now|for|on|until|till|and|everything|at gate)\b))`, "i"),
-  new RegExp(String.raw`\b(?:rework|redo|revise|rethink|rewrite|send back|send) ${PLAY}|^(?:replan|rework)\b|\bno[- ]go\b|\bhold(?:ing)? off\b`, "i"),
+  new RegExp(String.raw`\b(?:rework|redo|revise|rethink|rewrite|send back) ${PLAY}|^(?:replan|rework)\b|\bno[- ]go\b|\bhold(?:ing)? off\b|\bstop here\b`, "i"),
   /\b(?:not yet|not until|not before|contingent on|subject to|depends on|provided that|assuming|await(?:s|ing)?|waiting (?:on|for)|pending (?:the |a |your |their |our )?(?:legal|client|customer|approval|review|sign|decision|answer))\b/i,
   /\b(?:needs?|get|gets|requires?|ask for|with) [^.;]*\b(?:sign[- ]?off|approval|permission|go-ahead)\b|\bonly (?:with|if|once|after|when)\b/i,
   /^(?:yes|no|ok|okay|keep|go|proceed)\b[^.;]*\b(?:if|unless|once|after|until|when)\b/i,
   /\b(?:if|unless|once|after|when|until|till|as long as)\b[^.;]*\b(?:agree|confirm|approve|sign|okay|object|decide|clear|accept)(?:s|d|ed)?\b/i,
 ];
 
+/** In prose, "send it" could be the plan going back. */
+const SENDS_PLAY = new RegExp(String.raw`\bsend ${PLAY}`, "i");
+/** In an option, "send it" is about the plan unless it says how or where to, and doesn't come back or wait for someone's yes. */
+const SENDS_PLAY_BACK = new RegExp(
+  String.raw`\bsend (?:(?:it|this)\b(?! (?:to|into|in|by|via|on|at|as|from|through|over|every|each|daily|weekly|monthly|straight|directly|only)\b)|(?:it|this)\b[^.;]*\b(?:back|again|first|legal|compliance|security|planner|planning|plan|replan|rework|review|approval|approve)\b|the (?:whole )?(?:play|plan|version|approval|gate|spec|design|build|workflow|function|routine|draft)\b)`,
+  "i",
+);
+/** Words that say the plan is meant, not what it works on. */
+const ABOUT_PLAY = /\b(?:plans?|versions?|v\d+|play|approval|gate|spec|design|build|workflow|function|routine|draft|idea|proposal|replan|planner)\b/i;
+/** "Reject leads under 50 employees": what the workflow does with records. Anything else after "reject" could be the plan. */
+const REJECTS_RECORDS = new RegExp(
+  String.raw`^reject(?:s|ing)? (?:(?!(?:it|this|that|both|and|or|but|until|till|to|now|here|for|at|by|as|if|unless|when|while|because|since|once|after|before|with|without|so|on|in|of|from|not|no|yet|then|today)\b)[\w&'’-]+ ){0,3}(?:leads?|accounts?|contacts?|compan(?:y|ies)|rows?|records?|people|persons?|domains?|e?-?mails?|addresses|deals?|opportunit(?:y|ies)|prospects?|sign-?ups?|candidates?|duplicates?|customers?|competitors?|partners?|entries|submissions?|titles?|profiles?|anyone|anything)\b`,
+  "i",
+);
+/** What a sentence can open with before it says what it means: "No, stop here". */
+const OPENING = /^(?:(?:no|nope|yes|yep|ok|okay|well|sorry|actually|then|so|please|just|better|and|but|or)\b[\s,.:;!–—-]*)+/i;
+/** A text as it stands, and each of its sentences without the words it opens with: every rule that looks at the start looks at each. */
+const starts = (text: string): string[] => [text, ...text.split(/(?<=[.?!])\s+/).map((s) => s.replace(OPENING, ""))];
+const stops = (text: string, sends: RegExp): boolean => starts(text).some((x) => sends.test(x) || NOT_NOW.some((r) => r.test(x)));
+
 /** Whether "as recommended" can settle a decision with this recommendation, `all` being the file's text from it on. In doubt it can't, and the person is asked. */
 export function followable(text: string, quoted = false, all = text): boolean {
-  if (text.length > 2000 || [text, all, short(all)].some((x) => NOT_TO_APPROVE.test(x))) return false;
-  if (quoted) return !/\b(?:not|never|nothing|cannot|neither|nor|hardly|against)\b|n['’]t\b/i.test(text) && !NOT_NOW.some((r) => r.test(text));
+  if ([text, all, short(all)].some((x) => NOT_TO_APPROVE.test(x))) return false;
+  return works(text, quoted, SENDS_PLAY);
+}
+
+/**
+ * Whether an option the plan marks as fine to approve (`decisions`) says so too. Beside that mark, "send it to the AE" and
+ * "reject leads under 50 employees" are what the workflow does; in prose, with no mark, `followable` still doubts them.
+ */
+export function optionWorks(text: string): boolean {
+  const refuses = (x: string) => /\b(?:do not|don\W?t) approve\b/i.test(x) || (/^reject/i.test(x) && (!REJECTS_RECORDS.test(x) || ABOUT_PLAY.test(x)));
+  return !starts(text).some(refuses) && works(text, /\brecommend/i.test(text), SENDS_PLAY_BACK);
+}
+
+function works(text: string, quoted: boolean, sends: RegExp): boolean {
+  if (text.length > 2000 || stops(text, sends)) return false;
+  if (quoted) return !/\b(?:not|never|nothing|cannot|neither|nor|hardly|against)\b|n['’]t\b/i.test(text);
   const first = /^.*?[.?!](?=\s|$)/.exec(text)?.[0] ?? text;
-  return !NOT_NOW.some((r) => r.test(text)) && !["open", "stop"].includes(unsettled(first) ?? "");
+  return !["open", "stop"].includes(unsettled(first) ?? "");
 }
 
 type Said = Pick<Decision, "question" | "recommendation" | "quoted" | "follow" | "stated">;

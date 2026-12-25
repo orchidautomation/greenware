@@ -245,9 +245,9 @@ test("a standing approval of the next plan never goes past text nobody answered"
   acceptAllDefaults(t.f, ref);
   await run((d) => { asks(d, SCOPE); byHand(d, EU_FILE); }, (d) => asks(d, SCOPE));
   const send = (comment: string) => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment, approveReplan: true });
-  expect(() => send("Plan limit: cap 25 -> 10; 1: yes")).toThrow("a replan could drop them: 2. The planner also wrote");
+  expect(() => send("Plan limit: cap 25 -> 10; 1 as recommended")).toThrow("a replan could drop them: 2. The planner also wrote");
   // Text the replan itself brings back stops it too.
-  send("Plan limit: cap 25 -> 10; 1: yes; 2: yes");
+  send("Plan limit: cap 25 -> 10; 1 as recommended; 2: yes");
   const capped = (d: string) => {
     asks(d);
     for (const f of ["plan.md", "prereqs.json"]) writeFileSync(join(d, f), readFileSync(join(d, f), "utf8").replaceAll("25", "10"));

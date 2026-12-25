@@ -671,10 +671,15 @@ the planner needs your ruling (needs-ruling.md):
 
 Greenware writes the numbers, the labels and the layout. The part in brackets says what picking that option does: `builds this version`, `builds, and this waits until after go-live`, `sends the plan back`, `stops here` or `waits here until that is done`. Check it against the option's own text: if the two don't agree, send the plan back. The questions and options are the planner's words, each on one line, and in quotes when they could pass for Greenware's own. The popup and the board show all of them, however many there are.
 
-Answer each by its number or its name. An answer is one of three things:
+Answer each by its number or its name. An answer is one of four things:
 
 - **An option's name**, and nothing else: `1: named`, `seed-scope: closed-won`. Case doesn't matter, nor do quotes, backticks or brackets around it. What the option does then decides what happens. With several numbers on one line (`1-2: named`), each decision is judged on its own.
-- **A plain yes**, or `as recommended`: the recommended option. On a yes-or-no question, look at which answer is recommended first.
+- **`as recommended`**: the recommended option.
+- **A plain yes**: the option marked `a plain yes picks it`, when the plan says which one that is. When it doesn't, `gw` shows what a yes would take before it counts, because a plan can ask "Email existing customers too?" and recommend keeping them out:
+
+  ```text
+  gw: Nothing was approved yet: Build would be told exactly this, and would start right away: 1. Email existing customers too? yes → "Keep customers out" (the recommended option, `keep-out`). Approve only if that says what should happen. To approve exactly what the gate shows, …: gw approve acme/lookalikes-01 --gate A --comment "1: yes" --as-is. To send it back with your words: gw reject …
+  ```
 - **Anything else is your own words**, such as `1: closed-won accounts over 50 seats`. `gw` can't tell an instruction from a "none of it", so it doesn't guess. It shows you what Build would be told, and approves nothing yet:
 
   ```text

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { followable, openInSpec, plain, short } from "./open-decisions.ts";
+import { openInSpec, optionWorks, plain, short } from "./open-decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { asksToWait, isYes, oneLine, visible } from "./reasons.ts";
 import { blockedRequirements } from "./requirements.ts";
@@ -47,6 +47,8 @@ const DecisionShape = z.object({
     what: z.string().trim().min(1),
   })).min(1),
   recommended: z.string().trim().min(1),
+  /** The option a plain "yes" to the question means. */
+  yes: z.string().trim().min(1).optional(),
   settles: z.string().trim().min(1).optional(),
 });
 
@@ -62,6 +64,8 @@ export interface DecisionOption {
   /** Whether approving this version gives it: its action says so, and its text doesn't say the opposite. */
   gives: boolean;
   recommended?: true;
+  /** A plain "yes" picks it, because the plan says so. Without one, gw shows back what a yes would take: "Mail EU contacts?" can have "Leave them out" as its only option. */
+  yes?: true;
 }
 
 export interface GateDecision {
@@ -162,12 +166,14 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
   return parsed.map((p, i): GateDecision => {
     const name = String(i + 1);
     if (!p.success) return { name, id: null, typed: false, question: `the plan's question can't be read (${decisionsFile(kind)} decisions[${i}])`, options: [], pick: null, follow: false, settles: null };
-    const { id, question, options, recommended, settles } = p.data;
+    const { id, question, options, recommended, yes, settles } = p.data;
     const once = (x: string) => options.filter((o) => bareId(o.id) === bareId(x)).length === 1;
     const at = once(recommended) ? options.findIndex((o) => o.id === recommended) : -1;
     const follow = at >= 0 && worksNow(options[at]!);
     // One for after go-live leaves this version on the recommendation, so that one has to stand by itself.
     const clean = options.map((o, i): DecisionOption => ({ id: once(o.id) && isOptionId(o.id, o.action) ? o.id : null, key: bareId(o.id), action: o.action, what: plannerText(o.what), gives: o.action === "later" ? follow : worksNow(o), ...(i === at ? { recommended: true as const } : {}) }));
+    const meant = yes !== undefined && once(yes) ? options.findIndex((o) => o.id === yes) : -1;
+    if (meant >= 0 && !SAYS_NO.test(plain(oneLine(options[meant]!.what)))) clean[meant]!.yes = true;
     const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
     return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow, settles: need ? { key: need.key, need: plannerText(need.need) } : null };
   });
@@ -175,12 +181,14 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
 
 /** Its action says it works when this version is approved, and its text doesn't say the opposite. */
 const worksNow = (o: { action: DecisionAction; what: string }) => o.action === "approve" && !saysOtherwise(o.what);
-const saysOtherwise = (what: string) => !followable(plain(oneLine(what)), /\brecommend/i.test(what));
+const saysOtherwise = (what: string) => !optionWorks(plain(oneLine(what)));
+/** An option that opens with a no is never what a "yes" means, whatever the plan says. */
+const SAYS_NO = /^(?:no|nope|none|not|never|nobody|nothing|do not|don\W?t)\b/i;
 
 /** What stands before an option at Gate A: which answer it is, and what picking it does. */
 function label(o: DecisionOption, recommended: DecisionOption | null, follow: boolean): string {
   const does = o.action === "approve" && !o.gives ? "its text says otherwise, so it can't be picked" : o.action === "later" && !o.gives ? "can't be picked: the recommendation doesn't work in this version" : PICKING[o.action];
-  return `${o === recommended ? (follow ? "Recommended" : "Recommended, but it needs your own answer") : o.action === "approve" ? "Or" : o.action === "later" ? "Later" : "Instead"} (${does})`;
+  return `${o === recommended ? (follow ? "Recommended" : "Recommended, but it needs your own answer") : o.action === "approve" ? "Or" : o.action === "later" ? "Later" : "Instead"} (${does}${o.yes ? "; a plain yes picks it" : ""})`;
 }
 
 /** Put `file`'s decisions back as they were in `before` (its text), when they differ. Whether it had to. */
@@ -238,7 +246,7 @@ export function decisionsText(all: readonly GateDecision[], aside?: string): str
       ...(d.pick ? [option(d.pick, d)] : []),
       ...d.options.filter((o) => o !== d.pick).map((o) => option(o, d)),
     ].join("\n"));
-  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with ${all.some((d) => d.options.length) ? "an option's name or " : ""}your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}.${example ? ` \`${example.name}: yes\` takes the recommendation.` : ""} Greenware shows your own words back before they count. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
+  return `${DECISIONS_TITLE}\n\nAnswer each by its number, with ${all.some((d) => d.options.length) ? "an option's name or " : ""}your own words${example ? `, like \`${example.name}: ${example.pick!.id}\`` : ""}.${example ? ` \`${example.name}: as recommended\` takes the recommendation.` : ""} Greenware shows your own words back before they count, and a plain yes when the plan doesn't say what it means. The questions and options are the planner's words.\n\n${lines.join("\n\n")}\n`;
 }
 
 /** needs-ruling.md as the decisions make it, for a person who opens the play's folder, or null when there are none. Nothing reads it back while the plan has the data. */
@@ -328,7 +336,7 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
   entries.forEach((d, i) => {
     const parsed = DecisionShape.safeParse(d);
     if (!parsed.success) return void errors.push(`${file}: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${EXAMPLE}`);
-    const { id, options, recommended, settles } = parsed.data;
+    const { id, options, recommended, yes, settles } = parsed.data;
     const at = `${file}: decision ${id}`;
     const same = taken.get(bareId(id));
     if (same) errors.push(same === id ? `${file}: two decisions have id "${id}"` : `${file}: decisions "${same}" and "${id}" differ only in punctuation. Give each its own name`);
@@ -341,6 +349,9 @@ export function decisionErrors(dir: string, kind: Deliverable): string[] {
       else if (!isOptionId(o.id, o.action)) errors.push(`${at}: option id ${JSON.stringify(o.id)} must be a short name for what it does, like "hold-for-review": letters, digits, ., _ or -, and not a number or a word like yes, no, hold or later, which a person types as their own answer`);
       if (o.id !== recommended && o.action === "approve" && saysOtherwise(o.what)) errors.push(`${at}: option "${o.id}" has action "approve", but its text reads as a no, a wait or a condition: "${short(oneLine(o.what))}". Say what this version does when the person picks it, or give it the action it has: ${Object.entries(DECISION_ACTIONS).filter(([k]) => k !== "approve").map(([k, v]) => `${k} (${v})`).join(", ")}`);
     }
+    const meant = options.find((o) => o.id === yes);
+    if (yes !== undefined && !meant) errors.push(`${at}: yes is "${yes}", which isn't one of its options (${options.map((o) => o.id).join(", ")}). It names the option a plain "yes" to the question means; leave it out when none does`);
+    else if (meant && SAYS_NO.test(plain(oneLine(meant.what)))) errors.push(`${at}: yes is "${yes}", but that option says no: "${short(oneLine(meant.what))}". Name the option a plain "yes" to "${short(oneLine(parsed.data.question))}" means, or leave yes out`);
     if (settles) {
       if (!blocked.includes(settles)) errors.push(`${at} settles "${settles}", which isn't a blocked requirement in requirements.json (${blocked.join(", ") || "none is blocked"}). Leave settles out`);
       else if (settled.has(settles)) errors.push(`${at} and ${settled.get(settles)} both settle ${settles}: ask it once`);

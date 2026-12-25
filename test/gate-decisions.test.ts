@@ -269,7 +269,7 @@ describe("the planner's text", () => {
   test("a yes that is also another option's name is shown back: it could take either", async () => {
     await atGateA({ ...scope, recommended: "everyone", options: [{ id: "everyone", action: "approve", what: "Everyone" }, { id: "do-it", action: "approve", what: "Only champions" }] });
     expect(refusal(() => say("1: do it"))).toContain(SHOWN_BACK);
-    say("1: go ahead");
+    say("1: as recommended");
     expect(settled("decision.watch-scope")).toContain("as recommended: Everyone");
   });
 
@@ -310,6 +310,37 @@ describe("what a new plan is held to", () => {
     expect(decisionsText(gateDecisions(dir, "workflow"))).toContain("- Or (its text says otherwise, so it can't be picked): `legal-gate` Don't build until legal signs");
     for (const asIs of [undefined, true] as const) expect(refusal(() => say("1: legal-gate", asIs))).toContain("has a text that says otherwise, so it can't be picked");
     expect(refusal(() => say("1: nah"))).toContain(SHOWN_BACK);
+  });
+
+  test("everyday options pass, and one that stops, waits or sends the plan back doesn't (ORCHID-775)", () => {
+    const says = (what: string) => withOption({ id: "x-1", action: "approve", what });
+    for (const what of [
+      "Send it to everyone", "Send it to the AE who owns the account", "Send it by email every Monday", "Send this to #sales", "Send the weekly digest to AEs",
+      "Reject leads under 50 employees", "Reject personal email signups", "Reject rows with no domain", "Reject anyone who opted out",
+      "Hold out 10% of accounts", "Hold them for review", "Don't email existing customers", "Wait 3 days between touches", "Stop after 5 touches", "Only US accounts for now",
+      "Pause the sequence when they reply", "Drop leads for now", "Keep customers out", "No, everyone but customers",
+    ]) expect([what, says(what)]).toEqual([what, ""]);
+    for (const what of [
+      "Don't build until legal signs", "Wait for legal", "Hold the build", "Get legal's sign-off first",
+      "Send the plan back", "Send it back", "Send it", "Send it back to the AE", "Send this version back", "Send it to legal first", "Send it to the planner", "Send the build to legal",
+      "Reject", "Reject it", "Reject this version", "Reject the plan", "Reject v1", "Reject the leads plan", "Reject it and load accounts", "Reject until leads are loaded", "Reject to Plan and load the list", "Reject everything",
+      "No, stop here", "Stop here", "No. Stop here.", "Email weekly, then stop here", "Everyone. Reject it.", "Yes, reject the plan", "No, cancel this version", "Well, hold it", "Please wait for the list",
+    ]) expect([what, says(what)]).toEqual([what, expect.stringContaining("reads as a no, a wait or a condition")]);
+  });
+
+  test("yes names the option a plain yes means: one of its options, and never one that says no", async () => {
+    const asks = (yes: string, options: Raw[] = []) => decisionErrors(folder([{ ...mail, yes, options: [...mail.options, ...options] }]), "workflow").join("\n");
+    expect(asks(String(mail.recommended))).toBe("");
+    expect(asks("someone")).toContain('yes is "someone", which isn\'t one of its options');
+    const no = { id: "nobody-new", action: "approve", what: "Don't email anyone new" };
+    expect(asks("nobody-new", [no])).toContain("but that option says no");
+    // One that gets to Gate A anyway is shown back like a yes the plan says nothing about, and one that needs a new plan is never given.
+    const options = [{ id: "everyone", action: "approve", what: "Everyone" }, no, { id: "one-territory", action: "replan", what: "One territory" }];
+    await atGateA({ ...scope, recommended: "everyone", yes: "nobody-new", options });
+    expect(refusal(() => say("1: yes"))).toContain('yes → "Everyone" (the recommended option, `everyone`)');
+    t!.cleanup();
+    await atGateA({ ...scope, recommended: "everyone", yes: "one-territory", options });
+    expect(refusal(() => say("1: yes", true))).toContain("names `one-territory`, which this version can't give");
   });
 
   test("what picking each option does stands beside it, before the planner's words", () => {
@@ -458,7 +489,8 @@ test("a standing approval waits for every open decision, and takes the ones answ
   // Any other answer than the recommended one asks for a plan the approval doesn't cover, and nothing would hold the replan to it.
   expect(refusal(() => send(`${LIMIT}\n1: everyone; 2: drop`))).toContain("your answer to 2 is another one");
   expect(refusal(() => send(`${LIMIT}\n1: only the CFO; 2: hold-them`, true))).toContain("your answer to 1 is another one");
-  send(`${LIMIT}\n1: everyone; 2: yes`);
+  expect(refusal(() => send(`${LIMIT}\n1: everyone; 2: yes`))).toContain('"2: yes" isn\'t an option\'s name or "as recommended"');
+  send(`${LIMIT}\n1: everyone; 2: as recommended`);
   expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "plan", autoApprove: { comment: LIMIT } });
 });
 

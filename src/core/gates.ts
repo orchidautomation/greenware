@@ -794,8 +794,9 @@ const POINTS = /\b(?:see|as|like|than|to|at|of|for|per|from|under|with|in|questi
 
 /** What a ruling on it can start with besides a number: a key, a cut's name, the plan's own id. */
 const keysOf = (d: OpenDecision): string[] => [...(isNumberName(d.name) ? [] : [d.name]), ...(d.keys ?? [])];
-/** Takes the recommendation of a decision the plan holds as data: a plain yes, or "as recommended". */
-const takesIt = (answer: string): boolean => isYes(answer) || isYes(bare(answer)) || /^(?:as )?recommended$/i.test(bare(answer));
+/** Takes the recommendation of a decision the plan holds as data, by saying so. */
+const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?recommended$/i.test(bare(answer));
+const plainYes = (answer: string): boolean => isYes(answer) || isYes(bare(answer));
 
 /**
  * What an answer to a decision the plan holds as data is (ORCHID-775), and nothing else: an option picked by its name, the
@@ -808,15 +809,19 @@ function answerTo(d: OpenDecision, all: readonly OpenDecision[], answer: string)
   const refusing = notGiven(d, all, answer);
   if (refusing) return { why: "elsewhere", option: refusing };
   if (d.planners && isYes(bare(answer))) return "yes";
-  // "do it" beside an option `do-it` that isn't the recommended one could mean either.
-  if (takesIt(answer) && !optionsIn(d.options!, answer).some((o) => !o.recommended)) {
-    const pick = d.options!.find((o) => o.recommended);
-    return !pick ? { why: "none" } : pick.gives ? { pick } : { why: "against" };
-  }
-  return "own";
+  const yes = !asRecommended(answer);
+  if (yes && !plainYes(answer)) return "own";
+  // "Email existing customers too?" can recommend "Keep customers out": only the plan's own word on what a yes means takes it as one.
+  const meant = yes ? d.options!.find((o) => o.yes) : undefined;
+  const pick = meant ?? d.options!.find((o) => o.recommended);
+  // "do it" beside another option called `do-it` could mean either.
+  if (optionsIn(d.options!, answer).some((o) => o !== pick)) return "own";
+  if (!pick) return { why: "none" };
+  if (!pick.gives) return meant && meant.action !== "later" ? { why: "elsewhere", option: meant } : { why: "against" };
+  return yes && !meant ? { pick, unsure: true } : { pick };
 }
-/** `yes` is a plain yes to the planner's own text, which recommends nothing. */
-type Answer = { pick: DecisionOption } | { why: Unsettled["why"]; option?: DecisionOption } | "yes" | "own";
+/** `yes` is a plain yes to the planner's own text, which recommends nothing. `unsure`: a yes the plan doesn't say the meaning of, so the person sees what it would take first. */
+type Answer = { pick: DecisionOption; unsure?: true } | { why: Unsettled["why"]; option?: DecisionOption } | "yes" | "own";
 
 /** An option in the words that approving can't give: one of this decision's, or another's by a name this one doesn't have. */
 function notGiven(d: OpenDecision | null, all: readonly OpenDecision[], words: string): DecisionOption | undefined {
@@ -925,7 +930,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
       const to = about.filter((d) => d.options).map((d) => answerTo(d, open, said!.answer));
       const problem = to.flatMap((x) => (typeof x === "object" && "why" in x ? [x] : []))[0];
       // Not judged by its words: "none of it" and "mail them" look alike to gw, so the person sees what Build would be told.
-      const toConfirm = to.includes("own");
+      const toConfirm = to.some((x) => x === "own" || (typeof x === "object" && "pick" in x && x.unsure));
       const picked = to.length > 0 && !toConfirm;
       const why = !said || rest ? null
         : problem ? problem.why
@@ -1126,9 +1131,14 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const isnt = withAsIs.rest.length || sorted.unplaced.length ? `isn't a plain yes${open.some((d) => d.asked) ? " or a ruling that starts with the number or key of an open decision" : ""}` : "asks for a wait, which an approval can't keep";
   const toConfirm = sorted.refused.every((x) => sorted.confirm.some((c) => c.line === x));
   const shown = new Set(sorted.confirm.flatMap((c) => c.names));
-  const told = ruledOn({ ...withAsIs, open: open.filter((d) => shown.has(d.name)) }).map((x) => `${x.question} → "${x.ruling}"`).join("; ");
+  const back = ruledOn({ ...withAsIs, open: open.filter((d) => shown.has(d.name)) });
+  const told = back.map((x) => {
+    const pick = withAsIs.picked.get(x.name);
+    return pick && plainYes(withAsIs.answers.get(x.name)!) ? `${x.question} yes → "${pick.what}" (the recommended option${pick.id ? `, \`${pick.id}\`` : ""})` : `${x.question} → "${x.ruling}"`;
+  }).join("; ");
+  const own = back.some((x) => !withAsIs.picked.has(x.name));
   const why = toConfirm
-    ? `Nothing was approved yet: Build would be told exactly this, in your words, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
+    ? `Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
     : `Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
   const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
   const what = canStand
@@ -1188,7 +1198,7 @@ function ruledOn({ open, answers, picked }: Pick<SortedWords, "answers" | "picke
   return open.filter((d) => answers.has(d.name)).map((d) => {
     const said = answers.get(d.name)!;
     const pick = picked.get(d.name);
-    if (pick) return { name: d.name, question: decisionText(d), ruling: optionNamed(d.options!, said) !== pick ? `as recommended: ${d.recommendation}` : pick.action === "later" ? `${pick.id}, after go-live (${pick.what}). This version, as recommended: ${d.recommendation}` : `${pick.id} (${pick.what})` };
+    if (pick) return { name: d.name, question: decisionText(d), ruling: pick.recommended && optionNamed(d.options!, said) !== pick ? `as recommended: ${d.recommendation}` : pick.action === "later" ? `${pick.id}, after go-live (${pick.what}). This version, as recommended: ${d.recommendation}` : `${pick.id} (${pick.what})` };
     if (d.options) return { name: d.name, question: decisionText(d), ruling: said };
     return { name: d.name, question: decisionText(d), ruling: classifyReply(said) === "default" && d.recommendation ? `as recommended: ${d.quoted ? `"${d.recommendation}"` : d.recommendation}` : said };
   });
@@ -2014,6 +2024,10 @@ function standingApproval(f: Factory, state: PlayState, typed: string, asIs: Gat
   const open = openDecisions(f, state, pending);
   const sorted = sortWords(state, lines.filter((l) => !hasPlanLimit(l)).join("\n"), pending, open, asIs);
   const { rulings, refused } = sorted;
+  if (sorted.confirm.length) {
+    const back = sorted.confirm.map((c) => `"${c.line}"`).join(" and ");
+    throw new FactoryError(`--approve can't apply: ${back} ${sorted.confirm.length === 1 ? "isn't" : "aren't"} an option's name or "as recommended", so you would approve a plan without seeing what ${sorted.confirm.length === 1 ? "it comes" : "they come"} to. Write \`as recommended\` where you mean that, or rule without --approve and approve the replan at the gate.`);
+  }
   if (refused.length) {
     const send = `gw ${command} ${refString(state)} --gate A`;
     throw new WordsRefused(

@@ -34,13 +34,35 @@ const DECISIONS = [
 const EVERYONE = "everyone (Everyone at customer accounts)";
 const WEEKDAYS = "weekdays (Monday to Friday)";
 
+/** Questions a yes answers. The first plan doesn't say what a yes means, and it recommends the no; the second one says. */
+const YES_NO = [
+  { id: "mail-customers", question: "Email existing customers too?", recommended: "keep-out", options: [
+    { id: "keep-out", action: "approve", what: "Keep customers out" },
+    { id: "email-too", action: "approve", what: "Email them the same sequence" },
+  ] },
+  { id: "pause-replies", question: "Pause when they reply?", recommended: "keep-going", yes: "pause-it", options: [
+    { id: "keep-going", action: "approve", what: "Send every touch" },
+    { id: "pause-it", action: "approve", what: "Pause the sequence when they reply" },
+  ] },
+];
+const PAUSE = "pause-it (Pause the sequence when they reply)";
+/** What each plain yes comes to, and what has to be shown back first. */
+const YES: [answer: string, one: string, two: string, back?: string][] = [
+  ["1: yes; 2: yes", "as recommended: Keep customers out", PAUSE, 'too? yes → "Keep customers out" (the recommended option, `keep-out`). Approve only if'],
+  ["1: go ahead; 2: pause-it", "as recommended: Keep customers out", PAUSE, 'too? yes → "Keep customers out"'],
+  ["1: email-too; 2: yes", "email-too (Email them the same sequence)", PAUSE],
+  ["1 as recommended; 2: as recommended", "as recommended: Keep customers out", "as recommended: Send every touch"],
+  ["all as recommended", "as recommended: Keep customers out", "as recommended: Send every touch"],
+];
+
 /** Answers that approve: what Build is told on each decision. */
 const BUILDS: [answer: string, one: string, two: string][] = [
   ["1: everyone; 2: weekdays", EVERYONE, WEEKDAYS],
   ['1: "Three-Accounts"; 2: (`weekdays`)', "three-accounts (Only three named accounts)", WEEKDAYS],
   ["watch-scope: *EVERYONE*,; send-days: weekdays.", EVERYONE, WEEKDAYS],
-  ["1: yes; 2: as recommended", "as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"],
-  ["1-2: go ahead", "as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"],
+  ["1: as recommended; 2: as recommended", "as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"],
+  ["1-2 as recommended", "as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"],
+  ["1: yes, as recommended; 2: weekdays", "as recommended: Everyone at customer accounts", WEEKDAYS],
   ["all as recommended", "as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"],
   ["1: champions; 2: weekdays", "champions, after go-live (Load the champion list, then only champions). This version, as recommended: Everyone at customer accounts", WEEKDAYS],
   // A later answer replaces an earlier one, words waiting to be shown back included.
@@ -49,6 +71,11 @@ const BUILDS: [answer: string, one: string, two: string][] = [
 /** Answers in the person's own words: shown back, and right only once they say so. */
 const SHOWN: [answer: string, one: string, two: string][] = [
   ["1: only the CFO; 2: weekdays", "only the CFO", WEEKDAYS],
+  // The plan doesn't say what a yes means here, so the person sees which option it would take.
+  ["1: yes; 2: weekdays", "as recommended: Everyone at customer accounts", WEEKDAYS],
+  // One option alone can still say the opposite of what was asked.
+  ["1: everyone; 2: yes", EVERYONE, "as recommended: Monday to Friday"],
+  ["1-2: go ahead", "as recommended: Everyone at customer accounts", "as recommended: Monday to Friday"],
   ["1: no way; 2: weekdays", "no way", WEEKDAYS],
   ["1: none of it; 2: weekdays", "none of it", WEEKDAYS],
   ["1: no, it isn't; 2: weekdays", "no, it isn't", WEEKDAYS],
@@ -83,11 +110,14 @@ const REFUSED: [answer: string, says: string][] = [
 
 let t: TempFactory;
 const made: string[] = [];
+function plan(decisions: object[]): void {
+  const p = join(playDir(t.f, REF), "prereqs.json");
+  writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), decisions }));
+  renderDecisions(playDir(t.f, REF), "workflow");
+}
 beforeAll(async () => {
   t = await factoryAtGateA();
-  const p = join(playDir(t.f, REF), "prereqs.json");
-  writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), decisions: DECISIONS }));
-  renderDecisions(playDir(t.f, REF), "workflow");
+  plan(DECISIONS);
 });
 afterAll(() => {
   t?.cleanup();
@@ -173,9 +203,24 @@ for (const [surface, run] of Object.entries(SURFACES)) {
     each(surface, SHOWN, async ([answer, one, two]) => {
       const shown = await run(answer, "approve");
       expect([answer, shown.ruled]).toEqual([answer, null]);
-      expect([answer, shown.said]).toEqual([answer, expect.stringContaining("Build would be told exactly this, in your words")]);
+      expect([answer, shown.said]).toEqual([answer, expect.stringContaining("Build would be told exactly this")]);
       expect([answer, (await run(answer, "as is")).ruled]).toEqual([answer, [one, two]]);
     }));
+
+  test(`${surface}: a plain yes counts at once only where the plan says what it means`, async () => {
+    plan(YES_NO);
+    try {
+      await each(surface, YES, async ([answer, one, two, back]) => {
+        const first = await run(answer, "approve");
+        expect([answer, first.ruled]).toEqual([answer, back ? null : [one, two]]);
+        if (!back) return;
+        expect([answer, first.said]).toEqual([answer, expect.stringContaining(back)]);
+        expect([answer, (await run(answer, "as is")).ruled]).toEqual([answer, [one, two]]);
+      });
+    } finally {
+      plan(DECISIONS);
+    }
+  });
 
   test(`${surface}: an option this version can't give is refused, as is or not, with what does it`, () =>
     each(surface, REFUSED, async ([answer, says]) => {
