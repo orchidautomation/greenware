@@ -1,15 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { boardOrder, stageCells } from "../cli/board.ts";
-import { creditEstimate, spentCredits } from "../core/credits.ts";
 import type { Factory } from "../core/factory.ts";
 import { damageFrom } from "../core/gate-replan.ts";
 import { gateHash } from "../core/gates.ts";
-import { listPlays, loadPlay, playDir, type PlayRef, readEvents, refString } from "../core/play.ts";
-import { loadQuestions, openQuestions } from "../core/questions.ts";
-import type { PlayState } from "../core/schemas.ts";
+import { loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { clientLines as readClient } from "./now.ts";
-import { type BoardModel, type DetailLine, detailLines as readDetail, gateOf, type InboxItem, inboxItems, loadBoard } from "./model.ts";
+import { type DetailLine, detailLines as readDetail, gateOf } from "./model.ts";
 
 /**
  * The detail panel's lines, or which file couldn't be read. The panel must not throw: the board's framework then stops
@@ -59,48 +55,5 @@ export function reviewOnDisk(f: Factory, ref: PlayRef): { version: string; probl
     return { version, problem: "" };
   } catch (e) {
     return { version: "", problem: cantRead(f, ref, e) };
-  }
-}
-
-/** The error reading what a play's row is made from, or "". */
-function rowProblem(f: Factory, play: PlayState): string {
-  try {
-    readEvents(f, play);
-    loadQuestions(f, play);
-    creditEstimate(f, play);
-    spentCredits(f, play);
-    return "";
-  } catch (e) {
-    return cantRead(f, play, e);
-  }
-}
-
-/**
- * The board's model, whatever one play's files do: when a file can't be read, `unread` names it, every play's own state
- * is still read, and only what the file is needed for (waiting times, credits) stays as it `was`.
- */
-export function readBoard(f: Factory, client: string | undefined, was: BoardModel): { model: BoardModel; unread: string } {
-  try {
-    return { model: loadBoard(f, Date.now(), client), unread: "" };
-  } catch (e) {
-    const plays = boardOrder(listPlays(f, client));
-    const rows = plays.map((play) => {
-      const old = was.rows.find((r) => r.ref === refString(play));
-      return { ref: refString(play), play, cells: stageCells(play), waitingMin: old?.play.status === play.status ? old.waitingMin : null };
-    });
-    const by = (...statuses: string[]) => plays.filter((p) => statuses.includes(p.status)).length;
-    const counts = { running: by("running", "ready"), questions: readInbox(f, client).length, gates: by("gate"), stopped: by("manual", "blocked", "stopped"), done: by("done") };
-    return { model: { ...was, rows, counts }, unread: plays.map((p) => rowProblem(f, p)).find(Boolean) ?? `Can't read everything: ${(e as Error).message.split("\n")[0]}. next: gw doctor` };
-  }
-}
-
-/** The open questions, without those of a play whose questions can't be read (readBoard names it). */
-export function readInbox(f: Factory, client: string | undefined): InboxItem[] {
-  try {
-    return inboxItems(f, client);
-  } catch {
-    return listPlays(f, client)
-      .filter((p) => p.status === "waiting_human" && !rowProblem(f, p))
-      .flatMap((play) => openQuestions(loadQuestions(f, play)).map((question) => ({ ref: refString(play), play, question })));
   }
 }
