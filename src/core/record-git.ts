@@ -54,6 +54,8 @@ export interface SaveRecord {
   pushed?: string;
   repository?: string;
   pullRequest?: PullRequest;
+  /** The main branch holds all of it: its pull request was merged, or it was in the first commit. */
+  onMain?: true;
   /** Why it isn't saved yet, or not all the way. */
   problem?: string;
   /** What to run about it. */
@@ -143,7 +145,7 @@ export function unsaved(f: Factory, client?: string): SaveRecord[] {
 
 /** One line for a person: where the play is saved, or why it isn't yet. */
 export function saveLine(r: SaveRecord): string {
-  const where = r.pullRequest ? `pull request ${r.pullRequest.url}` : r.to === "github" && r.pushed ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`;
+  const where = r.pullRequest ? `pull request ${r.pullRequest.url}${r.pullRequest.state === "open" ? "" : `, ${r.pullRequest.state}`}` : r.onMain ? "in the main branch" : r.to === "github" && r.pushed ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`;
   if (!r.problem) return `Saved: ${where}`;
   return `Not saved yet: ${r.problem}. ${r.commit ? `It is kept in ${r.pullRequest || r.pushed ? "git" : `git branch ${r.branch}`} on this computer, and gw` : "The play goes on; gw"} tries again at its next milestone`;
 }
@@ -280,7 +282,7 @@ export interface CommitPlan {
  * files. When the main branch has moved on, the new commit joins the two, so the pull request never conflicts over files
  * of other plays. With commits on the branch that aren't gw's, theirs are kept as they are and only the plan's files change.
  */
-export function commitFiles(git: FactoryGit, plan: CommitPlan): { commit: string | null; merged: boolean } {
+export function commitFiles(git: FactoryGit, plan: CommitPlan): { commit: string | null; onMain: boolean } {
   const name = `refs/heads/${plan.branch}`;
   if (headBranch(git) === name) throw new SaveProblem(`${plan.branch} is the branch you have checked out, and gw doesn't commit under your hands`, `git -C ${shellArg(git.root)} switch main`);
   const tip = git.ref(name);
@@ -300,16 +302,16 @@ export function commitFiles(git: FactoryGit, plan: CommitPlan): { commit: string
   git.must("list the files", ["update-index", "-z", "--index-info"], { input: [...gone.map((p) => `0 ${zero}\t${p}\0`), ...files.map((x, i) => `100644 ${ids[i]}\t${x.path}\0`)].join("") });
   const tree = git.must("write the files", ["write-tree"]).trim();
   const same = start !== null && git.must("read the branch", ["rev-parse", `${start}^{tree}`]).trim() === tree;
-  // The main branch has all of it already: the pull request was merged and nothing changed since.
-  if (same && start === base) return { commit: tip ?? base, merged: tip !== null };
-  if (same && start === tip) return { commit: tip, merged: false };
+  // The main branch has all of it already, so there is nothing to commit, send or open a pull request for.
+  if (same && start === base) return { commit: tip ?? base, onMain: true };
+  if (same && start === tip) return { commit: tip, onMain: false };
   const who = git.local(["var", "GIT_COMMITTER_IDENT"]);
   const person = /^(.*) <(.*)> \d+ [+-]\d+$/.exec(who.out.trim());
   if (!who.ok || !person) throw new SaveProblem("git has no name and email for you", 'git config --global user.name "<your name>" && git config --global user.email "<your email>"');
   const env = { GIT_AUTHOR_NAME: person[1]!, GIT_AUTHOR_EMAIL: person[2]!, GIT_COMMITTER_NAME: person[1]!, GIT_COMMITTER_EMAIL: person[2]! };
   const commit = git.must("commit the files", ["commit-tree", tree, ...parents.flatMap((p) => ["-p", p]), "-F", "-"], { input: `${plan.message}\n\n${SIGNATURE}\n`, env }).trim();
   git.setRef(name, commit, tip);
-  return { commit, merged: false };
+  return { commit, onMain: false };
 }
 
 /** Writes each file's bytes as they are, no filter or line-ending rule in between, and returns their ids in order. */
@@ -499,11 +501,12 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
       files: (start) => check(f, [...gather(git!, [owns, ...ownFiles]), ...(loadApproval(f, ref, "B")?.decision === "approved" ? sharedFiles(f, git!, ref, start) : [])]),
     });
     if (saved.commit) rec.commit = saved.commit;
-    if (to && saved.commit && !saved.merged) {
+    if (saved.onMain && (to || settings.to === "computer")) rec.onMain = true;
+    if (to && saved.commit && !saved.onMain) {
       push(git, to, saved.commit, branch);
       rec.pushed = saved.commit;
       if (milestone !== "idea") rec.pullRequest = pullRequest(git, to, branch, { title: pullRequestTitle(f, ref), body: pullRequestBody(f, ref) });
-    } else if (to && saved.merged && rec.pullRequest) rec.pullRequest = { ...rec.pullRequest, state: "merged" };
+    } else if (to && saved.onMain && rec.pullRequest) rec.pullRequest = { ...rec.pullRequest, state: "merged" };
   } catch (e) {
     fail(e);
   } finally {
@@ -514,6 +517,12 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
 }
 
 const writeRecord = (f: Factory, ref: PlayRef, rec: SaveRecord): void => writeJson(recordPath(f, ref), rec);
+
+/** A play the first commit holds is on the main branch already: that is its first save. */
+export function recordOnMain(f: Factory, ref: PlayRef, commit: string): void {
+  const { to, repository } = f.config.saves!;
+  writeRecord(f, ref, { play: refString(ref), milestone: milestoneOf(f, loadPlay(f, ref)), at: nowIso(), to, branch: playBranch(ref), commit, ...(repository ? { repository } : {}), onMain: true });
+}
 
 /** The factory with the choice as factory.yaml has it now: a Herdr driver may have loaded it before the person chose. */
 function current(f: Factory): Factory {

@@ -19,7 +19,9 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - plays at a gate (`gate`): tell the user to type `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`). Never start it yourself (only they can start it; the human decides, so never approve on your own)
    - `manual`, `blocked` or `stopped` plays, and `ready` plays nothing is running: quote the status message and the `next` step from `gw show <client>/<play>`, then offer the greenware-unblock skill to get it moving. Never run `gw retry` or `gw run` yourself without the user's OK.
    - `running` plays: say which stage is running and since when (from `gw show`). If `gw show` reports the run as interrupted (the process that ran it is gone), say so and offer the greenware-unblock skill: `gw retry <client>/<play>` recovers it.
+   - `unsaved` in `gw inbox` (a play not saved to git or GitHub yet): it stops nothing, and gw tries again at the play's next milestone. Say why, with its `next` command.
 4. Once per session (skip it if Claude Code's session-start hook already said so), run `gw version --check --json`. If `updateAvailable` is true, add one line at the end: "Greenware <latest> is available (you have <version>): `gw upgrade`." Offer to run it; never block on it.
-5. For the full-screen board, tell the user to run `gw board` in a terminal (`gw board --client <id>` for one client's board). It can't be shown inside this chat; `gw board --client <id> --plain` prints the same client board once, which you can read.
+5. When the user asks what was saved or where a play's pull request is, run `gw save` and link it. To learn what is live, why a play was built the way it was, or what to reuse, start with `index/<client>/<play>.md` in the factory folder; its `AGENTS.md` is the map.
+6. For the full-screen board, tell the user to run `gw board` in a terminal (`gw board --client <id>` for one client's board). It can't be shown inside this chat; `gw board --client <id> --plain` prints the same client board once, which you can read.
 
 Never edit play files directly. The engine owns them.

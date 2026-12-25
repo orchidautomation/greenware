@@ -131,6 +131,17 @@ Used when `runner: herdr`. See [Herdr](/guides/herdr).
 | `herdr.stageTimeoutMs` | `2700000` (45 min) | How long a stage agent may run before the runner gives up |
 | `herdr.maestro` | `true` | A [maestro](/concepts#the-maestro) pane in every play tab |
 
+### saves
+
+`gw init` leaves this out, and `gw save --to` writes it. See [Let gw save every play](/guides/factory-in-git#let-gw-save-every-play).
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `saves.to` | unset | `github` or `computer`. Unset: plays aren't committed by `gw` |
+| `saves.repository` | unset | The private repository, as `github.com/<owner>/<name>`. Typing it here isn't enough: each computer sends plays only after someone ran `gw save --to github` on it |
+
+An older `gw` refuses a `factory.yaml` with this key, so update every machine first.
+
 ### notices
 
 `gw init` leaves this out, and a channel you don't set is on. See [notices](/guides/running-plays#notices-when-a-play-needs-you).

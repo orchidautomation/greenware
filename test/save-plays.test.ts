@@ -454,6 +454,13 @@ test("after a merge, gw save --pull brings main up to date, and keeps what the p
   expect(readFileSync(page, "utf8")).toBe("# Acme, from GitHub\n");
 });
 
+test("a play the first commit already holds gets no empty branch or pull request", () => {
+  const f = onGitHub(t.f);
+  expect(saveLine(saveNow(f, ref))).toBe("Saved: in the main branch");
+  expect(hub.branches()).toEqual(["main"]);
+  expect(hub.state.pulls).toEqual([]);
+});
+
 test("the factory's own files go up as one pull request, without plays", () => {
   const f = onGitHub(t.f);
   writeFileSync(join(f.root, "clients/acme/CLAUDE.md"), "# Acme\n\nSells to shipping companies.\n");

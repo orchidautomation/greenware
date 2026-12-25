@@ -392,6 +392,24 @@ acme is ready for plays: gw idea acme "<raw ask>"
 
 The suppression row appears as a gap only when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
 
+## Save the client's files and plays
+
+When the client is ready, `gw start` asks once where plays should be saved. By hand, or for a factory you already have:
+
+```bash
+gw save --to github --repo <owner>/<name>   # a private repository, with a pull request per play (recommended)
+gw save --to computer                       # git on this computer only
+```
+
+Choosing now puts the client's context, standards and decisions in the first commit, if the repository is new. For a client you add later, send its files with `gw save --files`:
+
+```text
+$ gw save --files
+✓ Saved the factory's settings and client files: pull request https://github.com/acme-gtm/factory/pull/3
+```
+
+[What gw saves, when, and what it refuses](/guides/factory-in-git#let-gw-save-every-play).
+
 ## What lives where
 
 `CLAUDE.md` is yours: Greenware writes it once at onboarding, then only proposes changes. Engine state has its own homes, all copied into every stage's context:
@@ -401,6 +419,7 @@ The suppression row appears as a gap only when the client's Clay plan has no Aud
 | `clients/<id>/workspace.json` | saved audiences, record counts, field ids and types | `gw client refresh` (also run by onboarding); gw only, never by hand |
 | `clients/<id>/resources.json` | everything Greenware created in the workspace (audiences, fields, workflows, node groups, signals, schedules, alerts, routines, functions), with the play and stage | clayx, at the moment Clay confirms it |
 | `clients/<id>/decisions.md` | decisions in force | `gw client decide`; history in `decisions.jsonl` |
+| `clients/<id>/lessons/<play>.md` | what each play taught: choices, corrections, and problems with what solved them | gw, when you approve Gate B; delete a line that no longer holds |
 | `clients/<id>/fields.yaml` | the client's own field for each concept | `gw client decide <id> fields.<concept>`, or accepting research's proposal |
 | `clients/<id>/standards.json` | standards in force, versioned | `gw client standard`, `gw client standards --accept` |
 | `plays/<client>/<play>/prereqs.json` → `setup.json` | the fields, audiences and records a play needs; created by the engine when you approve Gate A, with ids in the signed `setup.json` | Plan, then the engine |

@@ -16,6 +16,7 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - `spend` (runs cost well over what the tests measured) and `quiet` (a schedule that stopped running): show the numbers and the `next` command.
    - `stopped`: offer the greenware-unblock skill. `waiting` at a gate: tell the user to type `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`); never start it yourself. `waiting` on questions: answer them with the steps below. `waiting` with "which client is it for?": ask the user, then run the one of the two commands in its `detail` they mean; never choose for them.
    - `stale` (role briefs out of date): give its `next` command.
+   - `unsaved` (a play's files aren't in git or on GitHub yet): the play goes on, and gw tries again at its next milestone. Say why in plain words (no network, `gh` not signed in, a file with private data) and give its `next` command. When a file is refused, name it and ask the user what to do with it; never edit a play's files to get it through.
 4. Hiding an item is the user's call, with their reason: give them `gw inbox ack <key> --reason "<their reason>"` (or `gw inbox snooze <key> --for 3d --reason "…"`) to run. It stays hidden until the item's facts change. Never acknowledge or snooze anything yourself.
 
 # Answer questions

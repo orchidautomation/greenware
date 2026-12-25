@@ -1767,6 +1767,43 @@ A trial took 100 engine steps without finishing (for example a stage that keeps 
 
 See [Your factory in git](/guides/factory-in-git).
 
+### "Not saved yet": a play isn't in git or on GitHub
+
+The play goes on. `gw` tries again at its next milestone, and `gw save <client>/<play>` tries now. What it says, and what to do:
+
+| It says | Do this |
+|---|---|
+| `GitHub can't be reached from here`, `GitHub didn't answer in time` | Nothing, or `gw save <client>/<play>` when you're back online. The commit is on this computer |
+| `the GitHub CLI (gh) isn't installed`, `gh isn't signed in to GitHub` | [Install gh](https://cli.github.com), then `gh auth login` |
+| `the signed-in gh account can't see …` | `gh auth status` shows the account. Ask for access to the repository, or sign in with the right account |
+| `… holds a key`, `… holds people's contacts`, `… holds a list of companies` | Take it out of the file it names, or add that file to `.gitignore`. If it's a real key, revoke it too |
+| `… holds this factory's signing secret` | Delete that copy. The secret belongs in `.greenware/secret` only |
+| `… is a link` | Replace the link with the file, or remove it |
+| `… is public`, `… is open to everyone in its organization` | Make the repository private on GitHub, or choose another with `gw save --to github --repo <owner>/<name>` |
+| `GitHub didn't say whether … is private` | Nothing was sent. Try again; if it stays, run `gh auth status` |
+| `… is now … on GitHub` | The repository was renamed or given to someone. If the new one is yours, choose it with `gw save --to github --repo <owner>/<name>` |
+| `factory.yaml names …, and nobody chose it on this computer` | If that repository is yours, run the `next:` command. If you don't know it, someone else put it there: choose your own |
+| `… on GitHub has commits this computer doesn't, and the other way round` | The play was probably run on two computers. Compare the two branches with git; `gw` replaces neither |
+| `someone changed … on … in GitHub` | Undo that change on the branch, or merge the pull request first |
+| `… is the branch you have checked out` | `git switch main` in the factory folder |
+| `git has no name and email for you` | Run the two `git config --global` commands it prints |
+| `this factory isn't a git repository` | Run `gw save --to github --repo <owner>/<name>` (or `--to computer`) again: it makes one |
+| `the factory is inside another git repository` | Run the `git init` it prints, then choose again with `gw save --to …` |
+| `the last save was cut short` | `gw save <client>/<play>` |
+
+### `gw save --pull` changes nothing
+
+It stops before anything when it could lose work, and names the reason:
+
+- **`… changed both here and on GitHub`:** commit your version on a branch and open a pull request, or move the file aside, then run it again.
+- **`you have staged changes`:** commit or unstage them.
+- **`main here has commits GitHub doesn't`:** push them, or put them on a branch. `gw` only moves `main` forward.
+- **`this folder isn't on main`:** switch to it with the command it prints.
+
+### `gw save --to github`: "has commits of its own, which gw doesn't send for you"
+
+The repository on GitHub is empty and your folder already has history. `gw` never checked those commits, so it doesn't send them. Look through them, run the `git push` it prints, then run `gw save --to github` again.
+
 ## Still stuck
 
 Open an [issue](https://github.com/orchidautomation/greenware/issues) with the output of `gw doctor`, `gw show <play>` and `gw logs <play>`. Remove client names and data first.

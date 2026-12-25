@@ -69,19 +69,19 @@ export function landing(f: Factory, l: Landing): Result {
   const run = inspectRun(f, play);
   const ran = play.attempts.filter((a) => a.startedAt >= l.t0).map((a) => ({ stage: a.stage, attempt: a.attempt, outcome: a.outcome ?? null }));
   const ref = refString(l.ref);
-  if (l.detached) {
-    const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "running in the background; wait for it (exit 124 means still running: wait again)" };
-    return {
-      code: 0,
-      text: l.text ? l.text(play, next, l.detached) : [`started ${ref} (pid ${l.detached.pid}) · log ${l.detached.log}`, renderNext(next)],
-      json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, detached: l.detached, ...l.extra, next },
-    };
-  }
-  const next = nextStep(f, play, run);
   // What this command saved, if it passed a milestone; an older save isn't news.
   const last = f.config.saves ? readSave(f, l.ref) : null;
   const saved = last && last.at >= l.t0 ? last : null;
   const savedLines = saved ? [saveLine(saved)] : [];
+  if (l.detached) {
+    const next: Next = { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: "running in the background; wait for it (exit 124 means still running: wait again)" };
+    return {
+      code: 0,
+      text: l.text ? [...savedLines, ...l.text(play, next, l.detached)] : [...savedLines, `started ${ref} (pid ${l.detached.pid}) · log ${l.detached.log}`, renderNext(next)],
+      json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, detached: l.detached, ...(saved ? { saved } : {}), ...l.extra, next },
+    };
+  }
+  const next = nextStep(f, play, run);
   return {
     code: playExitCode(f, play, run),
     text: l.text ? [...savedLines, ...l.text(play, next)] : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...savedLines, ...nextLines(f, play, next)],

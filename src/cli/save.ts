@@ -101,7 +101,10 @@ function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void): num
   if (io.json) io.emit({ command: "save", ok: true, to: next.config.saves!.to, repository: next.config.saves!.repository ?? null, unsaved: waiting });
   else {
     for (const l of chosenLines(next)) say(l);
-    if (waiting.length) io.print(nextLine("gw save --all", `saves the ${plural(waiting.length, "play")} already here`));
+    if (waiting.length) {
+      io.print(`${plural(waiting.length, "play")} here already: each is saved at its next milestone, or now.`);
+      io.print(nextLine("gw save --all"));
+    }
   }
   return 0;
 }

@@ -66,7 +66,7 @@ Only one process runs a play at a time: a run holds a lease on it (`.greenware/l
 
 ### gw start
 
-Guided setup: tools, a demo, your factory, your first client and play. Run it again to continue where you left off. Needs a terminal; without one it prints the same steps as commands. See [Install](/install#guided-setup-gw-start).
+Guided setup: tools, a demo, your factory, your first client, [where plays are saved](/guides/factory-in-git#let-gw-save-every-play) (asked once) and your first play. Run it again to continue where you left off. Needs a terminal; without one it prints the same steps as commands. See [Install](/install#guided-setup-gw-start).
 
 `gw start --check` is a noninteractive check for the installer's setup offer. It exits 0 if setup is recorded for the selected factory or if the factory has clients signed in to their pinned workspaces, and 1 if setup isn't detected. A twin factory with clients needs no Clay login. The marker records past setup, not current login health; use `gw doctor` to check whether a login still works.
 
@@ -96,7 +96,7 @@ It also fails when the skills your agents see don't match this `gw`: links in `~
 gw init [folder] [--runner headless|herdr|scripted] [--clay live|twin] [--remember]
 ```
 
-Creates a factory in `folder` (default: `GW_HOME`, else the current folder), writes `factory.yaml` and the factory `.gitignore`, and remembers it so `gw` uses it from any folder. If gw already remembers another factory that still exists, `gw init` leaves that one as the default; `--remember` makes the new one the default instead. (`gw start` always remembers the factory it sets up.) Run it with `--remember` on a factory you moved: it keeps the factory as it is and points `gw` at the new place.
+Creates a factory in `folder` (default: `GW_HOME`, else the current folder), writes `factory.yaml`, the factory `.gitignore` and [`AGENTS.md` with a `CLAUDE.md` pointing to it](/guides/factory-in-git#the-map-for-other-agents) (each only when the folder has none), and remembers it so `gw` uses it from any folder. If gw already remembers another factory that still exists, `gw init` leaves that one as the default; `--remember` makes the new one the default instead. (`gw start` always remembers the factory it sets up.) Run it with `--remember` on a factory you moved: it keeps the factory as it is and points `gw` at the new place.
 
 Choose a folder without `[`, `]` or `\` anywhere in its path. Claude Code's file rules don't match such a path, so `gw` starts no agent there ([rename or move it](/reference/troubleshooting#an-agent-doesnt-start-in-a-folder-whose-path-has-a-bracket-or-a-backslash)).
 
@@ -591,6 +591,7 @@ Everything that needs a person, across every client, worst first and oldest firs
 | `stopped` | a play is manual or blocked, its run died partway or was interrupted and nothing is running it, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
 | `waiting` | questions, a gate, a suppression list or which client the idea is for wait on you | the play |
 | `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
+| `unsaved` | the play's files [aren't in git or on GitHub yet](/reference/troubleshooting#not-saved-yet-a-play-isnt-in-git-or-on-github); it goes on all the same | the last save |
 
 `gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
 

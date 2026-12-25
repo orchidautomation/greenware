@@ -1,7 +1,7 @@
 ---
 name: greenware-setup
 description: Set up Greenware for the user, or continue setting it up, by running gw for them. Covers the tools, an optional one-minute demo, the factory folder (and a private git repo for it), Herdr, the first client (Clay sign-in, research, standards) and the first play. Use when the user says "set up greenware", "get me started", "onboard my first client", or asks to build something for a client ("I want to build X for acme") while Greenware isn't set up or the client isn't onboarded yet, or when gw says there's no factory yet.
-allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw version *), Bash(gw demo), Bash(gw init *), Bash(gw herdr setup), Bash(gw client add *), Bash(gw client list), Bash(gw client status *), Bash(gw client research *), Bash(gw client refresh *), Bash(gw client standard *), Bash(gw client standards *), Bash(gw client decide *), Bash(gw client decisions *), Bash(gw client functions *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw wait *), Bash(gw idea *), Bash(git -C *), Bash(gh auth status), Bash(gh repo create *), Read
+allowed-tools: Bash(gw doctor), Bash(gw doctor *), Bash(gw version *), Bash(gw demo), Bash(gw init *), Bash(gw herdr setup), Bash(gw save), Bash(gw client add *), Bash(gw client list), Bash(gw client status *), Bash(gw client research *), Bash(gw client refresh *), Bash(gw client standard *), Bash(gw client standards *), Bash(gw client decide *), Bash(gw client decisions *), Bash(gw client functions *), Bash(gw status), Bash(gw status *), Bash(gw show *), Bash(gw wait *), Bash(gw idea *), Bash(git -C *), Bash(gh auth status), Bash(gh repo create *), Read
 ---
 
 # Set up Greenware for the user
@@ -23,7 +23,11 @@ Offer: "Want to see a whole play run on a simulated Clay first? It takes about a
 
 ## 3. The factory
 If `gw doctor` says there's no factory, ask where it should live (default `~/factory`), then run `gw init <folder>`. gw uses it from any folder from then on. If gw already remembers another factory that still exists, `gw init` leaves that one remembered; add `--remember` only when the user wants the new folder to become their default.
-- **Git:** offer to keep the factory in a private GitHub repo (it's the audit trail of what was approved and why). If yes: `git -C <folder> init`, `git -C <folder> add -A`, `git -C <folder> commit -m "factory: initial"`, then, if `gh auth status` works, `gh repo create <name> --private --source <folder> --push`. The factory's `.gitignore` already keeps Clay logins, holdouts, ledgers and secrets out. Never make it public: it holds client context.
+- **Where plays are saved:** once the first client is ready (so its files are in the first commit), ask one question: "Should I save every play, and what it taught, to a private GitHub repository with pull requests (recommended), or to git on this computer only?" Then run what they chose, never a choice they didn't make:
+  - GitHub: ask for the repository as `<owner>/<name>` and run `gw save --to github --repo <owner>/<name>`. If gw says it isn't there, ask before adding `--create`, which makes it private. gw refuses a public repository. It needs `gh` signed in: if it isn't, the user runs `gh auth login` themselves.
+  - This computer: `gw save --to computer`.
+  - Not now: leave it. `gw save` offers it again any time.
+  Don't run `git init`, `git add` or `gh repo create` for it yourself: gw checks every file for logins, keys and contact lists before it commits.
 - **Herdr:** if `gw doctor` shows Herdr, or you're running inside it (the `HERDR_ENV` variable is set), run `gw herdr setup`. Each play then opens in its own tab: the maestro (a Claude you talk to about that play) on the left; the play's live status top right; the working stage agent bottom right, while a stage runs.
 
 ## 4. The first client

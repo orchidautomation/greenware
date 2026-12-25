@@ -10,8 +10,9 @@ import { addMissingIgnores, type Factory, FactoryError, missingIgnores } from ".
 import { writeFactoryGuide } from "./factory-guide.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { loadPlay, playDirs, refString } from "./play.ts";
+import { writeIndexEntry } from "./play-card.ts";
 import { printable, shellArg } from "./printable.ts";
-import { BASE_REF, check, commitFiles, fetchFrom, gather, headBranch, onlyGws, type PullRequest, pullRequest, push, readRepository, rememberRepository, saveSettings, type SaveRecord, saveNow } from "./record-git.ts";
+import { BASE_REF, check, commitFiles, fetchFrom, gather, headBranch, onlyGws, type PullRequest, pullRequest, push, readRepository, recordOnMain, rememberRepository, saveSettings, type SaveRecord, saveNow } from "./record-git.ts";
 import { FactoryGit, gh, ghApi, NoRepository, said, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig } from "./schemas.ts";
 
@@ -109,11 +110,20 @@ function firstCommit(f: Factory, git: FactoryGit, say: Say): string | null {
     const staged = git.must("read what is staged", ["ls-files", "-z"], { env: { GIT_INDEX_FILE: index } });
     if (staged) throw new SaveProblem("something is staged in this repository and it has no commit yet, so gw left it alone. Make the first commit yourself", `git -C ${shellArg(git.root)} commit -m "factory: initial"`);
   }
+  // Plays from before there was an index get their page now, so the commit is whole.
+  for (const ref of playDirs(f)) {
+    try {
+      if (loadPlay(f, ref).status !== "running") writeIndexEntry(f, ref);
+    } catch {
+      /* a damaged play has no page, and factoryPaths leaves it out */
+    }
+  }
   // On a branch of its own first: commitFiles never writes to the one that is checked out.
   const made = commitFiles(git, { branch: "greenware-first", base: null, message: "factory: the first commit", files: () => factoryFiles(git, f, true) });
   git.setRef(`refs/heads/${branch}`, made.commit!, null);
   git.local(["update-ref", "-d", "refs/heads/greenware-first"]);
   git.must("read the commit", ["read-tree", made.commit!], { env: { GIT_INDEX_FILE: index } });
+  for (const ref of playDirs(f)) if (git.own(["cat-file", "-e", `${made.commit}:plays/${refString(ref)}`]).ok) recordOnMain(f, ref, made.commit!);
   say(`Committed the factory as it is now, on ${branch}`);
   return made.commit;
 }
@@ -230,7 +240,7 @@ export function saveFactoryFiles(f: Factory): { branch: string; pullRequest?: Pu
       if (to) fetchFrom(git, to);
       const base = to ? git.ref(BASE_REF) : git.ref("HEAD");
       const saved = commitFiles(git, { branch: FILES_BRANCH, base, message: "factory: settings and client files", files: () => factoryFiles(git, f, false) });
-      if (saved.merged || saved.commit === base) return { branch: FILES_BRANCH, unchanged: true };
+      if (saved.onMain) return { branch: FILES_BRANCH, unchanged: true };
       if (!to) return { branch: FILES_BRANCH, unchanged: false };
       push(git, to, saved.commit!, FILES_BRANCH);
       const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
