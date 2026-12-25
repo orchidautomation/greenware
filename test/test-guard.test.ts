@@ -5,13 +5,17 @@ import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { cachedSnapshots, provenSteps, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
-import { outsideCallsPath } from "../src/clay/twin.ts";
+import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import type { DraftFacts, ReadJson } from "../src/core/draft-reach.ts";
 import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { DoorSwitch } from "../src/core/golive.ts";
 import { nodeFingerprint } from "../src/core/graph-diff.ts";
+import { advance } from "../src/core/engine.ts";
+import { decideGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /**
@@ -113,7 +117,6 @@ test("a draft with a CRM write and a Slack step: every command that would run th
 });
 
 test("the simulator's record of outside calls does fill when nothing guards a write", async () => {
-  const { ClayTwin } = await import("../src/clay/twin.ts");
   const d = draft();
   const slack = d.tool("Tell the AE", SLACK);
   expect(new ClayTwin(d.f.root).exec(["workflows", "nodes", "test", d.wf, slack, "--inputs", "{}"], d.f.root)!.exitCode).toBe(0);
@@ -500,11 +503,26 @@ test("the engine's own searches start no workflow step", () => {
   expect(testRefusal({ command: "searches query-mode run", given: [["--limit", "10"]], positionals: ["srch_1"], args: ["srch_1", "--limit", "10"] }, guard({}))).toBeNull();
 });
 
-test("a function play's draft is held to the same rule", () => {
-  const d = draft();
-  savePlay(d.f, { ...loadPlay(d.f, d.play), deliverable: "function" });
-  const slack = d.tool("Tell the AE", SLACK);
-  for (const args of [["test-data", "run", d.wf, "--rows", d.row()], ["nodes", "test", d.wf, slack, "--inputs", "{}"]]) expect(errorOf(clayx(["workflows", ...args], d.verify)).code).toBe("test_writes_outside");
+test("a function play's draft is held to the same rule", async () => {
+  t = tempFactory({ gold: true });
+  const runner = new ScriptedRunner("function");
+  const play = createPlay(t.f, "acme", "Normalize incoming domains as a reusable function", { id: "fn" });
+  await advance(t.f, play, { runner });
+  decideGate(t.f, play, { gate: "A", decision: "approved" });
+  expect(await advance(t.f, play, { runner, maxSteps: 1 })).toMatchObject({ stage: "verify", deliverable: "function" });
+  savePlay(t.f, { ...loadPlay(t.f, play), status: "running" });
+  // A write Build left in the draft it was approved to make, in the version its signed snapshot names.
+  const path = join(playDir(t.f, play), "snapshot.json");
+  const { mac: _, ...snapshot } = JSON.parse(readFileSync(path, "utf8")) as Json;
+  const wf = snapshot.workflowId as string;
+  const twin = (...args: string[]) => JSON.parse(new ClayTwin(t!.f.root).exec(args, t!.f.root)!.stdout) as Json;
+  const [normalize] = snapshot.functionTarget.nodeIds as string[];
+  const slack = twin("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Tell the AE", nodeType: "tool", tools: [real(SLACK)], incomingEdges: [{ sourceNode: normalize }] })).nodeId as string;
+  writeFileSync(path, JSON.stringify(signRecord(t.f.root, { ...snapshot, snapshotId: twin("workflows", "snapshots", "list", wf).data[0].id })));
+  const verify = { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "verify" as const, mode: "twin" as const };
+  const row = twin("workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"a.example"}}]').data[0].id as string;
+  for (const args of [["test-data", "run", wf, "--rows", row], ["nodes", "test", wf, slack, "--inputs", "{}"]]) expect(errorOf(clayx(["workflows", ...args], verify)).code).toBe("test_writes_outside");
+  expect(clayx(["workflows", "nodes", "test", wf, normalize!, "--inputs", '{"domain":"a.example"}'], verify).stderr).toBe("");
   expect(outsideCalls()).toEqual([]);
 });
 

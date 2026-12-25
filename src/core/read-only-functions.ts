@@ -7,13 +7,13 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { bareId } from "./function-contracts.ts";
 import { nowIso } from "./fsutil.ts";
 import { verifyRecord } from "./integrity.ts";
-import { playDir, type PlayRef } from "./play.ts";
 import { refuseInStage } from "./questions.ts";
 
 /**
- * Table functions and Claygents a person says only read (ORCHID-739, ORCHID-752). Where Clay doesn't show what one does,
- * Greenware counts it as a write, and no test runs through it. A person who knows it says so once, and every later play
- * of the client uses the answer. What Clay does show always wins (draft-reach.ts).
+ * Table functions and saved Claygents a person says only read (ORCHID-739). Greenware reads a table function's columns
+ * and a Claygent's tools in Clay. Where Clay doesn't show them in full, it counts the function or the agent as a write,
+ * and a play on a signal can't be tested through it. A person who knows it says so once, and every later play of the
+ * client uses the answer. It is used only there: a column or a tool that Clay shows to write always decides.
  *
  * The record is signed and only a person can write it: a stage agent that could would switch off the check on its own
  * draft. One that is missing, edited or unsigned declares nothing.
@@ -21,11 +21,8 @@ import { refuseInStage } from "./questions.ts";
 
 export const READ_ONLY_FILE = "read-only-functions.json";
 
-/** A table function's bare id, or a Claygent's. A workflow function's steps are read in Clay, never declared. */
-const DECLARABLE = /^(?!wf_)[A-Za-z0-9][A-Za-z0-9_-]*$/;
-
 export const ReadOnlyFunctions = z.object({
-  functions: z.array(z.object({ id: z.string().regex(DECLARABLE), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1) })),
+  functions: z.array(z.object({ id: z.string().regex(/^[tc]_[A-Za-z0-9_-]+$/), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1) })),
   mac: z.string().optional(),
 });
 export type ReadOnlyFunction = z.infer<typeof ReadOnlyFunctions>["functions"][number];
@@ -46,11 +43,11 @@ export function loadReadOnly(f: Factory, clientId: string): { functions: ReadOnl
   return { functions: [], problem: `${READ_ONLY_FILE} was edited by hand or isn't this factory's, so it declares nothing. Restore it, or delete it and declare each function again` };
 }
 
-/** The ids of the client's table functions a person says only read. */
+/** The ids of the client's table functions and Claygents a person says only read. */
 export const readOnlyIds = (f: Factory, clientId: string): ReadonlySet<string> => new Set(loadReadOnly(f, clientId).functions.map((x) => x.id));
 
 /** The client's function catalog as id → name, or null when there is none to check against. */
-function catalogNames(f: Factory, clientId: string): Map<string, string> | null {
+export function namesOf(f: Factory, clientId: string): Map<string, string> | null {
   try {
     const raw = JSON.parse(readFileSync(join(clientDir(f, clientId), "functions.json"), "utf8")) as { functions?: { id?: unknown; name?: unknown }[] };
     return new Map((raw.functions ?? []).flatMap((x) => (typeof x.id === "string" ? [[bareId(x.id), typeof x.name === "string" ? x.name : bareId(x.id)] as const] : [])));
@@ -59,19 +56,23 @@ function catalogNames(f: Factory, clientId: string): Map<string, string> | null 
   }
 }
 
+/** Said wherever a person is asked for one. */
+export const WRONG_DECLARATION = "a wrong declaration could let a test send something real";
+
 /** The command that declares one. */
 export const readOnlyCommand = (clientId: string, id: string) => `gw client read-only ${clientId} ${id}`;
 
 /** Record that a table function or a Claygent only reads, or with `revoke` take that back. Refused inside a stage. */
 export function declareReadOnly(f: Factory, clientId: string, given: string, o: { note?: string; revoke?: boolean; by?: string } = {}): { id: string; name?: string; changed: boolean } {
-  refuseInStage("Saying that a function only reads");
+  refuseInStage("Saying that a function or an agent only reads");
   loadClient(f, clientId);
   const id = bareId(given.trim());
   if (id.startsWith("wf_")) throw new FactoryError(`${id} is a workflow function: Greenware reads its steps itself, so there is nothing to declare`);
-  if (!DECLARABLE.test(id)) throw new FactoryError(`"${given}" isn't a table function's id. It looks like t_abc123: gw client functions ${clientId} lists them. For a Claygent, use the id the refusal names`);
+  if (!/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list)`);
   const { functions, problem } = loadReadOnly(f, clientId);
   if (problem) throw new FactoryError(problem);
-  const catalog = catalogNames(f, clientId);
+  // Only functions are in the catalog; a Claygent is named by its id.
+  const catalog = id.startsWith("t_") ? namesOf(f, clientId) : null;
   const name = catalog?.get(id);
   const had = functions.find((x) => x.id === id);
   if (o.revoke) {
@@ -85,15 +86,4 @@ export function declareReadOnly(f: Factory, clientId: string, given: string, o: 
   const entry: ReadOnlyFunction = { id, ...(name ? { name } : {}), ...(o.note?.trim() ? { note: o.note.trim() } : {}), by: o.by ?? userInfo().username, at: nowIso() };
   writeSignedRecord(f, pathOf(f, clientId), READ_ONLY_FILE, { functions: (o.revoke ? rest : [...rest, entry]).sort((a, b) => a.id.localeCompare(b.id)) });
   return { id, ...(name ?? had?.name ? { name: name ?? had?.name } : {}), changed: true };
-}
-
-/** The table functions a plan reuses that nobody has declared, by id and catalog name. */
-export function undeclaredFunctions(f: Factory, play: PlayRef): { id: string; name: string }[] {
-  const plan = join(playDir(f, play), "plan.md");
-  if (!existsSync(plan)) return [];
-  const declared = readOnlyIds(f, play.client);
-  const names = catalogNames(f, play.client);
-  const reuse = readFileSync(plan, "utf8").split(/^## /m).find((x) => x.startsWith("Function reuse")) ?? "";
-  const ids = new Set([...reuse.matchAll(/(?<![A-Za-z0-9_])t_[A-Za-z0-9][A-Za-z0-9_-]*/g)].map((m) => m[0]));
-  return [...ids].filter((id) => !declared.has(id)).map((id) => ({ id, name: names?.get(id) ?? id }));
 }

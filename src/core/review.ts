@@ -22,7 +22,8 @@ import { underRuling } from "./blocked-build.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { readOnlyCommand, undeclaredFunctions } from "./read-only-functions.ts";
+import { openDeclarations } from "./declarations.ts";
+import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { neverRunForReal } from "./first-live-check.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
@@ -133,6 +134,13 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   if (moved.length) lines.push({ text: `This plan put ${moved.length} to-do${moved.length === 1 ? "" : "s"} before Gate A or Build. Greenware reads ${moved.length === 1 ? "it" : "them"} as due before go-live: Build goes on without ${moved.length === 1 ? "it" : "them"}, and Gate B waits for ${moved.length === 1 ? "it" : "them"}.`, tone: "heading" });
   const later = todos.filter((x) => x.neededBy !== "build" && !x.engine && !(x.readAsLaunch && x.done));
   for (const x of later) lines.push({ text: `  later, for a person (needed by ${x.neededBy}): ${x.key}: ${cut(x.what)}${x.setting ? ` [setting ${x.setting.name}${x.required ? "" : ", optional"}; find it in ${cut(x.setting.where, 80)}${x.done ? "; supplied" : ""}]` : ""}`, tone: "dim" });
+  // A suggestion, never a stop: undeclared, it counts as a write, and what needs a test through it reaches Gate B unproven.
+  const open = openDeclarations(f, play);
+  if (open.length) {
+    const one = open.length === 1;
+    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so, once for every play of ${play.client}. Clay doesn't show everything ${one ? "it does" : "they do"}, so Greenware counts ${one ? "it as a write and won't run a test through it" : "them as writes and won't run a test through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
+    for (const x of open) lines.push(...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "warn" as const });
+  }
   return lines;
 }
 
@@ -166,17 +174,6 @@ function signalEventLines(f: Factory, play: PlayState): ReviewLine[] {
     { text: `  <file> holds one event or an array: [{"fields": {"recordId": 101, "domain": "…"}, "signal": {"type": "${type}", "…": "…"}}]`, tone: "dim" },
   ];
   return lines;
-}
-
-/** Gate A: the table functions this plan reuses that nobody has declared. A suggestion, never a stop: until Clay or a person shows what one does, no test runs through it (ORCHID-752). */
-function readOnlyLines(f: Factory, play: PlayState): ReviewLine[] {
-  const open = undeclaredFunctions(f, play);
-  if (!open.length) return [];
-  const [one, it, does] = open.length === 1 ? ["this table function", "it", "does"] : ["these table functions", "them", "do"];
-  return [
-    { text: `When Clay doesn't show all that ${one} ${does}, Greenware counts ${it} as a write and won't run a test through ${it}. If one only reads, say so once, for every play of ${play.client}:` },
-    ...open.flatMap((x): ReviewLine[] => [...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "dim" }]),
-  ];
 }
 
 /** Where approving lands: the Clay mode and workspace this play runs against, which an approval is bound to. */
@@ -279,7 +276,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...readOnlyLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
