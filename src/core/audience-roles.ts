@@ -66,7 +66,8 @@ export const holdsEverything = (filter: unknown): boolean => isNode(filter) && c
 export const filterKey = (filter: unknown): string => canonical(normalizeFilterForComparison(normalizeRelativeDates(filter)) ?? null);
 
 const path = (n: Node): string[] => (Array.isArray(n.dataPath) ? n.dataPath.map(String) : []);
-export const spaced = (s: string) => s.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+/** A name as its words. Cleaned first: a control code inside "opted out" must not hide what it says. */
+export const spaced = (s: string) => oneLine(s).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const holds = (text: string, phrase: string) => ` ${text} `.includes(` ${phrase} `);
 
 /** The conditions a filter offers as alternatives: the items of an Or group, or the filter itself. */
@@ -292,7 +293,7 @@ export const markOf = (name: string): string | null => mark(name)?.[1] ?? null;
 
 /** The mark in a name, when it labels the audience: bracketed, set off by punctuation or a number, or its last word. */
 function mark(name: string): [Aside["kind"], string] | null {
-  const text = name.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+  const text = oneLine(name.replace(/_/g, " "));
   for (const [kind, words] of MARKS) {
     const m =
       new RegExp(`^(${words})(?=$|\\s*[-–—:|\\d(\\[]|\\s+(?:${LABELLED})\\b)`, "i").exec(text) ??

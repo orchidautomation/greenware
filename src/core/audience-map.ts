@@ -1374,12 +1374,12 @@ export function plansToRedo(f: Factory, clientId: string): string[] {
 
 /** The map as Clay has it now, for a yes to rest on. Throws when Clay can't say, so nothing is saved on a guess. */
 function readAgain(f: Factory, client: ClientConfig, map: AudienceMap, corrections: Record<string, string>, inputs: AudienceMapInputs): { map: AudienceMap; facts: WorkspaceFacts } {
-  const stop = (what: string) => new FactoryError(`Not saved: Clay couldn't be read again just now, so nothing shows ${client.id}'s audience map is still the one you read (${what}). Nothing changed; run the same command again in a moment.`);
+  const stop = (what: string) => new FactoryError(`Not saved: Clay couldn't be read again just now, so nothing shows ${client.id}'s audience map is still the one you read (${oneLine(what)}). Nothing changed; run the same command again in a moment.`);
   const was = factsOf(f, client.id);
   if (!was) throw new FactoryError(`Not saved: ${client.id}'s workspace.json is missing or can't be read. Run gw client audience map ${client.id} --refresh, then accept what it shows.`);
   const said = Object.values(corrections);
   // An audience they name is read too, whatever the map says of it.
-  const typed = Object.values(was.audiences).flat().filter((a) => said.some((v) => v.includes(a.name) || v.includes(a.id))).map((a) => a.id);
+  const typed = Object.values(was.audiences).flat().filter((a) => said.some((v) => oneLine(v).includes(oneLine(a.name)) || v.includes(a.id))).map((a) => a.id);
   const ids = new Set([...idsIn(map), ...typed]);
   const read = rereadAudiences(f, client, was, ids);
   if ("unread" in read) throw stop(read.unread);
