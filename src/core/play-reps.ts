@@ -112,7 +112,7 @@ const ASKED = 5;
 const matchesHash = (r: RepsRecord) => sha256([canonical(proposedReps(r).map((p) => [p.ownerId, p.name, p.email]))]);
 
 /** The one question about owners nobody has identified, or null when there is none to ask. */
-function repsDecision(clientId: string, r: RepsRecord): Record<string, unknown> | null {
+export function repsDecision(clientId: string, r: RepsRecord): Record<string, unknown> | null {
   const open = unknownOwners(r);
   const nobody = !r.reps.some((rep) => "to" in handsTo(r.reps, rep));
   if (!open.length && !nobody) return null;

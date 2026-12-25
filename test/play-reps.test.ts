@@ -10,10 +10,11 @@ import { advance } from "../src/core/engine.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { decideGate, loadApproval, ruledAtGateA } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
-import { nothingHandedOff, nothingReachedARep, readRepAnswer, repsChangedLine, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION } from "../src/core/play-reps.ts";
+import { nothingHandedOff, nothingReachedARep, readRepAnswer, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION } from "../src/core/play-reps.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { loadReps, readRep, REPS_NODE, repsCode, repOf, saveReps } from "../src/core/reps.ts";
+import { loadReps, readRep, REPS_NODE, type RepsRecord, repsCode, repOf, saveReps } from "../src/core/reps.ts";
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -152,6 +153,60 @@ test("several owners: in the order asked, or by ID", () => {
   expect(readRepAnswer([RILEY, SAM], `${SAM} = Sam Idris, sam@acme.example`)).toMatchObject([{ ownerId: SAM, name: "Sam Idris" }]);
   expect(() => readRepAnswer([RILEY, SAM], `Riley Novak, ${EMAIL}`)).toThrow("doesn't say who is who");
   expect(() => readRepAnswer([], `Riley Novak, ${EMAIL}`)).toThrow("Start each with its owner ID");
+});
+
+/** The list as a read that found these owners left it, with the question Plan asks about them. */
+function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string }[]): Record<string, unknown> {
+  const { mac: _, ...was } = loadReps(t.f, "acme");
+  const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", owners, noOwner: 0, partial: false } };
+  writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", record as unknown as Record<string, unknown>);
+  const decision = repsDecision("acme", record)!;
+  edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), decisions: [decision] }));
+  expect(decisionErrors(dir(), "workflow")).toEqual([]);
+  return decision;
+}
+
+test("an answer in the person's own words is shown back once before it counts", () => {
+  const plain = (comment: string) => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment });
+  expect(() => plain(`1: Riley Novak, ${EMAIL}`)).toThrow("--as-is");
+  expect(loadReps(t.f, "acme").reps).toEqual([]);
+  expect(JSON.stringify(readEvents(t.f, REF))).not.toContain(EMAIL);
+});
+
+test("the names Clay has are confirmed at the gate by one answer, and only the ones that were shown", () => {
+  const riley = { ownerId: RILEY, won: 2, open: 0, name: "Riley Novak", email: EMAIL, from: "Clay users" };
+  const sam = { ownerId: SAM, won: 1, open: 1 };
+  const decision = found([riley, sam]);
+  expect(decision.recommended).toBe("accept-the-matches");
+  expect(JSON.stringify(decision)).not.toContain("Riley Novak");
+  expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL} (2 won and 0 open deals); nobody has confirmed it`);
+  // Clay says something else by the time they answer: nothing they haven't seen is confirmed.
+  found([riley, sam]);
+  const asked = prereqs().decisions;
+  found([{ ...riley, email: "someone.else@acme.example" }, sam]);
+  edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), decisions: asked }));
+  expect(() => approve("1: accept-the-matches")).toThrow("changed since the plan asked");
+  expect(loadReps(t.f, "acme").reps).toEqual([]);
+  found([riley, sam]);
+  approve("1: accept-the-matches");
+  expect(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.email, r.by])).toEqual([[RILEY, EMAIL, "dana"]]);
+  expect(everything()).not.toContain(EMAIL);
+});
+
+test("a client with many owners is asked about the busiest five, and the rest stay held", () => {
+  const owners = Array.from({ length: 8 }, (_, i) => ({ ownerId: `005SIM00000010${i}AAA`, won: 20 - i, open: 0 }));
+  const decision = found(owners);
+  expect(decision.owners).toEqual(owners.slice(0, 5).map((o) => o.ownerId));
+  expect(decision.question).toContain("and 3 more, who stay held until the rep list has them");
+  approve(`1: ${owners.slice(0, 5).map((_, i) => `Rep${i} Novak, rep${i}@acme.example`).join(" | ")}`);
+  expect(loadReps(t.f, "acme").reps.map((r) => r.name)).toEqual(owners.slice(0, 5).map((_, i) => `Rep${i} Novak`));
+});
+
+test("a list somebody edited by hand leads the gate, and never reads as nobody to ask about", () => {
+  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  const path = join(clientDir(t.f, "acme"), "reps", "reps.json");
+  writeFileSync(path, readFileSync(path, "utf8").replace("Riley Novak", "Mallory Reed"));
+  expect(lines()[0]).toContain("reps.json was edited by hand");
 });
 
 test("a to-do that would hold every row leads Gate A until it is done", () => {

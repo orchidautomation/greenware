@@ -69,6 +69,8 @@ Answer in the approval. It is saved for this play and the next ones:
 gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example"
 ```
 
+An answer in your own words is shown back to you first, with the same command and `--as-is` to run if it is right.
+
 With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000002AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
