@@ -426,7 +426,9 @@ describe("what is inside a function or Claygent", () => {
   test("a Claygent that only reads may run", () => {
     const pinned = agent({ agentClaygentVersionId: "v2" });
     expect(testRefusal(WHOLE, on(graph(pinned), claygent()))).toBeNull();
-    expect(testRefusal(WHOLE, on(graph(pinned), claygent({ type: "document_source", key: "docs" })))).toBeNull();
+    for (const tool of [{ type: "document_source", key: "docs" }, { type: "integration", key: "find-similar-companies" }]) expect(testRefusal(WHOLE, on(graph(pinned), claygent(tool)))).toBeNull();
+    // Beside a tool that sends it is no better than that one.
+    expect(steps(testRefusal(WHOLE, on(graph(pinned), claygent({ type: "integration", key: "find-similar-companies" }, { type: "integration", key: "slack-send-message-to-dm" }))))).toEqual(["g"]);
   });
   test("what Clay doesn't show, a person may declare once; what it does show wins", () => {
     for (const [node, id] of [[table(), "t_1"], [agent(), "cg_1"]] as const) {
@@ -435,7 +437,11 @@ describe("what is inside a function or Claygent", () => {
       expect(testRefusal(WHOLE, on(graph(node), {}, { readOnly: [id] }))).toBeNull();
     }
     expect(steps(testRefusal(WHOLE, on(graph(table()), columns(column("send-slack-message")), { readOnly: ["t_1"] })))).toEqual(["f"]);
-    expect(steps(testRefusal(WHOLE, on(graph(agent()), claygent({ type: "mcp_server", key: "slack" }), { readOnly: ["cg_1"] })))).toEqual(["g"]);
+    expect(steps(testRefusal(WHOLE, on(graph(agent()), claygent({ type: "integration", key: "slack-send-message-to-dm" }), { readOnly: ["cg_1"] })))).toEqual(["g"]);
+    // An MCP server is refused by name, with the command that settles it.
+    const mcp = claygent({ type: "mcp_server", key: "notion-mcp" });
+    expect(testRefusal(WHOLE, on(graph(agent()), mcp))!.message).toContain('can use the MCP server "notion-mcp", and Greenware can\'t tell what that does');
+    expect(testRefusal(WHOLE, on(graph(agent()), mcp, { readOnly: ["cg_1"] }))).toBeNull();
   });
   test("the published version decides, not a draft that was edited back to an older one", () => {
     const answers = { ...version("wf_a", START, step("Send it", { tools: [action("send-slack-message")] }, ["start"])), "workflows snapshots list wf_a": { data: [{ id: "snap_wf_a" }] }, "workflows graph get wf_a --mode full": { summary: { workflowId: "wf_a", edges: [], triggers: [] }, nodes: [step("Look", {}, ["start"])] } };
@@ -443,7 +449,7 @@ describe("what is inside a function or Claygent", () => {
   });
   test("one with an MCP server, an integration, another version, account context or no answer may not", () => {
     const cases: [Json, Record<string, unknown>][] = [
-      [agent(), claygent({ type: "mcp_server", key: "slack" })], [agent(), claygent({ type: "integration", key: "hubspot" })], [agent(), claygent({ type: "new_kind" })],
+      [agent(), claygent({ type: "mcp_server", key: "slack" })], [agent(), claygent({ type: "integration", key: "hubspot" })], [agent(), claygent({ type: "integration", key: "hubspot-create-object" })], [agent(), claygent({ type: "new_kind" })],
       [agent({ agentClaygentVersionId: "v1" }), claygent()], [agent({ agentType: "account" }), claygent()], [agent({ agentClaygentId: undefined }), claygent()], [agent(), {}],
     ];
     for (const [node, answers] of cases) expect(steps(testRefusal(WHOLE, on(graph(node), answers)))).toEqual(["g"]);

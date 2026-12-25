@@ -278,6 +278,8 @@ export function nodeFacts(body: Record<string, unknown>): { nodeType?: string; t
   if (typeof sub === "string" && sub) tools.push(`subworkflow:${sub.replace(/^workflow:/, "")}`);
   const { tools: own, ...rest } = body;
   for (const t of Array.isArray(own) ? own : []) tools.push(toolFact((t ?? {}) as Record<string, unknown>));
+  // An entry may hold another action: a fallback, a next step.
+  for (const t of Array.isArray(own) ? own : []) for (const x of nestedTools(Object.values(isRecord(t) ? t : {}))) if (!tools.includes(x)) tools.push(x);
   // A trigger's own source (Find leads) only brings records in.
   if (nodeType !== "trigger") tools.push(...new Set(nestedTools(rest)));
   return { ...(nodeType ? { nodeType } : {}), tools };

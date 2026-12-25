@@ -1157,6 +1157,34 @@ describe("a play that listens to no signal", () => {
       expect(x.step(save, "--source-run", runs[0]!).stderr).toBe("");
     });
 
+    test("a run that a held request started is known by what the request held: a real record's goes on, and an agent's row or inputs stay refused", async () => {
+      const x = await reused("held-run");
+      const real = (twin(["workflows", "test-data", "seed", x.wf]).data as { id: string; origin: string }[]).find((r) => r.origin === "record")!.id;
+      const realRun = x.ran(real);
+      const newest = () => (twin(["workflows", "runs", "list", x.wf]).data as { runId: string }[]).map((r) => r.runId);
+      /** Starts a run by approving a request Clay held it on, and returns its id. */
+      const approved = (id: string, command: string[], how: "person" | "build") => {
+        const config = loadTwinConfig(t.f.root);
+        config.requests[id] = { args: ["workflows", ...command], cwd: t.f.root, action: command[0] === "nodes" ? "workflows.nodes.test" : "workflows.test-data.run", workflowId: x.wf, decision: null };
+        saveTwinConfig(t.f.root, config);
+        const before = newest();
+        const r = how === "person" ? manageTestData(t.f, x.play, { operation: "run", approvalId: id, confirmed: true }) : clayx(["approvals", "approve", id], { factory: t.f, client: loadClient(t.f, "acme"), play: x.play, stage: "build", mode: "twin" });
+        expect(r.stderr).toBe("");
+        const run = newest().find((n) => !before.includes(n))!;
+        verifyCall(x.play, ["workflows", "runs", "get", run, "--wait", "5"]);
+        return run;
+      };
+      const step = (...how: string[]) => ["nodes", "test", x.wf, x.first(), ...how];
+      const row = (id: string) => ["test-data", "run", x.wf, "--rows", id];
+      const fine = [approved("aar_step", step("--source-run", realRun), "build"), approved("aar_row", row(real), "person")];
+      const typed = approved("aar_rowtyped", row(x.type({ domain: "typed.example" })), "person");
+      const inputs = approved("aar_inputs", step("--inputs", '{"domain":"typed.example"}'), "build");
+      const save = x.add(WRITE);
+      for (const run of fine) expect(x.step(save, "--source-run", run).stderr).toBe("");
+      expect(refused(x.step(save, "--source-run", typed)).message).toContain("holds a row that an agent typed");
+      expect(refused(x.step(save, "--source-run", inputs)).code).toBe("made_event_write");
+    });
+
     test("a step test Clay held: approving it is judged the same, by an agent and by a person", async () => {
       const x = await reused("held-step");
       const real = x.ran((twin(["workflows", "test-data", "seed", x.wf]).data as { id: string; origin: string }[]).find((r) => r.origin === "record")!.id);

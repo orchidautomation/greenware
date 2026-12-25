@@ -112,3 +112,22 @@ test("an address never shows what could be a secret", () => {
   ];
   for (const [url, shown] of cases) expect([url, addressOf(url)]).toEqual([url, shown]);
 });
+
+test("an HTTP call inside another action's entry is listed, with its own method and address", () => {
+  const nested = (method: string) => ({ id: "h", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "enrich-company", inputMappingConfig: {}, onEmpty: { actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputMappingConfig: { ...GET, method: lit(method) } } }], incomingEdges: [{ sourceNodeId: "tn" }] });
+  expect(draftWrites(draft(nested("POST")), null, facts)).toEqual([expect.objectContaining({ kind: "sends", why: expect.stringContaining("(POST https://api.example.com/v1/…") })]);
+  expect(draftWrites(draft(nested("GET")), null, facts)).toEqual([expect.objectContaining({ kind: "unsure", why: expect.stringContaining("(GET https://api.example.com/v1/…") })]);
+});
+
+test("a call written as a command, or a method in an input's value, choices or expression, is one Greenware can't judge", () => {
+  const input = (more: object) => http(GET, { inputSchema: { properties: { method: { type: "string", ...more } } } });
+  const unclear = [
+    http({ ...GET, note: lit("curl -X POST https://api.example.com/v1/tasks") }), http({ ...GET, options: lit("--request DELETE") }),
+    input({ value: "POST" }), input({ enum: ["GET", "POST"] }), input({ expression: "{{verb}}" }),
+  ];
+  for (const node of unclear) {
+    expect([node, does(node)]).toEqual([node, "unclear"]);
+    expect(ungatedWrites(draft(node), facts, false)).toEqual([]);
+  }
+  for (const node of [input({ value: "GET" }), input({ enum: ["GET", "HEAD"] })]) expect([node, does(node)]).toEqual([node, "reads"]);
+});

@@ -80,7 +80,7 @@ export interface DraftSteps {
   function?: true;
   /** Clay didn't show the draft, so the steps are the last ones known. */
   unread?: true;
-  /** What Clay gave no answer about, asked twice, in words. */
+  /** What Clay gave no answer about, however often it was asked, in words. */
   missing?: string[];
   /** Nothing has read the draft for this gate yet: a gw from before this brought the play here. */
   notRead?: true;
@@ -153,13 +153,15 @@ function changedSince(then: Pick<JudgedStep, "step" | "behind">, now: Pick<LiveS
 // ---------------------------------------------------------------------------------------------------------------------
 // The list
 
-/** How many failed reads one reading of the draft asks for again: enough for a hiccup, and no endless wait when Clay is down. */
-const RETRIES = 5;
-/** Reads as a person, each thing once, and once more when Clay gave no answer. */
+/** How long to wait before each further try of a read Clay gave no answer to: a busy Clay needs a moment. */
+const WAITS_MS = [250, 500, 1000, 1500];
+/** What all the further tries of one reading may take together, so a review still opens when Clay is down. */
+const MORE_MS = 10_000;
+/** Reads as a person, each thing once, and again after a moment when Clay gave no answer. */
 const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
   const client = loadClient(f, play.client);
   const answers = new Map<string, unknown>();
-  let retries = RETRIES;
+  let spent = 0;
   const ask = (args: string[]): unknown => {
     try {
       return answered(args, answerOf(clayx(args, { factory: f, client, stage: "human", play, mode: f.config.clay })));
@@ -170,8 +172,15 @@ const readAsPerson = (f: Factory, play: PlayState): ReadJson => {
   return (args) => {
     const key = args.join(" ");
     if (!answers.has(key)) {
-      const first = ask(args);
-      answers.set(key, first === undefined && retries-- > 0 ? ask(args) : first);
+      let answer = ask(args);
+      for (const wait of WAITS_MS) {
+        if (answer !== undefined || spent + wait > MORE_MS) break;
+        const from = Date.now();
+        Bun.sleepSync(wait);
+        answer = ask(args);
+        spent += Math.max(wait, Date.now() - from);
+      }
+      answers.set(key, answer);
     }
     return answers.get(key);
   };
@@ -283,7 +292,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   };
   const line = (name: string) => oneLineOf(name).slice(0, 100);
   // Something live may have begun to watch Audiences since a test saved there.
-  const starts = now.some((x) => x.audiences) ? audiencesStart(read, workflowId) : null;
+  const starts = now.some((x) => x.audiences) ? audiencesStart(read, workflowId, true) : null;
   const steps = now.flatMap((x): GateStep[] => {
     const since = compared.get(x.id);
     const then = last.get(x.id);
@@ -376,6 +385,9 @@ export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
 /** The list as it was last read, for a pane that only shows it. It never reads Clay. */
 export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, play)?.list ?? (play.stage === "gate_b" && play.status === "gate" && draftOf(f, play)?.workflowId ? { ...NO_STEPS, notRead: true } : NO_STEPS);
 
+/** The review an approval covers: its hash, and when it was shown. Without a hash it is the reading the play reached Gate B with. */
+export interface Covered { hash?: string; at?: string }
+
 /** The hash of a review: what Gate B binds in files, and what Clay showed of the steps. */
 const reviewHash = (files: string, r: Reading) => sha256([files, "draft steps", r.fingerprint]);
 
@@ -425,9 +437,10 @@ function differences(then: Review, now: Reading): string[] {
  * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
  * that review counts. Without one it is the last review a person opened, or, when nobody opened one, the reading the
  * play reached the gate with, unless that one held something a person has to be shown first. A refusal is itself a new
- * review: what changed, the whole list, and the hash that approves it.
+ * review: what changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review
+ * that counted, empty when an older gw kept none and there is no step to show.
  */
-export function refusedSteps(f: Factory, play: PlayState, files: string, expected?: string): { changed: string[]; list: DraftSteps; hash: string } | null {
+export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { changed: string[]; list: DraftSteps; hash: string } | null {
   const now = readNow(f, play);
   if (!now) return null;
   const before = kept(f, play);
@@ -436,7 +449,7 @@ export function refusedSteps(f: Factory, play: PlayState, files: string, expecte
   const saw = expected === undefined ? before?.reviews[0] ?? met : before?.reviews.find((x) => x.hash === expected);
   if (expected === undefined ? saw?.fingerprint === now.fingerprint || (!saw && !before?.arrival && !now.parts.length && !now.unread.length) : hash === expected) {
     keep(f, play, now, {});
-    return null;
+    return { covers: { ...(saw ? { at: saw.at } : {}), ...(expected !== undefined ? { hash: expected } : saw?.hash ? { hash: saw.hash } : {}) } };
   }
   shown(f, play, now, hash);
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
@@ -478,7 +491,7 @@ export function draftStepLines(d: DraftSteps): { text: string; warn: boolean; he
   const began = d.steps.filter((s) => s.began);
   if (began.length) lines.push({ text: `Changed since it was tested: ${began.map((s) => nameIn(d.steps, s)).join(", ")} now ${began.length === 1 ? "sends or writes" : "send or write"} outside Clay. Find out in Clay who changed ${began.length === 1 ? "it" : "them"} and why before you approve`, warn: true });
   if (d.notRead) lines.push({ text: "Greenware hasn't read this draft's steps for Gate B yet. Open the review with gw show: it reads them from Clay and lists what sends or writes", warn: true });
-  if (d.missing?.length) lines.push({ text: `Greenware asked Clay twice and got no answer about ${d.missing.join(", ")}. If you approve now, you approve without knowing what that does`, warn: true });
+  if (d.missing?.length) lines.push({ text: `Greenware got no answer from Clay about ${d.missing.join(", ")}, also when it asked again. If you approve now, you approve without knowing what that does`, warn: true });
   if (d.unread) lines.push({ text: "Greenware couldn't read all of the draft in Clay, so this list may leave out steps, or tests that already ran one. Look at the draft in Clay before you approve", warn: true });
   if (d.steps.length) {
     const n = d.steps.length;

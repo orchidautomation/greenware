@@ -1008,14 +1008,14 @@ To test the whole draft in one run, every step that sends or writes needs a live
 
 What else is refused, and why:
 
-- **An agent** whose Claygent has an MCP server, an integration or a function, has account context, or uses a version Clay doesn't show. Searching the web and reading documents are fine.
+- **An agent** whose Claygent has a tool that writes or sends, or one Greenware can't judge: an MCP server, a browser, or an action that Clay's list doesn't have. Also one that has account context, or uses a version Clay doesn't show. Searching the web, reading documents, a lookup from Clay's list of actions and a function that only reads are fine. The message names the tool. Build stops only for a tool that is known to write or send.
 - **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
 - **A write to Audiences**, while something live in the workspace may start from Audiences ([below](#a-write-to-audiences)).
-- **A web address** (an HTTP step), even with the method fixed at `GET`: Greenware can't prove that the address only reads. A lookup like that needs no live-run check: leave it as it is, and Gate B lists it, with its method and address, as not proven by a test. Any other method needs the check. So does a step whose method isn't fixed (none at all, or one the row brings), and a `GET` beside a header or parameter such as `X-HTTP-Method-Override`. When a fixed `GET` may still turn into something else (a method named in a text Greenware can't read as settings, headers or a query taken from the row), Greenware says that it can't tell for sure. It asks for no check then, but no test runs through it.
+- **A web address** (an HTTP step, or an HTTP call inside another action's settings), even with the method fixed at `GET`: Greenware can't prove that the address only reads. A lookup like that needs no live-run check: leave it as it is, and Gate B lists it, with its method and address, as not proven by a test. Any other method needs the check. So does a step whose method isn't fixed (none at all, or one the row brings), and a `GET` beside a header or parameter such as `X-HTTP-Method-Override`. When a fixed `GET` may still turn into something else (a method named in a text Greenware can't read as settings, such as a `curl -X POST` command, or in an input's list of allowed values, headers or a query taken from the row), Greenware says that it can't tell for sure. It asks for no check then, but no test runs through it.
 - **A step that sends or writes outside Clay, tested on its own,** with or without `--from-here`. A test of one step skips the live-run check before it, and `--inputs` and `--source-run` bring other values than the draft's. Test the steps before it, or run the whole draft.
 - **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
 
-When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress --play lookalikes-01`. If you know it only reads, run it. You vouch for it as it is now: when Clay shows a change, your word ends and you're asked again. Without `--play` in the printed command it holds for every play of the client; with it, for that play, because Clay doesn't show everything it does. Gate A asks about the ones the plan reuses. One that first shows up in Build is listed at Gate B under "Not proven by a test", with the same command; run it, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
+When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress --play lookalikes-01`. If you know it only reads, run it. You vouch for it as it is now: when Clay shows a change, your word ends and you're asked again. Without `--play` in the printed command it holds for every play of the client; with it, for that play, because Clay doesn't show everything it does, which is always so for a Claygent with an MCP server. Your word never covers a tool that is known to write or send, and there is no command for a browser or an MCP server that is switched on in the agent's own settings. Gate A asks about the ones the plan reuses. One that first shows up in Build is listed at Gate B under "Not proven by a test", with the same command; run it, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
 
 #### A write to Audiences
 
@@ -1038,7 +1038,7 @@ The play's own draft never counts, because it isn't live. "Clay didn't show ever
 
 A paused workflow or trigger, a paused or errored signal and a paused ad sync don't count, because nothing starts from them now. When someone resumes one later, it may act on the records a test saved in the meantime. Before you resume one that reads Audiences, look at what its audience holds.
 
-You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as not proven by a test. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
+You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as not proven by a test. There it names everything live that starts from Audiences, not only the first, and approving covers that list: when one more goes live, you see the review again. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
 
 ### `test_unverifiable` (exit 77)
 
@@ -1078,9 +1078,9 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
 - **`nobody has been shown these steps yet`**: an older `gw` brought the play here, or the record of the reviews is gone. Read the list and approve with the command it prints.
 
-### "Greenware asked Clay twice and got no answer about …"
+### "Greenware got no answer from Clay about …, also when it asked again"
 
-A read failed when the review was made, and failed again right after. The line names what couldn't be read: a function, an agent, which triggers are live, or the draft itself. Open the review again in a minute. If Clay stays silent, look at that part in Clay yourself. You can still approve that review with its hash, and then you approve without knowing what that part does. When the draft itself can't be read at all, the check that it is still the one Build recorded refuses the approval first; that one has no way round.
+A read failed when the review was made, and failed again each time Greenware asked after a short wait: up to four more times, and no more than about 10 seconds for the whole review. The line names what couldn't be read: a function, an agent, which triggers are live, or the draft itself. Open the review again in a minute. If Clay stays silent, look at that part in Clay yourself. You can still approve that review with its hash, and then you approve without knowing what that part does. When the draft itself can't be read at all, the check that it is still the one Build recorded refuses the approval first; that one has no way round.
 
 ### `file_unreadable` (exit 77)
 

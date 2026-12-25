@@ -146,14 +146,16 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(text(lines)).not.toContain("next:"); // nothing to run while it works
   });
 
-  test("Gate B: verdicts and what publishing does, then gw approve --gate B", async () => {
+  test("Gate B: verdicts and what publishing does, then where the command with the hash is", async () => {
     t = tempFactory();
     const ref = await atGateB();
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
     expect(text(lines)).toContain("Verification (verification.json)");
     expect(text(lines)).toMatch(/passed/);
-    expect(last(lines)).toBe("next: gw approve acme/la-01 --gate B");
+    expect(last(lines)).toBe("next: gw show acme/la-01 (prints the approve command with its hash)");
+    // An approval without the hash of a review is about whichever was opened last, so no command without one is shown.
+    expect(text(lines)).not.toMatch(/gw approve \S+ --gate/);
   });
 
   test("stopped: one plain sentence in red, where the full reason is, r to retry, and the fix command", async () => {

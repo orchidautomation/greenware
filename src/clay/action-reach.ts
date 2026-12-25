@@ -72,6 +72,10 @@ export const writesAudiences = (packageId: string, actionKey: string) => (packag
 
 const LABELS: ReadonlyMap<string, readonly string[]> = new Map(catalog.actions.map((a) => [`${a.package}/${a.key}`, a.labels as string[]]));
 
+const PACKAGES: ReadonlyMap<string, string[]> = catalog.actions.reduce((all, a) => all.set(a.key, [...(all.get(a.key) ?? []), a.package]), new Map<string, string[]>());
+/** The packages that have an action, for a place where Clay shows only its key: a tool of a saved Claygent. Empty when nobody knows it. */
+export const packagesWith = (actionKey: string): readonly string[] => PACKAGES.get(actionKey) ?? (TWIN_INSIDE.has(actionKey) ? [TWIN_PACKAGE] : []);
+
 const inside = (why: string): ActionReach => ({ reach: "inside", why });
 const outside = (why: string): ActionReach => ({ reach: "outside", why });
 

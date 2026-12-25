@@ -138,7 +138,7 @@ test("a saved Claygent that gains a tool after Verify is said first too, and the
   const gain = () => {
     const path = join(t.f.root, ".greenware", "twin", "state.json");
     const state = JSON.parse(readFileSync(path, "utf8"));
-    state.claygents[`c_${id}`].tools = [{ type: "mcp_server", key: "slack", name: "Slack" }];
+    state.claygents[`c_${id}`].tools = [{ type: "integration", key: "slack-send-message", usesClayKey: true, config: null }];
     writeFileSync(path, JSON.stringify(state));
   };
   const ref = await gateB({ build: (add) => void (id = add("Label it", { nodeType: "agent", agentName: "Labeller", agentPrompt: "Is this company a partner?" })), before: { audit: gain } });
@@ -146,6 +146,31 @@ test("a saved Claygent that gains a tool after Verify is said first too, and the
   expect(all[0]).toBe('Changed since it was tested: "Label it" now sends or writes outside Clay. Find out in Clay who changed it and why before you approve');
   expect(all[2]).toStartWith('  "Label it": ');
   expect(all[2]).toEndWith(`. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the agent behind it (c_${id}) has changed since. Once live, it acts on real people`);
+});
+
+test("a play whose Claygent has a lookup tool reaches Gate B without a person; one with an MCP server passes Build too, and Gate B names the server", async () => {
+  let id = "";
+  const has = (...tools: object[]) => () => {
+    const path = join(t.f.root, ".greenware", "twin", "state.json");
+    const state = JSON.parse(readFileSync(path, "utf8"));
+    state.claygents[`c_${id}`].tools = tools;
+    writeFileSync(path, JSON.stringify(state));
+  };
+  const label = (tools: () => void) => (add: Add) => {
+    id = add("Label it", { nodeType: "agent", agentName: "Labeller", agentPrompt: "Is this company a partner?" });
+    tools();
+  };
+  const lookup = { type: "integration", key: "find-similar-companies", usesClayKey: true, config: null };
+  const server = { type: "mcp_server", key: "notion-mcp" };
+  // gateB takes no answer of a person between Gate A and Gate B.
+  const first = await gateB({ build: label(has(lookup)) });
+  expect(loadPlay(t.f, first).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
+  expect(stepLines(first)).toEqual([heading(2), ...SAVES]);
+  t.cleanup();
+  // The sample Verify always runs the whole draft, which is refused with the server in it. So the server is away while it does.
+  const second = await gateB({ build: label(has(lookup, server)), before: { verify: has(lookup), audit: has(lookup, server) } });
+  expect(loadPlay(t.f, second).attempts.filter((a) => a.stage === "build")).toHaveLength(1);
+  expect(stepLines(second).find((l) => l.startsWith('  "Label it": '))).toContain('that can use the MCP server "notion-mcp", and Greenware can\'t tell what that does');
 });
 
 test("a save to Audiences a test ran as it is now needs no look; once it changes, it is listed again", async () => {
@@ -167,9 +192,13 @@ test("something live that starts from Audiences after the tests: every save ther
   expect(() => approve(ref)).toThrow(`\n- "Save it": now ${why}. Before: writes to Audiences\n`);
   expect(stepLines(ref)).toContain(`  "Save it": ${why}. Tests ran it for ${tested(ref)} test rows. Once live, it writes to real records in Audiences`);
   expect(stepLines(ref)).toHaveLength(4);
+  // Something of another kind that starts from there is new to the person too: the first find isn't all of it.
+  clay("signals", "create", "--type", "JobChange", "--name", "Role changes", "--activate", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}');
+  const both = `${why}, and the running signal "Role changes" watches Audiences records`;
+  expect(() => approve(ref)).toThrow(`\n- "Save it": now ${both}. Before: ${why}\n`);
   approve(ref);
   // The play's own trigger is live by now too, and isn't what this is about.
-  expect(await documented(ref)).toContain(`- "Save it": ${why}. Tests ran it for`);
+  expect(await documented(ref)).toContain(`- "Save it": ${both}. Tests ran it for`);
 });
 
 test("a play an older gw brought to Gate B: a harmless function it couldn't judge isn't listed, and a sender still is, without a guess at what changed", async () => {

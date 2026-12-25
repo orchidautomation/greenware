@@ -4,8 +4,9 @@
  */
 import { describe, expect, test } from "bun:test";
 import catalog from "../src/clay/action-catalog.json" with { type: "json" };
-import { type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
+import { audiencesStart, type DraftFacts, draftWrites, leavesClay, stepWrites } from "../src/core/draft-reach.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
+import { ungatedWrites } from "../src/core/made-guard.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
 
 const lit = (value: unknown) => ({ type: "static", value });
@@ -293,6 +294,20 @@ describe("inside a table function", () => {
     for (const which of ["tables", "functions"]) expect(whole(g, factsOf({ readOnly: said, read: down(which) }))).toHaveLength(1);
   });
 
+  test("what a column calls is read too, and where Clay doesn't name it the line says so", () => {
+    const call = (settings: object) => ({ id: "f_call", name: "Partner", type: "action", settings: { actionPackageId: "pkg_clay", actionKey: "execute-subroutine", ...settings } });
+    const with2 = (inner: object | undefined, outer = call({ inputsBinding: [{ name: "tableId", formulaText: '"t_second"' }] })) => {
+      const asked: string[] = [];
+      const read: DraftFacts["read"] = (a) => (asked.push(a.join(" ")), a.join(" ") === "tables columns get t_1" ? { data: [outer] } : a.join(" ") === "tables columns get t_second" ? inner : null);
+      return { asked, found: whole(g, factsOf({ read })) };
+    };
+    const quiet = with2({ data: [column("Find", "action", "enrich-company")] });
+    expect(quiet.asked).toContain("tables columns get t_second");
+    expect(quiet.found).toMatchObject([{ kind: "unproven", declare: "t_1", why: expect.stringContaining('Its column "Partner" calls t_second') }]);
+    expect(with2({ data: [column("Post it", "action", "slack-send-message")] }).found).toMatchObject([{ kind: "sends", why: 'calls the table function t_1, whose column "Partner" calls the table function t_second, whose column "Post it" writes or sends outside Clay (slack-send-message)' }]);
+    expect(with2(undefined, call({})).found[0]!.why).toContain("Clay doesn't show which function or agent \"Partner\" calls, so Greenware can't notice when that one changes");
+  });
+
   test("a write beside an unclear column still decides", () => {
     expect(whole(g, facts({ data: [column("New", "action", "some-new-thing"), column("Tell", "action", "slack-send-message")] }, true))[0]).toMatchObject({ kind: "sends" });
   });
@@ -306,9 +321,64 @@ describe("an agent", () => {
   };
   const kinds = (g: unknown, f: DraftFacts) => whole(g, f).map((w) => w.kind);
 
-  test("searching the web and reading documents are safe, any other tool is a write no declaration overrides", () => {
-    expect(kinds(agent(), facts({ tools: [{ type: "document_source" }] }))).toEqual([]);
-    for (const type of ["mcp_server", "routine", "integration", undefined]) expect(kinds(agent(), facts({ tools: [{ type }] }, true))).toEqual(["sends"]);
+  const LOOKUP = { type: "integration", key: "find-similar-companies" };
+  const SENDER = { type: "integration", key: "slack-send-message-to-dm" };
+
+  // Any tool but a document used to count as a known send, so Build failed over a lookup it can't put behind a gate.
+  test("each of its tools is judged as a step's is: a lookup is harmless, a known send decides, and what nobody knows is left to a person", () => {
+    const safe = [[{ type: "document_source", key: "notion" }], [LOOKUP], [{ type: "integration", key: "enrich-company", usesClayKey: true, config: null }, { type: "document_source", key: "google_drive" }]];
+    for (const tools of safe) expect([tools, kinds(agent(), facts({ tools }))]).toEqual([tools, []]);
+    const sends: [object[], string][] = [
+      [[SENDER], 'is an agent (c_1) that can use "slack-send-message-to-dm", which writes or sends outside Clay (slack-send-message-to-dm)'],
+      // Not in Clay's list, but its name says so. A save to Audiences by an agent is one no gate and no test can hold off.
+      [[{ type: "integration", key: "acme-create-deal" }], "acme-create-deal"], [[{ type: "integration", key: "upsert-audiences-record" }], "writes to Audiences"],
+      [[LOOKUP, SENDER], '"slack-send-message-to-dm"'], [[{ type: "mcp_server", key: "notion" }, SENDER], '"slack-send-message-to-dm"'],
+    ];
+    for (const [tools, why] of sends) for (const declared of [false, true]) {
+      expect([tools, whole(agent(), facts({ tools }, declared))]).toEqual([tools, [expect.objectContaining({ kind: "sends", why: expect.stringContaining(why) })]]);
+      expect(ungatedWrites(agent(), facts({ tools }, declared), false)).toEqual([expect.stringContaining('The draft\'s step "research" is an agent (c_1) that can use')]);
+    }
+    const unknown: [object, string][] = [
+      [{ type: "mcp_server", key: "notion-mcp" }, 'the MCP server "notion-mcp"'], [{ type: "integration", key: "some-new-thing" }, '"some-new-thing"'], [{ type: "integration", key: "http-api-v2" }, '"http-api-v2"'],
+      [{ type: "integration", key: "use-ai" }, '"use-ai"'], [{ type: "integration" }, '"integration"'], [{ type: "new_kind" }, '"new_kind"'], [{}, '"a tool with no name"'], [{ type: "routine", routine: { id: "rt_1" } }, '"rt_1"'],
+    ];
+    for (const [tool, name] of unknown) {
+      const [w, ...more] = whole(agent(), facts({ tools: [LOOKUP, tool] }));
+      expect([w!.kind, w!.declare, w!.why, more]).toEqual(["unproven", "c_1", expect.stringContaining(`is an agent (c_1) that can use ${name}, and Greenware can't tell what that does, so it counts as a write. If it only reads, say so with gw client read-only acme c_1`), []]);
+      expect(ungatedWrites(agent(), facts({ tools: [tool] }), false)).toEqual([]);
+      // The command it prints is enough, and the word is about these tools.
+      const said = facts({ tools: [tool] }, true);
+      expect(kinds(agent(), said)).toEqual([]);
+      expect(kinds(agent(), facts({ tools: [tool, { type: "mcp_server", key: "slack" }] }, said.readOnly as DraftFacts["readOnly"]))).toEqual(["unproven"]);
+    }
+    expect(whole(agent(), facts({ tools: [{ type: "mcp_server", key: "b" }, { type: "mcp_server", key: "a" }] }))[0]!.why).toContain('can use the MCP server "a" and the MCP server "b", and Greenware can\'t tell what those do');
+    // What an MCP server does can change behind the same agent, so the word is for one play.
+    const shown = (tools: object[]) => whatClayShows("c_1", () => ({ id: "c_1", version: { id: "v_1", number: 1 }, prompt: "x", tools })).whole;
+    expect([shown([LOOKUP]), shown([{ type: "mcp_server", key: "notion" }]), shown([{ type: "routine", routine: { id: "function:t_1" } }])]).toEqual([true, false, false]);
+  });
+
+  test("a function it can call is read as one a step calls, also when that one calls the agent back", () => {
+    const routine = (id: string) => ({ type: "routine", routine: { id } });
+    const over = (tool: object, answers: Record<string, unknown>, declared = false): DraftFacts => {
+      const base = facts({ tools: [tool] });
+      const read: DraftFacts["read"] = (a) => (a.join(" ") in answers ? answers[a.join(" ")] : base.read(a));
+      return factsOf({ read, readOnly: declared ? word("c_1", read) : [] });
+    };
+    const column = (name: string, settings: object) => ({ id: `f_${name}`, name, type: "action", settings });
+    const columns = (...settings: object[]) => ({ "tables columns get t_1": { data: settings.map((x, i) => column(`Post${i}`, x)) } });
+    const act = (actionKey: string) => ({ actionPackageId: "pkg_clay", actionKey });
+    expect(kinds(agent(), over(routine("function:t_1"), columns(act("enrich-company"))))).toEqual([]);
+    expect(whole(agent(), over(routine("function:t_1"), columns(act("slack-send-message")), true))).toMatchObject([{ kind: "sends", why: expect.stringContaining('is an agent (c_1) that calls the table function t_1, whose column "Post0" writes or sends outside Clay') }]);
+    expect(whole(agent(), over(routine("function:t_1"), columns(act("some-new-thing"))))).toMatchObject([{ kind: "unproven", declare: "t_1", why: expect.stringContaining("gw client read-only acme t_1") }]);
+    expect(whole(agent(), over(routine("function:t_1"), { "tables columns get t_1": undefined }))).toMatchObject([{ kind: "unproven", failed: true }]);
+    const flow = (steps: Record<string, Body>) => ({ "workflows get wf_a": { id: "wf_a", publishedSnapshotId: "s_1" }, "workflows snapshots get wf_a s_1": published("wf_a", "s_1", draft(steps, "wf_a")) });
+    expect(kinds(agent(), over(routine("workflow:wf_a"), flow({ look: action("enrich-company") })))).toEqual([]);
+    expect(kinds(agent(), over(routine("workflow:wf_a"), flow({ task: TASK })))).toEqual(["sends"]);
+    // Round and round it ends, and what is on the way still counts.
+    const again = { nodeType: "agent", agentClaygentId: "c_1", agentPrompt: "x", tools: [] };
+    expect(kinds(agent(), over(routine("workflow:wf_a"), flow({ again })))).toEqual([]);
+    expect(kinds(agent(), over(routine("workflow:wf_a"), flow({ again, task: { from: "again", ...TASK } })))).toEqual(["sends"]);
+    expect(kinds(agent(), over(routine("function:t_1"), columns({ ...act("run-claygent"), claygentId: "c_1" })))).toEqual(["sends"]);
   });
 
   test("a saved Claygent counts only as the version the step uses", () => {
@@ -342,7 +412,7 @@ describe("an agent", () => {
   test("its Claygent is read wherever Clay keeps the id, and two ids are no answer", () => {
     const bare = (nodeConfig: object, over: object = {}) => agent({ agentClaygentId: undefined, nodeConfig, ...over });
     expect(kinds(bare({ agentClaygentId: "c_1" }), facts({}))).toEqual([]);
-    expect(kinds(bare({ agentClaygentId: "c_1" }), facts({ tools: [{ type: "mcp_server", key: "slack" }] }))).toEqual(["sends"]);
+    expect(kinds(bare({ agentClaygentId: "c_1" }), facts({ tools: [{ type: "mcp_server", key: "slack" }] }))).toEqual(["unproven"]);
     expect(kinds(bare({ agentClaygentId: "c_1" }), factsOf())).toEqual(["unproven"]);
     expect(kinds(bare({ agentClaygentId: "c_1", agentClaygentVersionId: "v_1" }), facts({ version: { id: "v_2", number: 2 } }))).toEqual(["unproven"]);
     expect(kinds(agent({ nodeConfig: { agentClaygentId: "c_2" } }), facts({}))).toEqual(["unproven"]);
@@ -415,4 +485,23 @@ test("an agent in a published function is read wherever the version keeps its se
   expect(count(shown)).toBe(0);
   expect(count({ ...shown, nodes: shown.nodes.map((n) => ({ ...n, agentClaygentId: "c_1" })) })).toBe(0);
   expect(count({ ...shown, nodes: shown.nodes.map((n) => ({ ...n, agentClaygentId: "c_2" })) })).toBe(1);
+});
+
+test("everything live that starts from Audiences is named for Gate B, in one order, and a test stops at the first find", () => {
+  const trigger = (id: string, wf: string, triggerType = "audience_segment") => ({ id, triggerType, status: "live", reactionSettings: { workflowId: wf } });
+  const lists = (triggers: object[]): Record<string, unknown> => ({
+    "workflows triggers list --scope live": { scope: "live", data: triggers }, "workflows triggers list": { data: triggers },
+    "signals list": { data: [{ id: "td_1", name: "Role changes", runStatus: "Active", input: { audiences: { segmentIds: ["ALL"] } } }] },
+    "sequences list --filter status=active --limit 100": { data: [{ id: "c_1", name: "Outreach", status: "active", audience: { id: "a" } }] },
+    "ad-syncs list --limit 100": { data: [{ id: "as_1", name: "Customers", status: "ACTIVE", schedule: { scheduleType: "RECURRING" } }] },
+  });
+  const judge = (triggers: object[], whole: boolean) => {
+    const asked: string[] = [];
+    return { asked, why: audiencesStart((a) => (asked.push(a.join(" ")), lists(triggers)[a.join(" ")]), undefined, whole)!.why };
+  };
+  const two = [trigger("trg_2", "wf_b", "audience_signal"), trigger("trg_1", "wf_a")];
+  const said = judge(two, true).why;
+  for (const part of ["the live workflows wf_a (audience_segment trigger) and wf_b (audience_signal trigger) start from Audiences", 'the running signal "Role changes"', 'the active sequence "Outreach"', 'the ad sync "Customers"']) expect(said).toContain(part);
+  expect(judge([...two].reverse(), true).why).toBe(said);
+  expect(judge(two, false).asked).toEqual(["workflows triggers list --scope live", "workflows triggers list"]);
 });

@@ -416,12 +416,14 @@ function ranOn(f: Factory, play: PlayRef, run: string, follow: boolean): { rows:
     const receipt = calls.find((c) => (c.started !== undefined ? c.started?.includes(id) : startOf(c.args) === "workflows test-data run" && c.testRuns?.some((r) => r.runId === id)));
     if (!receipt) break;
     const start = startOf(receipt.args);
-    if (start === "workflows runs test" || receipt.args.some((a) => /^--inputs?(?:=|$)/.test(a))) return { why: `The run it reuses (${id}) was started with typed inputs` };
+    // An approval names only its request, so its receipt keeps what that held.
+    const { held } = receipt;
+    if (held?.typed || start === "workflows runs test" || receipt.args.some((a) => /^--inputs?(?:=|$)/.test(a))) return { why: `The run it reuses (${id}) was started with typed inputs` };
     const row = receipt.testRuns?.find((r) => r.runId === id)?.rowId;
     // Without its own row, any of the rows the call named may be the one.
-    const rows = row ? [row] : start === "workflows test-data run" ? flagIn(receipt.args, "--rows")?.split(",").map((r) => r.trim()).filter(Boolean) : undefined;
+    const rows = row ? [row] : start === "workflows test-data run" ? flagIn(receipt.args, "--rows")?.split(",").map((r) => r.trim()).filter(Boolean) : held?.rows;
     if (rows?.length) return { rows };
-    const source = start === "workflows nodes test" ? flagIn(receipt.args, "--source-run") : undefined;
+    const source = start === "workflows nodes test" ? flagIn(receipt.args, "--source-run") : held?.sourceRun;
     if (!source || !follow) break;
     id = source;
   }
