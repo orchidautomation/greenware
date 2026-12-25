@@ -554,7 +554,7 @@ flowchart TD
 | Write node | Destination | Verify mode (T1/T2/T3) | Prod swap |
 ## Cost: the paid steps and what drives each; runs per month when known
 ## Contract coverage
-| Assertion | Verification step | Runs | Credit allowance |
+| Assertion | Verification step | Runs |
 ## Risks and rollback
 ````
 
@@ -678,7 +678,7 @@ Any test run that would reach a real production write needs recorded consent (`a
 
 ### 5.5 Contract-bound approval
 
-`gate-b.json` records `snapshot_id`, `snapshot_hash` (snapshots are content-addressed SHA-256), `contract_sha256`, `writes_manifest_sha256` and the estimate from `estimate-credits --snapshot-id`. The publisher refuses to run unless the current draft's hash equals the approved hash. After publishing, it checks the hash behind `publishedSnapshotId`. Live outcomes are then attributed by filtering runs on `workflowSnapshot.id`, because runs are pegged to snapshots (`clay/workflows-snapshots/SKILL.md`). Any mismatch aborts the publish and goes to `manual`.
+`gate-b.json` records `snapshot_id`, `snapshot_hash` (snapshots are content-addressed SHA-256), `contract_sha256`, and `writes_manifest_sha256`. The publisher refuses to run unless the current draft's hash equals the approved hash. After publishing, it checks the hash behind `publishedSnapshotId`. Live outcomes are then attributed by filtering runs on `workflowSnapshot.id`, because runs are pegged to snapshots (`clay/workflows-snapshots/SKILL.md`). Any mismatch aborts the publish and goes to `manual`.
 
 ### 5.6 Loops, budgets and stops
 
@@ -738,7 +738,7 @@ Separate agents per job, each with its own prompt and evals, follows `wf/vercel-
 
 **Per-client context pack.** `clients/<slug>/`, as in the `concept`, plus three additions:
 - `clay.env` with `CLAY_CONFIG_HOME=clients/<slug>/.clay`, a config home signed into exactly one workspace;
-- `budget.md` with per-play ceilings;
+- a cost cap in `decisions.md`, only when the client set one;
 - `FACTORY.md` overrides (house style, sacred fields, approval surface).
 
 Gold lives in `vault/<slug>/`. The pack is the agent's whole world for that client. If it isn't in the pack, Knowledge Hub or Audiences, it does not exist (`wf/openai-com-index-harness-engineering.md`; `wf/getcargo-ai-blog-software-factory-for-go-to-market.md` "keep it beside the code that uses it").
@@ -791,7 +791,7 @@ Every non-`success` outcome and every human edit at a gate writes a `lessons.md`
 | `blocked` | client onboarding checklist item (`stack.md` readiness) plus a Research preflight check |
 | `manual` | boundary review: keep it, with the reason documented, or propose automating it |
 | Gate A or B edit | instruction change for the agent whose output was edited |
-| Cost overrun | audit rule, or a correction factor in the blueprint cost model |
+| Cost overrun | audit rule, or a cost lever in the blueprint |
 | The same node group built twice and only input/output matters (`notes`' two tests) | **function candidate**: `clay workflows groups publish-as-function` from a verified group (approval-held), or a UI build |
 | A client fact learned (an ICP exception, a sacred field) | `clay knowledge-hub business-context propose` for the client admin (fewer than 5 open suggestions; proposing never authorizes acceptance) |
 
