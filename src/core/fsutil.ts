@@ -3,6 +3,7 @@ import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync
 import { dirname } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
+import { printable } from "./printable.ts";
 
 /**
  * An error a person can act on: the CLI prints its message as one line, without a stack. Defined here (the
@@ -50,8 +51,9 @@ export function zodIssues(e: z.ZodError): string {
 /** The FactoryError for a file that failed to parse or validate, naming the file and the fix. */
 export function badFileError(path: string, e: unknown, fix = "Restore it from git, or move it aside."): FactoryError {
   if (e instanceof FactoryError) return e;
-  if (e instanceof z.ZodError) return new FactoryError(`${path} doesn't match its schema (${zodIssues(e)}). ${fix}`);
-  const msg = (e as Error)?.message?.split("\n")[0] ?? String(e);
+  if (e instanceof z.ZodError) return new FactoryError(`${path} doesn't match its schema (${printable(zodIssues(e))}). ${fix}`);
+  // The parser quotes the character it stopped at, which a terminal could act on.
+  const msg = printable((e as Error)?.message?.split("\n")[0] ?? String(e));
   if (e instanceof SyntaxError) return new FactoryError(`${path} is not valid JSON (${msg}). ${fix}`);
   return new FactoryError(`${path} could not be read (${msg}). ${fix}`);
 }

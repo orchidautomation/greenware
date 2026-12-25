@@ -212,6 +212,21 @@ describe("a file that is gone, a folder or a dead link (ORCHID-757)", () => {
     }
   });
 
+  test("a binary file's own bytes never reach the terminal", () => {
+    t = tempFactory();
+    const bad = createPlay(t.f, "acme", "bad idea", { id: "bad" });
+    for (const byte of [0, 7, 27]) {
+      writeFileSync(state(bad), Buffer.from([byte, 91, 51, 49, 109]));
+      for (const text of [said(() => loadPlay(t.f, bad)), damagedPlays(t.f)[0]!.problem, status()]) {
+        expect(text).toContain("state.json");
+        expect(text).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
+      }
+    }
+    writeFileSync(state(bad), Buffer.from([27, 91, 51, 49, 109]));
+    const r = gw("status");
+    expect(r.out + r.err).not.toMatch(/[\u0000-\u0009\u000b-\u001f]/);
+  });
+
   test("a file this user may not read is a sentence, not the disk's own error", () => {
     if (process.getuid?.() === 0) return; // root reads everything
     t = tempFactory();

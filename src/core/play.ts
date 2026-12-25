@@ -312,7 +312,7 @@ export function listPlaysWithProblems(f: Factory, client?: string): { plays: Pla
       if (!secret) unverified.push({ ref, path, message: `can't verify it: ${MISSING_SECRET_HINT}` });
       else if (!verifyRecord(f.root, raw)) unverified.push({ ref, path, message: "its signature doesn't verify: state.json was edited outside the engine, or .greenware/secret isn't the one that signed it" });
     } catch (e) {
-      problems.push({ ref, path, message: (diskProblem(e as Error, []) ?? (e as Error)).message });
+      problems.push({ ref, path, message: printable((diskProblem(e as Error, []) ?? (e as Error)).message) });
     }
   }
   for (const ref of lostPlays(f, client)) {
