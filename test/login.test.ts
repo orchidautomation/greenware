@@ -97,6 +97,27 @@ test("a yes pins the workspace the question named, not one signed in to while it
   expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
 });
 
+test("only the workspace picked from the list is pinned, when the login moves while the list is open (ORCHID-757)", async () => {
+  for (const pick of ["1", "", "ws_a"]) {
+    signedIn({ ws_a: "Initech", ws_b: "Initech Labs" });
+    const ask = async () => {
+      writeFileSync(join(t.f.root, "active-ws"), "ws_b");
+      return pick;
+    };
+    await expect(clientLogin(t.f, "initech", { log: () => {}, ask })).rejects.toThrow("signed in to another Clay workspace while this question was open, so nothing was pinned");
+    expect(loadClient(t.f, "initech").clayWorkspaceId).toBeNull();
+    t.cleanup();
+  }
+  // The one they pick is switched to, wherever the login is by then.
+  signedIn({ ws_a: "Initech", ws_b: "Initech Labs", ws_c: "Initech Old" });
+  const ask = async () => {
+    writeFileSync(join(t.f.root, "active-ws"), "ws_c");
+    return "2";
+  };
+  await clientLogin(t.f, "initech", { log: () => {}, ask });
+  expect(loadClient(t.f, "initech").clayWorkspaceId).toBe("ws_b");
+});
+
 test("gw client pin and the first research run apply login's name check: a mismatched workspace is never pinned", async () => {
   signedIn({ ws_other: "Globex Corporation" });
   const { pinWorkspace } = await import("../src/core/onboard.ts");

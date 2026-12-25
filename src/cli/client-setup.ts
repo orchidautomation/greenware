@@ -6,7 +6,7 @@ import { sha256 } from "../core/fsutil.ts";
 import { ProposedStandards, shownRule } from "../core/standards.ts";
 import { resolveFieldProposal } from "../core/fields.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
-import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
+import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, signedInElsewhere, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 import { clayVersion, runClay } from "./claycli.ts";
 import { dim, fields, green, yellow } from "./format.ts";
@@ -47,9 +47,9 @@ const label = (w: { id: string; name: string | null }) => `${w.id}${w.name ? ` (
 
 /**
  * Which signed-in workspace the client should use: the pinned one, --workspace, the person's pick among
- * several, or the only one. Returns how many workspaces the login is signed in to.
+ * several, or the only one. Returns that one, and how many workspaces the login is signed in to.
  */
-async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, log: Log): Promise<number> {
+async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, log: Log): Promise<{ chosen: string; count: number }> {
   if (opts.workspace && c.clayWorkspaceId && opts.workspace !== c.clayWorkspaceId) {
     throw new FactoryError(`${c.id} is already pinned to workspace ${c.clayWorkspaceId}. To move it, fix clayWorkspaceId in client.yaml first.`);
   }
@@ -81,7 +81,7 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
     switchWorkspace(f, c, target.id);
     log(`Switched ${c.id}'s Clay login to ${label(target)}.`);
   }
-  return all.length;
+  return { chosen: (target ?? active).id, count: all.length };
 }
 
 /**
@@ -92,8 +92,10 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
 export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOptions = {}): Promise<{ id: string; name?: string }> {
   const log = opts.log ?? console.log;
   const c = loadClient(f, id);
-  const several = (await chooseWorkspace(f, c, opts, log)) > 1;
+  const { chosen, count } = await chooseWorkspace(f, c, opts, log);
   const { active } = loginWorkspaces(f, id);
+  // The login can move while the list is open: what follows is about the workspace they chose, or nothing is pinned.
+  if (active.id !== chosen) throw new FactoryError(signedInElsewhere(id));
   const doubt = c.clayWorkspaceConfirmed ? null : workspaceMismatch(c, active.name);
   if (doubt) {
     log(`! ${label(active)} may not be ${c.name}'s workspace: ${doubt}. Every play for ${id} would read and build there.`);
@@ -101,13 +103,12 @@ export async function pinClientWorkspace(f: Factory, id: string, opts: LoginOpti
     if (!ok && opts.ask) ok = /^y(es)?$/i.test(((await opts.ask(`Pin it to ${id} anyway? [y/N] › `)) ?? "").trim());
     if (!ok) {
       throw new FactoryError(
-        opts.ask ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.` : workspaceRefusal(c, active, doubt, several),
+        opts.ask ? `Not pinned. Sign ${id} in to ${c.name}'s own Clay workspace (it is kept alongside this one), then run gw client login ${id} again.` : workspaceRefusal(c, active, doubt, count > 1),
       );
     }
   }
-  // The yes was for the workspace named in the question, and another sign-in may have replaced it since.
-  if (doubt && loginWorkspaces(f, id).active.id !== active.id) throw new FactoryError(`${id} signed in to another Clay workspace while this question was open, so nothing was pinned. Run gw client login ${id} again.`);
-  const { workspace } = pinWorkspace(f, id, { confirmed: true });
+  // Checked again as it is pinned: the yes above was for that workspace too.
+  const { workspace } = pinWorkspace(f, id, { confirmed: true, only: chosen });
   log(`✓ ${id} → Clay workspace ${workspace.id}${workspace.name ? ` (${workspace.name})` : ""}${doubt ? ", confirmed as theirs" : ""}`);
   return workspace;
 }

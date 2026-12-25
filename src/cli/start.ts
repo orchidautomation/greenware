@@ -247,7 +247,9 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
         try {
           acceptProposedStandards(f, cid, undefined, undefined, seen);
         } catch (e) {
-          log(failed((e as Error).message.split("\nnext: ")[0]!));
+          const [why, next] = (e as Error).message.split("\nnext: ");
+          log(failed(why!));
+          if (next === `gw client standards ${cid}`) return finish(log, next, cid);
           return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
         }
         log(done("Standards accepted"));

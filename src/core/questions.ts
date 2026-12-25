@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { classifyReply, isPlaceholder, numberedBlank, oneLine, quoteArg, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
+import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectNumberedBlank, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
 import { PlayBusyError, withPlayLease } from "./lease.ts";
@@ -340,10 +340,20 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
   });
 }
 
+/** What a play waiting in Clarify says about itself: how many questions are open now, and which round this is. */
+export function questionsWaiting(f: Factory, play: PlayState, q: QuestionsFile | null): string {
+  const open = openQuestions(q).length;
+  const max = f.config.maxClarifyRounds;
+  const last = play.clarifyRounds >= max ? ", the last: Research starts once they're answered" : "";
+  return `${open} question${open === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`;
+}
+
+/** After an answer: the play goes on when none is open, and otherwise says how many still are. That is the same wait, so no event starts a new one. */
 function resumeIfAnswered(f: Factory, ref: PlayRef, q: QuestionsFile): void {
-  if (openQuestions(q).length > 0) return;
   const state = loadPlay(f, ref);
-  if (state.stage === "clarify" && state.status === "waiting_human") setStatus(f, state, "ready", "All questions answered");
+  if (state.stage !== "clarify" || state.status !== "waiting_human") return;
+  if (openQuestions(q).length) savePlay(f, { ...state, statusMessage: questionsWaiting(f, state, q) });
+  else setStatus(f, state, "ready", "All questions answered");
 }
 
 /** Re-render questions.md after an agent writes questions.json. */
@@ -438,7 +448,7 @@ export function applyRulingAnswers(f: Factory, ref: PlayRef, comment: string, by
 export function rejectPlaceholderAnswers(comment: string): void {
   const empty = rulingAnswers(comment).answers.find((a) => isPlaceholder(a.text));
   if (empty) rejectPlaceholder(empty.text, `${empty.id}'s answer`, "your answer");
-  rejectPlaceholder(numberedBlank(comment, true), "--comment");
+  rejectNumberedBlank(comment, "--comment", undefined, true);
 }
 
 /**

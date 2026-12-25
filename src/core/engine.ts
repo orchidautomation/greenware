@@ -19,7 +19,7 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -715,12 +715,8 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   if (play.stage === "clarify") {
     syncQuestionsMd(f, play);
     play = savePlay(f, { ...play, clarifyRounds: play.clarifyRounds + 1 });
-    const open = openQuestions(loadQuestions(f, play));
-    if (open.length > 0) {
-      const max = f.config.maxClarifyRounds;
-      const last = play.clarifyRounds >= max ? ", the last: Research starts once they're answered" : "";
-      return setStatus(f, play, "waiting_human", `${open.length} question${open.length === 1 ? "" : "s"} waiting for you (Clarify round ${play.clarifyRounds} of ${max}${last})`);
-    }
+    const q = loadQuestions(f, play);
+    if (openQuestions(q).length > 0) return setStatus(f, play, "waiting_human", questionsWaiting(f, play, q));
   }
   if (play.stage === "research") {
     renderRequirementsFiles(dir);
@@ -1790,5 +1786,6 @@ function resumeStopped(f: Factory, play: PlayState): PlayState {
   const from = stop?.from && stop.from !== "running" && stop.from !== "stopped" ? stop.from : "ready";
   // Whether Clarify still waits on the person is in questions.json, which they may have answered while it was stopped.
   if (from === "waiting_human" && clarifyAnswered(f, play)) return setStatus(f, play, "ready", "All questions answered");
-  return setStatus(f, play, from, stop?.message ?? `Resumed ${stageDef(play.stage).title}`);
+  const asks = from === "waiting_human" && play.stage === "clarify" ? questionsWaiting(f, play, loadQuestions(f, play)) : undefined;
+  return setStatus(f, play, from, asks ?? stop?.message ?? `Resumed ${stageDef(play.stage).title}`);
 }
