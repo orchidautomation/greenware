@@ -198,7 +198,8 @@ next: gw client approve acme --expect 2825dc05a296
 
 - **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
 - A **guess** has its evidence under it. Read these.
-- A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts.
+- A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
+- A deal stage means one thing: closed-won, closed-lost or open. When you count one as won, gw takes it out of the other two and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
 - A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
 
@@ -211,7 +212,7 @@ gw client approve acme --expect 2825dc05a296 \
 
 What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes.
 
-The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
+The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and approving it puts that right. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
 
 `gw client refresh acme` later reads the client again and shows only the lines that changed. No change, no question. A client you onboarded before the sheet existed keeps working; its next refresh or idea mentions the page once.
 
@@ -230,6 +231,8 @@ That line is the only way for a play to mean something else, and you read it at 
 ```txt
 prereqs.json "[GREENWARE] won" compares "Stage" in a way gw doesn't read (`stage contains "Won"`), so gw can't tell whether it uses the values a person approved: compare it with "Stage" in client-facts.md.
 ```
+
+The same goes for a saved audience the plan reuses by its id: Gate A shows its filter when it compares one of these fields. A plan may name the CRM's own flag beside the values (`stage = "Closed Won" or is_won = true`) when the counts show that together they pick exactly the deals you approved.
 
 ### The rules plays follow
 

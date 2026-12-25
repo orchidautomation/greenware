@@ -3,7 +3,7 @@ import { basename, join } from "node:path";
 import { z } from "zod";
 import { type ClientPart, factsHash, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
-import { dropProposed } from "./client-rules.ts";
+import { dropProposed, loadProposed } from "./client-rules.ts";
 import { contactDetails } from "./contact-details.ts";
 import { constraintFingerprint } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -11,6 +11,7 @@ import { conceptSays, isMeaning, meaningsSnapshot } from "./field-meanings.ts";
 import { fieldMapFingerprint, loadFieldMap } from "./fields.ts";
 import { appendJsonl, closest, nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
+import { bootId, hostName, procStartTime, sameProcess } from "./lease.ts";
 import { listPlays, refString } from "./play.ts";
 import { isPlaceholder, oneLine } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
@@ -52,11 +53,13 @@ export interface ClientSheet {
   hash: string;
   /** The last yes, and whether the page still says what it said then. */
   approved: { at: string; by: string; current: boolean } | null;
+  /** An approval that stopped partway (the process was killed): some of its lines may be saved, and nothing says it was approved. */
+  interrupted: { at: string; by: string } | null;
 }
 
 // ------------------------------------------------------------------ this machine's notes (gitignored)
 
-const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string() }).optional() });
+const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string(), words: z.string().optional() }).optional() });
 const Shown = z.object({ hash: z.string(), at: z.string(), sections: z.array(z.object({ id: z.string(), title: z.string(), hash: z.string(), facts: z.array(Fact) })) });
 const Notes = z.object({
   /** When each part was last read, and what couldn't be. */
@@ -81,6 +84,19 @@ function loadNotes(f: Factory, clientId: string): Notes {
 
 function saveNotes(f: Factory, clientId: string, change: (n: Notes) => Notes): void {
   writeJson(notesPath(f, clientId), change(loadNotes(f, clientId)));
+}
+
+// An approval writes several files and then its log. This file is there from the first write to the last.
+const Approving = z.object({ at: z.string(), by: z.string(), process: z.object({ pid: z.number(), host: z.string(), bootId: z.string(), start: z.string().nullable() }) });
+const approvingPath = (f: Factory, clientId: string) => join(f.root, ".greenware", "client-sheets", `${clientId}.approving.json`);
+
+function interruptedApproval(f: Factory, clientId: string, logged: string | undefined): ClientSheet["interrupted"] {
+  try {
+    const { at, by, process } = Approving.parse(JSON.parse(readFileSync(approvingPath(f, clientId), "utf8")));
+    return (logged && logged >= at) || sameProcess(process) ? null : { at, by };
+  } catch {
+    return null; // none is under way
+  }
 }
 
 // ------------------------------------------------------------------ building the page
@@ -167,6 +183,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     unread,
     hash: sha256([canonical([sections.map((s) => [s.id, s.title, s.facts.map(({ asOf, ...x }) => x)]), gaps, unread])]).slice(0, 12),
     approved: last ? { at: last.at, by: last.by, current: !changesSince(last.sections, sections).length } : null,
+    interrupted: interruptedApproval(f, clientId, last?.at),
   };
 }
 
@@ -215,7 +232,7 @@ function pageChanges(before: Array<{ id: string; facts: PageFact[] }>, now: read
     const [a, b] = [was.get(key), is.get(key)];
     if (!a || !b || a.says !== b.says) return [{ key, before: a?.says ?? null, after: b?.says ?? null }];
     if (askText(a.ask) !== askText(b.ask)) return [{ key, before: askText(a.ask), after: askText(b.ask) }];
-    if (a.words !== b.words) return [{ key, before: a.says, after: `${b.says} (its exact words changed where this page leaves an address out)` }];
+    if (a.words !== b.words || a.ask?.words !== b.ask?.words) return [{ key, before: a.says, after: `${b.says} (its exact words changed where this page leaves an address out)` }];
     if ((a.rest ?? "") !== (b.rest ?? "")) return [{ key, before: a.rest ?? "nothing more", after: b.rest ?? "nothing more" }];
     if (a.evidence !== b.evidence) return [{ key, before: a.evidence, after: b.evidence }];
     return a.state === b.state ? [] : [{ key, before: STATE[a.state], after: STATE[b.state] }];
@@ -272,8 +289,8 @@ const boundToGates = (f: Factory, clientId: string) => {
 };
 
 export type SheetOutcome =
-  /** Saved. `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. */
-  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; same: string[]; asksAgain: string[] }
+  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. */
+  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[] }
   /** Something changed since the page the person read: nothing was saved. `changes` is null when that page isn't known here. */
   | { kind: "changed"; sheet: ClientSheet; changes: SheetChange[] | null }
   /**
@@ -342,6 +359,8 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
       part.accept(f, clientId, { ...Object.fromEntries(own.map((c) => [c.key, c.text])), ...(part.expects ? { expect: shown.hash } : {}) }, by, shown);
     };
     const again = parts.filter((p) => said.some((c) => c.section === p.id && p.rereads?.includes(c.key)));
+    const proposals = loadProposed(f, clientId);
+    writeJson(approvingPath(f, clientId), { at: nowIso(), by, process: { pid: process.pid, host: hostName(), bootId: bootId(), start: procStartTime(process.pid) } });
     try {
       if (again.length) {
         const first = said.map((c) => again.some((p) => p.id === c.section && p.rereads!.includes(c.key)));
@@ -352,7 +371,7 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
         if (!sheet.sections.some((s) => s.id === part.id)) continue;
         yes(part, said.filter((c) => c.section === part.id));
         // What research proposed for a standard this part owns was on its page, and is settled with it.
-        if (part.standards) dropProposed(f, clientId, part.standards);
+        if (part.standards) dropProposed(f, clientId, part.standards, proposals);
       }
       const after = buildSheet(f, clientId, parts);
       const approval: SheetApproval = {
@@ -364,14 +383,20 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
       };
       appendJsonl(join(dir, APPROVALS_FILE), approval);
       confirmSaved(clientId, APPROVALS_FILE, "the approval", approval, sheetApprovals(f, clientId).at(-1));
-      const changed = changesSince(sheet.sections, after.sections).filter((c) => corrections.has(c.key));
-      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected: changed, same: [...corrections.keys()].filter((key) => !changed.some((c) => c.key === key)), asksAgain: reopened() };
+      const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
+      const changed = changesSince(sheet.sections, after.sections);
+      const corrected = changed.filter((c) => corrections.has(c.key));
+      // An answered question reads differently because it was answered. Anything else moved because of a correction.
+      const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && !asked.has(c.key) && c.before !== c.after) : [];
+      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened() };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
       for (const [name, text] of filesOf(dir)) if (!before.has(name)) rmSync(join(dir, name));
         else if (before.get(name) !== text) writeAtomic(join(dir, name), before.get(name)!);
       for (const [name, text] of before) if (!existsSync(join(dir, name))) writeAtomic(join(dir, name), text);
       throw e;
+    } finally {
+      rmSync(approvingPath(f, clientId), { force: true });
     }
   });
 }

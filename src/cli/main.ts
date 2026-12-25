@@ -288,8 +288,8 @@ Clients
   gw client sheet <id> [--all] [--json]
       one page of what Greenware knows about the client
       (who must never be contacted, its rules, what its fields mean), with
-      questions first and guesses marked. A long section is cut to what needs
-      you; --all shows every line
+      questions first and guesses marked. Every line is whole; --all adds each
+      one's key, evidence and full list of values
   gw client approve <id> --expect <code> [--correct "<line>=<what is right>"]...
         [--not-a-secret] [--branch] [--json]
       approve the sheet gw client sheet printed
@@ -1835,6 +1835,10 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
   const { dim, nextCommand, termWidth } = await import("./format.ts");
   const { sheet, changes } = await refreshSheet(f, cid);
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
+  if (sheet.interrupted) {
+    console.log(wrapHanging(`! An approval by ${sheet.interrupted.by} was cut short on ${sheet.interrupted.at.slice(0, 10)}: some of its lines may be saved, and it isn't on record.`, termWidth()).join("\n"));
+    console.log(nextCommand(`gw client sheet ${cid}`));
+  }
   if (!sheet.approved) {
     for (const g of unread) console.log(dim(wrapHanging(`${g.title}: ${g.why}.`, termWidth()).join("\n")));
     if (offerSheetOnce(f, cid)) {

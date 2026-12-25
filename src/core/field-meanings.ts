@@ -2,11 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clayxReads } from "../clay/clayx.ts";
-import { type ClientPart, factsHash, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, MADE_FROM, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clayText, plainId, showable } from "./client-text.ts";
-import { clientDir, type Factory, FactoryError } from "./factory.ts";
+import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { COMMON_CONCEPTS, decideField, describeEntry, type FieldEntity, type FieldMap, isMapped, loadFieldMap, parseFieldMap, resolveFieldProposal } from "./fields.ts";
-import { nowIso, writeJson } from "./fsutil.ts";
+import { nowIso, readFile, writeJson } from "./fsutil.ts";
 import { listed as listing } from "./printable.ts";
 import { type ClientConfig, ClayFieldValues } from "./schemas.ts";
 import { confirmSaved, parseClientJson, withClientLock } from "./standards.ts";
@@ -131,7 +131,7 @@ export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.in
   const version = loadFile(f, clientId)?.versions.filter((v) => v.at <= at).at(-1);
   if (!version) return null;
   const map = loadFieldMap(f, clientId);
-  return { approvedAt: version.at, meanings: Object.fromEntries(Object.entries(version.meanings).filter(([key, m]) => stillMapped(f, clientId, key, m, map))) };
+  return { approvedAt: version.at, meanings: Object.fromEntries(Object.entries(version.meanings).filter(([key, m]) => stillMapped(key, m, map))) };
 }
 
 // ------------------------------------------------------------------ reading
@@ -153,12 +153,30 @@ const FieldList = z.object({ data: z.array(z.object({ id: z.string(), name: z.st
 const isFlag = (x: WorkspaceField) => /^(?:boolean|checkbox)$/.test(x.dataType);
 const named = (x: WorkspaceField, re: RegExp) => [x.id, x.name].some((s) => re.test(terms(s)));
 
-/** The field a concept is mapped to, approved or proposed. */
-function conceptFields(f: Factory, clientId: string): FieldMap {
-  const proposed = path(f, clientId, "fields.proposed.yaml");
-  const waiting = existsSync(proposed) ? parseFieldMap(readFileSync(proposed, "utf8")).map : {};
-  return { ...waiting, ...loadFieldMap(f, clientId) };
+/** Everything this part's page is made from, read once: what a yes saves comes from here, not from the files as they are by then. */
+interface Source {
+  reading: Reading | null;
+  approved: Meanings;
+  /** fields.yaml, and what onboarding proposes for it. */
+  map: FieldMap;
+  proposed: FieldMap;
+  own: string[];
 }
+
+function readSource(f: Factory, clientId: string): Source {
+  const proposed = path(f, clientId, "fields.proposed.yaml");
+  const { domain } = loadClient(f, clientId);
+  return {
+    reading: loadReading(f, clientId),
+    approved: loadMeanings(f, clientId) ?? {},
+    map: loadFieldMap(f, clientId),
+    proposed: existsSync(proposed) ? parseFieldMap(readFile(proposed)).map : {},
+    own: domain ? [domain] : [],
+  };
+}
+
+/** The field a concept is mapped to, approved or proposed. */
+const conceptFields = (s: Pick<Source, "map" | "proposed">): FieldMap => ({ ...s.proposed, ...s.map });
 
 const quoted = (values: readonly string[]) => listing(values.map((v) => `"${v}"`), "or");
 const sameValues = (a: readonly string[], b: readonly string[]) => a.length === b.length && [...a].sort().every((v, i) => v === [...b].sort()[i]);
@@ -240,7 +258,7 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
     ...(flag ? { flag: { id: flag.id, name: flag.name } } : {}),
     asOf: collectedAt,
   });
-  const unread = (v: Values, what: string) => `no value of "${v.field.name}" reads as ${what}: it holds ${listed(v)}`;
+  const unread = (v: Values, what: string) => (v.seen.length || v.truncated ? `no value of "${v.field.name}" reads as ${what}: it holds ${listed(v)}` : `"${v.field.name}" is empty on every record${v.leftOut ? ` but ${n(v.leftOut)}, whose text isn't shown or used` : ""}`);
 
   if (stage?.seen.length) {
     const wonFlag = deals.find((x) => isFlag(x) && named(x, /^(?:is )?won$/));
@@ -257,18 +275,12 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
         if (as === "won") Object.assign(v, { wonYes: yes, wonNo: no });
       });
     }
-    const says = (v: SeenValue): "won" | "lost" | "open" => {
-      const name = terms(v.value);
-      if (v.won === "all") return "won";
-      if (v.won !== "none" && isWonName(name)) return "won";
-      if (LOST.test(name) || v.closed === "all") return "lost";
-      return isWonName(name) ? "won" : "open";
-    };
-    const of = (is: "won" | "lost" | "open") => stage.seen.filter((v) => says(v) === is).map((v) => v.value);
-    const won = of("won");
-    // The value's name and the CRM's own flag disagree: the one thing here only a person can settle.
+    // A flag that is on for no deal at all is one nobody maintains: it says nothing about which deals were won.
+    const flagged = stage.seen.some((v) => v.wonYes);
     const byName = stage.seen.filter((v) => isWonName(terms(v.value))).map((v) => v.value);
     const byFlag = stage.seen.filter((v) => v.won === "all").map((v) => v.value);
+    const won = stage.seen.map((v) => v.value).filter((v) => byName.includes(v) || byFlag.includes(v));
+    // The value's name and the CRM's own flag disagree: the one thing here only a person can settle.
     const partly = stage.seen.filter((v) => byName.includes(v.value) && v.won === "mixed" && v.wonYes).map((v) => v.value);
     const clash = byFlag.length > 0 && stage.seen.some((v) => byName.includes(v.value) && (v.won === "none" || v.won === "mixed"));
     if (won.length) {
@@ -280,8 +292,15 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
           : {}),
       };
     } else meanings.closed_won = { ...meaning(stage, [], wonFlag), problem: unread(stage, "closed-won") };
-    if (of("lost").length) meanings.closed_lost = meaning(stage, of("lost"));
-    if (of("open").length && won.length) meanings.open_deal = meaning(stage, of("open"));
+    // Each stage is at most one of won, lost and open. One the closed-won question is about is neither of the others, and
+    // one that is closed with nothing to say how it ended is none of the three.
+    const rest = stage.seen.filter((v) => !won.includes(v.value));
+    const lost = rest.filter((v) => LOST.test(terms(v.value)) || (flagged && v.closed === "all" && v.won !== undefined && !v.wonYes));
+    const ended = rest.filter((v) => !lost.includes(v) && v.closed === "all");
+    const open = rest.filter((v) => !lost.includes(v) && !ended.includes(v));
+    if (lost.length) meanings.closed_lost = meaning(stage, lost.map((v) => v.value));
+    else if (ended.length) meanings.closed_lost = { ...meaning(stage, []), problem: `${listed({ seen: ended, truncated: false })} ${ended.length === 1 ? "is" : "are"} closed, and nothing says whether those deals were won or lost` };
+    if (open.length && won.length) meanings.open_deal = meaning(stage, open.map((v) => v.value));
   }
   if (type && type.seen.length > 1) {
     const picked = type.seen.filter((v) => isNewBusiness(terms(v.value))).map((v) => v.value);
@@ -294,7 +313,7 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
     ["customer", "customer_value", (s: string) => CUSTOMER.test(s) && !NOT_CUSTOMER.test(s)],
     ["do_not_contact", "do_not_contact_value", isBlocked],
   ] as const) {
-    const entry = conceptFields(f, client.id)[concept];
+    const entry = conceptFields(readSource(f, client.id))[concept];
     if (!isMapped(entry) || entry.entityType === "deals") continue;
     const field = fields[entry.entityType]?.find((x) => x.id === entry.id);
     if (!field) continue;
@@ -307,15 +326,20 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
         ...(won?.values.length ? ["", ` and ${field.id} = true`].map((and) => `count from companies where opportunities.exists(${won.field.id} in (${won.values.map((v) => JSON.stringify(v)).join(", ")}))${and}`) : []),
       ]);
       if (yes != null && all != null) on[concept] = { on: yes, of: all, ...(wonAll != null && wonOn != null ? { wonButOff: Math.max(0, wonAll - wonOn) } : {}) };
-    } else if (/^(?:text|select|single_select|unknown)$/.test(field.dataType)) {
+    } else if (!/^(?:text|select|single_select|unknown)$/.test(field.dataType)) {
+      // Its values aren't listed, so a person has to name the ones that count: `truncated` lets them, in double quotes.
+      const none = meaning({ entityType: entry.entityType, field, seen: [], blank: 0, leftOut: 0, truncated: true }, []);
+      meanings[key] = { ...none, problem: `"${field.name}" is a ${field.dataType} field, and gw doesn't read which of its values count: name them in double quotes, or give a yes/no or text field` };
+    } else {
       const [v] = await values([{ entityType: entry.entityType, field }]);
-      if (!v?.seen.length) continue;
+      if (!v) continue;
       const picked = v.seen.filter((x) => match(terms(x.value))).map((x) => x.value);
       meanings[key] = { ...meaning(v, picked), ...(picked.length ? {} : { problem: unread(v, kindOf(key).label.toLowerCase()) }) };
     }
   }
 
-  writeJson(readingPath(f, client.id), Reading.parse({ collectedAt, meanings, on, fields: Object.fromEntries(ENTITIES.map((t) => [t, fields[t]?.map((x) => x.id) ?? null])) }));
+  // Under the client's lock, so an approval never sees half of one reading and half of the next.
+  withClientLock(f, client.id, () => writeJson(readingPath(f, client.id), Reading.parse({ collectedAt, meanings, on, fields: Object.fromEntries(ENTITIES.map((t) => [t, fields[t]?.map((x) => x.id) ?? null])) })));
   return problems;
 }
 
@@ -328,6 +352,7 @@ const n = (x: number) => x.toLocaleString("en-US");
 const VALUES_SHOWN = 6;
 
 function listed(v: { seen: readonly SeenValue[]; truncated: boolean }, max = VALUES_SHOWN): string {
+  if (!v.seen.length) return v.truncated ? "values that weren't read" : "nothing";
   const shown = v.seen.slice(0, max).map((x) => `"${x.value}" (${n(x.count)})`).join(", ");
   const more = v.seen.length - max;
   return more > 0 || v.truncated ? `${shown}, and ${more > 0 ? `${more}${v.truncated ? " or more" : ""} ${more === 1 && !v.truncated ? "other" : "others"}` : "others that weren't read"}` : shown;
@@ -359,10 +384,12 @@ export function flagDiffers(m: Meaning): string[] {
 
 /** Whether the CRM's own won and closed marks say the same for every record, so there is nothing for a person to judge. */
 function isPlain(key: string, m: Meaning): boolean {
-  if (key === "closed_won") return flagAgrees(m) === true;
+  if (key === "closed_won") return flagAgrees(m) === true && !m.values.some((v) => LOST.test(terms(v)));
   if (!["closed_lost", "open_deal"].includes(key) || !m.values.length || m.truncated || m.blank || m.leftOut) return false;
+  // A name that reads as won is never settled as something else, and a won flag that is on for no deal settles nothing.
+  if (m.values.some((v) => isWonName(terms(v))) || m.seen.some((v) => m.values.includes(v.value) && v.wonYes)) return false;
   if (key === "open_deal") return m.seen.every((v) => v.count === 0 || v.closed === (m.values.includes(v.value) ? "none" : "all"));
-  return m.seen.every((v) => v.count === 0 || (m.values.includes(v.value) ? v.won === "none" && v.closed === "all" : v.won === "all" || v.closed === "none"));
+  return m.seen.some((v) => v.wonYes) && m.seen.every((v) => v.count === 0 || (m.values.includes(v.value) ? v.won === "none" && v.closed === "all" : v.won === "all" || v.closed === "none"));
 }
 
 export function meaningSays(key: string, m: Meaning): string {
@@ -382,7 +409,7 @@ function meaningEvidence(m: Meaning, others = true): string {
     `${n(hit)} of ${m.truncated ? "at least " : ""}${n(total)} ${m.entityType}`,
     others && rest.seen.length ? `the others hold ${listed(rest)}` : "",
     m.blank ? `${n(m.blank)} are blank` : "",
-    m.leftOut ? `${n(m.leftOut)} hold text that isn't shown or used (an address, odd characters or over 80 long)` : "",
+    m.leftOut ? `${n(m.leftOut)} hold text that isn't shown or used (an address, a quote or other odd characters, or over 80 long)` : "",
     ...(agrees ? [`"${m.flag!.name}" is on for the same deals`] : flagDiffers(m)),
     unchecked ? `"${m.flag!.name}" wasn't compared for ${n(unchecked)} of its values` : "",
   ].filter(Boolean).join("; ");
@@ -393,66 +420,102 @@ const fieldGone = (m: Meaning, now: Reading | null): boolean => {
   return !!have && !have.includes(m.field.id);
 };
 
-type Refreshed = Pick<SheetFact, "says" | "evidence" | "state" | "asOf" | "rest"> & { ask?: Choice };
+/** A line of the page with what a yes to it saves: the meaning, with the values the line shows, and the values behind each answer. */
+type Line = SheetFact & { ask?: Choice; base?: Meaning };
+
+/** What was read, without what only the page needs. */
+const asRead = (m: Meaning): Meaning => Meaning.parse(m);
 
 /** The approved meaning beside a newer reading: the same, or the one thing that changed and needs a person. */
-function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Refreshed {
+function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Omit<Line, "key"> {
   const says = meaningSays(key, was);
+  const guess = now.meanings[key];
   if (fieldGone(was, now)) {
-    const guess = now.meanings[key];
-    if (guess && !guess.problem) return { says: meaningSays(key, guess), evidence: `"${was.field.name}", which it was read from, is gone; ${meaningEvidence(guess)}`, state: "proposed", asOf: guess.asOf, ...restOf(guess), ...(guess.ask ? { ask: guess.ask } : {}) };
-    return { says: `${kindOf(key).label} was read from "${was.field.name}", which Clay no longer has.`, evidence: `approved as ${quoted(was.values)}`, state: "gap", asOf: now.collectedAt };
+    if (guess && !guess.problem) return { says: meaningSays(key, guess), evidence: `"${was.field.name}", which it was read from, is gone; ${meaningEvidence(guess)}`, state: "proposed", asOf: guess.asOf, base: asRead(guess), ...restOf(guess), ...(guess.ask ? { ask: guess.ask } : {}) };
+    return { says: `${kindOf(key).label} was read from "${was.field.name}", which Clay no longer has.`, evidence: `approved as ${quoted(was.values)}`, state: "gap", asOf: now.collectedAt, ...(guess ? { base: asRead(guess) } : {}) };
   }
   const read = Object.values(now.meanings).find((m) => m.entityType === was.entityType && m.field.id === was.field.id);
-  if (!read) return { says, evidence: meaningEvidence(was, others), state: "confirmed", asOf: was.asOf, ...restOf(was) };
+  if (!read) return { says, evidence: meaningEvidence(was, others), state: "confirmed", asOf: was.asOf, base: was, ...restOf(was) };
   const current: Meaning = { ...was, seen: read.seen, truncated: read.truncated, blank: read.blank, leftOut: read.leftOut, asOf: read.asOf, ...(read.flag && read.flag.id === was.flag?.id ? { flag: read.flag } : {}) };
   const known = new Set(was.seen.map((v) => v.value));
-  const guess = now.meanings[key];
   const holds = (m: Meaning) => m.seen.filter((v) => was.values.includes(v.value)).reduce((sum, v) => sum + v.count, 0);
   if (was.values.length && holds(was) > 0 && holds(read) === 0 && !read.truncated) {
     // Renamed or retired: a meaning that matches nothing would leave every later play without a single record.
     const [one, gone] = [ONE[was.entityType], quoted(was.values)];
     const found = guess && !guess.problem && guess.field.id === was.field.id ? guess.values : [];
-    if (!found.length) return { says: `${kindOf(key).label} was ${gone}, which no ${one} holds any more.`, evidence: `"${was.field.name}" now holds ${listed(read)}`, state: "gap", asOf: read.asOf, ...restOf({ ...read, values: [] }) };
+    if (!found.length) return { says: `${kindOf(key).label} was ${gone}, which no ${one} holds any more.`, evidence: `"${was.field.name}" now holds ${listed(read)}`, state: "gap", asOf: read.asOf, base: current, ...restOf({ ...read, values: [] }) };
     const next = { ...current, values: found };
     return {
       says: meaningSays(key, next),
       evidence: `approved as ${gone}, which no ${one} holds any more; ${meaningEvidence(next)}`,
       state: "proposed",
       asOf: read.asOf,
+      base: next,
       ...restOf(next),
       ask: choice(`No ${one} is ${gone} any more. Does ${quoted(found)} count as ${kindOf(key).label.toLowerCase()} now?`, [found, was.values]),
     };
   }
   const added = guess && guess.field.id === was.field.id && was.values.length ? guess.values.filter((v) => !known.has(v) && !was.values.includes(v)) : [];
-  if (!added.length) return { says, evidence: meaningEvidence(current, others), state: "confirmed", asOf: read.asOf, ...restOf(current) };
-  const both = [...was.values, ...added];
+  if (!added.length) return { says, evidence: meaningEvidence(current, others), state: "confirmed", asOf: read.asOf, base: current, ...restOf(current) };
+  const next = { ...current, values: [...was.values, ...added] };
   return {
-    says: meaningSays(key, { ...was, values: both }),
+    says: meaningSays(key, next),
     evidence: `new since it was approved: ${listed({ seen: read.seen.filter((v) => added.includes(v.value)), truncated: false })}`,
     state: "proposed",
     asOf: read.asOf,
-    ...restOf({ ...current, values: both }),
-    ask: choice(`"${was.field.name}" has a new value, ${quoted(added)}. Does it count as ${kindOf(key).label.toLowerCase()} too?`, [both, was.values]),
+    base: next,
+    ...restOf(next),
+    ask: choice(`"${was.field.name}" has a new value, ${quoted(added)}. Does it count as ${kindOf(key).label.toLowerCase()} too?`, [next.values, was.values]),
   };
 }
 
-function conceptFacts(f: Factory, clientId: string, reading: Reading | null): SheetFact[] {
-  const approved = loadFieldMap(f, clientId);
-  const all = conceptFields(f, clientId);
+/** What a deal's stage can mean. One stage is one of these. */
+const STAGE_KINDS = ["closed_won", "closed_lost", "open_deal"];
+const oneField = (a: Meaning, b: Meaning) => a.entityType === b.entityType && a.field.id === b.field.id;
+
+/** The values of `m` that a stage meaning before it already has, with which. `before` is in the order of who goes first. */
+function claimed(key: string, m: Meaning, before: ReadonlyArray<readonly [string, Meaning]>): Map<string, string> {
+  if (!STAGE_KINDS.includes(key)) return new Map();
+  return new Map(m.values.flatMap((v) => {
+    const owner = before.find(([k, x]) => k !== key && STAGE_KINDS.includes(k) && oneField(x, m) && x.values.includes(v));
+    return owner ? [[v, owner[0]] as const] : [];
+  }));
+}
+
+/** The same lines, with every stage in one meaning only: an approved one keeps it before a question does, and that before a guess. */
+function apart(lines: Line[]): Line[] {
+  const rank = (x: Line) => (x.state === "confirmed" ? 0 : x.ask ? 1 : 2);
+  const before: Array<[string, Meaning]> = [];
+  const out = new Map<Line, Line | null>();
+  for (const x of lines.filter((y) => y.base && y.state !== "gap").sort((a, b) => rank(a) - rank(b))) {
+    const taken = claimed(x.key, x.base!, before);
+    if (!taken.size) { before.push([x.key, x.base!]); continue; }
+    const base = { ...x.base!, values: x.base!.values.filter((v) => !taken.has(v)) };
+    const why = [...taken].map(([v, key]) => `"${v}" counts as ${kindOf(key).label.toLowerCase()}`).join(", ");
+    const { ask, settled: _, rest: __, ...line } = x;
+    const sets = ask?.values.map((set) => set.filter((v) => !taken.has(v))) ?? [];
+    if (base.values.length) before.push([x.key, base]);
+    out.set(x, base.values.length ? { ...line, says: meaningSays(x.key, base), evidence: `${why}; ${meaningEvidence(base)}`, state: "proposed", base, ...restOf(base), ...(sets.some((s) => s.length && !sameValues(s, base.values)) ? { ask: choice(ask!.question, [base.values, ...sets]) } : {}) } : null);
+  }
+  return lines.flatMap((x) => { const y = out.get(x); return y === undefined ? [x] : y ? [y] : []; });
+}
+
+function conceptFacts(source: Source): Line[] {
+  const { reading, map: approved, own } = source;
+  const all = conceptFields(source);
   return COMMON_CONCEPTS.map((c) => c.key)
     .concat(Object.keys(all).filter((k) => !COMMON_CONCEPTS.some((c) => c.key === k)).sort())
-    .flatMap((key): SheetFact[] => {
+    .flatMap((key): Line[] => {
       const e = all[key];
       if (!e) return [];
       const label = key.replaceAll("_", " ");
       const seen = reading?.on[key];
       const gone = isMapped(e) && reading?.fields[e.entityType] && !reading.fields[e.entityType]!.includes(e.id);
-      if (gone) return [{ key, says: `The ${label} field was "${e.name}", which Clay no longer has.`, evidence: describeEntry(e), state: "gap" as const, asOf: reading!.collectedAt }];
+      if (gone) return [{ key, says: `The ${label} field was "${clayText(e.name, own) || e.id}", which Clay no longer has.`, evidence: describeEntry(e), state: "gap" as const, asOf: reading!.collectedAt }];
       return [
         {
           key,
-          says: entrySays(key, e),
+          says: entrySays(key, e, own),
           evidence: [isMapped(e) ? `${e.id}, ${e.dataType}` : e.none, seen ? `on for ${n(seen.on)} of ${n(seen.of)} ${isMapped(e) ? e.entityType : "records"}` : "", seen?.wonButOff ? `off for ${n(seen.wonButOff)} with a closed-won deal` : ""].filter(Boolean).join("; "),
           state: approved[key] ? ("confirmed" as const) : ("proposed" as const),
           asOf: (seen ? reading?.collectedAt : e.at) ?? e.at ?? reading?.collectedAt ?? "",
@@ -465,43 +528,47 @@ function conceptFacts(f: Factory, clientId: string, reading: Reading | null): Sh
 const MEANT_BY: Record<string, string> = { customer_value: "customer", do_not_contact_value: "do_not_contact" };
 
 /** The meaning, unless the client's map gives its concept another field now, or none. */
-function stillMapped<M extends Meaning>(f: Factory, clientId: string, key: string, m: M | undefined, map: FieldMap = conceptFields(f, clientId)): M | undefined {
+function stillMapped<M extends Meaning>(key: string, m: M | undefined, map: FieldMap): M | undefined {
   const e = m && MEANT_BY[key] ? map[MEANT_BY[key]] : undefined;
   return m && e && !(isMapped(e) && e.id === m.field.id && e.entityType === m.entityType) ? undefined : m;
 }
 
-/** The section with each question's values, for the code that saves an answer. The page gets only its words. */
-function fieldFacts(f: Factory, clientId: string): Array<SheetFact & { ask?: Choice }> | null {
-  const reading = loadReading(f, clientId);
-  const approved = loadMeanings(f, clientId) ?? {};
-  if (!reading && !Object.keys(approved).length) return null;
+/** The section's lines, each with what a yes to it saves. The page gets only the words. */
+function fieldLines(source: Source): Line[] {
+  const { reading, approved } = source;
+  if (!reading && !Object.keys(approved).length) return [];
+  const map = conceptFields(source);
   const told = new Set<string>();
   const first = (m: Meaning) => !told.has(`${m.entityType}:${m.field.id}`) && !!told.add(`${m.entityType}:${m.field.id}`);
-  const facts: Array<SheetFact & { ask?: Choice }> = MEANING_KINDS.flatMap(({ key, label }) => {
-    const was = stillMapped(f, clientId, key, approved[key]);
-    const now = stillMapped(f, clientId, key, reading?.meanings[key]);
-    if (was) return [{ key, ...(reading ? refreshed(key, was, reading, first(was)) : { says: meaningSays(key, was), evidence: meaningEvidence(was, first(was)), state: "confirmed" as const, asOf: was.asOf, ...restOf(was) }) }];
+  const lines = MEANING_KINDS.flatMap(({ key, label }): Line[] => {
+    const was = stillMapped(key, approved[key], map);
+    const now = stillMapped(key, reading?.meanings[key], map);
+    if (was) return [{ key, ...(reading ? refreshed(key, was, reading, first(was)) : { says: meaningSays(key, was), evidence: meaningEvidence(was, first(was)), state: "confirmed" as const, asOf: was.asOf, base: was, ...restOf(was) }) }];
     if (!now) return [];
-    if (now.problem) return [{ key, says: `${label}: not known yet.`, evidence: now.problem, state: "gap" as const, asOf: now.asOf, ...restOf(now) }];
-    return [{ key, says: meaningSays(key, now), evidence: meaningEvidence(now, first(now)), state: "proposed" as const, asOf: now.asOf, ...restOf(now), ...(now.ask ? { ask: now.ask } : isPlain(key, now) ? { settled: true } : {}) }];
+    const base = asRead(now);
+    if (now.problem) return [{ key, says: `${label}: not known yet.`, evidence: now.problem, state: "gap", asOf: now.asOf, base, ...restOf(now) }];
+    return [{ key, says: meaningSays(key, now), evidence: meaningEvidence(now, first(now)), state: "proposed", asOf: now.asOf, base, ...restOf(now), ...(now.ask ? { ask: now.ask } : isPlain(key, now) ? { settled: true } : {}) }];
   });
-  return [...facts, ...(conceptFacts(f, clientId, reading) as typeof facts)];
+  return [...apart(lines), ...conceptFacts(source)];
 }
 
 function fieldsSection(f: Factory, clientId: string): SheetSection | null {
-  const facts = fieldFacts(f, clientId)?.map(({ ask, ...x }): SheetFact => (ask ? { ...x, ask: { question: ask.question, options: ask.options, recommended: ask.recommended } } : x));
-  return facts?.length ? { id: "fields", title: "What the client's fields mean", facts, hash: factsHash(facts) } : null;
+  const source = readSource(f, clientId);
+  const facts = fieldLines(source).map(({ ask, base: _, ...x }): SheetFact => (ask ? { ...x, ask: { question: ask.question, options: ask.options, recommended: ask.recommended } } : x));
+  return facts.length ? { id: "fields", title: "What the client's fields mean", facts, hash: factsHash(facts), [MADE_FROM]: source } : null;
 }
 
 /** What `fields.yaml` says now about a concept, for the file plays read: the map wins over the page it was approved on. Null when it says nothing. */
 export function conceptSays(f: Factory, clientId: string, key: string): string | null {
   const e = loadFieldMap(f, clientId)[key];
-  return e ? entrySays(key, e) : null;
+  const { domain } = loadClient(f, clientId);
+  return e ? entrySays(key, e, domain ? [domain] : []) : null;
 }
 
-const entrySays = (key: string, e: FieldMap[string]): string => {
+/** The name is the client's own text, and an older fields.yaml may hold it as it was typed. */
+const entrySays = (key: string, e: FieldMap[string], own: readonly string[]): string => {
   const label = key.replaceAll("_", " ");
-  return isMapped(e) ? `The ${label} field is the ${ONE[e.entityType]} field "${e.name}"${e.writable ? ", and plays may write it" : ""}.` : `The client has no ${label} field.`;
+  return isMapped(e) ? `The ${label} field is the ${ONE[e.entityType]} field "${clayText(e.name, own) || clayText(e.id)}"${e.writable ? ", and plays may write it" : ""}.` : `The client has no ${label} field.`;
 };
 
 /** Whether a line of the approved page is about what a field's values mean (as opposed to which field holds something). */
@@ -555,36 +622,20 @@ const meant = (m: Meanings) => Object.entries(m).sort(([a], [b]) => a.localeComp
 /** Another field for one of these changes which values were read at all, so the page is read again before it is approved. */
 const REREADS = Object.values(MEANT_BY);
 
-function acceptFields(f: Factory, clientId: string, corrections: Record<string, string>, by: string): void {
-  const shown = fieldFacts(f, clientId);
-  for (const key of Object.keys(corrections)) if (!shown?.some((x) => x.key === key)) throw new FactoryError(`the sheet has no fact fields.${key}`);
+function acceptFields(f: Factory, clientId: string, corrections: Record<string, string>, by: string, page?: SheetSection): void {
+  const section = page ?? fieldsSection(f, clientId);
+  for (const key of Object.keys(corrections)) if (!section?.facts.some((x) => x.key === key)) throw new FactoryError(`the sheet has no fact fields.${key}`);
+  if (!section) return;
+  // What the page was made from, not what the files hold by now.
+  const source = section[MADE_FROM] as Source;
+  const lines = fieldLines(source).filter((x) => section.facts.some((y) => y.key === x.key));
   withClientLock(f, clientId, () => {
-    const file = loadFile(f, clientId);
-    const next: Meanings = {};
     // A field to read again is recorded alone: nothing else on the page is approved with it.
     const reread = Object.keys(corrections).some((k) => REREADS.includes(k));
-    if (!reread) {
-      const reading = loadReading(f, clientId);
-      const approved = file?.versions.at(-1)?.meanings ?? {};
-      for (const { key } of MEANING_KINDS) {
-        const now = stillMapped(f, clientId, key, reading?.meanings[key]);
-        // A meaning whose field is gone is replaced by what was read now, or dropped.
-        const kept = stillMapped(f, clientId, key, approved[key]);
-        const was = kept && !fieldGone(kept, reading) ? kept : undefined;
-        const fact = shown?.find((x) => x.key === key);
-        if (!fact || (!was && !now)) continue;
-        const read = now ? Meaning.parse({ ...now, problem: undefined, ask: undefined }) : null;
-        const base = was ? { ...was, ...(read && read.field.id === was.field.id ? { seen: read.seen, truncated: read.truncated, blank: read.blank, leftOut: read.leftOut, asOf: read.asOf, ...(read.flag ? { flag: read.flag } : {}) } : {}) } : read!;
-        const said = corrections[key]?.trim();
-        const picked = fact.ask && (said === undefined ? 0 : fact.ask.options.indexOf(said));
-        if (picked !== undefined && picked >= 0) next[key] = { ...base, values: fact.ask!.values[picked]! };
-        else if (said !== undefined) next[key] = correctedMeaning(key, base, said);
-        else if (fact.state !== "gap") next[key] = base;
-      }
-    }
+    const next = reread ? {} : approvedMeanings(lines, corrections);
     for (const [key, typed] of Object.entries(corrections)) {
       if (isMeaning(key)) continue;
-      const was = conceptFields(f, clientId)[key];
+      const was = conceptFields(source)[key];
       const { entity, value } = fieldNamed(typed);
       decideField(f, clientId, {
         concept: key, value, by, ...(entity ? { entity } : {}),
@@ -594,13 +645,42 @@ function acceptFields(f: Factory, clientId: string, corrections: Record<string, 
     }
     if (reread) return;
     // Only fields the page showed as there: one Clay no longer has is a gap on it, and stays undecided.
-    if (existsSync(path(f, clientId, "fields.proposed.yaml"))) resolveFieldProposal(f, clientId, "accept", (concept) => shown?.some((x) => x.key === concept && x.state !== "gap") ?? false);
+    if (existsSync(path(f, clientId, "fields.proposed.yaml"))) resolveFieldProposal(f, clientId, "accept", { shown: source.proposed, only: (concept) => lines.some((x) => x.key === concept && x.state !== "gap") });
+    const file = loadFile(f, clientId);
     if (!Bun.deepEquals(meant(next), meant(file?.versions.at(-1)?.meanings ?? {}))) {
       const wrote = { versions: [...(file?.versions ?? []), { at: nowIso(), by, meanings: next }] };
       writeJson(path(f, clientId, MEANINGS_FILE), wrote);
       confirmSaved(clientId, MEANINGS_FILE, "the approved meanings", wrote, loadFile(f, clientId));
     }
   });
+}
+
+/** The meanings a yes to these lines saves, with what a person typed. A stage they give one meaning is taken out of the others. */
+function approvedMeanings(lines: readonly Line[], corrections: Record<string, string>): Meanings {
+  const said: Meanings = {};
+  const kept: Meanings = {};
+  for (const { key, ask, base, state } of lines) {
+    const typed = corrections[key]?.trim();
+    if (!base) {
+      if (typed !== undefined && isMeaning(key)) throw new FactoryError(`fields.${key}: nothing was read to take a value from. Read the client again first: gw client refresh <client>`);
+      continue;
+    }
+    const picked = ask ? (typed === undefined ? 0 : ask.options.indexOf(typed)) : -1;
+    if (picked >= 0) (typed === undefined ? kept : said)[key] = { ...base, values: ask!.values[picked]! };
+    else if (typed !== undefined) said[key] = correctedMeaning(key, base, typed);
+    else if (state !== "gap") kept[key] = base;
+  }
+  const spoken = Object.entries(said);
+  for (const [key, m] of spoken) {
+    const [both] = claimed(key, m, spoken);
+    if (both) throw new FactoryError(`"${both[0]}" can't be both ${[key, both[1]].sort((a, b) => STAGE_KINDS.indexOf(a) - STAGE_KINDS.indexOf(b)).map((k) => kindOf(k).label.toLowerCase()).join(" and ")}: name it in one of the two`);
+  }
+  for (const [key, m] of Object.entries(kept)) {
+    const taken = claimed(key, m, spoken);
+    if (taken.size === m.values.length && taken.size) delete kept[key];
+    else if (taken.size) kept[key] = { ...m, values: m.values.filter((v) => !taken.has(v)) };
+  }
+  return { ...kept, ...said };
 }
 
 export const fieldsPart: ClientPart = { id: "fields", collect: collectFieldMeanings, section: fieldsSection, accept: acceptFields, rereads: REREADS };

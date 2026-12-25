@@ -1,9 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isField, outcome, readCut, scopes, tests } from "./cut-query.ts";
+import { type Field, isField, outcome, readCut, type ScopeOf, scopes, tests } from "./cut-query.ts";
 import { flagAgrees, flagDiffers, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot } from "./field-meanings.ts";
 import type { QuestionsFile } from "./schemas.ts";
+import { clayText, ruleShown } from "./client-text.ts";
 import { clientOfPlay, parseClientJson } from "./standards.ts";
+import { planExistingAudienceIds } from "./validate.ts";
+import { readWorkspaceFacts, summarizeAudienceFilter } from "./workspace.ts";
 
 /**
  * Holding a play to the client's approved field meanings (ORCHID-763), from the files in its folder only. A plan or a
@@ -44,7 +47,6 @@ const LOOKS_LIKE_A_CUT = /\bexists\s*\(|\bfrom\s+(?:people|companies|opportuniti
 /** The queries in a code span or block: on their own, in JSON, or quoted in a command. */
 function queriesIn(code: string): string[] {
   try {
-    const strings = (x: unknown): string[] => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(strings) : []);
     return strings(JSON.parse(code)).filter((x) => LOOKS_LIKE_A_CUT.test(x));
   } catch {}
   const starts = [...code.matchAll(QUERY_START)].map((m) => m.index);
@@ -113,6 +115,25 @@ interface Finding {
 
 const alike = (a: string, b: string) => a !== b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/**
+ * Whether a cut that names the flag, alone or with values, picks exactly the meaning's deals: `stage = "Closed Won" or
+ * is_won = true` does when the flag brings in the other won stages and nothing else. Worked out for every value the field
+ * held, with every state the flag was counted in there. What else the cut asks (a date) is left open.
+ */
+function flagCompletes(m: Meaning, s: ScopeOf, field: Field, flag: Field): boolean {
+  // Something unread beside it that names either field could change which deals it picks.
+  if (tests(s.of).some(({ test }) => test.kind === "unsure" && test.paths.some((p) => isField(p, s.entity, field) !== false || isField(p, s.entity, flag) !== false))) return false;
+  const marks = (counts: boolean) => new Set(m.seen.filter((v) => v.count > 0 && v.wonYes !== undefined && m.values.includes(v.value) === counts).flatMap((v) => [
+    ...(v.wonYes! > 0 ? [true] : []),
+    ...(v.wonYes! < v.count ? [false] : []),
+  ].map((on) => outcome(s.of, s.entity, field, v.value, false, { ...flag, on })).map((x) => `${x.t}${x.f}`)));
+  const [ours, others] = [marks(true), marks(false)];
+  if (ours.size !== 1 || others.size > 1) return false;
+  const [mine, theirs] = [[...ours][0]!, [...others][0] ?? null];
+  // One side has to be left out for certain: `true` first means it can be let through.
+  return mine !== theirs && (theirs === null || !mine.startsWith("true") || !theirs.startsWith("true"));
+}
+
 /** What one cut makes of one meaning. Certain only when the query was read whole and the values leave no other reading. */
 function findings(m: Meaning, key: string, cut: Written, meanings: Meanings): Finding[] {
   const label = MEANING_KINDS.find((k) => k.key === key)!.label.toLowerCase();
@@ -127,16 +148,20 @@ function findings(m: Meaning, key: string, cut: Written, meanings: Meanings): Fi
   const all = scopes(query);
   const out: Finding[] = [];
 
-  // The CRM's own flag stands in for the values only where it was counted to pick the same deals.
+  // The CRM's own flag stands in for the values only where it was counted to pick the same deals, alone or beside them.
+  const whole = new Set<ScopeOf>();
   if (m.flag) {
     const flag = { entityType: m.entityType, id: m.flag.id };
-    const uses = all.flatMap((s) => tests(s.of).flatMap(({ test, negated }) => (test.kind === "flag" && isField(test.path, s.entity, flag) ? [test.on !== negated] : [])));
+    for (const s of all) if (tests(s.of).some(({ test }) => test.kind === "flag" && isField(test.path, s.entity, flag)) && flagCompletes(m, s, field, flag)) whole.add(s);
+    const counted = !m.truncated && !m.blank && !m.leftOut && m.seen.every((v) => v.count === 0 || v.wonYes !== undefined);
+    if (whole.size && !counted) out.push(open(`cuts by "${m.flag.name}", which agrees with ${settled} wherever it was counted, but not every deal could be compared`));
+    const uses = all.filter((s) => !whole.has(s)).flatMap((s) => tests(s.of).flatMap(({ test, negated }) => (test.kind === "flag" && isField(test.path, s.entity, flag) ? [test.on !== negated] : [])));
     const differs = flagDiffers(m);
     if (uses.length && differs.length) out.push(uses.includes(true) ? sure(`cuts by "${m.flag.name}", which doesn't pick the same deals: ${settled}, and ${differs.join("; ")}`) : open(`cuts by "${m.flag.name}", which doesn't agree with it for every deal: ${settled}, and ${differs.join("; ")}`));
     else if (uses.includes(true) && flagAgrees(m) !== true) out.push(open(`cuts by "${m.flag.name}", which agrees with ${settled} wherever it was counted, but not every deal could be compared`));
   }
 
-  const on = all.map((s) => ({ ...s, tests: tests(s.of).map((x) => x.test).filter((x) => (x.kind === "unsure" ? x.paths : [x.path]).some((p) => isField(p, s.entity, field) !== false)) })).filter((s) => s.tests.length);
+  const on = all.filter((s) => !whole.has(s)).map((s) => ({ ...s, tests: tests(s.of).map((x) => x.test).filter((x) => (x.kind === "unsure" ? x.paths : [x.path]).some((p) => isField(p, s.entity, field) !== false)) })).filter((s) => s.tests.length);
   if (!on.length) return out;
   const odd = on.flatMap((s) => s.tests.filter((x) => x.kind === "unsure" || x.kind === "flag" || isField(x.path, s.entity, field) === null));
   if (odd.length) return [...out, unread(`compares "${m.field.name}" in a way gw doesn't read${odd[0]!.kind === "unsure" ? ` (\`${odd[0]!.text}\`)` : ""}`)];
@@ -199,13 +224,34 @@ export function checkFieldMeanings(dir: string): string[] {
   return read(dir).flatMap(({ key, why, found }) => (why ? [] : found.filter((x) => x.certain).map((x) => `${x.text}. Use it whole (\`fields.${key}\` in client-facts.md), or ${how(key)}`)));
 }
 
+/** The saved audiences a plan reuses by id: their cut is Clay's own filter, not a query, so a person compares it. */
+function reusedLines(dir: string, meanings: Meanings): string[] {
+  const plan = join(dir, "plan.md");
+  if (!existsSync(plan)) return [];
+  const facts = readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"));
+  const held = MEANING_KINDS.flatMap(({ key, held: whole }) => (whole && meanings[key]?.values.length ? [meanings[key]!] : []));
+  if (!held.length) return [];
+  return planExistingAudienceIds(readFileSync(plan, "utf8")).flatMap((id) => {
+    const audience = Object.values(facts?.audiences ?? {}).flat().find((a) => a.id === id);
+    const what = `plan.md reuses ${audience ? `"${clayText(audience.name)}" (${id})` : id}`;
+    if (audience?.filter === undefined || audience.filter === null) return [`${what}, and gw hasn't read its filter, so gw can't tell whether it uses the values a person approved: compare it with client-facts.md.`];
+    const names = new Set(strings(audience.filter).flatMap((x) => [x, x.split(".").at(-1)!]));
+    const fields = [...new Map(held.flatMap((m) => [m.field, ...(m.flag ? [m.flag] : [])]).filter((x) => names.has(x.id)).map((x) => [x.id, x.name])).values()];
+    if (!fields.length) return [];
+    const filter = ruleShown(summarizeAudienceFilter(audience.filter)).replaceAll("`", "");
+    return [`${what}, whose filter compares ${fields.map((x) => `"${x}"`).join(" and ")} in a way gw doesn't read (${filter}), so gw can't tell whether it uses the values a person approved: compare it with client-facts.md.`];
+  });
+}
+
+const strings = (x: unknown): string[] => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(strings) : []);
+
 /** What the person at Gate A reads: where the play means something else on purpose, and what the check can't be sure of. */
 export function meaningLines(dir: string): string[] {
   return [...new Set(read(dir).flatMap(({ label, why, found }) => [
     ...(why ? [`This play means ${label} differently from the client's sheet: ${why}`] : []),
     // An uncertain one is always shown; a certain one passed only because the play says why.
     ...found.filter((x) => why || !x.certain).map((x) => `${x.text}.`),
-  ]))];
+  ]).concat(reusedLines(dir, meaningsIn(dir) ?? {})))];
 }
 
 /** Asks what something is: which stage counts as it, what it means, how it is told apart. */

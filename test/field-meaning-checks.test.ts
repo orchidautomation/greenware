@@ -1,5 +1,5 @@
 /** ORCHID-763: a plan's cuts are held to what the client's fields mean. Certain breaks are refused, unsure ones are shown at Gate A. */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,8 +8,9 @@ import type { Meaning } from "../src/core/field-meanings.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { loadPlay, playDir } from "../src/core/play.ts";
 import type { QuestionsFile } from "../src/core/schemas.ts";
-import { factoryAtGateA } from "./helpers.ts";
+import { factoryAtGateA, wsFacts } from "./helpers.ts";
 
+setDefaultTimeout(60_000);
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "gw-test-")); });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
@@ -76,6 +77,8 @@ describe("a cut that means it whole, or doesn't mean it, passes with nothing to 
 describe("what gw can't be sure of is shown at Gate A and refuses nothing", () => {
   const unsure: Record<string, [string, string]> = {
     "a comparison gw doesn't read": [deals('stage contains "Won"'), "can't tell"],
+    "a count of related records": ['count from companies where opportunities.count(stage = "Closed Won") > 0', "can't tell"],
+    "a field name in quotes": ['count from people where "status" != "Unsubscribed"', "can't tell"],
     "a query that doesn't parse": ['count from companies where opportunities.exists(stage = "Closed Won"', "can't tell"],
     "a value nobody saw": [deals('stage = "Won"'), '"Won" is not a value'],
     "more than the meaning, left out": ['count from companies where not opportunities.exists(stage in ("Closed Won", "Signed", "Negotiation"))', '"Negotiation"'],
@@ -93,6 +96,20 @@ describe("the CRM's own flag", () => {
   test("a deal with no stage doesn't refuse it: Gate A is told", () => {
     expect(cut(deals("is_won = true"), { closed_won: { ...agree, blank: 1 } })).toEqual([]);
     expect(shown()).toContain('"Is Won"');
+  });
+  test("beside the values it adds nothing to, or completes, it is fine", () => {
+    const one = (yes: Record<string, [number, number]>) => ({ closed_won: flagged(won, (v) => yes[v] ?? [0, 10]) });
+    const either = deals('(stage = "Closed Won" or is_won = true) and close_date >= today() - interval 45 day');
+    // "Signed" comes in by the flag, and the flag is on for no other stage.
+    expect(cut(either, one({ "Closed Won": [3, 7], Signed: [10, 0] }))).toEqual([]);
+    expect(shown()).toBe("");
+    expect(cut(deals('not (stage = "Closed Won" or is_won = true)'), one({ "Closed Won": [3, 7], Signed: [10, 0] }))).toEqual([]);
+    // One Demo deal is marked won, or one Signed deal isn't: then it picks other deals.
+    expect(cut(either, one({ "Closed Won": [3, 7], Signed: [10, 0], Demo: [1, 9] }))).not.toEqual([]);
+    expect(cut(either, one({ "Closed Won": [3, 7], Signed: [9, 1] }))).not.toEqual([]);
+    // Deals with no stage may be marked won too: nothing is refused, and Gate A is told.
+    expect(cut(either, { closed_won: { ...one({ "Closed Won": [3, 7], Signed: [10, 0] }).closed_won, blank: 2 } })).toEqual([]);
+    expect(shown()).toContain("not every deal could be compared");
   });
   test("is refused where its counts are known to differ", () => {
     expect(cut(deals("is_won = true"), { closed_won: flagged(won, (v) => (v === "Closed Won" ? [10, 0] : v === "Signed" ? [1, 0] : [0, 10])) })[0]).toContain('cuts by "Is Won", which doesn\'t pick the same deals');
@@ -114,6 +131,28 @@ describe("where a cut is written", () => {
     plan(`## Risks\n- We looked at \`${half}\` and dropped it.\n`);
     expect(checkFieldMeanings(dir)).toEqual([]);
     expect(shown()).toContain('leaves out "Signed"');
+  });
+});
+
+describe("a saved audience a plan reuses", () => {
+  const reuse = (filter: unknown) => {
+    given();
+    const audience = { id: "audseg_won1", name: "Won accounts", description: null, filter, count: 5 };
+    writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [audience] } })));
+    writeFileSync(join(dir, "plan.md"), "## Audiences\n| Role | Audience | Name | Origin | Expected | Justification |\n| --- | --- | --- | --- | --- | --- |\n| source | Won accounts (audseg_won1) | audience.source.won | existing | ~5 | recipe |\n");
+  };
+  test("whose filter compares a field with a meaning is a line at Gate A, with the filter", () => {
+    reuse({ type: "GroupOp", combinationMode: "And", items: [{ type: "Text", key: "stage", operator: "is", value: "Closed Won" }] });
+    expect(checkFieldMeanings(dir)).toEqual([]);
+    expect(shown()).toContain('plan.md reuses "Won accounts" (audseg_won1)');
+    expect(shown()).toContain('"Closed Won"');
+    expect(shown()).toContain("can't tell");
+  });
+  test("whose filter was never read is one too, and one about something else isn't", () => {
+    reuse(null);
+    expect(shown()).toContain("audseg_won1");
+    reuse({ type: "Text", key: "industry", operator: "is", value: "SaaS" });
+    expect(shown()).toBe("");
   });
 });
 

@@ -9,9 +9,9 @@ import { oneLine } from "./reasons.ts";
 const WEB = /(?:https?:\/\/|www\.)\S+|(?<![\p{L}\p{N}@.-])(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?(?![\p{L}\p{N}])/giu;
 const VALUE_CHARS = 80;
 
-/** A name or value from Clay as it may be shown and saved: one line, no code marks, no address, at most 80 characters. */
+/** A name or value from Clay as it may be shown and saved: one line, no code marks, no double quotes (the page puts it in some), no address, at most 80 characters. */
 export function clayText(raw: string, own: readonly string[] = []): string {
-  const text = oneLine(withoutContactDetails(oneLine(raw).replaceAll("`", ""), own).replace(WEB, "(web address left out)"));
+  const text = oneLine(withoutContactDetails(oneLine(raw).replaceAll("`", "").replaceAll('"', "'"), own).replace(WEB, "(web address left out)"));
   return text.length > VALUE_CHARS ? `${text.slice(0, VALUE_CHARS - 1).trimEnd()}…` : text;
 }
 

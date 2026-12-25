@@ -39,9 +39,15 @@ export interface SheetFact {
    * words, so the page's code covers them and a change to them is a change.
    */
   words?: string;
-  /** The one question it needs, when the evidence disagrees with what was stated. */
-  ask?: { question: string; options: string[]; recommended: string };
+  /** The one question it needs, when the evidence disagrees with what was stated. `words`: as above, for an option that isn't shown word for word. */
+  ask?: { question: string; options: string[]; recommended: string; words?: string };
 }
+
+/**
+ * Where a section keeps the data it was made from, for `accept`: files can change between the page and the yes, so a part
+ * saves from this and never reads them a second time. A symbol, so it is never printed, logged or hashed.
+ */
+export const MADE_FROM: unique symbol = Symbol("the data a sheet section was made from");
 
 export interface SheetSection {
   id: "icp" | "audiences" | "reps" | "fields" | "rules";
@@ -49,6 +55,7 @@ export interface SheetSection {
   facts: SheetFact[];
   /** Changes whenever what a person would approve changes, and only then. */
   hash: string;
+  [MADE_FROM]?: unknown;
 }
 
 export interface ClientPart {
@@ -59,7 +66,8 @@ export interface ClientPart {
   section(f: Factory, clientId: string): SheetSection | null;
   /**
    * Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. `shown` is the section
-   * exactly as it was on the page the person approved: a part saves nothing that isn't in it.
+   * exactly as it was on the page the person approved: a part saves nothing that isn't in it, and saves it from the data
+   * the section was made from (`MADE_FROM`).
    */
   accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection): void;
   /**

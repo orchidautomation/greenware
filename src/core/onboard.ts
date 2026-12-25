@@ -37,7 +37,7 @@ import { collectAudienceProfiles } from "./onboard-profiles.ts";
 import { FIELD_ENTITIES, proposeFieldMap } from "./fields.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import type { ClientConfig } from "./schemas.ts";
-import { ProposedStandards } from "./standards.ts";
+import { ProposedStandards, withClientLock } from "./standards.ts";
 import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
 
 /**
@@ -719,12 +719,14 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   // Proposed standards (optional output): a person adopts them with `gw client standards <id> --accept`.
   const proposed = join(workDir, "standards.json");
   if (existsSync(proposed)) {
+    let parsed: ReturnType<typeof ProposedStandards.parse> | null = null;
     try {
-      const parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
-      if (parsed.standards.length) writeJson(join(cdir, "standards.proposed.json"), parsed);
+      parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
     } catch (e) {
       log(`  (standards.json from the research agent was not valid and was skipped: ${(e as Error).message.slice(0, 160)})`);
     }
+    // Never while a person's approval is being saved: it saves the proposal it showed.
+    if (parsed?.standards.length) withClientLock(f, clientId, () => writeJson(join(cdir, "standards.proposed.json"), parsed));
   }
   // Proposed field map (optional output): a person adopts it with `gw client research <id> --accept-proposal`.
   const proposedFields = proposeFieldMap(f, client.id, join(workDir, "fields.json"), join(factsDir, "audience-fields.json"), log);

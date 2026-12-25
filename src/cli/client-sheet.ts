@@ -108,6 +108,7 @@ export function pageLines(sheet: ClientSheet, width = termWidth(), all = false):
           : "Not approved yet. Fix what is wrong and approve it once; every later play uses it.",
       width,
     ),
+    ...(sheet.interrupted ? wrap(`! An approval by ${sheet.interrupted.by} was cut short on ${day(sheet.interrupted.at)}: some of its lines may be saved, and it isn't on record. This page is what holds now; approve it to put that right.`, width, "  ").map((l, i) => yellow(i ? l : l.trimStart())) : []),
     ...questionLines(sheet, width, all),
     ...groups(sheet).flatMap((g) => sectionLines(g, sheet, width, read, all)),
     ...(sheet.gaps.length ? ["", bold("Not known"), ...gapLines(sheet.gaps, width)] : []),
@@ -177,6 +178,7 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
   return [
     `${green("✓")} Approved ${sheet.client}'s sheet: ${count(known, "fact")}. Every play started from now on uses it.`,
     ...(o.corrected.length ? ["", "Corrected:", ...changeLines(o.corrected, width)] : []),
+    ...(o.moved.length ? ["", "Changed with it:", ...changeLines(o.moved, width)] : []),
     ...(o.same.length ? ["", ...wrap(`No change: ${o.same.join(", ")} already ${o.same.length === 1 ? "says" : "say"} that.`, width)] : []),
     ...(sheet.gaps.length ? ["", "Still not known:", ...gapLines(sheet.gaps, width)] : []),
     ...notSetLines(sheet, width),
@@ -261,7 +263,7 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
   const showSaved = () => {
     if (!corrections.length) return;
     const o = previewSheet(f, client, { expect: sheet.hash, corrections, parts });
-    if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (${o.same.join(", ")} already ${o.same.length === 1 ? "says" : "say"} that)` : ""}:`, ...changeLines(o.corrected, width)]);
+    if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (${o.same.join(", ")} already ${o.same.length === 1 ? "says" : "say"} that)` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width)]);
     if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.`, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
   };
   for (;;) {

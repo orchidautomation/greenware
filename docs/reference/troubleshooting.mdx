@@ -1634,6 +1634,8 @@ A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-an
 - `the sheet has no line "…"`: use a key as `gw client sheet <client> --all` shows it, such as `fields.closed_won`.
 - `"Stage" holds no value "…"`: a field's meaning is one or more of its own values, separated by commas, or `none`. The message lists the values. If the stage is new in Clay, run `gw client refresh <client>` first.
 - `… aren't among the values of "Stage" that were read`: the field holds more values than gw reads. Put a value in double quotes to use it exactly as typed (`closed_won=Closed Won, "Signed"`).
+- `"Signed" can't be both closed-won and closed-lost`: two corrections name the same stage. Name it in one.
+- `"DNC Code" is a number field, and gw doesn't read which of its values count` (on the page): name the values yourself in double quotes, such as `--correct 'fields.do_not_contact_value="1"'`, or give a yes/no or text field.
 - `rules.persona.default still has the blank <what is right> in it`: the printed command was sent without filling it in.
 - `Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it` (on the page): take it out of `clients/<client>/standards.proposed.json`, or correct that line in your own words. If you have read it there and it is no secret, `gw client standards <client> --accept --not-a-secret` adopts it with the other proposals.
 - `"Email Status" is a field of companies and people; say which`: use the correction it prints, such as `--correct "fields.do_not_contact=people: Email Status"`.
@@ -1646,9 +1648,15 @@ The plan cuts by part of a field meaning a person approved, or counts a value th
 
 `writes "closed won", but the stored value is "Closed Won"` and `matches nothing` are the same failure: the cut wouldn't find the records. `cuts by "Is Won", which doesn't pick the same deals` is the one for the CRM's own flag, with the counts that differ, and `questions.json: Q1 asks what closed-won means, which the client's sheet already settles` is Clarify asking what you have already answered.
 
+### "An approval by … was cut short"
+
+`gw client approve` stopped partway, because its process was killed or the computer went off. Some of its lines may be saved, and nothing records that anybody approved them. The page under the message is what holds now: read it, correct it and approve it. The message goes away once an approval goes through.
+
 ### Gate A says "… so gw can't tell whether it uses the values a person approved"
 
-Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, a query that isn't complete), so a person has to. Compare the cut with that field's line in the play's `client-facts.md`. Other lines of the same kind: `"Won" is not a value "Stage" held when it was read` (a typo, or a stage added since: `gw client refresh <client>`), and `cuts by "Is Won" … but not every deal could be compared`. Approve if the cut is right, or `gw reject … --gate A --comment "…"` with what it should say.
+Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the play's `client-facts.md`. Other lines of the same kind: `"Won" is not a value "Stage" held when it was read` (a typo, or a stage added since: `gw client refresh <client>`), and `cuts by "Is Won" … but not every deal could be compared`. Approve if the cut is right, or `gw reject … --gate A --comment "…"` with what it should say.
+
+`plan.md reuses "…" (audseg_…), whose filter compares "Stage" …` is the same for a saved audience: the line holds its filter, to compare with `client-facts.md`. If gw hasn't read the filter, open the audience in Clay, or run `gw client refresh <client>` and plan again.
 
 `This play means closed-won differently from the client's sheet: …` is the reason the plan gives for doing so on purpose, followed by what its cut leaves out or adds.
 

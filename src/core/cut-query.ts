@@ -163,14 +163,23 @@ export function readCut(query: string): Cut | null {
     // Not something this reader knows: pass over it whole, up to the next and, or or closing bracket of this level.
     i = start;
     const paths: string[] = [];
+    // `opportunities.count(stage = …)`: a name inside the brackets is one of a deal's fields.
+    const whose: string[] = [];
     let between = false;
     for (let deep = 0; i < to; i++) {
       if (!deep && (is(i, "or") || all[i]!.kind === ")" || (is(i, "and") && !between))) break;
       if (is(i, "and")) between = false;
       if (is(i, "between")) between = true;
-      if (all[i]!.kind === "(") deep++;
-      if (all[i]!.kind === ")") deep--;
-      if (all[i]!.kind === "word") paths.push(all[i]!.text);
+      const { kind, text } = all[i]!;
+      if (kind === "(") {
+        deep++;
+        const of = i > start && all[i - 1]!.kind === "word" ? /^(.+)\.[^.]+$/.exec(all[i - 1]!.text)?.[1] : undefined;
+        whose.push(of ?? whose.at(-1) ?? "");
+      }
+      if (kind === ")") { deep--; whose.pop(); }
+      // A name in quotes before a comparison (`"status" != …`) may be the field, or a text.
+      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || is(i + 1, "in") || is(i + 1, "not") || is(i + 1, "is"));
+      if (kind === "word" || quotedName) paths.push(whose.at(-1) ? `${whose.at(-1)}.${text}` : text);
     }
     if (i === start) i++; // always moves on
     return { kind: "unsure", paths, text: query.slice(all[start]?.at ?? 0, all[i]?.at ?? query.length).trim() };
@@ -231,24 +240,28 @@ export interface Outcome {
   f: boolean;
 }
 
-/** `value`: a stored value, or null for any value nobody named. `through`: also read the `exists` tests on the field's own records, as if there were only one. */
-export function outcome(c: Condition, scope: Scope, field: Field, value: string | null, through = false): Outcome {
+/**
+ * `value`: a stored value, or null for any value nobody named. `flag`: a yes/no field and what it is on the record, as if
+ * that were known too. `through`: also read the `exists` tests on the field's own records, as if there were only one. */
+export function outcome(c: Condition, scope: Scope, field: Field, value: string | null, through = false, flag?: Field & { on: boolean }): Outcome {
   const FREE = { t: true, f: true };
   const sure = (t: boolean): Outcome => ({ t, f: !t });
   switch (c.kind) {
     case "and":
     case "or": {
-      const of = c.of.map((x) => outcome(x, scope, field, value, through));
+      const of = c.of.map((x) => outcome(x, scope, field, value, through, flag));
       return c.kind === "and" ? { t: of.every((x) => x.t), f: of.some((x) => x.f) } : { t: of.some((x) => x.t), f: of.every((x) => x.f) };
     }
     case "not": {
-      const x = outcome(c.of, scope, field, value, through);
+      const x = outcome(c.of, scope, field, value, through, flag);
       return { t: x.f, f: x.t };
     }
     case "exists":
-      return through && c.of && c.entity === field.entityType ? outcome(c.of, c.entity, field, value, through) : FREE;
+      return through && c.of && c.entity === field.entityType ? outcome(c.of, c.entity, field, value, through, flag) : FREE;
     case "in":
       return isField(c.path, scope, field) ? sure(value !== null && c.values.includes(value)) : FREE;
+    case "flag":
+      return flag && isField(c.path, scope, flag) ? sure(c.on === flag.on) : FREE;
     case "null":
       return isField(c.path, scope, field) ? sure(false) : FREE;
     default:

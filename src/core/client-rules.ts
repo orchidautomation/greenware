@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
-import { type ClientPart, factsHash, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, MADE_FROM, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clayText, namesSomebody, ruleShown } from "./client-text.ts";
 import { currentDecisions, decide, isConstraintKey, parseConstraintValue } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -41,7 +41,7 @@ const PROSE = "prose: a person checks it at Gate A";
 const ended = (s: string) => (/[.!?:]$/.test(s) ? s : `${s}.`);
 
 /** What research proposed, word for word: what the sheet shows is made from it, and a yes saves it. */
-function loadProposed(f: Factory, clientId: string): Proposed[] {
+export function loadProposed(f: Factory, clientId: string): Proposed[] {
   const p = join(clientDir(f, clientId), PROPOSED_FILE);
   return existsSync(p) ? parseClientJson(readFile(p), ProposedStandards, clientId, PROPOSED_FILE).standards : [];
 }
@@ -96,12 +96,25 @@ function status(rule: string, checks: string | null): string {
 
 type Words = { rule: string; implementation: string };
 
-function rulesSection(f: Factory, clientId: string): SheetSection {
-  const inForce = loadStandards(f, clientId);
+/** Everything this part's page is made from, read once: what a yes saves comes from here, not from the files as they are by then. */
+interface Source {
+  inForce: Standard[];
+  proposed: Proposed[];
+  decisions: ReturnType<typeof currentDecisions>;
+  /** The functions each proposal's words say apply it, by its key. */
+  uses: Map<string, string[]>;
+}
+
+function readSource(f: Factory, clientId: string): Source {
   const proposed = loadProposed(f, clientId);
-  const decisions = currentDecisions(f, clientId);
+  return { inForce: loadStandards(f, clientId), proposed, decisions: currentDecisions(f, clientId), uses: new Map(proposed.map((s) => [s.key, impliedUses(f, clientId, s.implementation)])) };
+}
+
+function rulesSection(f: Factory, clientId: string): SheetSection {
+  const source = readSource(f, clientId);
+  const { inForce, proposed, decisions } = source;
   const names = functionNames(f, clientId);
-  const read = proposed.length ? statSync(join(clientDir(f, clientId), PROPOSED_FILE)).mtime.toISOString() : (inForce[0]?.at ?? decisions[0]?.at ?? "");
+  const read = proposed.length ? (statSync(join(clientDir(f, clientId), PROPOSED_FILE), { throwIfNoEntry: false })?.mtime.toISOString() ?? "") : (inForce[0]?.at ?? decisions[0]?.at ?? "");
   const said = approvedFacts(f, clientId, "rules");
   const { domain } = loadClient(f, clientId);
   const own = domain ? [domain] : [];
@@ -131,7 +144,7 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
     const keptBack = held.length ? `Research's ${now ? "newer wording" : "proposal"} looks like it holds ${[...new Set(held.map((x) => x.kind))].join(" and ")}, so it isn't shown, and approving doesn't save it.` : "";
     const wayOn = held.length ? `take that out of clients/${clientId}/${PROPOSED_FILE}${held.some((x) => x.certain) ? "" : `, or, if you have read it there and it is no secret: gw client standards ${clientId} --accept --not-a-secret`}` : "";
     if (!now && keptBack) return { key, says: `Not set: ${CORE_RULES[key] ?? key}. ${keptBack}`, evidence: wayOn, state: "gap", asOf: read };
-    if (!now) return { ...ruleFact(key, next!, { uses: impliedUses(f, clientId, next!.implementation) }, "from research", "standards.json keeps"), state: "proposed", asOf: read };
+    if (!now) return { ...ruleFact(key, next!, { uses: source.uses.get(key) }, "from research", "standards.json keeps"), state: "proposed", asOf: read };
     const golden = now.golden.length ? `; ${now.golden.length} golden ${now.golden.length === 1 ? "record" : "records"}` : "";
     const fact = { ...ruleFact(key, now, now, `set by ${now.by}, v${now.version}${golden}`, "standards.json keeps"), asOf: now.at };
     if (keptBack) fact.evidence = `${fact.evidence}. ${keptBack} To settle it, ${wayOn}`;
@@ -143,8 +156,7 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
         ...fact,
         evidence: `${fact.evidence}; research now reads it differently`,
         state: "proposed",
-        ...covered(now.rule, now.implementation, next.rule),
-        ask: { question: `The rule in force and the latest research differ${alike}.${checked ? ` Either way, ${shown(checked)}.` : ""}`, options: [keep, take], recommended: keep },
+        ask: { question: `The rule in force and the latest research differ${alike}.${checked ? ` Either way, ${shown(checked)}.` : ""}`, options: [keep, take], recommended: keep, ...covered(next.rule) },
       };
     }
     // A rule accepted before the sheet existed may still say "(confirm)": a guess, until a sheet showing it is approved.
@@ -165,14 +177,17 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
   });
 
   const facts = [...rules, ...decided];
-  return { id: "rules", title: "The rules every play follows", facts, hash: factsHash(facts) };
+  return { id: "rules", title: "The rules every play follows", facts, hash: factsHash(facts), [MADE_FROM]: source };
 }
 
-/** Research's proposals, without the ones settled now. Another part's standard stays until that part writes it. */
-export function dropProposed(f: Factory, clientId: string, keys: readonly string[]): void {
+/**
+ * Research's proposals, without the ones settled now: `shown` is how each read then, and one that reads differently by
+ * now waits to be shown. Another part's standard stays until that part writes it.
+ */
+export function dropProposed(f: Factory, clientId: string, keys: readonly string[], shown: readonly Proposed[]): void {
   const p = join(clientDir(f, clientId), PROPOSED_FILE);
   if (!keys.length || !existsSync(p)) return;
-  const left = loadProposed(f, clientId).filter((s) => !keys.includes(s.key));
+  const left = loadProposed(f, clientId).filter((s) => !keys.includes(s.key) || !shown.some((x) => Bun.deepEquals(x, s)));
   if (left.length) writeJson(p, { standards: left });
   else rmSync(p);
 }
@@ -199,15 +214,15 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
   const { domain } = loadClient(f, clientId);
   const shown = (s: string) => shownRule(ruleShown(withoutGuessMark(s), domain ? [domain] : []));
   withClientLock(f, clientId, () => {
-    const proposed = loadProposed(f, clientId);
-    const inForce = loadStandards(f, clientId);
+    // What the page was made from, not what the files hold by now.
+    const { inForce, proposed, decisions, uses } = section[MADE_FROM] as Source;
     const settled: string[] = [];
     // Only what the person saw: a proposal the page left out stays where it is, whoever left it out.
     for (const fact of section.facts) {
       const { key } = fact;
       const typed = corrections[key];
       if (key.startsWith(DECISION)) {
-        const was = currentDecisions(f, clientId).find((d) => `${DECISION}${d.key}` === key);
+        const was = decisions.find((d) => `${DECISION}${d.key}` === key);
         if (typed === undefined || !was || typed.trim() === was.value || typed.trim() === shown(was.value)) continue;
         refuseStandIn(key, typed);
         decide(f, clientId, { key: was.key, value: typed, by, vouched: { notASecret: true } });
@@ -222,9 +237,9 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
       const rule = typed !== undefined ? taken(key, typed, now, next, fact, shown) : now || !next ? null : withoutGuessMark(next.rule);
       if (rule === null) continue;
       const implementation = now ? undefined : withoutGuessMark(next?.implementation ?? "");
-      setStandard(f, clientId, { key, rule, implementation, ...(now ? {} : { uses: impliedUses(f, clientId, implementation!) }), by, vouched: { notASecret: true } }); // the words typed were checked when they came in, research's above
+      setStandard(f, clientId, { key, rule, implementation, ...(now ? {} : { uses: (next && uses.get(key)) ?? [] }), by, vouched: { notASecret: true } }); // the words typed were checked when they came in, research's above
     }
-    dropProposed(f, clientId, settled);
+    dropProposed(f, clientId, settled, proposed);
   });
 }
 
