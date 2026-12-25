@@ -4,7 +4,7 @@
  * feedback/, which are committed and read by agents.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
@@ -13,10 +13,14 @@ import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
 import { approvalWords, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
 import { recordTodoDone } from "../src/core/setup.ts";
+import { acknowledge } from "../src/core/inbox-acks.ts";
+import { listInbox } from "../src/core/inbox.ts";
+import { resolveInterruptedCall } from "../src/core/ledger.ts";
+import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA } from "./helpers.ts";
@@ -63,6 +67,13 @@ const routes: Record<string, (f: Factory, ref: PlayRef, said: string, vouched?: 
   "gw todo done --value": (f, ref, value, vouched) => recordTodoDone(f, ref, "slack", { value, by: "jo", vouched }),
   "gw client decide": (f, _, value, vouched) => decide(f, "acme", { key: "outreach.sequencer", value, vouched }),
   "gw client decide --note": (f, _, note, vouched) => decide(f, "acme", { key: "outreach.sequencer", value: "Outreach", note, vouched }),
+  "gw client standard --rule": (f, _, rule, vouched) => setStandard(f, "acme", { key: "customer.definition", rule, vouched }),
+  "gw client standard --impl": (f, _, implementation, vouched) => setStandard(f, "acme", { key: "customer.definition", rule: "Active accounts", implementation, vouched }),
+  "gw client resolve-call --note": (f, _, note, vouched) => resolveInterruptedCall(f, "acme", "c-1", "happened", { by: "jo", note, vouched }),
+  "gw inbox ack --reason": (f, ref, reason, vouched) => {
+    if (loadPlay(f, ref).status === "ready") savePlay(f, { ...loadPlay(f, ref), status: "blocked", statusMessage: "Clay unavailable" });
+    acknowledge(f, listInbox(f)[0]!, reason, { vouched });
+  },
 };
 for (const [name, tell] of Object.entries(routes)) {
   test(`${name}: refused, and in no file`, () => {
@@ -111,6 +122,21 @@ test("a ruling a person let through isn't refused again when the engine applies 
   const standing = { gate: "A", decision: "approved", comment: "Approved by ruling: the old deck says password: goodbye" } as const;
   expect(thrown(() => decideGate(f, ref, standing))).toBeInstanceOf(SecretError);
   expect(thrown(() => decideGate(f, ref, { ...standing, byRuling: true }))).not.toBeInstanceOf(SecretError);
+});
+
+test("a known key in a proposed standard: none of them is adopted, and the proposals stay to be fixed", () => {
+  const { f } = play();
+  const proposed = join(f.root, "clients", "acme", "standards.proposed.json");
+  const propose = (rule: string) => writeFileSync(proposed, JSON.stringify({ standards: [{ key: "customer.definition", rule: "Active on Acme", implementation: "Account.Active__c" }, { key: "outreach.policy", rule, implementation: "x" }] }));
+  propose(`Send with ${KEY}`);
+  const error = thrown(() => acceptProposedStandards(f, "acme", "jo")) as Error;
+  expect(error).toBeInstanceOf(SecretError);
+  expect(error.message).toStartWith("The proposed outreach.policy");
+  expect(error.message).not.toContain(KEY);
+  expect([loadStandards(f, "acme"), existsSync(proposed)]).toEqual([[], true]);
+  // A person read these, so a sentence that only looks like a password is theirs to accept.
+  propose("The subject line is password: goodbye");
+  expect(acceptProposedStandards(f, "acme", "jo")).toHaveLength(2);
 });
 
 test("a refused command comes back with only what gw knows: its name, the play, flag names, question ids and gates", () => {
@@ -222,7 +248,14 @@ test("a secret in any position and form of any command that takes words is in no
     [["stop", "acme/p-01"], ["comment"]],
     [["todo", "done", "acme/p-01", "slack"], ["value"]],
     [["client", "decide", "acme", "outreach.sequencer", "Outreach"], ["note"]],
+    [["client", "standard", "acme", "customer.definition"], ["rule", "impl"]],
+    [["client", "standard", "acme", "customer.definition", "--rule", "Active accounts"], ["golden", "requires-input", "precedes", "write-switch"]],
+    [["client", "resolve-call", "acme", "c-1", "happened"], ["note"]],
+    [["inbox", "ack", "stopped:acme/p-02"], ["reason"]],
+    [["inbox", "snooze", "stopped:acme/p-02"], ["reason"]],
   ];
+  // Something the inbox can hide.
+  savePlay(f, { ...createPlay(f, "acme", "route demos", { id: "p-02" }), status: "blocked", statusMessage: "Clay unavailable" });
   const commands: string[][] = [];
   const split = ["password:", "--json", PASSWORD];
   for (const make of Object.values(words)) for (const said of [...Object.values(values), split, ["password:", PASSWORD], ["--", "password:", PASSWORD]]) commands.push(make(said));

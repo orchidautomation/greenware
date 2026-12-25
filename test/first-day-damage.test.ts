@@ -3,7 +3,7 @@
  * the damaged one is named with what is wrong and a next step. Never dropped, never repaired, never approvable.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderBoard, renderStatus } from "../src/cli/board.ts";
 import { runDoctor } from "../src/cli/doctor.ts";
@@ -17,6 +17,7 @@ import { damagedPlays, inboxLine, listInbox } from "../src/core/inbox.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { loadBoard } from "../src/tui/model.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -143,4 +144,96 @@ describe("a client file that can't be read stops only that client's plays, and i
       expect(listPlays(t.f).find((p) => p.id === "gated")!.status).toBe("gate");
     });
   }
+});
+
+/** What can be wrong with a file besides its text. */
+const LOST: [string, (path: string) => void, string][] = [
+  ["gone", (p) => rmSync(p), "is missing, though the rest of the"],
+  ["a folder", (p) => (rmSync(p), mkdirSync(p)), "is a folder where a file should be"],
+  ["a dead link", (p) => (rmSync(p), symlinkSync("/nowhere/file", p)), "is missing, though the rest of the"],
+];
+/** gw itself, on the factory. */
+const gw = (...args: string[]) => {
+  const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { stdin: "ignore", env: { ...process.env, GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(t.f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } as Record<string, string> });
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+};
+const said = (run: () => unknown): string => {
+  try {
+    run();
+  } catch (e) {
+    return (e as Error).message;
+  }
+  return "";
+};
+
+describe("a file that is gone, a folder or a dead link (ORCHID-757)", () => {
+  for (const [what, breakIt, says] of LOST) {
+    test(`state.json ${what}: every view names the play and its file, and the others stay`, () => {
+      t = tempFactory();
+      createPlay(t.f, "acme", "good idea", { id: "good" });
+      const bad = createPlay(t.f, "acme", "bad idea", { id: "bad" });
+      breakIt(state(bad));
+      expect(listInbox(t.f)).toMatchObject([{ play: "acme/bad", next: "gw doctor", damaged: true, title: expect.stringContaining(`plays/acme/bad/state.json ${says}`) }]);
+      expect(status()).toMatch(/acme\/bad\s+damaged[^]*acme\/good/);
+      expect(doctor().filter((c) => !c.ok && c.name === "play acme/bad")).toHaveLength(1);
+      expect(said(() => loadPlay(t.f, bad))).toContain(`${state(bad)} ${says}`);
+      expect(loadBoard(t.f)).toMatchObject({ rows: [{ ref: "acme/good" }], damaged: [{ ref: "acme/bad" }] });
+    });
+
+    test(`client.yaml ${what}: the client is still listed, and nothing offers to add it again`, () => {
+      t = tempFactory();
+      addClient(t.f, { id: "bravo", clayWorkspaceId: "ws_demo2" });
+      createPlay(t.f, "bravo", "another idea", { id: "fine" });
+      const yaml = join(t.f.root, "clients", "acme", "client.yaml");
+      breakIt(yaml);
+      const list = gw("client", "list", "--json");
+      expect(JSON.parse(list.out).map((c: { id: string }) => c.id)).toEqual(["acme", "bravo"]);
+      const idea = gw("idea", "acme", "lookalikes", "--no-run");
+      expect([idea.code, idea.err]).toEqual([1, expect.stringContaining(`clients/acme/client.yaml ${says}`)]);
+      expect(idea.err).not.toMatch(/client add|Unknown client|internal/i);
+      expect(idea.err).toContain("troubleshooting#a-play-or-a-client-is-damaged");
+      expect(doctor().filter((c) => !c.ok && c.detail.includes("clients/acme/client.yaml"))).not.toHaveLength(0);
+      expect(gw("idea", "bravo", "lookalikes", "--no-run").code).toBe(0);
+    });
+  }
+
+  test("a history nobody can read stops its own play in a sentence, and hides no other", () => {
+    for (const [what, breakIt, says] of [LOST[1]!, ["a dead link", LOST[2]![1], "is a link to a file that isn't there"] as const]) {
+      t?.cleanup();
+      t = tempFactory();
+      const bad = createPlay(t.f, "acme", "bad idea", { id: "bad", namesClients: [{ id: "globex", name: "Globex" }] });
+      createPlay(t.f, "acme", "good idea", { id: "good" });
+      breakIt(join(playDir(t.f, bad), "events.jsonl"));
+      const items = JSON.parse(gw("status", "--json").out) as { ref: string; damaged?: unknown }[];
+      expect([what, items.map((x) => [x.ref, Boolean(x.damaged)]).sort()]).toEqual([what, [["acme/bad", true], ["acme/good", false]]]);
+      const run = gw("run", "acme/bad");
+      expect([what, run.code, run.err]).toEqual([what, 1, expect.stringContaining(`plays/acme/bad/events.jsonl ${says}`)]);
+      expect(run.err).not.toMatch(/internal|EISDIR|ENOENT/);
+    }
+  });
+
+  test("a file this user may not read is a sentence, not the disk's own error", () => {
+    if (process.getuid?.() === 0) return; // root reads everything
+    t = tempFactory();
+    const bad = createPlay(t.f, "acme", "bad idea", { id: "bad" });
+    createPlay(t.f, "acme", "good idea", { id: "good" });
+    chmodSync(state(bad), 0);
+    const r = gw("status");
+    expect(r.err).toContain(`no permission to use ${state(bad)}`);
+    expect(r.err + r.out).not.toContain("EACCES");
+    expect(r.out).toContain("acme/good");
+  });
+});
+
+test("gw run with no play named starts the others, and names the damaged one and what to run (ORCHID-757)", () => {
+  t = tempFactory();
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "good" });
+  const bad = createPlay(t.f, "acme", "bad idea", { id: "bad" });
+  writeFileSync(state(bad), "{");
+  const r = gw("run");
+  expect(r.out).toContain("acme/good");
+  expect(r.out).toMatch(/^acme\/bad was not started: it is damaged \(.*\)\. To see how to put it back: gw doctor$/m);
+  expect(loadPlay(t.f, { client: "acme", id: "good" }).status).not.toBe("ready");
+  const json = JSON.parse(gw("run", "--json").out.trim().split("\n").at(-1)!);
+  expect(json.damaged).toMatchObject([{ ref: "acme/bad", file: "plays/acme/bad/state.json" }]);
 });

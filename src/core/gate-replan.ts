@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem } from "./gates.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
@@ -99,17 +100,19 @@ export function damageFrom(f: Factory, ref: PlayRef, e: unknown, path?: string):
   const message = local(e instanceof Error ? e.message : String(e)).replace(/\s+/g, " ").trim();
   const known = path ?? (typeof err.path === "string" ? err.path : undefined);
   const file = known ? local(known) : (/(?:^|[\s"'(])((?:plays|clients)\/[^\s:"',)]*[^\s:"',).])/.exec(message)?.[1] ?? null);
-  const said = err.code === "EACCES" || err.code === "EPERM" || /^(EACCES|EPERM)\b/.test(message)
+  const said = err.code === "EACCES" || err.code === "EPERM" || /^(EACCES|EPERM|no permission to use)\b/.test(message)
     ? "your user has no permission to read it"
     : message.replace(/\s*(Restore it from git, or move (the play|it) aside|Fix it by hand, or restore it from git)\.?$/, "").replace(/\.$/, "");
   return { ref: refString(ref), client: ref.client, id: ref.id, file, problem: file && !said.includes(file) ? `${file}: ${said}` : said };
 }
 
 /**
- * A play still in flight needs its client's client.yaml: without it the client's standards and decisions read as
+ * Throws when a file every view of the play relies on can't be read. A play still in flight needs its client's client.yaml: without it the client's standards and decisions read as
  * "none", so a view must say the client can't be read, not offer the play's next step.
  */
-export function requireClient(f: Factory, play: PlayState): void {
+export function requireFiles(f: Factory, play: PlayState): void {
+  // Its history too: a stage writes there, so a play that can't would only fail once it is started.
+  requireReadable(join(playDir(f, play), "events.jsonl"));
   if (play.status === "done" || play.status === "retired") return;
   const file = join(clientDir(f, play.client), "client.yaml");
   if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
@@ -153,7 +156,7 @@ export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[
 
 function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (play.status === "done" || play.status === "retired") return [];
-  requireClient(f, play);
+  requireFiles(f, play);
   const ref = refString(play);
   const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
   const gate = gateReplan(f, play);

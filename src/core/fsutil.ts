@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, writeFileSync } from "node:fs";
+import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
@@ -60,6 +60,28 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
+const folderInstead = (path: string) => new FactoryError(`${path} is a folder where a file should be. Move it aside, and restore the file from git.`);
+const deadLink = (path: string) => new FactoryError(`${path} is a link to a file that isn't there. Put that file back, or remove the link and restore the file from git.`);
+
+/** A file's text. A folder in its place is an error that names it: the disk's own error doesn't say which file it was. */
+export function readFile(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    throw (e as NodeJS.ErrnoException).code === "EISDIR" ? folderInstead(path) : e;
+  }
+}
+
+/** Throws when something is at `path` and it is no file this user can read. Nothing there is fine. */
+export function requireReadable(path: string): void {
+  const at = lstatSync(path, { throwIfNoEntry: false });
+  if (!at) return;
+  const file = statSync(path, { throwIfNoEntry: false });
+  if (!file) throw deadLink(path);
+  if (file.isDirectory()) throw folderInstead(path);
+  accessSync(path, constants.R_OK);
+}
+
 /** Write a file atomically (temp file + rename) so watchers never see a half-written file. */
 export function writeAtomic(path: string, content: string, mode?: number): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -77,7 +99,7 @@ export function writeJson(path: string, value: unknown): void {
  * invalid JSON or a schema mismatch throws a FactoryError naming the file.
  */
 export function readJson<S extends z.ZodType>(path: string, schema: S, fix?: string): z.infer<S> {
-  const text = readFileSync(path, "utf8");
+  const text = readFile(path);
   try {
     return schema.parse(JSON.parse(text));
   } catch (e) {
@@ -87,7 +109,7 @@ export function readJson<S extends z.ZodType>(path: string, schema: S, fix?: str
 
 /** Read and validate a YAML file; a YAML or schema error throws a FactoryError naming the file. */
 export function readYaml<S extends z.ZodType>(path: string, schema: S, fix?: string): z.infer<S> {
-  const text = readFileSync(path, "utf8");
+  const text = readFile(path);
   let raw: unknown;
   try {
     raw = parseYaml(text);
@@ -109,7 +131,13 @@ export function writeYaml(path: string, value: unknown): void {
 export function appendJsonl(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
   // A line cut short by a killed process must not swallow the next record: start a fresh line.
-  appendFileSync(path, `${endsMidLine(path) ? "\n" : ""}${JSON.stringify(value)}\n`);
+  const line = `${endsMidLine(path) ? "\n" : ""}${JSON.stringify(value)}\n`;
+  try {
+    appendFileSync(path, line);
+  } catch (e) {
+    requireReadable(path);
+    throw Object.assign(e as Error, { path }); // the error itself doesn't say which file
+  }
 }
 
 function endsMidLine(path: string): boolean {
@@ -129,7 +157,7 @@ function endsMidLine(path: string): boolean {
 }
 
 export function readText(path: string): string | null {
-  return existsSync(path) ? readFileSync(path, "utf8") : null;
+  return existsSync(path) ? readFile(path) : null;
 }
 
 export function sha256(parts: string[]): string {

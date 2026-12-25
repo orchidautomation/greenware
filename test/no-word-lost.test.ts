@@ -25,6 +25,7 @@ import { answerQuestion } from "../src/core/questions.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
 import { hideSecrets } from "../src/core/secrets.ts";
+import { isPlaceholder } from "../src/core/reasons.ts";
 import { renderPlay } from "../src/herdr/watch.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { WORKSPACES, WORKSPACES_MAIN_TOOK } from "./workspace-names.ts";
@@ -337,7 +338,8 @@ describe("a held play's move, killed after each of its writes", () => {
     }
   });
 
-  const cutOff = `The move of acme/held-01 to globex/lookalikes-of-globex-01 was cut short; only finishing it goes on.\nnext: ${FINISH}`;
+  const DROP = 'gw stop acme/held-01 --comment "<why>"';
+  const cutOff = `The move of acme/held-01 to globex/lookalikes-of-globex-01 was cut short, and neither play can start until it is finished.\nnext: ${FINISH}\n  or, to drop the idea: ${DROP}`;
   /** What each command says while the move is unfinished: "" goes through. */
   const then: Record<string, [run: (f: Factory) => unknown, says: string | RegExp]> = {
     "the same move": [(f) => moveHeld(f, held, "globex"), ""],
@@ -390,13 +392,30 @@ describe("a held play's move, killed after each of its writes", () => {
       leave(f);
       const copy = listPlays(f, "globex")[0]!;
       const drop = `gw stop ${refString(copy)} --comment "Its move was dropped"`;
-      expect(nextStep(f, copy)).toMatchObject({ command: drop, reason: "it was being moved from acme/held-01, and that was dropped: drop it" });
+      expect(nextStep(f, copy)).toMatchObject({ command: drop, reason: "its move from acme/held-01 was cut short, and acme/held-01 no longer waits for it: drop it" });
       for (const shown of [nowLines(f, copy), playItems(f, copy), heldPlays(f)]) expect(JSON.stringify(shown)).toContain(JSON.stringify(drop).slice(1, -1));
       for (const start of [() => releaseHold(f, copy), () => moveHeld(f, copy, "initech"), () => resetForRetry(f, copy)])
-        expect(message(start)).toBe(`The move of acme/held-01 to ${refString(copy)} was dropped, so ${refString(copy)} can't start.\nnext: ${drop}`);
+        expect(message(start)).toBe(`The move of acme/held-01 to ${refString(copy)} was cut short, and acme/held-01 no longer waits for it, so ${refString(copy)} can't start.\nnext: ${drop}`);
       expect(gw(f, pasted(drop)).code).toBe(0);
       expect(loadPlay(f, copy).status).toBe("stopped");
     }
+  });
+
+  test("the client it goes to is damaged: what is wrong, and a command that still works", () => {
+    const f = start();
+    killedAfter(4, () => moveHeld(f, held, "globex"));
+    const home = join(f.root, "clients", "globex");
+    const yaml = readFileSync(join(home, "client.yaml"), "utf8");
+    // Only its client.yaml is gone: finishing says so, and works once it is back.
+    fs.rmSync(join(home, "client.yaml"));
+    expect(message(() => releaseHold(f, held))).toBe(cutOff);
+    expect(gw(f, FINISH.split(" ").slice(1)).err).toContain("clients/globex/client.yaml is missing, though the rest of the client is there. Restore it from git");
+    writeFileSync(join(home, "client.yaml"), yaml);
+    // The client's whole folder is gone and its play is still there: the idea can be dropped.
+    fs.rmSync(home, { recursive: true });
+    expect(message(() => releaseHold(f, held))).toBe(cutOff);
+    const dropped = gw(f, ["stop", "acme/held-01", "--comment", "never mind this"]);
+    expect([dropped.code, listPlays(f).map((p) => p.status)]).toEqual([0, ["stopped", "stopped"]]);
   });
 
   test("dropped and brought back after the old play went elsewhere: it still can't start", () => {
@@ -407,7 +426,7 @@ describe("a held play's move, killed after each of its writes", () => {
     resetForRetry(f, held);
     moveHeld(f, held, "initech");
     expect(isHeld(resetForRetry(f, copy))).toBe(true);
-    expect(message(() => releaseHold(f, copy))).toContain("was dropped, so globex/");
+    expect(message(() => releaseHold(f, copy))).toContain("no longer waits for it, so globex/");
     expect(message(() => moveHeld(f, held, "globex"))).toContain("Moved to initech/");
     expect(canRun(f)).toEqual(["initech/lookalikes-of-globex-01"]);
   });
@@ -491,6 +510,29 @@ test("a corrected command pasted as it is: the words left out can't be sent, and
   expect(everything(f.root)).toEqual(before);
 });
 
+test("a blank in any quotes is a blank, and somebody's own <50 people> is not (ORCHID-757)", () => {
+  for (const blank of ["<why>", "“<why>”", "„<your answer>“", "«<the same words>»", "‘<why>’", '"<why>"', "“…”", " <…> ", "“ <the same words> ”"]) expect([blank, isPlaceholder(blank)]).toEqual([blank, true]);
+  for (const words of ["<50 people>", "“<50 people>”", "<$5k a year>", "<10% of revenue>", "<why> not", "a <b> c"]) expect([words, isPlaceholder(words)]).toEqual([words, false]);
+  const f = factory("acme");
+  const refused = (...args: string[]) => gw(f, args);
+  // As a chat app pastes it, the shell splits it at its spaces.
+  for (const args of [["idea", "acme", "“<the", "same", "words>”"], ["idea", "acme", "lookalikes", "“<the", "same", "words>”"], ["idea", "acme", "lookalikes “<the same words>”"]]) {
+    const r = refused(...args, "--no-run");
+    expect([args, r.code, r.err]).toEqual([args, 1, expect.stringContaining("so nothing was")]);
+  }
+  expect(listPlays(f)).toEqual([]);
+  expect(refused("idea", "acme", "<50 people>", "--no-run").code).toBe(0);
+  expect(refused("idea", "acme", "companies with", "<50 people>", "--no-run").code).toBe(0);
+  expect(listPlays(f).map((p) => p.idea).sort()).toEqual(["<50 people>", "companies with <50 people>"]);
+});
+
+test("every blank gw's help shows is one it knows when it comes back", () => {
+  const help = readFileSync(join(import.meta.dir, "../src/cli/main.ts"), "utf8").split("const HELP = ")[1]!.split("`;")[0]!;
+  const shown = [...new Set([...help.matchAll(/<[^<>\n]+>/g)].map((m) => m[0]))];
+  expect(shown.length).toBeGreaterThan(20);
+  expect(shown.filter((x) => !isPlaceholder(x))).toEqual([]);
+});
+
 test("a Clay login behind a link that ends inside the factory: refused, and gw doctor finds one set by hand", () => {
   const f = factory("acme");
   const out = (name: string) => join(f.root, "..", name);
@@ -550,10 +592,9 @@ test("every corrected command gw can print, pasted unchanged: nothing is created
     const words = [...(spec.value ?? []), ...(spec.repeatable ?? [])];
     // Every command that takes a person's words, with a secret in each place for them, whole and in two arguments, and words after a #.
     if (!spec.rest && !words.some((x) => PROSE.has(x))) continue;
-    // These three don't look for secrets yet, so they print no corrected command; what they do take is not this test's.
-    if (/^(herdr|skills|bench|init)/.test(name) || ["client standard", "client resolve-call", "inbox"].includes(name)) continue;
+    if (/^(herdr|skills|bench|init)/.test(name)) continue;
     const at = spec.positionals.map((p) => (/play/.test(p) ? "acme/p-01" : /^<(id|client)>$/.test(p) ? "acme" : p === "<Qn>" ? "Q1" : p === "<happened|did-not-happen>" ? "happened" : /^[A-Z]|key|name/.test(p) ? "outreach.sequencer" : "x"));
-    const own = [...name.split(" "), ...(spec.rest ? at.slice(0, -1) : at)];
+    const own = name === "inbox" ? ["inbox", "ack", "waiting:acme/p-03"] : [...name.split(" "), ...(spec.rest ? at.slice(0, -1) : at)];
     const gate = spec.value?.includes("gate") ? ["--gate", "A"] : [];
     const given = [[`password: ${PASSWORD}`], ["password:", PASSWORD], ["password: #", PASSWORD], [`the key is ${KEY}`]];
     if (spec.rest) for (const w of given) typed.push([...own, ...w], [...own, "lookalikes", ...w], [...own.slice(0, -1), `${own.at(-1)}x`, ...w]);

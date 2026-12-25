@@ -15,7 +15,8 @@ import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts"
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { holdsSecret } from "../core/secrets.ts";
 import { loadPrereqs, pendingBuildTodos } from "../core/setup.ts";
-import { createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
+import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
+import { checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
@@ -556,7 +557,11 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
     if (!idea) return 0;
     let play: PlayState;
     try {
-      play = createPlay(f, client, idea);
+      checkIdea(idea, client);
+      const others = otherClientsNamed(f, client, idea);
+      const chosen = others.length ? await whichClient((q) => r.question(q), say, client, others) : client;
+      if (!chosen) return 0;
+      play = createPlay(f, chosen, idea);
     } catch (e) {
       say(`Not created: ${(e as Error).message}`, red);
       await Bun.sleep(4000);

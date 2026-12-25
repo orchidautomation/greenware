@@ -4,20 +4,20 @@
  * test renderer at 80×24 and 200×50.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { appendFileSync, copyFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BaseRenderable } from "@opentui/core";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
 import { loadApproval, setAside } from "../src/core/gates.ts";
-import { createPlay, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
+import { createPlay, listPlays, type PlayRef, playDir, loadPlay, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { graphFit, parseFlowchart } from "../src/tui/graph.ts";
 import { fitTables, inlineSpans } from "../src/tui/markdown.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -470,4 +470,84 @@ test("d on a question someone answered since the list was read leaves their answ
   for (let i = 0; i < 5; i++) await setup!.renderOnce();
   expect(setup!.captureCharFrame()).toContain("Q1 was answered meanwhile (US only)");
   expect(loadQuestions(t.f, ref)!.questions.find((q) => q.id === "Q1")!.answer).toBe("US only");
+});
+
+/** The live board of acme and globex, with `idea` typed after n for acme. */
+async function boardIdea(idea: string) {
+  t = tempFactory();
+  addClient(t.f, { id: "globex", name: "Globex", clayWorkspaceId: "ws_globex" });
+  createPlay(t.f, "acme", "route demos", { id: "a-01" });
+  const board = await liveBoard();
+  await board.press("n");
+  await board.until("New raw idea for acme");
+  const say = async (text: string) => {
+    if (text) await board.s.mockInput.typeText(text);
+    board.s.mockInput.pressEnter();
+  };
+  await say(idea);
+  const made = () => listPlays(t.f).filter((p) => p.id !== "a-01").map((p) => [p.client, p.idea, p.status]);
+  return { ...board, say, made };
+}
+const GLOBEX = "lookalikes of Globex customers";
+
+test("n: an idea that names another client is asked about before anything is created, as gw idea does (ORCHID-757)", async () => {
+  const { until, say, made } = await boardIdea(GLOBEX);
+  await until("Which client is the play for: acme or globex?");
+  expect(made()).toEqual([]);
+  await say("hooli");
+  await until("Type acme or globex, or press Enter for acme");
+  expect(made()).toEqual([]);
+  await say("globex");
+  await until("New play for globex");
+  expect(made()).toEqual([["globex", GLOBEX, "ready"]]);
+});
+
+test("n: Enter keeps the client the board is on, Esc starts nothing, and a key is refused before the question", async () => {
+  const enter = await boardIdea(GLOBEX);
+  await enter.until("Which client is the play for");
+  await enter.say("");
+  await enter.until("New play for acme");
+  expect(enter.made()).toEqual([["acme", GLOBEX, "ready"]]);
+  setup?.renderer.destroy();
+  t.cleanup();
+  const esc = await boardIdea(GLOBEX);
+  await esc.until("Which client is the play for");
+  esc.s.mockInput.pressEscape();
+  await esc.until("Nothing was started");
+  expect(esc.made()).toEqual([]);
+  setup?.renderer.destroy();
+  t.cleanup();
+  const key = ["sk", "ant", "api03", "a1B2c3D4e5F6g7H8".repeat(3)].join("-"); // never a real one
+  const secret = await boardIdea(`${GLOBEX} with ${key}`);
+  expect(await secret.until("nothing was saved")).not.toContain("Which client is the play for");
+  expect(secret.made()).toEqual([]);
+});
+
+test("the key that opens a prompt is not part of what is typed in it", async () => {
+  t = await factoryAtGateA();
+  const { s, press, until } = await liveBoard();
+  await press("x");
+  await until("what should change?");
+  await s.mockInput.typeText("cap it at 25 rows");
+  s.mockInput.pressEnter();
+  await until("Rejected at Gate A");
+  expect(JSON.stringify(readEvents(t.f, loadPlay(t.f, { client: "acme", id: "p-01" })))).toContain('"cap it at 25 rows"');
+  await press("n");
+  await until("New raw idea for acme");
+  await s.mockInput.typeText("route inbound demos");
+  s.mockInput.pressEnter();
+  await until("New play for acme");
+  expect(listPlays(t.f).map((p) => p.idea)).toContain("route inbound demos");
+});
+
+test("a damaged play is named on the board, with the command that says what to do, and the others stay on it", async () => {
+  t = tempFactory();
+  createPlay(t.f, "acme", "good idea", { id: "good" });
+  const lost = createPlay(t.f, "acme", "lost idea", { id: "lost" });
+  const { until } = await liveBoard();
+  await until("acme/lost");
+  rmSync(join(playDir(t.f, lost), "state.json"));
+  const frame = await until("1 damaged play, not listed: acme/lost");
+  expect(frame).toContain("gw doctor");
+  expect(frame).toContain("acme/good");
 });

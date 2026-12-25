@@ -2,7 +2,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { appendJsonl, nowIso, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
+import { appendJsonl, nowIso, readFile, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
  * Client standards (`gw client standard`): always-on, keyed rules every play for this client must follow,
@@ -240,8 +241,11 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
-    const proposed = parseClientJson(readFileSync(p, "utf8"), ProposedStandards, clientId, "standards.proposed.json");
-    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by }));
+    const proposed = parseClientJson(readFile(p), ProposedStandards, clientId, "standards.proposed.json");
+    // Research wrote these and a person read them, so only a known key is refused, before any of them is adopted.
+    const read = { notASecret: true };
+    for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key}`, read);
+    const out = proposed.standards.map((s) => setStandard(f, clientId, { key: s.key, rule: s.rule, implementation: s.implementation, by, vouched: read }));
     rmSync(p);
     return out;
   });
@@ -254,7 +258,7 @@ function path(f: Factory, clientId: string): string {
 /** The client's standards, `[]` when it has none. A file that can't be read throws a ClientFileError, never `[]`. */
 export function loadStandards(f: Factory, clientId: string): Standard[] {
   const p = path(f, clientId);
-  return existsSync(p) ? parseClientJson(readFileSync(p, "utf8"), File, clientId, "standards.json").standards : [];
+  return existsSync(p) ? parseClientJson(readFile(p), File, clientId, "standards.json").standards : [];
 }
 
 /** The client a play folder (`plays/<client>/<play>`) belongs to, for a message about its snapshot. */
@@ -319,8 +323,11 @@ export function setStandard(
     /** Drop every machine-checked constraint (the standard becomes prose-only). */
     clearConstraints?: boolean;
     by?: string;
+    vouched?: Vouched;
   },
 ): Standard {
+  refuseSecrets(s.rule, "--rule", s.vouched);
+  refuseSecrets(s.implementation, "--impl", s.vouched);
   loadClient(f, clientId);
   return withClientLock(f, clientId, () => {
     const all = loadStandards(f, clientId);

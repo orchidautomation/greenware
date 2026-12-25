@@ -53,10 +53,20 @@ export function isBareAcknowledgement(text: string): boolean {
   return isYes(text) || text.split(/[.,;:!?\n—–]+| - /).every((clause) => isYes(clause) || EMPTY_WORDS.test(phrase(clause)));
 }
 
-/** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else: a printed command pasted without filling it in. */
+/** Any quote a blank may be pasted in: a chat app turns "<why>" into “<why>”. */
+const QUOTE = "[\"'`“”„‟«»‘’‚‛]*";
+/** gw's blanks start with a word: `<the same words>`. `<50 people>` and `<$5k a year>` are somebody's answer. */
+const BLANK = "<\\s*(?:[\\p{L}…][^<>]*)?>";
+const ONLY_BLANK = new RegExp(`^\\s*${QUOTE}\\s*(?:${BLANK}|…|\\.{3})\\s*${QUOTE}\\s*$`, "u");
+const CURLY_BLANK = new RegExp(`[“„«]\\s*${BLANK}\\s*[”“»]`, "u");
+
+/** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else but quotes around it: a printed command pasted without filling it in. */
 export function isPlaceholder(text: string): boolean {
-  return /^\s*(?:<[^<>]*>|…|\.{3})\s*$/.test(text);
+  return ONLY_BLANK.test(text);
 }
+
+/** A blank in curly quotes, anywhere in the text. The shell splits it at its spaces, so no argument alone is one. */
+export const curlyBlank = (text: string): string | undefined => CURLY_BLANK.exec(text)?.[0];
 
 /** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */
 export function rejectPlaceholder(text: string | undefined, what: string, by = "your reason"): void {

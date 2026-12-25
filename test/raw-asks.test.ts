@@ -608,6 +608,45 @@ describe("7. slips on the command line", () => {
     }
   });
 
+  const SLIPS: Record<string, string> = {
+    "gw delete play acme/p-01": "gw retire acme/p-01",
+    "gw rm -rf acme/p-01": "gw retire acme/p-01",
+    "gw delete acme/p-01 --confirm": "gw retire acme/p-01 --confirm",
+    "gw delete p-01": "gw retire <client>/<play>",
+    "gw delete acme p-01": "gw retire <client>/<play>",
+    "gw list plays": "gw status",
+    "gw play list": "gw status",
+    "gw ls -la": "gw status",
+    "gw list acme": "gw status acme",
+    "gw list play acme/p-01": "gw show acme/p-01",
+    "gw list clients": "gw client list",
+    "gw archive clients": "gw client list",
+    "gw new client": "gw client add <id>",
+    "gw new client globex": "gw client add globex",
+    "gw new client Globex Corp": "gw client add <id>",
+    "gw new play acme lookalikes": "gw idea acme lookalikes",
+    "gw create workflow acme lookalikes": "gw idea acme lookalikes",
+  };
+  test("what a word gw doesn't have is corrected to is always a command gw takes as it stands", () => {
+    for (const [typed, to] of Object.entries(SLIPS)) {
+      const next = otherWordCommand(typed.split(" ").slice(1))!;
+      expect([typed, next]).toEqual([typed, to]);
+      const [cmd, ...args] = next.split(" ").slice(1);
+      expect([typed, message(() => parseCommand(cmd!, args, () => new UsageError("no such subcommand")))]).toEqual([typed, ""]);
+    }
+  });
+
+  test("removing a client: no command does it, so none is suggested", () => {
+    const f = factory("acme");
+    for (const typed of ["delete client acme", "rm client acme", "remove customer acme", "delete acme", "client delete acme", "client remove acme", "client rm acme"]) {
+      const r = gw(f.root, typed.split(" "));
+      expect([typed, r.code, r.err]).toEqual([typed, 2, expect.stringMatching(/^gw: No gw command removes a client\. To take one out, move clients\/acme and plays\/acme out of the factory yourself; .*\nnext: gw client list\n/)]);
+    }
+    expect(gw(f.root, ["delete", "client", "nobody"]).err).toContain("move clients/<id> and plays/<id> out");
+    expect(gw(f.root, ["new", "client", "globex"]).err).toContain("Did you mean `gw client add`?");
+    expect(listClients(f)).toEqual(["acme"]);
+  });
+
   test("D: gw's own pasted `# why` is not an argument, and a quoted # is", () => {
     expect(parse("retry", "acme/la-01", "#", "resumes", "a", "stopped", "play").positional).toEqual(["acme/la-01"]);
     expect(parse("answer", "acme/la-01", "Q1", "# of employees").text()).toBe("# of employees");

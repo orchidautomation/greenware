@@ -25,7 +25,7 @@ import { FactoryError } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
 import { isOwnComment, onlyShows } from "../core/comments.ts";
 import { holdsSecret, shownBack } from "../core/secrets.ts";
-import { rejectPlaceholder } from "../core/reasons.ts";
+import { curlyBlank, rejectPlaceholder } from "../core/reasons.ts";
 import { closest } from "./help.ts";
 import { gwCommand } from "./shell.ts";
 
@@ -75,11 +75,11 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   "client refresh": { boolean: ["branch"], positionals: ["<id>"] },
   "client audience list": { boolean: ["json"], positionals: ["<id>"] },
   "client audience forget": { positionals: ["<id>", "<key>"] },
-  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
+  "client standard": { value: ["rule", "impl"], repeatable: ["golden", "requires-input", "requires-input-regex", "precedes", "write-switch"], boolean: ["not-a-secret", "clear-constraints", "branch"], positionals: ["<id>", "<key>"] },
   "client standards": { boolean: ["accept", "branch"], positionals: ["<id>"] },
   "client decide": { value: ["note", "entity"], boolean: ["not-a-secret", "branch", "writable"], positionals: ["<id>", "<key>", "<value>"], rest: true },
   "client decisions": { positionals: ["<id>"] },
-  "client resolve-call": { value: ["note"], boolean: ["json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
+  "client resolve-call": { value: ["note"], boolean: ["not-a-secret", "json"], positionals: ["<id>", "<call-id>", "<happened|did-not-happen>"] },
   "client precedent": { repeatable: ["forget"], boolean: ["json", "branch"], positionals: ["<id>"] },
   "client gold": { value: ["audience", "csv"], int: ["limit"], boolean: ["keep-contact"], positionals: ["<id>", "<name>"] },
   "client suppression": { value: ["csv", "column"], boolean: ["yes"], positionals: ["<id>", "<name>"] },
@@ -111,7 +111,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   models: { boolean: ["json"], positionals: [] },
   "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
   "bench list": { boolean: ["json"], positionals: [] },
-  inbox: { value: ["client", "reason", "for"], boolean: ["json", "line", "all"], positionals: ["<ack|snooze>", "<key>"] },
+  inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all"], positionals: ["<ack|snooze>", "<key>"] },
   check: { boolean: ["all", "json"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },
@@ -384,7 +384,8 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
       for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");
       // In free text a blank can be one word of several: `lookalikes "<the same words>"`.
       const text = positional.slice(free);
-      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<"))]) rejectPlaceholder(t, "The text", "your own words");
+      const curlyOne = curlyBlank(text.join(" "));
+      for (const t of [text.join(" "), ...text.filter((a) => a.includes("<")), ...(curlyOne ? [curlyOne] : [])]) rejectPlaceholder(t, "The text", "your own words");
     },
     bool: (name) => (check(name, ["boolean"]), bools.has(name)),
     str: (name) => (check(name, ["value"]), values.get(name)?.[0]),

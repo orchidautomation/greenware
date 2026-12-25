@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
+import type { PlayDamage } from "../core/gate-replan.ts";
+import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
@@ -34,6 +36,8 @@ export interface BoardModel {
   creditsEstimatedPerRun: number;
   /** A fan-out play with nothing measured is in the sum: its estimate is a per-item floor, so the total is "at least". */
   creditsAtLeast: boolean;
+  /** Plays a file keeps gw from showing. They have no row: the board names them, and gw doctor says what to do. */
+  damaged: PlayDamage[];
 }
 
 function waitingSince(f: Factory, play: PlayState): string | null {
@@ -47,7 +51,9 @@ function waitingSince(f: Factory, play: PlayState): string | null {
  * `gw status` orders them: what needs a person first.
  */
 export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
-  const rows: BoardRow[] = boardOrder(listPlays(f, client)).map((play) => {
+  const damaged = damagedPlays(f, client);
+  const bad = new Set(damaged.map((d) => d.ref));
+  const rows: BoardRow[] = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p)))).map((play) => {
     const since = waitingSince(f, play);
     return { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
   });
@@ -56,6 +62,7 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
   const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
   return {
     rows,
+    damaged,
     counts: {
       running: by("running") + by("ready"),
       questions: rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0),
@@ -294,7 +301,7 @@ export const PRIORITY_WORDS: Record<Question["priority"], string> = {
 
 export function inboxItems(f: Factory, client?: string): InboxItem[] {
   return listPlays(f, client)
-    .filter((p) => p.status === "waiting_human")
+    .filter((p) => p.status === "waiting_human" && !playDamage(f, p))
     .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question })));
 }
 
