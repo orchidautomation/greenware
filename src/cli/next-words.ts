@@ -23,7 +23,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/^Gate A needs the user's rulings on (.*?): show them, then pass their words/, "Gate A needs your rulings on $1: read them, then put your rulings in --comment"],
   [/; approving also accepts, so tell the user first: /, "; approving also accepts: "],
   [/ only if the user approves it(?=;|$)/g, " only if you approve it"],
-  [/^Gate A is the user's decision: show them /, "Gate A is your decision: review "],
+  [/Gate A is the user's decision: show them /, "Gate A is your decision: review "],
   [/, and they stop for the user's ruling/, ", and they stop for your ruling"],
   [/: the user sends it back to Verify for a fresh run/, ": send it back to Verify for a fresh run"],
   [/: ask the user whether they have that signal in Clay\. If not, /, ": look in Clay for that signal. If you don't have it, "],

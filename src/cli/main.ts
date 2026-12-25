@@ -7,7 +7,7 @@ import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
-import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
+import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -18,7 +18,7 @@ import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
-import { heldFor, heldLine, heldPlay, heldPlays, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
+import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -27,7 +27,7 @@ import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPl
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
-import { hideSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
+import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
@@ -49,7 +49,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, emit, type Io, landing, nextLines, runHere, waitFor } from "./drive.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
-import { closest, commandHelp, commandNames, helpOverview, suggestCommand, usageErrorLines } from "./help.ts";
+import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay } from "./gw-clay.ts";
 import { classify as classifyClayCommand } from "../clay/classes.ts";
@@ -92,12 +92,19 @@ Run and watch
       --json: one compact item per play with its next step; --full: every play's
       full state; --watch redraws every 2s (terminal only)
   gw inbox [--client <id>] [--all] [--json] [--line]
-      everything that needs a person, worst first
-      each item with its next command: plays waiting on you or stopped, and
-      published workflows the last gw check found failing, off, edited in Clay,
-      overspending or not running. --all also lists hidden items; --line: one
-      summary for Herdr's tab bar
-  gw inbox ack|snooze <key> --reason "<why>" [--for 3d]
+      everything that needs a person, worst first, oldest first in each kind
+      each item with its next command: plays waiting on you or stopped (and for
+      how long), and published workflows the last gw check found failing, off,
+      edited in Clay, overspending or not running. --all also lists hidden
+      items; --line: one summary for Herdr's tab bar
+  gw inbox --notify [--client <id>] [--json]
+      send the notices that are due, for cron
+      one on this desktop and in Slack for each play that waits or stopped, then
+      a reminder after 4 and 24 hours, never twice. Exit 1 when one didn't
+      arrive
+  gw inbox --hook
+      internal: the Claude Code plugin's line at session start
+  gw inbox ack|snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
       --for (h, d or w; default 1d). Keys: gw inbox --json
@@ -290,10 +297,10 @@ Clients
         [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
         [--precedes "t_freecheck before findymail"]
         [--write-switch "wf_crmsave:Production=true,Dry Run=false"]
-        [--clear-constraints] [--branch]
+        [--clear-constraints] [--branch] [--not-a-secret]
       set an always-on client standard
       (versioned; every plan must map it and meet its constraints)
-  gw client standards <id> [--accept [--branch]]
+  gw client standards <id> [--accept [--branch] [--not-a-secret]]
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
   gw client decide <id> <key> "<value>" [--note "..."] [--branch]
@@ -325,7 +332,7 @@ Clients
       send something real. Without an id, list the declared ones; --revoke
       takes one back
   gw client resolve-call <id> <call-id> happened|did-not-happen
-        [--note "..."] [--json]
+        [--note "..."] [--not-a-secret] [--json]
       record what a Clay call that never answered did, once you have
       checked Clay (gw show and gw doctor print the call id and this
       command); appended to the ledger once, and the call is no longer
@@ -482,8 +489,9 @@ Exit codes (except gw clay and gw clay-read):
   · 124 gw wait timed out (the run is still going).
 
 Environment: GW_HOME (factory root), GW_RUNNER, GW_CLAY=twin, GW_SCENARIO,
-  GW_NO_UPDATE_CHECK=1 (no daily check for a newer release; it's never made
-  in stage agents, pipes or --json).
+  GW_SLACK_WEBHOOK_URL (your Slack incoming webhook: notices go there too),
+  GW_NO_NOTICES=1 (no notices), GW_NO_UPDATE_CHECK=1 (no daily check for a
+  newer release; it's never made in stage agents, pipes or --json).
 `;
 
 const RUNNERS = ["headless", "herdr", "scripted"] as const satisfies readonly FactoryConfig["runner"][];
@@ -528,10 +536,11 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
   return { noRun, detach };
 }
 
-/** What a command that keeps a person's words passes on with them. A secret split over two of its words is refused here. */
+/** What a command that keeps a person's words passes on with them. A secret in a flag given more than once, or split over two of the words, is refused here. */
 function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used?: (what: string) => void): Vouched {
   const spec = SPECS[p.command]!;
   const vouched = { notASecret: p.bool("not-a-secret"), goOn: sameWordsAgain(p.command, spec, args, known), used };
+  for (const flag of spec.repeatable ?? []) if (PROSE.has(flag)) for (const words of p.list(flag)) refuseSecrets(words, `--${flag}`, vouched);
   refuseSplitSecret(args, [spec.rest ? p.text() : undefined, ...(spec.value ?? []).filter((x) => PROSE.has(x) && x !== "fix").map((x) => p.str(x))], vouched);
   return vouched;
 }
@@ -806,7 +815,7 @@ async function main(argv: string[], io: Io): Promise<number> {
   }
 
   // A typo gets a suggestion, not "No factory yet". Every command has a usage line (test/help.test.ts checks).
-  if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd));
+  if (!commandNames(HELP).includes(cmd)) throw new UsageError(unknownCommand(cmd, argv));
   // Every word the person typed is kept, or the command is refused, before anything else looks at it.
   const named = commandOf(argv);
   if (named) argv.splice(named.words, Infinity, ...withoutOwnComment(named.command, named.spec, argv.slice(named.words)));
@@ -1020,6 +1029,13 @@ async function main(argv: string[], io: Io): Promise<number> {
 
   if (cmd === "skills") return (await import("./skills.ts")).skillsCommand(p, io);
 
+  if (cmd === "inbox" && p.bool("hook")) {
+    if (rest.length > 1) throw new UsageError("--hook is what the Claude Code plugin runs, and it goes alone: gw inbox --hook. Leave it out here");
+    const out = (await import("./notify-view.ts")).waitingHookOutput();
+    if (out) console.log(out);
+    return 0;
+  }
+
   const f = loadFactory();
   /** For the commands that keep a person's words: whether they said these hold no secret, and the command that says so. */
   const letThrough = new Set<string>();
@@ -1037,16 +1053,26 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "run": {
       const detach = p.bool("detach");
       // A play whose idea names another client starts only when a person names the play (ORCHID-757).
-      const held = p.positional[0] ? [] : heldPlays(f);
+      // Nor does a damaged one, and neither keeps the others from running.
+      const damaged = p.positional[0] ? [] : damagedPlays(f);
+      const sound = (x: PlayRef) => !damaged.some((d) => d.ref === refString(x));
+      const held = p.positional[0] ? [] : heldPlays(f, listPlays(f).filter(sound));
+      /** The damaged plays this run would have started: each is a failed result, and a play that needs fixing (exit 3). */
+      const missed = (...statuses: PlayState["status"][]) => {
+        const due = new Set(listPlays(f).filter((x) => statuses.includes(x.status)).map(refString));
+        return damaged.filter((d) => due.has(d.ref)).map((d) => ({ command: "run", ref: d.ref, ok: false, error: { code: "refused", message: `it is damaged: ${d.problem}` } }));
+      };
       const sayHeld = () => {
-        if (!io.json) for (const h of held) io.print(heldLine(h));
+        if (io.json) return;
+        for (const h of held) io.print(heldLine(h));
+        for (const d of damaged) io.print(`${d.ref} was not started: it is damaged (${d.problem}). To see how to put it back: gw doctor`);
       };
       if (usingHerdr(f)) {
         // In Herdr each play's viewer pane drives its own engine: make sure every active play has one.
-        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !isHeld(x));
-        if (!active.length && !held.length && !io.json) io.print("No active plays.");
-        const results: Record<string, unknown>[] = [];
-        let code = 0;
+        const active = p.positional[0] ? [loadPlay(f, refArg(p.positional[0], f))] : listPlays(f).filter((x) => x.status !== "done" && x.status !== "stopped" && x.status !== "retired" && !isHeld(x) && sound(x));
+        if (!active.length && !held.length && !damaged.length && !io.json) io.print("No active plays.");
+        const results: Record<string, unknown>[] = missed("ready", "running");
+        let code = results.length ? 3 : 0;
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
           openPlay(f, x);
@@ -1056,7 +1082,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, r.code);
         }
         sayHeld();
-        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held });
+        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
         return code;
       }
       if (p.positional[0]) {
@@ -1067,11 +1093,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
-      const ready = listPlays(f).filter((x) => x.status === "ready");
-      if (!ready.length && !held.length && !io.json) io.print("No ready plays.");
+      const ready = listPlays(f).filter((x) => x.status === "ready" && sound(x));
+      if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
-      const results: Record<string, unknown>[] = [];
-      let code = 0;
+      const results: Record<string, unknown>[] = missed("ready");
+      let code = results.length ? 3 : 0;
       for (const x of ready) {
         const t0 = nowIso();
         try {
@@ -1089,7 +1115,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held });
+      if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
       return code;
     }
     case "wait": {
@@ -1104,6 +1130,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const action = p.positional[0];
       if (action !== undefined) {
         if (action !== "ack" && action !== "snooze") throw new UsageError(`gw inbox takes ack or snooze, not "${action}": gw inbox ack <key> --reason "<why>"`);
+        if (p.bool("notify")) throw new UsageError(`--notify sends notices and hides nothing, so it goes without ${action}`);
         const key = need(p.positional[1], "item key (from gw inbox --json)");
         const reason = p.str("reason");
         if (!reason?.trim()) throw new UsageError(`--reason is required: gw inbox ${action} ${key} --reason "<why this doesn't need anyone>"`);
@@ -1117,7 +1144,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (item.damaged) throw new FactoryError(`${item.play} can't be hidden while it is damaged: nobody can see what it needs. ${item.title}. Run gw doctor for the file and how to put it back.`);
         const untilMs = action === "snooze" ? parseDuration(p.str("for") ?? "1d") : undefined;
         if (action === "ack" && p.str("for") !== undefined) throw new UsageError("--for goes with snooze: gw inbox snooze <key> --for 3d --reason \"…\"");
-        const ack = acknowledge(f, item, reason, { untilMs });
+        const ack = acknowledge(f, item, reason, { untilMs, vouched: vouchedWords(p, rest, { subject: action, others: [key, item.client, p.str("for") ?? ""] }) });
         if (io.json) {
           io.emit({ command: `inbox ${action}`, key, ack });
           return 0;
@@ -1126,6 +1153,19 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(`${green("✓")} ${action === "ack" ? "Acknowledged" : `Snoozed until ${ack.until!.slice(0, 16).replace("T", " ")} UTC`}: ${item.play ?? item.client} (${item.kind})`);
         io.print(dim("  hidden until its facts change (a new failure, another snapshot, more spend)"));
         return 0;
+      }
+      if (p.bool("notify")) {
+        if (p.bool("all") || p.bool("line")) throw new UsageError("--notify sends notices and lists nothing, so it goes without --all and --line");
+        const { notifyWaiting } = await import("../core/notices.ts");
+        const { failedLine, notifyLines } = await import("./notify-view.ts");
+        const report = await notifyWaiting(f, { client });
+        if (io.json) io.emit({ command: "inbox notify", ok: !report.failed.length, ...report });
+        else for (const l of notifyLines(f, report)) io.print(l);
+        for (const x of report.failed) {
+          console.error(`gw: ${failedLine(x)}`);
+          if (!io.json) console.error(`docs: ${docsFor(failedLine(x))}`);
+        }
+        return report.failed.length ? 1 : 0;
       }
       const items = listInbox(f, { client, includeHidden: p.bool("all") });
       if (p.bool("line")) {
@@ -1347,7 +1387,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!io.json) console.error(`docs: ${docsFor(x.message)}`);
       }
       if (p.bool("full")) io.print(JSON.stringify(plays, null, 2));
-      else if (io.json) io.emit([...plays.map((x) => statusItem(f, x)), ...damaged.filter((d) => !plays.some((x) => refString(x) === d.ref)).map((d) => damagedStatusItem(d))]);
+      else if (io.json) io.emit([...inOnePass(f, () => plays.map((x) => statusItem(f, x))), ...damaged.filter((d) => !plays.some((x) => refString(x) === d.ref)).map((d) => damagedStatusItem(d))]);
       else if (plays.length || damaged.length) console.log(renderStatus(f, plays, { damaged }));
       else {
         // An empty board says so, then how to start: a play for the client named (or the only one), else a client.
@@ -1749,7 +1789,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return 0;
     }
     default:
-      throw new UsageError(unknownCommand(cmd));
+      throw new UsageError(unknownCommand(cmd, argv));
   }
 }
 
@@ -1833,7 +1873,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       const next = r.ready ? null : (r.items.find((i) => i.required && i.state !== "done" && i.next)?.next ?? `gw client status ${c}`);
       return { id: c, name: cfg.name, domain: cfg.domain ?? null, workspaceId: cfg.clayWorkspaceId ?? null, workspaceName: cfg.clayWorkspaceName ?? null, ready: r.ready, next, plays };
     };
-    const rows = listClients(f).map(row);
+    const rows = [...listClients(f), ...lostClients(f)].sort().map(row);
     for (const r of rows) if (r.damaged) console.error(`gw: warning: ${r.id} can't be read: ${r.damaged.problem}`);
     if (io.json) {
       io.emit(rows);
@@ -2162,6 +2202,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   if (sub === "standard") {
     const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, setStandard } = await import("../core/standards.ts");
     const key = need(p.positional[1], "standard key (e.g. customer.definition)");
+    const { CORE_STANDARDS } = await import("../core/readiness.ts");
+    const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [...CORE_STANDARDS, ...loadStandards(f, cid).map((x) => x.key)] });
     const golden = p.list("golden").flatMap((g) => g.split(";")).filter((g) => g.trim()).map(parseGolden);
     const requiresInput = [...p.list("requires-input").map((x) => parseRequiresInput(x)), ...p.list("requires-input-regex").map((x) => parseRequiresInput(x, true))];
     const precedes = p.list("precedes").map(parsePrecedes);
@@ -2178,6 +2220,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       precedes: precedes.length ? precedes : undefined,
       writeSwitch: writeSwitch.length ? writeSwitch : undefined,
       clearConstraints: p.bool("clear-constraints"),
+      vouched,
     });
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     const lines = constraintLines(s).trim();
@@ -2185,19 +2228,20 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standards") {
-    const { acceptProposedStandards, loadStandards } = await import("../core/standards.ts");
+    if (p.bool("not-a-secret") && !p.bool("accept")) throw new UsageError("--not-a-secret goes with --accept: gw client standards <id> --accept --not-a-secret");
+    const { acceptProposedStandards, loadStandards, shownRule } = await import("../core/standards.ts");
     const standardsTable = (all: Array<{ key: string; version: number; rule: string; golden: unknown[]; requiresInput?: unknown[]; precedes?: unknown[]; writeSwitch?: unknown[] }>) =>
       table(
         ["STANDARD", "VER", "RULE", "GOLDEN", "CHECKS"],
         all.map((x) => {
           const checks = (x.requiresInput?.length ?? 0) + (x.precedes?.length ?? 0) + (x.writeSwitch?.length ?? 0);
-          return [x.key, `v${x.version}`, x.rule, x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
+          return [x.key, `v${x.version}`, shownRule(x.rule), x.golden.length ? String(x.golden.length) : dim("none"), checks ? String(checks) : dim("none")];
         }),
         { flex: 2 },
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
-      const adopted = acceptProposedStandards(f, cid);
+      const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
       console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));
@@ -2278,14 +2322,14 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     // A person's answer to a Clay call that never answered (ORCHID-450). Stage agents can't reach `gw client` (their Bash is
     // `gw clay *`); this refuses them anyway.
     if (process.env.GW_STAGE || process.env.GW_STAGE_PROOF) throw new UsageError("gw client resolve-call is for a person who has checked Clay; run it from a shell without GW_STAGE or GW_STAGE_PROOF");
-    const { RESOLUTION_NOTE_CAP, resolveInterruptedCall } = await import("../core/ledger.ts");
+    const { readLedger, RESOLUTION_NOTE_CAP, resolveInterruptedCall } = await import("../core/ledger.ts");
     const { userInfo } = await import("node:os");
     const callId = need(p.positional[1], "<call-id>");
     const outcome = need(p.positional[2], "happened or did-not-happen");
     if (outcome !== "happened" && outcome !== "did-not-happen") throw new UsageError(`gw client resolve-call needs happened or did-not-happen, not "${outcome}"`);
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
-    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText });
+    const r = resolveInterruptedCall(f, cid, callId, outcome, { by: userInfo().username, note: noteText, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...readLedger(f, cid).interrupted.map((c) => c.callId)] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
       io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call });
@@ -2436,6 +2480,8 @@ function unknownSubcommand(cmd: string, sub: string | undefined, rest: string[] 
       return new UsageError(`"${sub}" is a client: the subcommand goes first. See \`gw client ${after} ${sub}\`.`);
     }
   }
+  const removal = cmd === "client" ? removesClient([cmd, ...rest], (word) => knownClients().includes(word)) : null;
+  if (removal) return new UsageError(removal);
   const what = sub === undefined || sub.startsWith("-") ? `Missing ${cmd} subcommand` : `Unknown ${cmd} subcommand "${sub}"`;
   const s = sub ? closest(sub, subcommands(cmd)) : null;
   return new UsageError(`${what}.${s ? ` Did you mean \`gw ${cmd} ${s}\`?` : ""} Usage:\n${commandHelp(HELP, [cmd])}`);
@@ -2451,8 +2497,11 @@ function knownClients(): string[] {
   }
 }
 
-function unknownCommand(cmd: string): string {
-  const s = suggestCommand(HELP, cmd);
+function unknownCommand(cmd: string, argv: readonly string[]): string {
+  const removal = removesClient(argv, (word) => knownClients().includes(word));
+  if (removal) return removal;
+  // The command `next:` gives, where there is one: "gw new client acme" is gw client add, not gw idea.
+  const s = /^gw ((?:client )?[a-z]+)/.exec(otherWordCommand(argv) ?? "")?.[1] ?? suggestCommand(HELP, cmd);
   return `Unknown command "${shownBack(cmd)}".${s ? ` Did you mean \`gw ${s}\`?` : ""} See \`gw --help\`.`;
 }
 
@@ -2477,6 +2526,8 @@ interface ClientRow {
   damaged?: { problem: string };
 }
 
+/** A play's or a client's file that is gone, or has a folder or a dead link in its place. */
+const LOST_FILE = /is missing, though the rest of the|is a folder where a file should be|is a link to a file that isn't there/;
 const NOT_FOUND = /^(No play|Unknown client|No factory|no client|No questions)/i;
 
 /**
@@ -2506,6 +2557,8 @@ function reportError(e: unknown, io: Io): number {
   const c = classify(e);
   c.message = withoutTypedSecrets(c.message, argv);
   const docs = docsFor(c.message, c.code);
+  // Added here, not in the message, which other lines quote mid-sentence.
+  if (c.exit === 1 && LOST_FILE.test(c.message) && !c.message.includes("\nnext: ")) c.message += "\nnext: gw doctor";
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));

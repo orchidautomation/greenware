@@ -7,7 +7,7 @@ import { type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts } from ".
 import { type Factory, loadClient } from "./factory.ts";
 import { type GateDecision, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { planFieldBudget } from "./field-budget.ts";
-import { decisionLine, fieldMapToken, gateHash, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
+import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
 import { verifyRecord } from "./integrity.ts";
 import { holdsEveryRow, openTodos, rawPrereqs } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -55,15 +55,20 @@ export interface GateAList {
 // Nothing the person says yes to is cut short: a condition at its end is what they have to see.
 const stop = (s: string) => oneLine(s).replace(/[.\s]+$/, "");
 
-/** What each consent the plan needs says yes to: to-dos Build needs, tables, duplicate fields, saved audiences. */
+/**
+ * What each consent the plan needs says yes to: to-dos Build needs, tables, duplicate fields, saved audiences. One the
+ * person gave for this same to-do or table, before the play went back to Plan by itself, isn't asked again.
+ */
 export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
   if (play.deliverable !== "workflow") return [];
   const prereqs = loadPrereqs(playDir(f, play));
   const map = prereqs?.fieldMapRequest ?? [];
   const whole = todoText(f, play);
+  const todos = pendingBuildTodos(f, play);
+  const [seen, allowed] = [keptTodos(play, todos), keptTables(f, play)];
   return [
-    ...pendingBuildTodos(f, play).map((x): GateAsk => ({ kind: "todo", flag: { name: "--ack-todo", value: x.key }, text: `${x.key}: Build stops until you do this: ${whole(x.what)}` })),
-    ...(prereqs?.existingTables ?? []).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
+    ...todos.filter((x) => !seen.includes(x.key)).map((x): GateAsk => ({ kind: "todo", flag: { name: "--ack-todo", value: x.key }, text: `${x.key}: Build stops until you do this: ${whole(x.what)}` })),
+    ...(prereqs?.existingTables ?? []).filter((use) => !allowed.includes(use)).map((use): GateAsk => ({ kind: "table", flag: { name: "--allow-table", value: use }, text: `${use}: ${use.startsWith("source:") ? "the workflow reads this table's rows" : "you import a CSV into this table by hand"}` })),
     ...(map.length ? [{ kind: "field_map", flag: { name: "--waive-field-map", value: fieldMapToken(f, play, gateHash(f, play, "A"), map) }, text: `approving creates new fields that duplicate ones the client has: ${map.map((r) => `"${oneLine(r.field)}" (fields.${r.concept}: ${stop(r.reason)})`).join("; ")}` } satisfies GateAsk] : []),
     ...loadAudienceChanges(f, play).map((c): GateAsk => ({ kind: "audience", flag: { name: "--update-audience", value: c.id }, text: `approving changes a saved audience: ${c.lines.map((l) => oneLine(l)).join("; ")}` })),
   ];
@@ -90,7 +95,8 @@ export function acceptedByYes(f: Factory, play: PlayState): AcceptedByYes[] {
   const dir = playDir(f, play);
   const out: AcceptedByYes[] = [];
   if ((play.deliverable === "workflow" || buildsFunction(play.deliverable)) && existsSync(join(dir, "contract.json"))) {
-    const gold = missingGold(f, play);
+    // Their own earlier reason stands for the same gap, and is shown as theirs.
+    const gold = keptWaiver(f, play) ? [] : missingGold(f, play);
     if (gold.length) out.push({ kind: "gold", what: `no gold data: ${gold.join("; ")}. Verify can't prove ${gold.length === 1 ? "it" : "them"}, and Gate B asks you for a reason` });
   }
   if (play.deliverable !== "workflow") return out;

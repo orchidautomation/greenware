@@ -22,7 +22,7 @@ Every command except `gw clay` and `gw clay-read` exits with one of these. `gw c
 | `0` | Done, and the play is healthy: progressing, waiting on your answers, at a gate, or done |
 | `1` | The command failed or was refused (for example a missing play, or a gate decision on a play that isn't at that gate) |
 | `2` | Usage error: an unknown flag (with a did-you-mean), a bad value, a missing argument, an extra argument |
-| `3` | The play landed, or was found, `blocked`, `manual` or interrupted: it needs fixing |
+| `3` | The play landed, or was found, `blocked`, `manual` or interrupted: it needs fixing. Also `gw run` with no play named, when a ready play couldn't start because it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) |
 | `4` | Busy: another live process is running this play |
 | `124` | `gw wait` timed out while the play was still running |
 
@@ -351,10 +351,10 @@ next: gw client audience list acme   # see what is left
 ```bash
 gw client standard <id> <key> --rule "..." [--impl "..."] [--golden "companies:123=excluded as customer;people:456=…"]
   [--requires-input "<function id>:<input>=<exact value>"] [--requires-input-regex "<function id>:<input>=<regex>"]
-  [--precedes "<first> before <then>"] [--write-switch "<function id>:<input>=<true|false>,…"] [--clear-constraints] [--branch]
+  [--precedes "<first> before <then>"] [--write-switch "<function id>:<input>=<true|false>,…"] [--clear-constraints] [--branch] [--not-a-secret]
 ```
 
-Sets an always-on client standard. Each change is a new version; every plan must map it. `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Sets an always-on client standard. Each change is a new version; every plan must map it. Nothing is saved when one of its texts holds a password, key or login ([`--not-a-secret`](#gw-answer)). `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```bash
 gw client standard acme reach.company.exclude --rule "Never reach current customers or open opportunities" \
@@ -384,10 +384,10 @@ gw client standard acme persona.buckets --rule "Pass the persona buckets to pers
 ### gw client standards
 
 ```bash
-gw client standards <id> [--accept [--branch]]
+gw client standards <id> [--accept [--branch] [--not-a-secret]]
 ```
 
-Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
+Lists the standards in force, then any that onboarding proposed and nobody has accepted yet, with the command that accepts them. The CHECKS column counts each standard's machine-checked constraints (`--requires-input`, `--requires-input-regex`, `--precedes`, `--write-switch`); `none` means the standard is prose only. `--accept` adopts the ones onboarding proposed in `standards.proposed.json`, or none of them when one looks like it holds a password, key or login: take it out of that file, or, when you have read it and it is no secret, add `--not-a-secret` ([what it lets through](#gw-answer)). A rule like that is listed without its text; with `--branch` the adoption is committed on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ### gw client decide
 
@@ -502,12 +502,12 @@ You vouch that nothing in it sends or changes anything, as it is set up now. Cla
 ### gw client resolve-call
 
 ```bash
-gw client resolve-call <id> <call-id> happened|did-not-happen [--note "<text>"] [--json]
+gw client resolve-call <id> <call-id> happened|did-not-happen [--note "<text>"] [--not-a-secret] [--json]
 ```
 
 Records what a Clay call that never answered did, once you have checked Clay. A call that can change Clay or spend credits writes a `started` line before it runs; if `gw` is killed mid-call that line has no answer, and `gw show` and `gw doctor` report it as interrupted, with the call's id and this command. `resolve-call` appends one `{"phase":"resolved", callId, ts, outcome, by, note?}` line to `clients/<id>/ledger.jsonl`: the earlier lines are never rewritten, `by` is your OS user, and `ts` is now. After it, `gw show` (and `interruptedClayCalls` in `--json`) and `gw doctor` stop listing the call. A test call with no answer, and no run of it in Clay, counts as one assumed cost against the play's credit limit; `did-not-happen` takes that cost away, unless a run of the call turns up later, and `happened` keeps it. If Clay already lists a run that may be the call's, `did-not-happen` is refused and names it. The call never becomes a call record, so it is not Verify evidence or a Build read-back.
 
-It acts only on a call that is interrupted now, and only once. It refuses (exit `1`) an id the ledger never started, a call Clay answered, a call still running (wait for it or its deadline), and a call already resolved (the message names the first answer, who gave it and when). It exits `2` for an outcome other than `happened` or `did-not-happen`, a `--note` over 500 characters or with a newline, and when `GW_STAGE` or `GW_STAGE_PROOF` is set: a person answers, never a stage agent. It takes no `--branch`: the ledger is not versioned.
+It acts only on a call that is interrupted now, and only once. It refuses (exit `1`) an id the ledger never started, a call Clay answered, a call still running (wait for it or its deadline), and a call already resolved (the message names the first answer, who gave it and when). It exits `2` for an outcome other than `happened` or `did-not-happen`, a `--note` over 500 characters or with a newline, and exits `1` for one that holds a password, key or login ([`--not-a-secret`](#gw-answer)). It also exits `2` when `GW_STAGE` or `GW_STAGE_PROOF` is set: a person answers, never a stage agent. It takes no `--branch`: the ledger is not versioned.
 
 ```text
 $ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen --note "no workflow in Clay"
@@ -609,7 +609,7 @@ Nothing is saved when the idea holds a password, API key, token or login ([why](
 gw run [<client>/<play>] [--detach] [--json]
 ```
 
-Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
+Advances every ready play, or one. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play. Without a play it leaves a [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) play alone, names it with the command that says how to put it back, and runs the others. If that play was ready (in Herdr, ready or running), the run exits `3` and `results` holds it with `ok: false`. One that was stopped, blocked or waiting for you doesn't change the exit code, and neither does one whose `state.json` can't be read, because nothing says whether it was due: `gw status` exits `1` for every damaged play. `--json` lists them all under `damaged`.
 
 With no play named, it leaves a play whose [idea names another client](#gw-idea) and prints one line for each, with the command that starts it and the one that moves it to that client. `--json` lists them in `held` (`ref`, `clients`, `run`, `move`), which is empty when there are none. Naming the play starts it, because then a person has said whose it is; inside a play stage (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set) that is refused.
 
@@ -617,9 +617,10 @@ With no play named, it leaves a play whose [idea names another client](#gw-idea)
 
 ```bash
 gw inbox [--client <id>] [--all] [--json] [--line]
+gw inbox --notify [--client <id>] [--json]
 ```
 
-Everything that needs a person, across every client, worst first, each with its next command. The kinds, in order:
+Everything that needs a person, across every client, worst first and oldest first within each kind, each with its next command. A play that waits or stopped also shows how long ago that started (`since` in `--json`, an ISO time). The kinds, in order:
 
 | Kind | What it means | Where it comes from |
 | --- | --- | --- |
@@ -628,20 +629,24 @@ Everything that needs a person, across every client, worst first, each with its 
 | `drift` | edited and republished in Clay since Gate B: the published snapshot isn't the one in `published.json` | `gw check` |
 | `spend` | recent runs average 1.5× or more of what the tests measured | `gw check` |
 | `quiet` | a scheduled trigger hasn't run for two of its periods | `gw check` |
-| `stopped` | a play is manual or blocked, its run died partway, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
+| `stopped` | a play is manual or blocked, its run died partway or was interrupted and nothing is running it, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |
 | `waiting` | questions, a gate, a suppression list or which client the idea is for wait on you | the play |
 | `stale` | a published play's role briefs predate a change to what they were written from | the briefs |
 
 `gw inbox` never calls Clay: the published-workflow kinds come from the last `gw check`, and the lines under the list say when that ran, which workflows were never checked and which couldn't be read. `--all` also lists acknowledged and snoozed items, with who hid them and why. `--line` prints one short summary for Herdr's tab bar (`gw: 1 broken · 2 waiting`), or nothing when nothing waits. `--json`: `[{key, kind, client, play, title, next, since, facts, detail}]`; with `--all`, hidden items carry `ack: {facts, reason, by, at, until}`.
 
+`--notify` sends the [notices](/guides/running-plays#notices-when-a-play-needs-you) that are due and lists nothing: run it from cron. Each play that waits or stopped gets one notice on this machine's desktop and one in Slack (when `GW_SLACK_WEBHOOK_URL` is set), then a reminder after 4 and after 24 hours. `gw run` and a play's Herdr tab send the first one themselves, and nothing is sent twice, however many `gw` processes run. Items you acknowledged or snoozed stay quiet, and so does a play that is running or whose approval is being applied. It covers plays only (`stopped` and `waiting`), not what `gw check` finds. With neither a desktop nor a Slack address it says so and exits `0`. It exits `1` when a notice didn't arrive, with the reason on stderr. `--json`: `{command, ok, channels, sent: [{play, channel}], failed: [{play, channel, error}]}`. It goes without `--all` and `--line`.
+
+`gw inbox --hook` is the Claude Code plugin's [line at session start](/guides/claude-code#plays-that-wait-for-you): hook JSON when plays wait, nothing otherwise, always exit `0`. It goes alone: with anything else (`gw inbox ack … --hook`) it is refused, and nothing is hidden.
+
 ### gw inbox ack, gw inbox snooze
 
 ```bash
-gw inbox ack <key> --reason "<why>"
-gw inbox snooze <key> --reason "<why>" [--for 3d]
+gw inbox ack <key> --reason "<why>" [--not-a-secret]
+gw inbox snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
 ```
 
-Hides one item (a damaged play can't be hidden: nobody can see what it needs) (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`) until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them.
+Hides one item (a damaged play can't be hidden: nobody can see what it needs) (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`) until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them. A reason that holds a password, key or login is refused and nothing is hidden ([`--not-a-secret`](#gw-answer)).
 
 ### gw check
 
@@ -702,7 +707,7 @@ gw answer <client>/<play> reading "<what it should be>"
 
 Answers Clarify's questions, one per command (`<Qn>` and `--defaults` together are refused). Answers are taken while Clarify waits on you, or after `gw stop` and before Gate A is approved; anywhere else they're refused, and while another process runs the play they fail with exit `4` (the answer would be lost). An answered question can be answered again while Clarify waits: the replaced answer stays in the question's `history` in `questions.json`. `-`, `default`, `skip`, `you decide` and `whatever you think` take the question's default and count as an answer nobody typed, so they trigger no follow-up round. `idk`, `not sure`, `?` and `ask the client` leave the question open and print one line to forward to the client. `same as last time` uses this client's earlier answer to the same question when there is exactly one, and quotes it. `--standing` marks your own answer as one that holds for every later play of the client: Gate B records it as precedent (the default can't be standing). A play stopped at Clarify and answered while stopped resumes with `gw retry`: it waits again only if questions are still open. After each answer it prints what's still open, for example `Recorded Q1. Still open: Q2, Q3`. The answer that closes the last question runs Research → Spec → Plan; add `--detach` to that one when the caller can't wait. `reading` corrects how the agent read your idea (what it makes, what starts it, where results go), while Clarify waits on you or at Gate A: Decompose runs again with your correction, so the deliverable, blueprint and destination are recomputed, and Clarify asks again with your answers kept. `yes`, `correct` or `looks right` confirms the reading and changes nothing. While Clarify waits you can also replace an answer nobody typed (an assumed default or the agent's own answer) with `gw answer <client>/<play> <Qn> "<answer>"`; at Gate A, reject back to Research with the answer on a `Qn:` line: `gw reject <client>/<play> --gate A --to research --comment "<Qn>: <answer>"`. Research, Spec and Plan run again on the new answer and the play stops at Gate A for a fresh review. (A plain Gate A rejection re-runs only Plan, so it can't change an answer the spec and contract were built on.) When you answered in your own words, the last answer runs Clarify again first to follow up on them, up to `maxClarifyRounds`.
 
-Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value, a client decision or the note on a read-only declaration holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done`, `client decide` and `client read-only`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
+Nothing is saved when an answer, a correction, a gate comment or reason, a stop comment, a to-do's value, a client decision or standard, the note on a read-only declaration, an inbox reason or a `resolve-call` note holds a password, API key, token or login. `--not-a-secret` works as it does on [`gw idea`](#gw-idea), on `gw answer`, `approve`, `reject`, `accept`, `reopen`, `stop`, `todo done`, `client decide`, `client standard`, `client standards --accept`, `client read-only`, `client resolve-call` and `inbox`: only for a word such as "password" with a value beside it, once you have read it, and never for a known key, a private key or a link with a login in it. When it lets a play's words through, the play's `events.jsonl` says so: who, when and which flag or answer, never the words.
 
 The refusal prints the command again with every word of yours left out: each `<the same …>` is a blank to fill in.
 
@@ -723,7 +728,7 @@ gw: Nothing was approved: "ship it monday" isn't a plain yes, and approving publ
 
 Gate A asks for everything at once. `gw show` lists it and ends with one command that answers all of it; if you leave something out, one refusal names all that is missing and prints the whole command again. Each table, duplicate field, saved audience and to-do that stops Build has a flag of its own, because a yes to the plan isn't a yes to those. An approval also accepts three things by itself, each listed under "Approving also accepts" and recorded in the signed decision: missing gold data, more new fields than the limit, and an audience cut with no records when the plan expected `0`. A standing `--approve` accepts none of them. The list also shows, under "Not asked", each decision the plan says you settled in Clarify, with your answer. When the plan names a risk that Build stops, or that nothing is sent or found (`risks` in `prereqs.json`), the review and the list start with it.
 
-When the plan has decisions for you or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A. Write one ruling per line, or put `;` between them, each starting with the number or key it answers: `1: …`, `1-4 as recommended`, `seed-scope: named` (a decision and an option by their names), `consent.eu: …`, an empty audience cut's name, or `all as recommended`. A function's or routine's decisions are answered the same way. An option for after go-live is taken as your answer and listed again at Gate B, while this version does what the plan recommends; one that needs a new plan, stops the play or waits is refused, with the command that does it. An answer that isn't an option's name or `as recommended` is shown back: `gw` prints what Build would be told and approves nothing until you add `--as-is`. Two more are shown back once: a plain yes, unless the plan says it means the option it recommends, and an option whose text could mean a no, a wait or a condition ("Send only after the lead has a verified email"), `as recommended` included. The command printed after any of these carries `--expect`, so it is refused if the plan changes before you run it. Two different answers to one question in the same comment (`1: no, stop here; 1: named`, `all as recommended; 2: weekly`) are refused, with `--as-is` too: `gw` quotes both and asks for one. The same answer twice is fine. Rulings are written to `feedback/gate-A-rulings-*.md`, and Build follows them. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a ruling that asks for a wait (`1: yes, once legal signs`) is refused without `--as-is`. A ruling that decides nothing (`1: ?`, `1: ask the client`) or is in a script `gw` can't read is refused with `--as-is` too, and the message names the question that still needs your decision. Every open decision needs its ruling: an approval that leaves one out is refused, with `--as-is` too, and `rest as recommended` takes the recommendation for the ones you didn't write. Where an older plan's file repeats a number or gives none, `gw show` lists the questions with the numbers to use.
+When the plan has decisions for you or a requirement is blocked, `--comment "<your rulings>"` is required at Gate A. Write one ruling per line, or put `;` between them, each starting with the number or key it answers: `1: …` (or `1 yes`, `1 - yes`, several on a line), `1-4 as recommended`, `seed-scope: named` (a decision and an option by their names), `consent.eu: …`, an empty audience cut's name, or `all as recommended` ("yes to all" and "go with your recommendations" are the same, and the approval lists what each one came to). A refusal names what is still open and gives an answer that works. A function's or routine's decisions are answered the same way. An option for after go-live is taken as your answer and listed again at Gate B, while this version does what the plan recommends; one that needs a new plan, stops the play or waits is refused, with the command that does it. An answer that isn't an option's name or `as recommended` is shown back: `gw` prints what Build would be told and approves nothing until you add `--as-is`. Two more are shown back once: a plain yes, unless the plan says it means the option it recommends, and an option whose text could mean a no, a wait or a condition ("Send only after the lead has a verified email"), `as recommended` included. The command printed after any of these carries `--expect`, so it is refused if the plan changes before you run it. Two different answers to one question in the same comment (`1: no, stop here; 1: named`, `all as recommended; 2: weekly`) are refused, with `--as-is` too: `gw` quotes both and asks for one. The same answer twice is fine. Rulings are written to `feedback/gate-A-rulings-*.md`, and Build follows them. A bare acknowledgement ("ok", "yes", "fine") is not a ruling, and a ruling that asks for a wait (`1: yes, once legal signs`) is refused without `--as-is`. A ruling that decides nothing (`1: ?`, `1: ask the client`) or is in a script `gw` can't read is refused with `--as-is` too, and the message names the question that still needs your decision. Every open decision needs its ruling: an approval that leaves one out is refused, with `--as-is` too, and `rest as recommended` takes the recommendation for the ones you didn't write. Where an older plan's file repeats a number or gives none, `gw show` lists the questions with the numbers to use.
 
 When an approval had more than a yes, it prints what became of the words, with the `gw stop` and `gw reopen` commands that would make them a change. `--json` has the same in `comment`: `standing` (`ruling`: Build follows it; `record`: it changes nothing), `text`, `message`, and `change` (the commands, in order).
 
@@ -985,7 +990,7 @@ gw test-data acme/lookalikes-01 run --rows wfts_1,wfts_2
 gw test-data acme/lookalikes-01 delete --rows wfts_2 --confirm
 ```
 
-Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file (Clay takes `recordId` rows only on an `audience_segment` or `audience_scheduled` trigger). For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
+Run this from your own shell when the play isn't running. You name the play, not a workflow: Greenware uses its own verified unpublished draft and refuses ambiguous or published workflows. Read row IDs with `gw clay workflows test-data list <workflow-id>`; use `--trigger <id>` if the draft has multiple test datasets. For `add`, use Clay's JSON array of `{"inputs":{…}}` or `{"recordId":123}` rows inline or in a file (Clay takes `recordId` rows only on an `audience_segment` or `audience_scheduled` trigger). Rows you add count as your own, so a test may run them through a step that writes; add only people and companies you know. For `delete` and `run`, pass explicit comma-separated row IDs. A draft run executes real steps, so inspect any outside writes first.
 
 `add --signal-event <file>` is how an `audience_signal` draft gets real test rows ([Running plays](/guides/running-plays#real-events-for-a-signal-trigger)): Clay won't take a `recordId` row there, and a signal has no rows of its own to seed. You don't have to: Greenware makes test events for the play. Add yours to test on events that really happened; with 3 or more (`minRealRowsPerAssertion`) Greenware makes none. The file (or `-` for stdin) holds one event or an array of 1 to 50, each `{"fields": {…}, "signal": {…}}` with an optional `"label"`, up to 100 KB. Greenware sends each as `{"inputs": {"fields": …, "signal": …}}`, to the draft's `audience_signal` trigger (`--trigger <id>` when it has two), and records the new row ids in the client's ledger under your username. Verify counts exactly those rows as real, although Clay lists them as `manual`, so add only events that happened. Rows added any other way, `--rows` included, don't count. It works after Build, with `add` only, and never from a stage session.
 

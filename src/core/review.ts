@@ -4,7 +4,7 @@ import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./cr
 import { type Factory, loadClient } from "./factory.ts";
 import { askLines, gateAList, riskLines } from "./gate-asks.ts";
 import { planRisks } from "./plan-risks.ts";
-import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
@@ -15,7 +15,7 @@ import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
 import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
-import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
+import { loadPrereqs, pendingBuildTodos, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
@@ -330,13 +330,25 @@ export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
   return later.length ? [{ text: "You chose these at Gate A for after go-live. This version doesn't do them:", tone: "heading" }, ...later.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
+/** Gate A of a play that went back to Plan by itself: why the person sees it again, and what they needn't say again. */
+function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
+  if (!play.replanned?.unseen) return [];
+  const waiver = keptWaiver(f, play);
+  const kept = [
+    ...(waiver ? [`no gold data (your reason: ${oneLine(waiver)})`] : []),
+    ...keptTodos(play, pendingBuildTodos(f, play)).map((k) => `you have seen the to-do ${k}`),
+    ...keptTables(f, play).map((u) => `the table use ${u}`),
+  ];
+  return [{ text: play.replanned.why, tone: "warn" }, ...(kept.length ? [{ text: `Kept from your earlier approval: ${kept.join("; ")}` }] : [])];
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([...riskLines(planRisks(playDir(f, play))), target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
+    return plainLines([...replannedLines(f, play), ...riskLines(planRisks(playDir(f, play))), target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];
@@ -420,6 +432,11 @@ export interface GateBReport {
   assertions: GateBAssertion[];
   counts: { passed: number; failed: number; unverified: number };
   realRecordsTested: number | null;
+  /** The tested rows that came from a CSV file: nobody can show that such a file is a person's own list. */
+  csvRows?: { rows: number; files: string[] };
+  /** The ones of a person's own test-rows file, and the ones copied from an earlier run. */
+  ownRows?: number;
+  runRows?: number;
   /** Tested rows that are a person's signal events (`gw test-data add --signal-event`): Clay lists them as manual, and Verify counts them as real. */
   signalEventRows?: string[];
   /** Tested rows that are events Greenware made (made-events.ts), in the engine's words: they never count as real records. */
@@ -454,6 +471,18 @@ export interface GateBReport {
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
+
+/** A file name an agent chose, so that it can't read as anything else: quoted, on one line, with no quotes or control characters of its own, and short. */
+const fileNamed = (name: string): string => {
+  const plain = [...oneLine(name).replace(/["'`\u2018-\u201f\u00ab\u00bb\u2039\u203a\uff02\uff07]/g, "")];
+  return `"${plain.slice(0, MAX_FILE_NAME).join("").trim()}${plain.length > MAX_FILE_NAME ? "…" : ""}"`;
+};
+const MAX_FILE_NAME = 60;
+
+const csvRowsLine = ({ rows, files }: { rows: number; files: string[] }): string =>
+  `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of ${files.length ? `${files.length === 1 ? "a CSV file" : `${files.length} CSV files`} that an agent named and uploaded (${files.slice(0, 3).map(fileNamed).join(", ")}${files.length > 3 ? `, and ${files.length - 3} more` : ""})` : "a CSV file that Greenware has no receipt for"}. Greenware can't show that it is a person's own list: check that you know ${rows === 1 ? "that row" : "those rows"}`;
+const ownRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a row" : "are rows"} of your own ${TEST_ROWS_DIR}/ CSV file, as you saved it`;
+const runRowsLine = (rows: number): string => `${rows} of the real records ${rows === 1 ? "is a copy of an earlier run" : "are copies of earlier runs"}. Clay doesn't say what ${rows === 1 ? "that run was" : "those runs were"} started on, so ${rows === 1 ? "it" : "they"} may hold data somebody typed: check that you know ${rows === 1 ? "that row" : "those rows"}`;
 
 const STATUS_WORDS = /\b(passed|failed|unverified)\b/gi;
 
@@ -540,6 +569,9 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     }),
     counts: { passed: assertions.filter((x) => x.status === "passed").length, failed: assertions.filter((x) => x.status === "failed").length, unverified: assertions.filter((x) => x.status === "unverified").length },
     realRecordsTested: verification.value?.realRecordsTested ?? null,
+    ...(verification.value?.csvRows ? { csvRows: verification.value.csvRows } : {}),
+    ...(verification.value?.ownRows ? { ownRows: verification.value.ownRows } : {}),
+    ...(verification.value?.runRows ? { runRows: verification.value.runRows } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
@@ -584,6 +616,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {
     lines.push({ text: `Verification (verification.json): ${r.counts.passed} passed · ${r.counts.failed} failed · ${r.counts.unverified} unverified${r.realRecordsTested !== null ? ` · ${r.realRecordsTested} real record${r.realRecordsTested === 1 ? "" : "s"} tested` : ""}`, tone: "heading" });
+    if (r.csvRows) lines.push({ text: `  ${csvRowsLine(r.csvRows)}`, tone: "warn" });
+    if (r.runRows) lines.push({ text: `  ${runRowsLine(r.runRows)}`, tone: "warn" });
+    if (r.ownRows) lines.push({ text: `  ${ownRowsLine(r.ownRows)}` });
     if (r.signalEventRows) lines.push({ text: `  ${r.signalEventRows.length} tested row${r.signalEventRows.length === 1 ? " is a signal event" : "s are signal events"} a person added (Clay lists them as manual): ${r.signalEventRows.join(", ")}`, tone: "warn" });
     if (r.madeEvents) lines.push({ text: `  ${r.madeEvents.text}. They show what the workflow does with such an event; nobody observed one. They aren't counted as real records.` });
     if (r.madeEventsNote) lines.push({ text: `  ${r.madeEventsNote.text}`, tone: r.madeEventsNote.fix ? "warn" : undefined });

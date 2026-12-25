@@ -3,11 +3,11 @@
  * again before Clay runs one, and a write it can't rule out keeps real people out of the test.
  */
 import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../src/clay/clayx.ts";
+import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
+import { clearFaults, injectFault, loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -20,7 +20,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
-import { readLedger } from "../src/core/ledger.ts";
+import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { readToDeclare } from "../src/core/declarations.ts";
 import { declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -275,9 +275,11 @@ describe("what Build must hold off", () => {
   test("with no go-live edit that opens a gate, the message gives a person's command instead of a gate that would never open", () => {
     const d = draft({ "Create AE task": TASK });
     for (const edits of [[], golive('"Find companies" tools.0.inputMappingConfig.limit.value: 25 → 50')]) {
-      expect(errors(d, false, edits)).toEqual([expect.stringContaining('Build can\'t settle this one: golive.md changes nothing that would turn "Create AE task" on after Gate B')]);
+      expect(errors(d, false, edits)).toEqual([expect.stringContaining('golive.md changes nothing that would turn "Create AE task" on after Gate B, and only Plan writes golive.md, so Build can\'t settle this. A person runs: ')]);
       expect(errors(d, false, edits)[0]).toMatch(/gw reopen acme\/[\w-]+ --gate A --comment "/);
     }
+    // The person pastes it into a shell, and the agent names the step.
+    expect(errors(draft({ 'x"; rm -rf ~; `id` $(id)!': TASK }), false, [])[0]).toMatch(/--comment "hold [^"\\`$!]+ off until go-live, with an edit in golive\.md"$/);
   });
 
   // fixtures/plays/inbound-routing: "off" stands in the rule itself, a step always says "live", and golive.md changes the rule.
@@ -988,5 +990,114 @@ describe("a play that listens to no signal", () => {
     expect(refused(step(table)).code).toBe("made_event_write");
     declareReadOnly(t.f, "acme", "t_suppress", { play: "step", read: asPerson });
     expect(step(table).exitCode).toBe(0);
+  });
+
+  // Security review of #340: a step test that reused a run of a typed row was never looked at.
+  describe("a step test on a finished run holds that run's data", () => {
+    const started = (r: { stderr: string; json?: unknown }) => {
+      expect(r.stderr).toBe("");
+      return (r.json as { runId?: string }).runId ?? extractTestRuns(r.json)[0]!.runId;
+    };
+    /** A draft that writes nothing, a run on it, and only then the two steps that write. */
+    async function reused(id: string) {
+      const x = await lookalikes(id);
+      declareReadOnly(t.f, "acme", "t_suppress", { play: id, read: asPerson });
+      const add = (body: (from: string) => string) => twin(["workflows", "nodes", "create", x.wf, "--input", body(x.first())]).nodeId as string;
+      const settle = (run: string) => (verifyCall(x.play, ["workflows", "runs", "get", run, "--wait", "5"]), run);
+      const step = (node: string, ...how: string[]) => verifyCall(x.play, ["workflows", "nodes", "test", x.wf, node, ...how]);
+      return { ...x, add, step, ran: (row: string) => settle(started(x.run(row))), again: (...how: string[]) => settle(started(step(x.first(), ...how))) };
+    }
+
+    test("a row an agent typed: the task isn't created and nothing is saved to Audiences, as with the row itself", async () => {
+      const x = await reused("reused");
+      const row = x.type({ domain: "typed.example" });
+      const run = x.ran(row);
+      const task = x.add(CRM);
+      const save = x.add(WRITE);
+      expect(refused(x.run(row)).code).toBe("made_event_write");
+      for (const node of [task, save]) {
+        expect(refused(x.step(node, "--inputs", '{"domain":"typed.example"}')).message).toContain("The inputs were typed for this test");
+        for (const more of [[], ["--from-here"]]) {
+          const r = refused(x.step(node, "--source-run", run, ...more));
+          if (!more.length || r.code !== "downstream_writes_outside") expect(r).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${run}) holds a row that an agent typed`) });
+        }
+      }
+      // A step that only reads goes on testing on it.
+      expect(x.step(x.first(), "--source-run", run).stderr).toBe("");
+    });
+
+    test("a run started with typed inputs, and one that reused such a run, however far back", async () => {
+      const x = await reused("chain");
+      const typed = x.again("--inputs", '{"domain":"typed.example"}');
+      const second = x.again("--source-run", typed);
+      const third = x.again(`--source-run=${second}`);
+      const fromRow = x.again("--source-run", x.ran(x.type({ domain: "typed.example" })));
+      const save = x.add(WRITE);
+      for (const run of [typed, second, third]) expect(refused(x.step(save, "--source-run", run))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`The run it reuses (${typed}) was started with typed inputs`) });
+      expect(refused(x.step(save, "--source-run", fromRow)).message).toContain("holds a row that an agent typed");
+    });
+
+    test("a run Greenware has no record of: started in Clay, or by another play", async () => {
+      const x = await reused("unknown");
+      const row = x.type({ domain: "typed.example" });
+      const id = extractTestRuns(twin(["workflows", "test-data", "run", x.wf, "--rows", row]))[0]!.runId;
+      // Reading it isn't a record of who started it.
+      verifyCall(x.play, ["workflows", "runs", "get", id, "--wait", "5"]);
+      verifyCall(x.play, ["workflows", "runs", "list", x.wf]);
+      expect(refused(x.step(x.add(WRITE), "--source-run", id))).toMatchObject({ code: "made_event_write", message: expect.stringContaining(`Greenware has no record of what the run it reuses (${id}) ran on`) });
+    });
+
+    test("a real record's run and a person's own row go on as before, also through a run that reused one; a failed read of the rows is asked again", async () => {
+      const x = await reused("real");
+      const seeded = (twin(["workflows", "test-data", "seed", x.wf]).data as { id: string; origin: string }[]).find((r) => r.origin === "record")!.id;
+      const mine = (manageTestData(t.f, x.play, { operation: "add", rows: JSON.stringify([{ inputs: { domain: "mine.example" } }]), confirmed: false }).json as { data: { id: string }[] }).data[0]!.id;
+      const runs = [seeded, mine].map(x.ran);
+      runs.push(x.again("--source-run", runs[0]!));
+      const save = x.add(WRITE);
+      const task = x.add(CRM);
+      for (const run of runs) {
+        expect(x.step(save, "--source-run", run).stderr).toBe("");
+        // Whatever else refuses it, it isn't that the data was invented.
+        expect(x.step(task, "--source-run", run).stderr).not.toContain("made_event_write");
+      }
+      // The typed inputs win over the real run they are sent with.
+      expect(refused(x.step(save, "--source-run", runs[0]!, "--inputs", '{"domain":"typed.example"}')).message).toContain("The inputs were typed for this test");
+      injectFault(t.f.root, { command: "workflows test-data list", kind: "error", exitCode: 2, code: "bad", message: "no", times: 1 });
+      expect(refused(x.step(save, "--source-run", runs[0]!)).code).toBe("made_event_unverifiable");
+      clearFaults(t.f.root);
+      expect(x.step(save, "--source-run", runs[0]!).stderr).toBe("");
+    });
+
+    test("a step test Clay held: approving it is judged the same, by an agent and by a person", async () => {
+      const x = await reused("held-step");
+      const real = x.ran((twin(["workflows", "test-data", "seed", x.wf]).data as { id: string; origin: string }[]).find((r) => r.origin === "record")!.id);
+      const typed = x.ran(x.type({ domain: "typed.example" }));
+      const save = x.add(WRITE);
+      const read = (args: string[]) => verifyCall(x.play, args).json;
+      const judge = (sourceRun: string | undefined, human: boolean, command = "approvals approve") => madeEventRefusal(t.f, x.play, { command, workflowId: x.wf, nodeId: save, ...(sourceRun ? { sourceRun } : {}), fromHere: true, human }, read);
+      for (const human of [false, true]) {
+        expect(judge(typed, human)).toMatchObject({ code: "made_event_write", retryable: false });
+        expect(judge("wfr_elsewhere", human)).toMatchObject({ code: "made_event_write" });
+        // Clay's request says neither what was typed nor which run it reuses.
+        expect(judge(undefined, human)).toMatchObject({ code: "made_event_write" });
+      }
+      // A person's own test of a step is their call.
+      expect(judge(typed, true, "workflows nodes test")).toBeNull();
+      // Through Clay itself: the request was made while the step only read, and the draft has changed since.
+      const hold = (id: string, run: string) => {
+        const config = loadTwinConfig(t.f.root);
+        config.requests[id] = { args: ["workflows", "nodes", "test", x.wf, save, "--source-run", run], cwd: t.f.root, action: "workflows.nodes.test", workflowId: x.wf, decision: null };
+        saveTwinConfig(t.f.root, config);
+        // What gw keeps when Clay holds a call: an approval runs that one.
+        appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: new Date().toISOString(), play: `acme/${x.play.id}`, stage: "build", mode: "twin", args: config.requests[id]!.args, class: "spend", exitCode: 1, denied: null, heldRequest: id })}\n`);
+        return id;
+      };
+      const approve = (id: string) => clayx(["approvals", "approve", id], { factory: t.f, client: loadClient(t.f, "acme"), play: x.play, stage: "build", mode: "twin" });
+      expect(refused(approve(hold("aar_typed", typed)))).toMatchObject({ code: "made_event_write", message: expect.stringContaining("holds a row that an agent typed") });
+      expect(loadTwinConfig(t.f.root).requests.aar_typed!.decision).toBeNull();
+      expect(approve(hold("aar_real", real)).stderr).toBe("");
+      // A held run of the whole draft that reuses another run names no row.
+      expect(madeEventRefusal(t.f, x.play, { command: "approvals approve", workflowId: x.wf, sourceRun: typed, fromHere: true, human: false }, read)).toMatchObject({ code: "made_event_write" });
+    });
   });
 });

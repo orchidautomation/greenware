@@ -75,10 +75,20 @@ Then gw retry acme/news-lookalikes-01.
 
 Reading those files, copying them elsewhere and running `gw` are allowed. The hook ships with the plugin, so every session is guarded once the plugin is installed; it needs `bun` (installed with `gw`) and allows everything if bun is missing or the hook fails. The shell check covers the usual ways to write a file, not every one, so the engine's own error is the second line: a play stops with `setup.json failed signature verification (edited by hand?)` and says how to undo it. Stage agents get the same protection from their own deny rules (see [the security model](/reference/security)).
 
+## Plays that wait for you
+
+When a session starts and plays wait for you, the plugin shows one line, in any folder:
+
+```txt
+Greenware: 2 plays are waiting for you, the longest for 3 days. To see them: gw inbox
+```
+
+It reads the factory the session is in, or the one `gw` remembers. It says nothing when no play waits, inside stage agent sessions, or when `gw` can't read the factory. It makes no request, and a session never fails on it. See also [notices](/guides/running-plays#notices-when-a-play-needs-you), which reach you without a session.
+
 ## Update notices
 
 :::note[New in v0.8.0]
 The update hook arrived in v0.8.0.
 :::
 
-The plugin has a SessionStart hook. When a newer Greenware release is out, Claude learns about it at the start of a session and offers to run `gw upgrade` for you. It stays silent when you're up to date, inside stage agent sessions, and with `GW_NO_UPDATE_CHECK=1`.
+The plugin also checks for updates at session start. When a newer Greenware release is out, Claude learns about it at the start of a session and offers to run `gw upgrade` for you. It stays silent when you're up to date, inside stage agent sessions, and with `GW_NO_UPDATE_CHECK=1`.

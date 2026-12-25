@@ -225,7 +225,7 @@ test("as-is: it waives nothing else, and goes only with an approval", async () =
   writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), "# Needs a ruling\n\n1. Which AE field routes the lead?\n");
   const said = refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: REMARK }));
   // The words answer nothing that is open, so the command to approve with them asks for the ruling as well.
-  expect(said).toContain(`gw approve acme/p-01 --gate A --comment "${REMARK}; 1: <your ruling>" --as-is.`);
+  expect(said).toContain(`gw approve acme/p-01 --gate A --comment "1: <your ruling>". It leaves out "${REMARK}".`);
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: `${REMARK}; 1: <your ruling>`, asIs: true }))).toContain("question 1 still needs your decision");
   for (const comment of [REMARK, undefined]) expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, asIs: true }))).toContain("Gate A has decisions only you can make");
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment: "only US", asIs: true }))).toContain("--as-is approves what the gate shows");
@@ -337,6 +337,8 @@ test("rulings: every short way to finish works, one ruling for each question, an
     ["1) yes 2) no 3) weekly", "1) yes\n2) no\n3) weekly"],
     ["1 & 3 as recommended, 2: no", "1 & 3 as recommended\n2: no"],
     ["1. yes, 2) no, 3: weekly", "1. yes\n2) no\n3: weekly"],
+    ["1. yes 2. no 3. weekly", "1. yes\n2. no\n3. weekly"],
+    ["1 yes, 2 no, 3 weekly", "1: yes\n2: no\n3: weekly"],
     ["1: seed AE. 2: 65. 3: no", "1: seed AE.\n2: 65.\n3: no"],
     // The same answer twice is one, and so is a yes to a recommendation that is a yes.
     ["1: no; 1: No.; rest as recommended", "1: No.\nrest as recommended"],
@@ -352,12 +354,12 @@ test("rulings: every short way to finish works, one ruling for each question, an
   }
   await atGateA();
   ask(THREE);
-  expect(refusal(() => sayA("Q1: yes; 2: no; 3: no"))).toContain('"Q1: yes" isn\'t a plain yes or a ruling');
+  expect(refusal(() => sayA("Q1: yes; 2: no; 3: no"))).toContain('"Q1: yes" starts with a number that no open decision has (they are 1, 2, 3)');
   // Undecided anywhere on the line.
   for (const comment of ["1: ?, 2: yes, 3: no", "1: 🛑, 2: yes, 3: no", "1: -, 2: yes, 3: no", "1: ? 2: yes, 3: no", "1: ?, 7: yes; 2: yes; 3: no"]) expect([comment, refusal(() => sayA(comment))]).toEqual([comment, expect.stringContaining("question 1 still needs your decision")]);
   expect(refusal(() => sayA("1: yes, 2: 👎, 3: no"))).toContain("question 2 still needs your decision");
   // Either could be meant, so neither is guessed.
-  for (const comment of ["1. yes 2. no 3. no", "1. cap at 2. Then weekly"]) expect(refusal(() => sayA(comment))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
+  expect(refusal(() => sayA("1. cap at 2. Then weekly"))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
   expect(refusal(() => sayA("1: cap at 2. Then weekly"))).toContain('--comment "1: cap at 2. Then weekly; rest as recommended"');
   // Two answers to one question: neither is taken, and "all" answers each of them.
   for (const [comment, first, second, command] of [
@@ -495,7 +497,7 @@ test("as-is: a ruling names what it answers; the other lines are refused, or sta
   // Only the line that isn't a ruling is named, and the command keeps the rest.
   const mixed = refusal(() => approve("1: owner\nBob wants a copy"));
   expect(mixed).toStartWith(`Nothing was approved: "Bob wants a copy" isn't a plain yes or a ruling that starts with the number or key of an open decision`);
-  expect(mixed).toContain(`gw approve ${NAME} --gate A --comment "1: owner; Bob wants a copy; rest as recommended" --as-is`);
+  expect(mixed).toContain(`gw approve ${NAME} --gate A --comment "1: owner; rest as recommended". It leaves out "Bob wants a copy".`);
   expect(refusal(() => approve("1: wait for enrichment before routing"))).toContain("asks for a wait, which an approval can't keep");
   const said: string[] = [];
   approve("1: wait for enrichment before routing; 2: no; Q1 = US\nconsent.eu: eGift only\nBob wants a copy", true, said);

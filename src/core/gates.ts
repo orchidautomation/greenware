@@ -476,11 +476,16 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
     })),
     ...[...questions, ...inSpec].map((q) => {
       const titled = blocked.filter((b) => b.by === q);
-      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+      const printed = titleName(q.question);
+      const only = printed && !titled.length && canName(printed) && [...questions, ...inSpec].filter((x) => titleName(x.question)?.toLowerCase() === printed.toLowerCase()).length === 1;
+      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined, ...(only ? { keys: [printed] } : {}) };
     }),
     ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
   ];
 }
+
+/** The name a question's text starts with, where the planner gave it one: `icp-or-wins: Seed from …`. */
+const titleName = (question: string): string | null => /^["'`*]*([a-z][a-z0-9]*(?:[-_.][a-z0-9]+)+)["'`*]*\s*(?::|\s[-–—]\s|$)/i.exec(question)?.[1] ?? null;
 
 /** What a ruling on a requirements.json nobody can read starts with. */
 const UNREADABLE = "requirements.json";
@@ -787,7 +792,7 @@ interface Unsettled {
   name: string;
   /** The open decisions that is. */
   names: string[];
-  why: "open" | "script" | "stop" | "clock" | "joined" | "both" | "none" | "against" | "elsewhere";
+  why: "open" | "script" | "stop" | "clock" | "joined" | "both" | "none" | "against" | "elsewhere" | "amount" | "yes";
   /** For `elsewhere`: the option it names, which approving this version can't give. */
   option?: DecisionOption;
   /** For `both`: the answers that differ, as typed. `line` is the first of them. */
@@ -806,10 +811,41 @@ const IDS = new RegExp(ID, "gi");
 /** `consent.eu: …`, `audseg_x: …`. */
 const KEYED = new RegExp(String.raw`^([a-z][\w-]*(?:[._][\w-]+)+)${ANSWER}`, "i");
 const NAMED = new RegExp(`^${ANSWER}`, "i");
-/** `all as recommended`, `rest as recommended`: every open decision with no ruling of its own. */
-const THE_REST = /^(?:yes,? )?(?:and )?(?:the )?(?:(?:all|rest|others|(?:all )?the rest|everything(?: else)?)(?: is| are|:)? (?:as )?recommended|as recommended)\.?$/i;
-/** Takes every recommendation only where each one is a yes; otherwise it could mean either. */
-const YES_TO_ALL = /^yes,? to (?:all|everything|all of (?:them|it))[.!]?$/i;
+const COUNT = "two|three|four|five|six|seven|eight|nine|ten|\\d{1,2}";
+const THE_OTHERS = String.raw`(?:the |all the )?(?:rest|others|other (?:ones|${COUNT}))|everything else`;
+/** `all as recommended`, `go with your recommendations`: every open decision; `rest as recommended`: each with no ruling of its own. */
+const THE_REST = new RegExp(
+  String.raw`^(?:(?:yes|yep|yeah|ok|okay|sure)\b[,.!]? )?(?:and )?(?:the )?(?:` +
+    String.raw`(?:all|rest|others|(?:all )?the rest|everything(?: else)?)(?: is| are|:)? (?:as )?(?:you )?recommend(?:ed)?|as (?:you )?recommend(?:ed)?|` +
+    String.raw`(?:(?:i(?:'ll|’ll| will)?|let's|let’s|please|just) )?(?:go(?:ing)? with|use|take|accept|follow|keep) (?:all )?(?:(?:of )?(?:your|the|the planner's|the planner’s|its|their) )?(?:recommendations|recommended (?:ones|answers|options)|what (?:you|it|the planner) recommend(?:ed|s)?)(?: (?:for|on) (?:all(?: of them)?|everything|(?:${THE_OTHERS})|all (?:${COUNT})))?|` +
+    String.raw`(?:your|the) recommendations(?: are (?:good|fine))?` +
+  String.raw`)[.!]?$`, "i");
+/** `yes to all`, `yes to all three`, `yes to the rest`: the recommendation of each, but for one a yes could say the opposite of. */
+const YES_TO_ALL = new RegExp(String.raw`^(?:yes|yep|yeah|ok|okay)[,:]? (?:to|for|on) (?:(?:all|both|each|every one|everything)(?: of (?:them|it|these|those|the above))?|(?:all|all of the|all of your) (?:${COUNT})(?: of (?:them|these|those))?|all (?:the |your )?(?:questions|decisions|rulings|recommendations)|every (?:question|decision)|${THE_OTHERS})[.!]?$`, "i");
+const NUMBER_WORDS = ["both", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+/** How many decisions "yes to all three" says there are: one that is off means another list than this one. */
+function countIn(text: string): number | null {
+  const m = new RegExp(`\\b(?:all(?: of (?:the|your))? (${COUNT})|(both))\\b`, "i").exec(text);
+  const word = (m?.[1] ?? m?.[2])?.toLowerCase();
+  if (!word) return null;
+  return /^\d/.test(word) ? Number(word) : Math.max(2, NUMBER_WORDS.indexOf(word) + 1);
+}
+/** "Approve it." after the answers, or before them: the approval itself, and no part of an answer. */
+const APPROVES = String.raw`(?:please )?(?:i )?(?:approved?|go ahead|ship it|do it)(?: it| this| the plan| please)?`;
+const APPROVED_AFTER = new RegExp(String.raw`(?:(?<=[.,!?)])\s*|\s+[-–—]\s+)(?:(?:and|so|then) )?${APPROVES}[.!]*$`, "i");
+const APPROVED_FIRST = new RegExp(String.raw`^(?:(?:yes|ok|okay|sure|looks good|lgtm)[,.!:]? )?${APPROVES}\s*[.,!:–—-]+\s+(?=\S)`, "i");
+/** A whole line that only approves. Beside rulings it adds nothing, and it is no ruling itself. */
+const onlyApproves = (text: string): boolean => isYes(text) || new RegExp(`^${APPROVES}[.!]*$`, "i").test(text);
+
+/** A number a person can type in front of an answer with nothing after it: `1 yes`, `Q2 - no`, `1 and 2 yes`. */
+const PLAIN_ID = String.raw`(?:(?:question|decision|ruling)s?\s+|#)?[qu]?\d{1,3}(?![\d:.%]?\d)`;
+const PLAIN = new RegExp(String.raw`^(${PLAIN_ID}(?:\s*(?:[-–,&]|\band\b|\bto\b)\s*${PLAIN_ID})*)(?:(\s+[-–—>→]+\s*|\s*[-–—→]+\s+|\s*,\s+|\s+is\s+|[.)–—-]+(?=\p{L}))|\s+)(?=\S)(.+)$`, "iu");
+/** An answer that is one whatever stands before it, whole up to the next one. */
+const CLEAR = /^(?:yes|yep|yeah|no|nope|ok|okay|sure|agreed|(?:as )?(?:you )?recommend(?:ed)?)(?=\s*(?:$|[.,;!]|\s(?:and\s+)?(?:(?:question|decision|ruling)\s+|#)?[qu]?\d))/i;
+/** "2 weeks", "3 of them", "10 per day": the number counts something, or may, so gw doesn't take it for a question's. */
+const COUNTED = /^(?:\d|[%x×+]|(?:of|or|and|more|less|fewer|other|others|extra|additional|new|different|separate|named|times|per|out|percent|pct|k|m|am|pm|st|nd|rd|th|day|week|month|year|hour|hr|minute|min|second|sec|quarter|credit|dollar|usd|row|lead|contact|person|people|account|company|email|mail|touch|step|message|seat|user|rep|ae|sdr|list|record|test|run|try|retry|field|table|column|click|way|time|thing|point|item|question|decision)\b)/i;
+const PLURAL = /^(?!(?:yes|this|always|plus|is|was|has|does|unless|across|business|us|as|its|sales|ours|theirs|yours|status|process)\b)[a-z]{2,}s\b/;
+const counted = (answer: string): boolean => COUNTED.test(answer) || PLURAL.test(answer);
 /** `10:00 Monday`, `1:25`: a time, or an answer typed without its space. gw doesn't guess which. */
 const CLOCK = /^\d{1,2}:[0-5]\d(?!\d)/;
 /** A word before a number that points at it ("see 2", "same as 1"), so the number doesn't start an answer. */
@@ -817,8 +853,17 @@ const POINTS = /\b(?:see|as|like|than|to|at|of|for|per|from|under|with|in|questi
 
 /** What a ruling on it can start with besides a number: a key, a cut's name, the plan's own id. */
 const keysOf = (d: OpenDecision): string[] => [...(isNumberName(d.name) ? [] : [d.name]), ...(d.keys ?? [])];
+/** What a key can be followed by when nobody typed a colon: `icp-or-wins - yes`, `icp-or-wins yes`. */
+const afterKey = (text: string, key: string): string | null => {
+  if (text.slice(0, key.length).toLowerCase() !== key.toLowerCase()) return null;
+  const rest = text.slice(key.length);
+  const said = NAMED.exec(rest);
+  if (said) return said[1] ?? said[2]!;
+  const m = /^["'`*)]*(\s+[-–—>→]+\s+|\s*,\s+|\s+is\s+|\s+)(\S.*)$/i.exec(rest);
+  return m && (/[-–—→]/.test(m[1]!) || CLEAR.test(m[2]!)) ? m[2]! : null;
+};
 /** Takes the recommendation of a decision the plan holds as data, by saying so. */
-const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?recommended$/i.test(bare(answer));
+const asRecommended = (answer: string): boolean => /^(?:yes\W+)?(?:as )?(?:you )?recommend(?:ed)?$/i.test(bare(answer));
 const plainYes = (answer: string): boolean => isYes(answer) || isYes(bare(answer));
 
 /**
@@ -868,6 +913,88 @@ const idsIn = (text: string) => (text.replace(/\b(?:question|decision|ruling|and
  * a number inside brackets, or one a word points at ("no (see 2)", "same as 2"): that is part of the ruling.
  */
 function answersIn(line: string, open: OpenDecision[]): string[] {
+  // Only next to an answer: "Approve it. Only US" stays one line, and is refused as one.
+  const middle = line.replace(APPROVED_FIRST, "");
+  const core = middle.replace(APPROVED_AFTER, "");
+  const parts = core && core !== line ? answersOf(core, open) : [];
+  return parts.length && parts.every((p) => isAnswer(p, open)) ? parts : middle !== line && isAnswer(middle, open) ? answersOf(middle, open) : answersOf(line, open);
+}
+const isAnswer = (text: string, open: OpenDecision[]): boolean => THE_REST.test(text) || YES_TO_ALL.test(text) || numberedAs(text) !== null || open.some((d) => keysOf(d).some((key) => afterKey(text, key) !== null));
+
+/** An open decision's printed name in front of its answer. */
+function keyedAs(text: string, open: OpenDecision[]): { ids: string; answer: string; sure: true } | null {
+  for (const d of open) for (const key of keysOf(d)) {
+    const answer = afterKey(text, key);
+    if (answer !== null) return { ids: text.slice(0, key.length), answer, sure: true };
+  }
+  return null;
+}
+
+/** `1 yes`, `1 - yes`: the numbers of open decisions, and what follows them. `sure`: it is an answer whatever the number could count. */
+function plainAnswer(text: string, open: OpenDecision[]): { ids: string; answer: string; sure: boolean } | null {
+  const m = PLAIN.exec(text);
+  if (!m || numberedAs(text)) return null;
+  const about = idsIn(m[1]!).map((id) => open.find((d) => d.name === id));
+  if (!about.length || about.some((d) => !d)) return null;
+  const answer = m[3]!;
+  const spaced = m[2] !== undefined && /\s/.test(m[2]);
+  // "2-way", "3-day": one word, unless what follows is an answer by itself.
+  if (m[2] !== undefined && !spaced && !CLEAR.test(answer)) return null;
+  return { ids: m[1]!, answer, sure: CLEAR.test(answer) || plainYes(answer) || !counted(answer) || about.some((d) => d!.options && optionNamed(d!.options, answer)) };
+}
+
+/** One line's answers, and each of them with its number and a colon where it was typed without: every check after this reads the one form. */
+function answersOf(line: string, open: OpenDecision[]): string[] {
+  const cut = (text: string): string[] => {
+    const parts: string[] = [];
+    let rest = text;
+    for (;;) {
+      const next = nextPlain(rest, open);
+      if (next === null) return [...parts, rest];
+      parts.push(rest.slice(0, next).trim().replace(/(?:[,/&–-]|\band)$/i, "").trim());
+      rest = rest.slice(next).trim();
+    }
+  };
+  return splitAnswers(line, open).flatMap(cut).map((text) => {
+    const plain = plainAnswer(text, open) ?? (KEYED.test(text) ? null : keyedAs(text, open));
+    return plain?.sure ? `${plain.ids}: ${plain.answer.replace(/(?<=[^.])\.$/, "")}` : text;
+  });
+}
+
+/** Where the next answer typed without a colon starts in a text that starts with one; null when it has no other. */
+function nextPlain(text: string, open: OpenDecision[]): number | null {
+  const first = plainAnswer(text, open);
+  if (!first && numberedAs(text) === null && !open.some((d) => keysOf(d).some((key) => afterKey(text, key) !== null))) return null;
+  const all = new RegExp(String.raw`(?<=[\s,.;!?)])(?:and\s+)?(?=${PLAIN_ID}(?:\s|\s*[-–—,→&]|[.)]\s))`, "gi");
+  // A printed name starts an answer wherever a clear one follows it.
+  const named = [...text.matchAll(/(?<=[\s,.;!?)])(?:and\s+)?(?=[a-z])/gi)].filter((m) => {
+    const said = m.index && keyedAs(text.slice(m.index + m[0].length), open);
+    return said && CLEAR.test(said.answer) && !/[(\[][^)\]]*$/.test(text.slice(0, m.index));
+  });
+  for (const m of [...text.matchAll(all), ...named].sort((a, b) => a.index - b.index)) {
+    if (!m.index) continue;
+    if (named.includes(m)) return m.index + m[0].length;
+    const said = text.slice(0, m.index);
+    const at = m.index + m[0].length;
+    const tail = text.slice(at);
+    const listed = numberedAs(tail);
+    // "1. yes 2. no": the full stop reads as a number's only behind a whole answer.
+    const next = plainAnswer(tail, open) ?? (listed && open.some((d) => d.name === numberName(listed.ids)) ? { answer: listed.answer, sure: false } : null);
+    if (!next || POINTS.test(said) || /[(\[][^)\]]*$/.test(said)) continue;
+    // The number of the answer it would follow, in a list or a range of them, starts nothing.
+    if (new RegExp(String.raw`^${PLAIN_ID}(?:\s*(?:[-–,&]|\band\b|\bto\b)\s*${PLAIN_ID})*\s*(?:[-–,&]|\band\b|\bto\b)?\s*$`, "i").test(said)) continue;
+    const so = said.trim().replace(/(?:[,/&–-]|\band)$/i, "").trim();
+    const before = plainAnswer(so, open)?.answer ?? numberedAs(so)?.answer ?? keyedAs(so, open)?.answer ?? "";
+    const stopped = /[,.;!?]\s*$/.test(said);
+    // After a full stop or a comma, or a whole answer, a number starts the next one; in the middle of words only a clear answer does.
+    if (CLEAR.test(next.answer) ? /[.,;!?]\s*$/.test(said) || isWhole(before) || /^(?:yes|yep|yeah)\b/i.test(next.answer) : (next.sure && stopped && first) || ((next.sure || listed) && isWhole(before))) return at;
+  }
+  return null;
+}
+const isWhole = (answer: string): boolean => plainYes(answer) || asRecommended(answer) || /^(?:no|nope)[.!]?$/i.test(answer.trim());
+
+/** One line where its answers are typed with their colons, brackets or full stops. */
+function splitAnswers(line: string, open: OpenDecision[]): string[] {
   const exact = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const names = open.flatMap((d) => [...(isNumberName(d.name) ? [d.name.replace(/\d+/g, "0*$&")] : []), ...keysOf(d).map(exact)]).sort((a, b) => b.length - a.length);
   const name = names.length ? `(?:${names.join("|")})` : "(?!)";
@@ -886,11 +1013,20 @@ function answersIn(line: string, open: OpenDecision[]): string[] {
     parts.push(before);
     from = m.index;
   }
-  return [...parts, line.slice(from).trim()];
+  // "1: drop, go with your recommendations for the rest": the last one names no number.
+  const last = line.slice(from).trim();
+  for (const m of last.matchAll(/[,.!]\s+(?:and\s+)?|\s+and\s+/gi)) {
+    const [so, then] = [last.slice(0, m.index).trim(), last.slice(m.index + m[0].length)];
+    if (REST_ONLY.test(then) && (THE_REST.test(then) || YES_TO_ALL.test(then)) && (startsAnswer(so) || plainAnswer(so, open))) return [...parts, so, then];
+  }
+  return [...parts, last];
 }
 
-/** A question whose own words recommend something: "yes to all" could mean either answer, so it settles nothing. */
+/** A question whose own words recommend something: a "yes" to it could mean either answer. */
 const RECOMMENDS = /\b(?:recommend|suggest)/i;
+const SAYS_NO = /^\W*(?:no|nope|none|not|never|do not|don\W?t)\b/i;
+/** Whether "yes to all" could say the opposite of its recommendation: it recommends a no, or the plan says a yes is another option. */
+const yesCouldBeEither = (d: OpenDecision): boolean => Boolean(d.options?.some((o) => o.yes && !o.recommended)) || (d.options ? RECOMMENDS.test(d.question) : false) || SAYS_NO.test(d.recommendation ?? "");
 
 /** What a typed text names that is open, and what it says about it; null when it names nothing open. No label: `all as recommended`, or the rest. */
 interface Said { label: string; names: string[]; answer: string }
@@ -909,11 +1045,14 @@ function readerOf(state: PlayState, pending: PendingRulings, open: OpenDecision[
     return [...new Set(names)];
   };
   return (text) => {
-    if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || (/^yes\b/i.test(d.recommendation ?? "") && !(d.options && RECOMMENDS.test(d.question))))))) return { label: "", names: [], answer: text };
+    if (open.length && (THE_REST.test(text) || YES_TO_ALL.test(text))) {
+      const count = countIn(text);
+      return count === null || count === open.filter((d) => d.asked).length ? { label: "", names: [], answer: text } : null;
+    }
     for (const d of open) {
       for (const key of keysOf(d)) {
-        const said = text.startsWith(key) ? NAMED.exec(text.slice(key.length)) : null;
-        if (said) return { label: d.name, names: [d.name], answer: said[1] ?? said[2]! };
+        const said = afterKey(text, key);
+        if (said !== null) return { label: d.name, names: [d.name], answer: said };
       }
     }
     const numbered = numberedAs(text);
@@ -928,11 +1067,11 @@ function readerOf(state: PlayState, pending: PendingRulings, open: OpenDecision[
 }
 
 /** `all as recommended` answers every decision with a recommendation; `rest as recommended` only what has no answer of its own. */
-const REST_ONLY = /\b(?:rest|others|else)\b/i;
+const REST_ONLY = /\b(?:rest|others?|else)\b/i;
 /** The decisions a text answers, each by one name: a question and the blocked requirement it is about are the same one. */
 function answersFor(said: Said | null, open: OpenDecision[]): string[] {
   if (!said) return [];
-  if (!said.label) return REST_ONLY.test(said.answer) ? [] : open.filter((d) => d.asked && d.recommendation !== null).map((d) => d.name);
+  if (!said.label) return REST_ONLY.test(said.answer) ? [] : open.filter((d) => d.asked && d.recommendation !== null && !(YES_TO_ALL.test(said.answer) && yesCouldBeEither(d))).map((d) => d.name);
   return said.names.map((n) => {
     const d = open.find((x) => x.name === n)!;
     return n === UNREADABLE ? said.label : !d.asked && d.alsoBy && open.find((x) => x.name === d.alsoBy)?.alsoBy === n ? d.alsoBy : n;
@@ -973,7 +1112,9 @@ function clashes(typed: { text: string; said: Said | null }[], open: OpenDecisio
 function sortWords(state: PlayState, words: string, pending: PendingRulings, open: OpenDecision[], asIs: GateDecision["asIs"] = false, signed = false): SortedWords {
   const byName = new Map(open.map((d) => [d.name, d]));
   const read = readerOf(state, pending, open);
-  const typed = linesOf(words).flatMap((line) => answersIn(line, open).map((text) => ({ text, said: read(text), stands: letStand(asIs, line) })));
+  const every = linesOf(words).flatMap((line) => answersIn(line, open).map((text) => ({ text, said: read(text), stands: letStand(asIs, line), plain: plainAnswer(line, open) !== null })));
+  // "Approve it" on a line of its own, beside the answers, is the approval they come with.
+  const typed = every.some((x) => x.said) ? every.filter((x) => x.said || !onlyApproves(x.text)) : every;
   const starts = new Set(typed.flatMap(({ said }) => said?.names ?? []));
   /** The other open numbers a ruling may answer too: "1. yes 2. no", or "1: opted in 2: no" when nothing else answers 2. */
   const joined = (text: string, answer: string): string[] =>
@@ -1011,7 +1152,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     if (!x.said!.label) return [x];
     return names.filter((n) => !clash.has(n)).map((n) => ({ ...x, text: partOf(n, x.said!), said: { ...x.said!, label: n, names: [n] } }));
   });
-  for (const { text, said, stands } of apart) {
+  for (const { text, said, stands, plain } of apart) {
     const rest = Boolean(said && !said.label);
     const takes = said && !rest && classifyReply(said.answer) === "default";
     const about = said && !rest ? said.names.map((n) => byName.get(n)!) : [];
@@ -1021,6 +1162,12 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     // Not judged by its words: "none of it" and "mail them" look alike to gw, so the person sees what Build would be told.
     const toConfirm = to.some((x) => x === "own" || (typeof x === "object" && "pick" in x && x.unsure));
     const picked = to.length > 0 && !toConfirm;
+    // "1 yes, 2 leads each": the end of the first answer, or the second one.
+    const inside = plain && said && !signed ? [...said.answer.matchAll(new RegExp(String.raw`[,.!?]\s+(?:and\s+)?(?=${PLAIN_ID}\s)`, "gi"))].map((m) => plainAnswer(said.answer.slice(m.index + m[0].length), open)).find((x) => x && !x.sure && idsIn(x.ids).some((n) => !starts.has(n))) : undefined;
+    if (inside) {
+      sorted.unsettled.push({ line: `${inside.ids} ${inside.answer}`, name: inside.ids, names: idsIn(inside.ids), why: "amount" });
+      for (const n of idsIn(inside.ids)) holder.set(n, -1);
+    }
     const why = !said || rest ? null
       : problem ? problem.why
       : picked ? null
@@ -1041,6 +1188,9 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
       showBack(text, said.names);
       continue;
     }
+    // "2 weeks is too long": question 2's answer, or an amount. gw doesn't guess which, and an answer it has goes before.
+    const either = said || signed ? null : plainAnswer(text, open);
+    if (either && idsIn(either.ids).some((n) => !starts.has(n))) sorted.unsettled.push({ line: text, name: either.ids, names: idsIn(either.ids), why: "amount" });
     // A ruling on a number gw doesn't know is never dropped: once the person lets it stand, Build reads it too.
     const stray = said ? null : numberedAs(text);
     const refusing = stray && notGiven(null, open, stray.answer);
@@ -1060,6 +1210,10 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   if (restAt >= 0) {
     for (const d of open) {
       if (holder.has(d.name) || !d.follow || !d.asked) continue;
+      if (YES_TO_ALL.test(given[restAt]!.text) && yesCouldBeEither(d)) {
+        sorted.unsettled.push({ line: given[restAt]!.text, name: d.name, names: [d.name], why: "yes" });
+        continue;
+      }
       const to = given[restAt]!.stands || !d.options ? null : answerTo(d, open, "as recommended");
       if (typeof to === "object" && to && "pick" in to && to.unsure) showBack(`${d.name} as recommended`, [d.name]);
       else (holder.set(d.name, restAt), given[restAt]!.names.push(d.name));
@@ -1160,6 +1314,8 @@ const UNSETTLED: Record<Unsettled["why"], string> = {
   none: "takes a recommendation the planner didn't give",
   against: "takes a recommendation that says no, waits or sets a condition",
   elsewhere: "names an option this version of the plan can't give",
+  amount: "could be an answer or an amount (put a colon after the number if it is the answer)",
+  yes: "could mean a yes to the question or the recommendation, which isn't one",
 };
 
 /** Words that name an option approving can't give: which one, what it does, and the command that does that. */
@@ -1184,11 +1340,12 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const { flags, also } = withMissingConsents(f, state, gate, asShown(f, state, gate, given));
   const withAsIs = sortWords(state, isGateYes(words, gate) ? "" : words, pending, open, true);
   const missing = unanswered(open, withAsIs);
-  const still = (missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.` : "") + also;
+  const leftOpen = new Set(sorted.unsettled.flatMap((u) => u.names));
+  const example = exampleOf(missing.find((d) => leftOpen.has(d.name)) ?? missing[0]);
+  const still = (missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.${example ? ` Answer ${missing.length === 1 ? "it" : "each"} by its number or name, for example "${example}".` : ""}` : "") + also;
   const settled = { settled: sorted.rulings, means: meaningOf({ ...sorted, open }), asked: sorted.confirm.map((c) => c.line), open: missing.map((d) => d.name) };
   // What the person ruled on stays as typed; what they left out takes the recommendation, or waits for their words.
   // Next to a ruling gw can't place, a recommendation filled in could contradict it: each open one waits for their words.
-  const leftOpen = new Set(sorted.unsettled.flatMap((u) => u.names));
   const asks = missing.filter((d) => !d.follow || leftOpen.has(d.name) || sorted.unplaced.length);
   const unasked = sorted.unsettled.filter((u) => !numberedAs(`${u.name}: x`)).map((u) => u.name).filter((n) => !missing.some((d) => d.name === n));
   const finish = (kept: string[]) => [...kept, ...[...unasked, ...asks.map((d) => d.name)].map((n) => `${n}: <your ruling>`), ...(missing.length > asks.length ? [`${kept.length || asks.length || unasked.length ? "rest" : "all"} as recommended`] : [])].join("\n");
@@ -1209,6 +1366,30 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     );
   }
   const canStand = !missing.length;
+  // What only needs a "yes, I mean that" once it was shown, or can't be kept: `--as-is` is for these. It is never the way past how an answer was written.
+  const meant = sorted.refused.filter((l) => !sorted.unplaced.includes(l) && (withAsIs.rulings.includes(l) || sorted.confirm.some((c) => c.line === l)));
+  const other = sorted.refused.filter((l) => !meant.includes(l));
+  if (other.length && !sorted.confirm.length && (missing.length || other.every((l) => sorted.unplaced.includes(l)))) {
+    const asked = open.filter((d) => d.asked);
+    const unplaced = other.filter((l) => sorted.unplaced.includes(l));
+    const typed = words;
+    const beside = other.filter((l) => !unplaced.includes(l));
+    const own = withAsIs.rulings.filter((l) => !unplaced.includes(l));
+    // One question that gw couldn't tell apart: everything typed answers it, under the one number it has.
+    const whole = asked.length === 1 && unplaced.length ? [`${asked[0]!.name}: ${[...own.map((l) => numberedAs(l)?.answer ?? l), ...unplaced].join(" / ")}`] : null;
+    const problem = [
+      ...(unplaced.length ? [`"${unplaced.join("; ")}" ${unplaced.length === 1 ? "starts" : "start"} with a number that no open decision has (${asked.length === 1 ? "the only one is" : "they are"} ${asked.map((d) => d.name).join(", ")})`] : []),
+      ...(beside.length ? [`"${beside.join("; ")}" isn't a plain yes or a ruling that starts with the number or key of an open decision`] : []),
+    ].join(", and ");
+    const filled = missing.length > asks.length;
+    return new WordsRefused(
+      `Nothing was approved: ${problem}, and approving ${approvingDoes(state, gate)}.${still}`,
+      `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""} To send it back with your words: ${rejectCommand(state, gate, typed)}.`,
+      typed,
+      canStand,
+      { ...settled, left: sorted.refused },
+    );
+  }
   if (!sorted.refused.length) {
     // Nothing wrong with the words: they just don't cover everything.
     const bare = words && !flags.asIs && isBareAcknowledgement(words) ? `A ruling needs more than an acknowledgement (got "${oneLine(words)}"). ` : "";
@@ -1247,6 +1428,14 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     { ...settled, left: sorted.refused },
     sorted.confirm.length > 0,
   );
+}
+
+/** One answer to a decision that works as it is typed; null for one that only the person's own words can answer. */
+function exampleOf(d: OpenDecision | undefined): string | null {
+  if (!d) return null;
+  if (d.follow) return `${d.name}: as recommended`;
+  const option = d.options?.find((o) => o.gives && o.id && !o.doubted);
+  return option ? `${d.name}: ${option.id}` : null;
 }
 
 /** The approval's flags, bound to the gate as it is now unless the person named a hash: a plan that changes before they run the command is refused, not approved. */
@@ -1549,7 +1738,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (skew) throw new FactoryError(staleEngineMessage(skew, `then run the same gw ${d.decision === "rejected" ? "reject" : "approve"}`));
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;
   const reusedWaiveGold = d.waiveGold !== undefined && !d.waiveGold.trim() ? priorGateAApproval?.waiveGold : undefined;
-  const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : undefined;
+  const kept = d.gate === "A" && d.decision === "approved" && !d.byRuling && state.replanned ? state : null;
+  const waiveGold = d.waiveGold !== undefined ? (d.waiveGold.trim() || reusedWaiveGold) : kept ? keptWaiver(f, kept) : undefined;
   assertNotRetired(state, "take a gate decision");
   const gateStage = d.gate === "A" ? "gate_a" : "gate_b";
   if (state.stage !== gateStage || state.status !== "gate") {
@@ -1665,7 +1855,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (!live?.justEmptied.length) live?.forget();
     throw wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags);
   }
-  if (waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
+  if (d.waiveGold !== undefined && waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
   if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
   if (d.acceptFailed !== undefined) requireSubstance(d.acceptFailed, "--accept-failed");
   if (d.gate === "A" && d.decision === "approved") {
@@ -1675,7 +1865,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     }
   }
   // An approved Gate A creates the play's prerequisites first; if that fails, nothing is approved.
-  const requested = d.allowTables ?? [];
+  const requested = [...new Set([...(d.allowTables ?? []), ...(kept ? keptTables(f, kept) : [])])];
   if (requested.length && (state.deliverable !== "workflow" || d.gate !== "A" || d.decision !== "approved")) {
     throw new FactoryError("--allow-table applies only when approving a workflow at Gate A.");
   }
@@ -1706,7 +1896,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   /** What approving accepts with no word of the person's. A standing --approve gets none of it: nobody was shown it. */
   let accepted: AcceptedByYes[] = [];
   if (d.gate === "A" && d.decision === "approved") {
-    if (state.deliverable === "workflow") acknowledgedTodos = acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, d.ackTodos ?? []));
+    if (state.deliverable === "workflow") acknowledgedTodos = acknowledgeBuildTodos(pendingBuildTodos(f, ref), ackedNow(f, ref, [...(d.ackTodos ?? []), ...(kept ? keptTodos(kept, pendingBuildTodos(f, ref)) : [])]));
     // Every consent at once, so an approval is refused for what is missing one time.
     const missing = missingConsents(consentAsks(f, state), d);
     if (missing.length && !d.byRuling) throw consentsRefused(state, missing, d, asShown(f, state, "A", flags));
@@ -1897,6 +2087,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // The stage and its status in one write: a kill between two would leave the play at a stage that waits for no one.
     setStatus(f, {
       ...state,
+      ...seen(state, d.gate),
       stage: back,
       autoApprove,
       goLive: undefined,
@@ -1927,7 +2118,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, ...seen(state, d.gate), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -1964,6 +2155,51 @@ export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   refuseInStage("Reopening a gate");
   refuseSecrets(d.comment, "--comment", d.vouched);
   withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0 }, () => reopenGateLocked(f, ref, d));
+}
+
+/** What a person had already said at Gate A when the play went back to Plan by itself, for the new plan's approval. */
+function keptChoices(f: Factory, state: PlayState, approval: Approval | null): NonNullable<PlayState["replanned"]>["kept"] {
+  const acked = new Set(approval?.acknowledgedTodos);
+  return {
+    ...(approval?.waiveGold ? { waiveGold: approval.waiveGold } : {}),
+    gaps: approval?.waiveGold ? goldGaps(f, state) : [],
+    todos: personTodos(f, state).filter((x) => acked.has(x.key)).map((x) => ({ key: x.key, what: x.what })),
+    tables: approval?.tableConsent?.uses ?? [],
+  };
+}
+
+/** The person has now decided on the plan Greenware sent back by itself, so no view explains it again. */
+const seen = (state: PlayState, gate: "A" | "B") => (gate === "A" && state.replanned ? { replanned: { ...state.replanned, unseen: false } } : {});
+
+/** The person's own earlier reason for having no gold data, while the new plan lacks nothing more than the old one did. */
+export function keptWaiver(f: Factory, state: PlayState): string | undefined {
+  const kept = state.replanned?.kept;
+  return kept?.waiveGold && goldGaps(f, state).every((g) => kept.gaps.includes(g)) ? kept.waiveGold : undefined;
+}
+/** The to-dos the person had already seen, where the new plan still asks for the same thing. */
+export const keptTodos = (state: PlayState, pending: readonly PersonTodo[]): string[] => pending.filter((x) => state.replanned?.kept.todos.some((k) => k.key === x.key && k.what === x.what)).map((x) => x.key);
+/** The table uses the person had allowed, where the new plan still asks for exactly that use. */
+export const keptTables = (f: Factory, state: PlayState): string[] => (loadPrereqs(playDir(f, state))?.existingTables ?? []).filter((u) => state.replanned?.kept.tables.includes(u));
+
+/**
+ * Sends a play back to Plan without a person, because no Build can finish on the plan they approved (ORCHID-739).
+ * Nothing goes on without them: Gate A is open again, and the new plan needs their approval like any other. What they
+ * had said there is kept. Null when it already happened, or when Publish may have sent the workflow: a person decides.
+ * The caller holds the play's lease.
+ */
+export function replanByItself(f: Factory, ref: PlayRef, why: string, errors: string[]): PlayState | null {
+  const state = loadPlay(f, ref);
+  if (state.replanned || state.deliverable !== "workflow" || state.stage !== "build" || state.goLive || publishSent(f, state)) return null;
+  const prior = loadApproval(f, ref, "A");
+  if (prior?.decision !== "approved") return null;
+  const replanned = { at: nowIso(), why, errors, unseen: true, kept: keptChoices(f, state, prior) };
+  const reopened = Approval.parse({ gate: "A", decision: "rejected", by: "greenware", at: replanned.at, comment: `Back to Plan by itself: ${why}`, waiveGold: prior.waiveGold, artifactHash: gateHash(f, ref, "A", true) });
+  writeSignedRecord(f, approvalPath(f, ref, "A"), "approval", reopened as unknown as Record<string, unknown>);
+  appendEvent(f, ref, "gate.reopened", { gate: "A", from: state.stage, comment: why, by: "greenware" }, "gate_a");
+  // The failed Builds were of a plan that no Build could finish on, so the next one starts with all its tries.
+  const attempts = state.attempts.filter((a) => (a.stage !== "plan" && a.stage !== "build") || a.outcome === "success");
+  for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
+  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined }, "ready", `Back to Plan by itself: ${why}`);
 }
 
 const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional() });

@@ -263,6 +263,21 @@ describe("5. only a whole run of the draft is a measurement", () => {
     });
   }
 
+  test("a code or action test that Greenware has no receipt of is the person's to approve; only what the draft would save with it stops an action test", () => {
+    const d = live();
+    const ask = (action: string) => {
+      writeFileSync(d.at("approval.json"), JSON.stringify({ action, workspace: { id: "ws_demo" }, input: { workflowId: "wf_mine", input: { inputs: [{}] } } }));
+      d.answer({ result: { runId: "wfr_part" } }, { wfr_part: { status: "completed", data: 1 } });
+      return clayxTestData({ ...d.o, stage: "human" }, { operation: "run", approvalId: "aar_1", confirmed: true }, "someone");
+    };
+    d.graph({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record" }] });
+    // A code test runs only the code it was given, so what the draft saves is no reason to stop it.
+    expect(ask("workflows.code.test").stderr).toBe("");
+    const said = errorOf(ask("workflows.actions.test")) as { code: string; details?: { hint?: string } };
+    expect(said.code).toBe("made_event_write");
+    expect(said.details?.hint).toStartWith("start the test again and decide the request that one gets");
+  });
+
   test("a whole run does size the next call", () => {
     const d = live();
     d.row({ status: "completed", data: 3 });

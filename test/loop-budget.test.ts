@@ -346,13 +346,19 @@ test("a row Greenware wrote and someone uploaded never passes Verify, whichever 
   const ref = await toGateA();
   // The rows the scripted Verify ran, as Clay shows them after a CSV upload of ones Greenware wrote.
   let failAt = 0;
+  const path = join(t.f.root, ".greenware", "twin", "state.json");
+  const was = new Map<string, string>();
   const uploaded: Override = async (ctx) => {
+    // Back to their own origins first: no test saves the rows of a CSV that an agent uploaded.
+    writeFileSync(path, JSON.stringify(JSON.parse(readFileSync(path, "utf8")), (key, value) => {
+      if (key === "testRows") for (const row of value) row.origin = was.get(row.id) ?? row.origin;
+      return value;
+    }));
     const r = await scripted.runStage(ctx);
-    const path = join(t.f.root, ".greenware", "twin", "state.json");
     const state = JSON.parse(readFileSync(path, "utf8"));
     const wrote: unknown[] = [];
     JSON.stringify(state, (key, value) => {
-      if (key === "testRows") for (const row of value) (row.origin = "csv"), wrote.push(row.inputs);
+      if (key === "testRows") for (const row of value) was.set(row.id, was.get(row.id) ?? row.origin), (row.origin = "csv"), wrote.push(row.inputs);
       return value;
     });
     writeFileSync(path, JSON.stringify(state));

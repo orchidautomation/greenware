@@ -4,19 +4,24 @@
  * feedback/, which are committed and read by agents.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SPECS } from "../src/cli/args.ts";
+import { proposedStandards } from "../src/cli/client-setup.ts";
 import { sameWordsAgain } from "../src/cli/shell.ts";
 import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
 import { approvalWords, holdRulings, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
 import { recordTodoDone } from "../src/core/setup.ts";
+import { acknowledge } from "../src/core/inbox-acks.ts";
+import { listInbox } from "../src/core/inbox.ts";
+import { resolveInterruptedCall } from "../src/core/ledger.ts";
+import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA } from "./helpers.ts";
@@ -63,6 +68,13 @@ const routes: Record<string, (f: Factory, ref: PlayRef, said: string, vouched?: 
   "gw todo done --value": (f, ref, value, vouched) => recordTodoDone(f, ref, "slack", { value, by: "jo", vouched }),
   "gw client decide": (f, _, value, vouched) => decide(f, "acme", { key: "outreach.sequencer", value, vouched }),
   "gw client decide --note": (f, _, note, vouched) => decide(f, "acme", { key: "outreach.sequencer", value: "Outreach", note, vouched }),
+  "gw client standard --rule": (f, _, rule, vouched) => setStandard(f, "acme", { key: "customer.definition", rule, vouched }),
+  "gw client standard --impl": (f, _, implementation, vouched) => setStandard(f, "acme", { key: "customer.definition", rule: "Active accounts", implementation, vouched }),
+  "gw client resolve-call --note": (f, _, note, vouched) => resolveInterruptedCall(f, "acme", "c-1", "happened", { by: "jo", note, vouched }),
+  "gw inbox ack --reason": (f, ref, reason, vouched) => {
+    if (loadPlay(f, ref).status === "ready") savePlay(f, { ...loadPlay(f, ref), status: "blocked", statusMessage: "Clay unavailable" });
+    acknowledge(f, listInbox(f)[0]!, reason, { vouched });
+  },
 };
 for (const [name, tell] of Object.entries(routes)) {
   test(`${name}: refused, and in no file`, () => {
@@ -111,6 +123,50 @@ test("a ruling a person let through isn't refused again when the engine applies 
   const standing = { gate: "A", decision: "approved", comment: "Approved by ruling: the old deck says password: goodbye" } as const;
   expect(thrown(() => decideGate(f, ref, standing))).toBeInstanceOf(SecretError);
   expect(thrown(() => decideGate(f, ref, { ...standing, byRuling: true }))).not.toBeInstanceOf(SecretError);
+});
+
+test("a secret in a proposed standard, sure or likely: none is adopted, none is printed, and the proposals stay to be fixed", () => {
+  const { f } = play();
+  const proposed = join(f.root, "clients", "acme", "standards.proposed.json");
+  const propose = (rule: string, implementation = "x") => writeFileSync(proposed, JSON.stringify({ standards: [{ key: "customer.definition", rule: "Active on Acme", implementation: "Account.Active__c" }, { key: "outreach.policy", rule, implementation }] }));
+  const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const standards = (...more: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "standards", "acme", ...more], { stdin: "ignore", env });
+    return { code: r.exitCode, said: `${r.stdout}${r.stderr}` };
+  };
+  const likely = ["hunter", "22abc"].join("");
+  for (const [secret, fields] of [[KEY, [`Send with ${KEY}`]], [likely, [`Log in with password: ${likely}`]], [likely, ["Log in first", `password: ${likely}`]]] as [string, [string, string?]][]) {
+    propose(...fields);
+    const error = thrown(() => acceptProposedStandards(f, "acme", "jo")) as Error;
+    expect(error).toBeInstanceOf(SecretError);
+    expect(error.message).toStartWith("The proposed outreach.policy (clients/acme/standards.proposed.json) looks like it holds");
+    const [list, accept] = [standards(), standards("--accept")];
+    expect([list.code, accept.code, accept.said.includes("next: gw client standards acme --accept --not-a-secret")]).toEqual([0, 1, secret !== KEY]);
+    for (const text of [error.message, list.said, accept.said, proposedStandards(f, "acme").join("\n")]) expect(text).not.toContain(secret);
+    expect([loadStandards(f, "acme"), existsSync(proposed)]).toEqual([[], true]);
+    // The flag never passes a known key.
+    if (secret === KEY) expect([standards("--accept", "--not-a-secret").code, loadStandards(f, "acme")]).toEqual([1, []]);
+  }
+  // Read, and no secret: the same way on as for a typed one.
+  propose("The subject line is password: goodbye");
+  expect(standards("--not-a-secret").code).toBe(2);
+  expect(standards("--accept", "--not-a-secret")).toMatchObject({ code: 0, said: expect.stringContaining("Adopted 2 standards") });
+  expect(loadStandards(f, "acme").map((s) => s.rule)).toContain("The subject line is password: goodbye");
+});
+
+test("gw client standard: a secret in any of the flags that can be given more than once is refused, and saved nowhere", () => {
+  const { f } = play();
+  const env = { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const set = (...more: string[]) => Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "standard", "acme", "customer.definition", "--rule", "Active accounts", ...more], { stdin: "ignore", env });
+  // Each is written the way its flag takes it, so nothing but this check stops it.
+  for (const flags of [["--golden", `companies:123=password: ${PASSWORD}`], ["--golden", "companies:1=excluded", "--golden", `companies:2=${KEY}`], ["--requires-input", `t_abc123:Login=password: ${PASSWORD}`], ["--precedes", `${KEY} before findymail`]]) {
+    const r = set(...flags);
+    const said = `${r.stdout}${r.stderr}`;
+    expect([r.exitCode, said]).toEqual([1, expect.stringContaining(`${flags.at(-2)} looks like it holds`)]);
+    expect([PASSWORD, KEY].filter((x) => said.includes(x) || holding(f.root, x).length)).toEqual([]);
+  }
+  expect(loadStandards(f, "acme")).toEqual([]);
+  expect(set("--golden", "companies:123=excluded as customer").exitCode).toBe(0);
 });
 
 test("a refused command comes back with only what gw knows: its name, the play, flag names, question ids and gates", () => {
@@ -223,7 +279,14 @@ test("a secret in any position and form of any command that takes words is in no
     [["todo", "done", "acme/p-01", "slack"], ["value"]],
     [["client", "decide", "acme", "outreach.sequencer", "Outreach"], ["note"]],
     [["client", "read-only", "acme", "t_suppress", "--play", "p-01"], ["note"]],
+    [["client", "standard", "acme", "customer.definition"], ["rule", "impl"]],
+    [["client", "standard", "acme", "customer.definition", "--rule", "Active accounts"], ["golden", "requires-input", "precedes", "write-switch"]],
+    [["client", "resolve-call", "acme", "c-1", "happened"], ["note"]],
+    [["inbox", "ack", "stopped:acme/p-02"], ["reason"]],
+    [["inbox", "snooze", "stopped:acme/p-02"], ["reason"]],
   ];
+  // Something the inbox can hide.
+  savePlay(f, { ...createPlay(f, "acme", "route demos", { id: "p-02" }), status: "blocked", statusMessage: "Clay unavailable" });
   const commands: string[][] = [];
   const split = ["password:", "--json", PASSWORD];
   for (const make of Object.values(words)) for (const said of [...Object.values(values), split, ["password:", PASSWORD], ["--", "password:", PASSWORD]]) commands.push(make(said));
