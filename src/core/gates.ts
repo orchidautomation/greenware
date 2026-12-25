@@ -17,7 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { decisions, rawPrereqs } from "./open-settings.ts";
+import { decisionsText, type DecisionOption, gateDecisions } from "./gate-decisions.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
@@ -209,11 +209,14 @@ export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expe
   return { current: now.hash, files, previewFound: Boolean(preview) };
 }
 
-/** The approved meaning of a contract: assertion definitions without verdict fields. */
+/** The approved meaning of a contract: assertion definitions without verdict fields, and the decisions put to the person. */
 function contractDefinitions(text: string): string {
   try {
-    const c = Contract.parse(JSON.parse(text));
-    return JSON.stringify(c.assertions.map(({ id, statement, kind, evidence, tool, threshold, pathNode }) => ({ id, statement, kind, evidence, tool, threshold, pathNode })));
+    const raw = JSON.parse(text);
+    const c = Contract.parse(raw);
+    const assertions = JSON.stringify(c.assertions.map(({ id, statement, kind, evidence, tool, threshold, pathNode }) => ({ id, statement, kind, evidence, tool, threshold, pathNode })));
+    // A function's or routine's decisions are approved with it. A contract without any keeps the hash it had.
+    return raw.decisions === undefined ? assertions : `${assertions}\n${canonical(raw.decisions)}`;
   } catch {
     return text;
   }
@@ -389,7 +392,7 @@ export interface GateDecision {
 
 /** Decisions only the person can make before Gate A passes: the planner's open questions and blocked requirements. */
 export interface PendingRulings {
-  /** needs-ruling.md, when the planner wrote one. */
+  /** The planner's questions as text: written from the plan's decisions, or needs-ruling.md as an older plan left it. */
   needsRuling: string | null;
   blocked: Requirement[];
   /** Why requirements.json exists but can't be read: it can hide blocked requirements, so the person rules on it. */
@@ -401,7 +404,8 @@ export interface PendingRulings {
 export function pendingRulings(f: Factory, ref: PlayRef): PendingRulings {
   const dir = playDir(f, ref);
   const p = join(dir, NEEDS_RULING);
-  const text = existsSync(p) ? readFileSync(p, "utf8").trim() : "";
+  const asked = gateDecisions(dir, loadPlay(f, ref).deliverable);
+  const text = asked.length ? decisionsText(asked).trim() : existsSync(p) ? readFileSync(p, "utf8").trim() : "";
   return { needsRuling: text || null, blocked: blockedRequirements(dir), unreadable: unreadableRequirements(dir, Boolean(loadPlay(f, ref).blockedAtResearch?.length)), emptyCuts: emptyCuts(loadCutCounts(dir)) };
 }
 
@@ -411,51 +415,48 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   asked: boolean;
   /** The other name the same decision goes by, when there is exactly one. */
   alsoBy?: string;
-  /** The id of the plan's decision it is, when it is known to be one. */
-  decision?: string;
+  /** For one the plan holds as data: what else a ruling on it can start with (its id, the requirement it settles), and the options it offers. */
+  keys?: string[];
+  options?: DecisionOption[];
 }
 
 /**
  * Every decision Gate A leaves to the person, each on its own: the planner's questions, the blocked requirements, the
- * empty audience cuts, and a function's or routine's open decisions. An approval has to answer all of them.
+ * empty audience cuts, and a function's or routine's open decisions. An approval has to answer all of them. A plan's
+ * `decisions` are taken as they are; text is read for questions only in a play that has none (gate-decisions.ts).
  */
 export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings = pendingRulings(f, ref)): OpenDecision[] {
-  const questions = asPlanned(playDir(f, ref), pending.needsRuling ? askedIn(pending.needsRuling) : []);
+  const play = loadPlay(f, ref);
+  const data = gateDecisions(playDir(f, ref), play.deliverable);
+  const questions = data.length || !pending.needsRuling ? [] : askedIn(pending.needsRuling);
   const mentions = (title: string, key: string) => new RegExp(`(?<![\\w.])${key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w]|\\.\\w)`).test(title);
-  const blocked = pending.blocked.map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
+  const blocked = pending.blocked.filter((r) => !data.some((d) => d.settles?.key === r.key)).map((r) => ({ r, by: questions.find((q) => mentions(q.title, r.key)) }));
   const keys = [
     ...blocked.map(({ r, by }) => ({ name: r.key, question: oneLine(r.need), recommendation: oneLine(r.recommendation) || null, quoted: /\brecommend/i.test(r.recommendation), follow: Boolean(oneLine(r.recommendation)) && followable(oneLine(r.recommendation), /\brecommend/i.test(r.recommendation)), asked: !by, alsoBy: by?.name })),
     ...(pending.unreadable ? [{ name: UNREADABLE, question: `can't be read (${oneLine(pending.unreadable)}), so blocked requirements may be hidden`, recommendation: null, follow: false, asked: true }] : []),
     ...keysLeftBlockedWithoutRuling(f, ref).map((name) => ({ name, question: "was blocked after Research and is no longer, and no ruling of yours names it", recommendation: null, follow: false, asked: true })),
     ...(pending.emptyCuts ?? []).map((c) => ({ name: c.name, question: cutLine(c), recommendation: null, follow: false, asked: true })),
   ];
-  const play = loadPlay(f, ref);
   const spec = join(playDir(f, ref), "spec.md");
-  const inSpec = buildsFunction(play.deliverable) && existsSync(spec) ? openInSpec(readFileSync(spec, "utf8")) : [];
+  const inSpec = !data.length && buildsFunction(play.deliverable) && existsSync(spec) ? openInSpec(readFileSync(spec, "utf8")) : [];
+  /** An id names its decision only where it can't be read as a number, or as something else that is open. */
+  const canName = (id: string) => /^[a-z][a-z0-9]*(?:[._-][a-z0-9]+)+$/.test(id) && !numberedAs(`${id}: x`) && !THE_REST.test(id) && ![...pending.blocked.map((r) => r.key), ...keys.map((k) => k.name)].includes(id) && data.filter((d) => d.id === id).length === 1;
   return [
+    ...data.map((d): OpenDecision => ({
+      name: d.name,
+      question: `${short(d.question)}${d.settles ? ` (settles ${d.settles.key}: ${short(d.settles.need)})` : ""}`,
+      recommendation: d.pick && short(d.pick.what),
+      follow: d.follow,
+      asked: true,
+      keys: [...(d.id && canName(d.id) ? [d.id] : []), ...(d.settles ? [d.settles.key] : [])],
+      options: d.options,
+    })),
     ...[...questions, ...inSpec].map((q) => {
       const titled = blocked.filter((b) => b.by === q);
-      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, decision: "decision" in q ? (q.decision as string | undefined) : undefined, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
+      return { name: q.name, question: q.question, recommendation: q.recommendation, quoted: q.quoted, follow: q.follow, numberedBy: q.numberedBy, asked: true, alsoBy: titled.length === 1 ? titled[0]!.r.key : undefined };
     }),
     ...keys.filter((k, i) => keys.findIndex((x) => x.name === k.name) === i),
   ];
-}
-
-/**
- * The questions read out of needs-ruling.md, with their text and recommendation from the plan's own `decisions` where the
- * file is theirs: a question or an option that says "recommend" or "suggest" would else be cut in the wrong place, and
- * shown, or passed on as a ruling, as something nobody wrote. When the two don't match one for one, the file's text stands
- * and no decision is named, so nothing is passed on as a ruling on it (settledItems).
- */
-function asPlanned(dir: string, questions: Decision[]): (Decision & { decision?: string })[] {
-  const planned = decisions(rawPrereqs(dir));
-  if (!planned.length || planned.length !== questions.length || questions.some((q, i) => q.name !== String(i + 1))) return questions;
-  return questions.map((q, i) => {
-    const d = planned[i]!;
-    const what = d.options.find((o) => o.id === d.recommended && o.action === "approve")?.what;
-    const said = what === undefined ? null : oneLine(what);
-    return { ...q, decision: d.id, question: short(oneLine(d.question)), title: oneLine(d.question), recommendation: said && short(said), quoted: undefined, follow: q.follow && !!said && followable(said, /\brecommend/i.test(said)) };
-  });
 }
 
 /** What a ruling on a requirements.json nobody can read starts with. */
@@ -693,6 +694,8 @@ interface SortedWords {
   rulings: string[];
   /** What each open decision was given, by its name. */
   answers: Map<string, string>;
+  /** The plan's option an answer picks, by the decision's name, where it is one. */
+  picked: Map<string, DecisionOption>;
   /** Words that rule on nothing. `refused` are the ones among them the person didn't let stand. */
   rest: string[];
   refused: string[];
@@ -707,7 +710,7 @@ interface Unsettled {
   name: string;
   /** The open decisions that is. */
   names: string[];
-  why: "open" | "script" | "stop" | "clock" | "joined" | "twice" | "none" | "against";
+  why: "open" | "script" | "stop" | "clock" | "joined" | "twice" | "none" | "against" | "elsewhere";
 }
 
 /** What follows the number or key in a ruling: `: <answer>`, `= <answer>` or `as recommended`. */
@@ -731,6 +734,17 @@ const CLOCK = /^\d{1,2}:[0-5]\d(?!\d)/;
 /** A word before a number that points at it ("see 2", "same as 1"), so the number doesn't start an answer. */
 const POINTS = /\b(?:see|as|like|than|to|at|of|for|per|from|under|with|in|question|decision|ruling)\s+$/i;
 
+/** What a ruling on it can start with besides a number: a key, a cut's name, the plan's own id. */
+const keysOf = (d: OpenDecision): string[] => [...(isNumberName(d.name) ? [] : [d.name]), ...(d.keys ?? [])];
+/** The option an answer picks: its name and nothing else, so other words are always the person's own. */
+const optionIn = (d: OpenDecision, answer: string): DecisionOption | undefined => {
+  const typed = answer.trim().replace(/[.!]$/, "").toLowerCase();
+  return d.options?.find((o) => o.id?.toLowerCase() === typed);
+};
+/** An option for after go-live leaves this version on the recommendation, so that one has to stand by itself. */
+const pickProblem = (picked: DecisionOption[], of: OpenDecision[]): Unsettled["why"] | null =>
+  picked.some((o) => o.action !== "approve" && o.action !== "later") ? "elsewhere" : picked.some((o, i) => o.action === "later" && !of[i]!.follow) ? "against" : null;
+
 /** The number a typed line starts with, and what it says about it. */
 function numberedAs(text: string): { ids: string; answer: string } | null {
   const m = NUMBERED.exec(text);
@@ -746,14 +760,14 @@ const idsIn = (text: string) => (text.replace(/\b(?:question|decision|ruling|and
  * a number inside brackets, or one a word points at ("no (see 2)", "same as 2"): that is part of the ruling.
  */
 function answersIn(line: string, open: OpenDecision[]): string[] {
-  const typed = (d: OpenDecision) => (isNumberName(d.name) ? d.name.replace(/\d+/g, "0*$&") : d.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  const names = open.map(typed).sort((a, b) => b.length - a.length);
+  const exact = (name: string) => name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const names = open.flatMap((d) => [...(isNumberName(d.name) ? [d.name.replace(/\d+/g, "0*$&")] : []), ...keysOf(d).map(exact)]).sort((a, b) => b.length - a.length);
   const name = names.length ? `(?:${names.join("|")})` : "(?!)";
   const next = new RegExp(
     String.raw`(?<=[\s,])(?:(?:(?:question|decision|ruling)\s+)?#?${name}(?:\s*[-–&]\s*${name})*\s*(?:[:=](?!\d\d)|as recommended\b)|(?<=\s)${name}\)\s|(?<=[,.?!)]\s*)(?:${name}[.)]\s|[qu]?\d+\s*(?:[:=](?!\d)|as recommended\b))|[(\[]${name}[)\]]\s*:?\s|(?<=,\s*)(?:and )?(?:the )?(?:rest|others) (?:as )?recommended\b)`,
     "gi",
   );
-  const startsAnswer = (text: string) => THE_REST.test(text) || numberedAs(text) !== null || KEYED.test(text) || open.some((d) => !isNumberName(d.name) && text.startsWith(d.name));
+  const startsAnswer = (text: string) => THE_REST.test(text) || numberedAs(text) !== null || KEYED.test(text) || open.some((d) => keysOf(d).some((key) => text.startsWith(key)));
   const parts: string[] = [];
   let from = 0;
   for (const m of line.matchAll(next)) {
@@ -782,7 +796,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     const typed = idsIn(ids);
     // A function's or routine's spec is prose: a number gw didn't find there still goes to Build, and answers nothing it did find.
     const known = typed.every((id) => byName.has(id) || (/^Q\d/.test(id) && namesQuestion(asked, id)));
-    if (!known && !(buildsFunction(state.deliverable) && typed.every((id) => /\d/.test(id)))) return null;
+    if (!known && !(buildsFunction(state.deliverable) && !pending.needsRuling && typed.every((id) => /\d/.test(id)))) return null;
     const names = typed.filter((id) => byName.has(id));
     for (const [, a, b] of ids.matchAll(/(\d+)\W*(?:[-–]|\bto\b)\W*(\d+)/gi)) for (const d of open) if (/^\d+$/.test(d.name) && +d.name > +a! && +d.name < +b!) names.push(d.name);
     return [...new Set(names)];
@@ -791,8 +805,10 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   const read = (text: string): { label: string; names: string[]; answer: string } | null => {
     if (open.length && (THE_REST.test(text) || (YES_TO_ALL.test(text) && open.every((d) => !d.asked || /^yes\b/i.test(d.recommendation ?? ""))))) return { label: "", names: [], answer: text };
     for (const d of open) {
-      const said = !isNumberName(d.name) && text.startsWith(d.name) ? NAMED.exec(text.slice(d.name.length)) : null;
-      if (said) return { label: d.name, names: [d.name], answer: said[1] ?? said[2]! };
+      for (const key of keysOf(d)) {
+        const said = text.startsWith(key) ? NAMED.exec(text.slice(key.length)) : null;
+        if (said) return { label: d.name, names: [d.name], answer: said[1] ?? said[2]! };
+      }
     }
     const numbered = numberedAs(text);
     if (numbered) {
@@ -813,7 +829,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
     }).map((d) => d.name);
 
   const given: { text: string; names: string[]; answer: string; rest: boolean }[] = [];
-  const sorted: SortedWords = { rulings: [], answers: new Map(), rest: [], refused: [], unsettled: [], unplaced: [] };
+  const sorted: SortedWords = { rulings: [], answers: new Map(), picked: new Map(), rest: [], refused: [], unsettled: [], unplaced: [] };
   const holder = new Map<string, number>();
   for (const line of linesOf(words)) {
     const stands = letStand(asIs, line);
@@ -821,7 +837,10 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
       const said = read(text);
       const rest = Boolean(said && !said.label);
       const takes = said && !rest && classifyReply(said.answer) === "default";
+      const picks = said && !rest ? said.names.map((n) => optionIn(byName.get(n)!, said.answer)) : [];
+      const picked = picks.length > 0 && picks.every(Boolean) ? (picks as DecisionOption[]) : null;
       const why = !said || rest ? null
+        : picked ? pickProblem(picked, said.names.map((n) => byName.get(n)!))
         : CLOCK.test(text) ? "clock"
         // "1. yes 2. no" and "1. cap at 2. Then weekly" look the same.
         : joined(text, said.answer).length ? "joined"
@@ -834,7 +853,7 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
         sorted.unsettled.push({ line: text, name: said.label, names: why === "joined" ? [...said.names, ...joined(text, said.answer)] : said.names, why });
         // It takes back an earlier answer.
         for (const n of said.names) holder.set(n, -1);
-      } else if (said && (stands || !asksToWait(text))) {
+      } else if (said && (stands || picked || !asksToWait(text))) {
         for (const n of said.names) holder.set(n, given.length);
         given.push({ text, names: said.names, answer: said.answer, rest });
         continue;
@@ -858,7 +877,11 @@ function sortWords(state: PlayState, words: string, pending: PendingRulings, ope
   const some = given.some((g) => !g.rest && g.names.length);
   given.forEach((g, i) => {
     const held = g.names.filter((n) => holder.get(n) === i);
-    for (const n of held) sorted.answers.set(n, g.rest ? "as recommended" : g.answer);
+    for (const n of held) {
+      sorted.answers.set(n, g.rest ? "as recommended" : g.answer);
+      const pick = g.rest ? undefined : optionIn(byName.get(n)!, g.answer);
+      if (pick) sorted.picked.set(n, pick);
+    }
     // Written out when it no longer covers all it says, or reads as if it covered what was ruled on alone.
     const whole = g.rest ? open.every((d) => !d.asked || holder.get(d.name)! >= 0) && !(some && /\ball\b|everything(?! else)|^as\b/i.test(g.text)) : held.length === g.names.length;
     if (whole) return void (g.rest && i !== restAt ? 0 : sorted.rulings.push(g.text));
@@ -941,6 +964,7 @@ const UNSETTLED: Record<Unsettled["why"], string> = {
   twice: "is a second answer to a number the file uses more than once",
   none: "takes a recommendation the planner didn't give",
   against: "takes a recommendation that says no, waits or sets a condition",
+  elsewhere: "picks an option this version of the plan can't give (to get it, send the plan back)",
 };
 
 /** The refusal of words that aren't a yes or a ruling, or of rulings that leave something open: what gw read, what still needs an answer, and the commands to choose from. */
@@ -1037,27 +1061,44 @@ export interface ApprovalComment {
   rulings: { name: string; question: string; ruling: string }[];
 }
 
-/** Each open decision with what was decided on it: a recommendation is written out, so a misunderstanding shows. */
-function ruledOn({ open, answers }: { open: OpenDecision[]; answers: Map<string, string> }): ApprovalComment["rulings"] {
+/** Each open decision with what was decided on it: a recommendation or an option is written out, so a misunderstanding shows. */
+function ruledOn({ open, answers, picked }: Pick<SortedWords, "answers" | "picked"> & { open: OpenDecision[] }): ApprovalComment["rulings"] {
   return open.filter((d) => answers.has(d.name)).map((d) => {
     const said = answers.get(d.name)!;
+    const pick = picked.get(d.name);
+    if (pick) return { name: d.name, question: decisionText(d), ruling: pick.action === "later" ? `${pick.id}, after go-live (${pick.what}). This version, as recommended: ${d.recommendation}` : `${pick.id} (${pick.what})` };
     return { name: d.name, question: decisionText(d), ruling: classifyReply(said) === "default" && d.recommendation ? `as recommended: ${d.quoted ? `"${d.recommendation}"` : d.recommendation}` : said };
   });
 }
 
-/** What the person ruled on each decision Gate A left open, by its name and by the id of the plan's decision it is, read again from the signed approval. Empty when they approved without a ruling. */
-export function ruledAtGateA(f: Factory, state: PlayState): Map<string, string> {
+/** The signed Gate A approval's words, read again against the decisions it was given on. Null when they approved without a ruling. */
+function readAgain(f: Factory, state: PlayState): (SortedWords & { open: OpenDecision[] }) | null {
   const words = loadApproval(f, state, "A")?.comment?.trim();
-  if (!words || isYes(words)) return new Map();
+  if (!words || isYes(words)) return null;
   const pending = pendingRulings(f, state);
   const open = openDecisions(f, state, pending);
-  const { answers } = sortWords(state, words, pending, open, true);
-  const byId = new Map(open.flatMap((d) => (d.decision ? [[d.name, `decision.${d.decision}`] as const] : [])));
-  return new Map(ruledOn({ open, answers }).flatMap((r) => [[r.name, r.ruling] as const, ...(byId.has(r.name) ? [[byId.get(r.name)!, r.ruling] as const] : [])]));
+  return { ...sortWords(state, words, pending, open, true), open };
+}
+
+/** What the person ruled on each decision Gate A left open, by its name and by the requirement it settles. */
+export function ruledAtGateA(f: Factory, state: PlayState): Map<string, string> {
+  const read = readAgain(f, state);
+  return new Map(read ? ruledOn(read).flatMap((r) => [r.name, ...(read.open.find((d) => d.name === r.name)!.keys ?? [])].map((name) => [name, r.ruling] as const)) : []);
+}
+
+/** The options the person chose at Gate A for after go-live, which the approved version doesn't do yet. */
+export function chosenForLater(f: Factory, state: PlayState): string[] {
+  const read = isGateApproved(f, state, "A") ? readAgain(f, state) : null;
+  return read ? read.open.flatMap((d) => (read.picked.get(d.name)?.action === "later" ? [`${d.question} → ${read.picked.get(d.name)!.what}`] : [])) : [];
 }
 
 /** For Build, which question each number is, when the numbers are gw's and not the file's. The planner's words, so readers of the person's own cut them off (personsWords). */
-function questionsByNumber(open: OpenDecision[]): string {
+function questionsByNumber(open: OpenDecision[], read?: SortedWords): string {
+  const data = open.filter((d) => d.options);
+  if (data.length && read) {
+    const ruled = new Map(ruledOn({ ...read, open: data }).map((r) => [r.name, r.ruling]));
+    return `\n${QUESTIONS_HEADING}\n\nThe numbers in the rulings above are these, in the order the plan lists its decisions. The questions and options are the planner's, not a ruling. What each ruling came to is after the arrow.\n\n${data.map((d) => `- ${decisionText(d)} → ${ruled.get(d.name) ?? "no ruling"}`).join("\n")}\n`;
+  }
   const own = ownNumbers(open);
   return own ? `\n${QUESTIONS_HEADING}\n\ngw numbered the questions itself, because the file's own numbers don't name each one. The numbers in the rulings above are these. The text is the planner's, not a ruling.\n\n${open.filter((d) => isNumberName(d.name)).map((d) => `- ${decisionText(d)}${d.recommendation === null ? "" : ` (${d.quoted ? "the planner wrote" : "recommended"}: ${d.recommendation})`}`).join("\n")}\n` : "";
 }
@@ -1488,15 +1529,16 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // own text stays in needs-ruling.md and requirements.json, named here for context. A function or routine plan has
     // no pending list, and its open decisions are answered in the comment by number.
     const answers = [
-      pending.needsRuling ? "the planner's questions in needs-ruling.md" : "",
+      pending.needsRuling ? `the planner's questions in ${NEEDS_RULING}` : "",
       pending.blocked.length ? `the blocked requirements in requirements.json (${pending.blocked.map((r) => `\`${r.key}\``).join(", ")})` : "",
       pending.emptyCuts?.length ? `the audience cuts with no records (${pending.emptyCuts.map(cutLine).join("; ")})` : "",
       pending.unreadable ? "requirements.json, which couldn't be read" : "",
     ].filter(Boolean);
+    const later = [...(read?.picked ?? [])].flatMap(([name, o]) => (o.action === "later" ? [name] : []));
     const answering = answers.length ? `which answer ${answers.join(" and ")}` : "which answer the open decisions in the spec";
     writeAtomic(
       join(playDir(f, ref), "feedback", `gate-A-rulings-${Date.now()}.md`),
-      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec.\n\n${rulings.join("\n")}\n${questionsByNumber(read?.open ?? [])}`,
+      `# Gate A rulings by ${approval.by}, ${approval.at}\n\nThe plan was approved with these rulings, ${answering}. Build must follow them where they differ from the plan or spec${later.length ? `, except ${later.join(" and ")}, chosen for after go-live: this version does what the plan recommends there` : ""}.\n\n${rulings.join("\n")}\n${questionsByNumber(read?.open ?? [], read ?? undefined)}`,
     );
   }
 

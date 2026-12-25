@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
@@ -81,7 +81,7 @@ function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T):
 export function gateReviewFiles(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
   const dir = playDir(f, play);
   const bound = gateArtifacts(play.deliverable, gate).map((x) => x.replace(/\?$/, ""));
-  const extra = play.deliverable !== "workflow" ? [] : gate === "A" ? ["requirements.json", "needs-ruling.md"] : ["audit.json", "workflow.built.mmd", "golive.md"];
+  const extra = play.deliverable !== "workflow" ? (gate === "A" ? ["needs-ruling.md"] : []) : gate === "A" ? ["requirements.json", "needs-ruling.md"] : ["audit.json", "workflow.built.mmd", "golive.md"];
   return [...new Set([...bound, ...extra])].filter((x) => existsSync(join(dir, x)));
 }
 
@@ -282,6 +282,12 @@ function questionLines(f: Factory, play: PlayState): ReviewLine[] {
   return own ? [{ text: `${own.why}:`, tone: "warn" }, ...own.lines.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
+/** What the person chose at Gate A for after go-live, so it isn't forgotten once this version works. */
+export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
+  const later = chosenForLater(f, play);
+  return later.length ? [{ text: "You chose these at Gate A for after go-live. This version doesn't do them:", tone: "heading" }, ...later.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
+}
+
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
@@ -291,7 +297,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
+  return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

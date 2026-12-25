@@ -13,7 +13,7 @@ import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recor
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
-import { gateReviewLines } from "../core/review.ts";
+import { gateReviewLines, laterLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -633,7 +633,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     }
     for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
-    const owed = owedLines(f, play);
+    const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
   }

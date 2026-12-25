@@ -13,7 +13,7 @@ import { writeJson } from "../src/core/fsutil.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
-import { renderDecisions } from "../src/core/open-settings.ts";
+import { renderDecisions } from "../src/core/gate-decisions.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -92,9 +92,9 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   const ref = await atGate("todo-and-ruling");
   const dir = playDir(t.f, ref);
   const prereqs = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
-  const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "later", action: "later", what: "Ask again next month" }] });
+  const decision = (id: string, question: string, what: string) => ({ id, question, recommended: "rec", options: [{ id: "rec", action: "approve", what }, { id: "ask-again", action: "later", what: "Ask again next month" }] });
   writeJson(join(dir, "prereqs.json"), { ...prereqs, decisions: [decision("cap", "Keep the 25 cap per seed?", "Yes, 25"), decision("eu", "Include EU contacts?", "No, US only")] });
-  renderDecisions(dir);
+  renderDecisions(dir, "workflow");
   const refusal = (d: { comment?: string; ackTodos?: string[] }) => {
     try {
       decideGate(t.f, ref, { gate: "A", decision: "approved", ...d });

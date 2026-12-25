@@ -62,7 +62,8 @@ import { hasFactorySecret, MISSING_SECRET_HINT, signRecord, verifyRecord } from 
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, readAsLaunch, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
-import { openPlanErrors, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
+import { decisionErrors, decisionsFile, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
+import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { guardPersonRows, inventedRows, personRowFiles, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, SIGNAL_STOP } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
@@ -311,6 +312,18 @@ function guardPersonAnswers(stage: StageId, dir: string, before: string | null):
   writeFileSync(path, before);
   const changed = changedPersonAnswers(was, nowParsed);
   return [`questions.json was changed by this stage${changed.length ? ` (the person's answers ${changed.join(", ")})` : ""} and has been put back. Only Clarify and the person write it: read it, never edit it, and apply the person's answers as given`];
+}
+
+/**
+ * The decisions a person approved at Gate A bind every later stage, and they sit in a file its agent can write
+ * (ORCHID-775). A stage that dropped or changed them gets them back as the attempt found them. The approval's hash
+ * covers them too, so a change this can't undo stops the play.
+ */
+function guardDecisions(play: PlayState, dir: string, before: string | null): string[] {
+  const order = pipelineFor(play.deliverable).map((p) => p.id);
+  if (!order.includes("gate_a") || order.indexOf(play.stage) <= order.indexOf("gate_a")) return [];
+  const file = decisionsFile(play.deliverable);
+  return file && putBackDecisions(dir, file, before) ? [`${file} decisions were changed by this stage and have been put back. The person ruled on them at Gate A: read them, never edit them`] : [];
 }
 
 function safeQuestions(f: Factory, play: PlayState) {
@@ -1337,6 +1350,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const priorAnswers = play.stage === "clarify" && play.clarifyRounds === 0 ? safeQuestions(f, play) : null;
   const questionsFile = join(ctx.dir, "questions.json");
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
+  const decidedIn = join(ctx.dir, decisionsFile(play.deliverable) ?? "");
+  const decisionsBefore = decisionsFile(play.deliverable) && existsSync(decidedIn) ? readFileSync(decidedIn, "utf8") : null;
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);
@@ -1366,8 +1381,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   play = ownedPlay(f, ref, run, key);
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
-  const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows)];
-  if (play.stage === "plan" && result.ok) renderDecisions(ctx.dir);
+  const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
+  if (result.ok && play.stage === (buildsFunction(play.deliverable) ? "spec" : "plan")) renderDecisions(ctx.dir, play.deliverable);
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
@@ -1431,7 +1446,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       if (!existsSync(join(ctx.dir, "requirements.json"))) errors = ["requirements.json is missing: Plan may update it, never delete it"];
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
-    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...testCaseErrors(ctx.dir)];
+    if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...testCaseErrors(ctx.dir)];
+    if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);

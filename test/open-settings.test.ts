@@ -3,8 +3,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askedIn } from "../src/core/open-decisions.ts";
-import { decisionErrors, dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, renderDecisions, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
+import { decisionErrors as errorsIn, renderDecisions } from "../src/core/gate-decisions.ts";
+import { dueBy, openPlanErrors, openTodos, type OwedSetting, owedSettings, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingValueProblem } from "../src/core/open-settings.ts";
 import { testCaseErrors } from "../src/core/test-rows.ts";
 
 const dirs: string[] = [];
@@ -152,8 +152,20 @@ describe("the settings step", () => {
   });
 });
 
+test("a to-do left for after go-live is refused when its fields say the workflow needs it first, never for its words", () => {
+  const later = (over: Record<string, unknown>) => openPlanErrors(play({ external: [{ key: "x.y", what: "Connect Slack before launch, or nothing works", neededBy: "after_launch", ...over }] })).join();
+  expect(later({})).toBe("");
+  expect(later({ without: { rows: "all", what: "Nothing is watched" } })).toBe("");
+  expect(later({ setting: owner.setting })).toContain('to-do x.y says neededBy "after_launch", but the workflow reads fallback_owner_id on every run, so it is due before go-live. Set neededBy "launch"');
+  expect(later({ connection: "slack" })).toContain("but the workflow uses the slack connection");
+  expect(later({ reason: "clay_login" })).toContain("but its reason (clay_login) is one that stops Build");
+  for (const over of [{ setting: owner.setting }, { connection: "slack" }]) expect(later({ ...over, required: false })).not.toContain("after_launch");
+});
+
 describe("Gate A decisions", () => {
   const decision = (action: string) => ({ decisions: [{ id: "watch-scope", question: "Who is watched?", recommended: "rec", options: [{ id: "rec", action, what: "Load the list first" }, { id: "all", action: "approve", what: "Watch everyone" }] }] });
+
+  const decisionErrors = (prereqs: unknown) => errorsIn(play(prereqs), "workflow");
 
   test("a recommendation that means not approving this version is refused, by its action and not its words", () => {
     for (const action of ["reject", "replan", "wait", "later"]) expect(decisionErrors(decision(action)).join()).toContain(`whose action is ${action}`);
@@ -165,18 +177,16 @@ describe("Gate A decisions", () => {
 
   test("needs-ruling.md is rendered from the decisions; one written by hand is refused", () => {
     const dir = play(decision("approve"));
-    renderDecisions(dir);
+    renderDecisions(dir, "workflow");
     const text = readFileSync(join(dir, "needs-ruling.md"), "utf8");
-    expect(text).toContain("**Recommended:** Load the list first");
-    // Gate A reads each question and its recommendation back out of the file (open-decisions.ts).
-    expect(askedIn(text)).toEqual([expect.objectContaining({ name: "1", title: "Who is watched?", recommendation: "Load the list first", question: "Who is watched? (watch-scope) Or, in this version: Watch everyone" })]);
-    expect(openPlanErrors(dir)).toEqual([]);
+    expect(text).toContain("1. Who is watched? (`watch-scope`)\n   - Recommended: `rec` Load the list first\n   - Or, in this version: `all` Watch everyone\n");
+    expect(errorsIn(dir, "workflow")).toEqual([]);
     writeFileSync(join(dir, "prereqs.json"), JSON.stringify({}));
-    renderDecisions(dir);
-    expect(openPlanErrors(dir)).toEqual([]);
+    renderDecisions(dir, "workflow");
+    expect(errorsIn(dir, "workflow")).toEqual([]);
     const byHand = play({}, { "needs-ruling.md": readFileSync(join(import.meta.dir, "../fixtures/plays/champion-change/needs-ruling.md"), "utf8") });
-    renderDecisions(byHand);
-    expect(openPlanErrors(byHand)[0]).toContain('needs-ruling.md is written by Greenware from prereqs.json "decisions"');
+    renderDecisions(byHand, "workflow");
+    expect(errorsIn(byHand, "workflow")[0]).toContain('needs-ruling.md is written by Greenware from prereqs.json "decisions"');
   });
 });
 
@@ -186,6 +196,6 @@ test("the example in the plan prompt passes every check it teaches", () => {
   expect(openTodos(example)[0]!.setting?.name).toBe("fallback_owner_id");
   const contract = { schema: "greenware.contract/v1", play: "acme/x", assertions: [{ id: "A1", statement: "Customers go to their CSM", kind: "deterministic", evidence: "run", tool: "gw clay workflows test-data run", status: "pending" }] };
   const dir = play({ ...example, triggers: [{ name: "form", type: "webhook" }] }, { "contract.json": JSON.stringify(contract) });
-  renderDecisions(dir);
-  expect([...openPlanErrors(dir), ...testCaseErrors(dir)]).toEqual([]);
+  renderDecisions(dir, "workflow");
+  expect([...openPlanErrors(dir), ...errorsIn(dir, "workflow"), ...testCaseErrors(dir)]).toEqual([]);
 });

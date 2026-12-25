@@ -1,8 +1,6 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
-import { writeAtomic } from "./fsutil.ts";
 import { GOLIVE_FILE, parseGoLive } from "./golive.ts";
 import { edgeSource, edgeTarget, nodeKind, planGraph } from "./plan-graph.ts";
 
@@ -392,83 +390,15 @@ export function settingsGraphErrors(graph: unknown, settings: readonly OwedSetti
   return errors;
 }
 
-/** A person's choice at Gate A, with the answers they can give. */
-export interface Decision {
-  id: string;
-  question: string;
-  options: Array<{ id: string; action: string; what: string }>;
-  recommended: string;
-}
-
-/** What each answer to a Gate A decision means for this version of the plan. */
-export const DECISION_ACTIONS = {
-  approve: "works when the person approves this version as it stands",
-  later: "a better answer the person can move to after go-live",
-  replan: "needs a new version of the plan",
-  reject: "means not approving this version",
-  wait: "needs something done first",
-} as const;
-
-const DecisionShape = z.object({
-  id: z.string().regex(/^[a-z][a-z0-9_.-]*$/, "lowercase letters, digits, ., _ or -"),
-  question: z.string().trim().min(1),
-  options: z.array(z.object({
-    id: z.string().trim().min(1),
-    action: z.enum(Object.keys(DECISION_ACTIONS) as [keyof typeof DECISION_ACTIONS], { error: () => `action must be one of ${Object.entries(DECISION_ACTIONS).map(([k, v]) => `${k} (${v})`).join(", ")}` }),
-    what: z.string().trim().min(1),
-  })).min(1),
-  recommended: z.string().trim().min(1),
-});
-
-export function decisions(raw: Raw | null): Decision[] {
-  return list(raw?.decisions).flatMap((d) => {
-    const r = DecisionShape.safeParse(d);
-    return r.success ? [r.data] : [];
-  });
-}
-
-const DECISION_EXAMPLE = '{"id":"watch-scope","question":"Who is watched?","options":[{"id":"all","action":"approve","what":"Watch everyone at customer accounts"},{"id":"champions","action":"later","what":"Load the champion list, then watch only champions"}],"recommended":"all"}';
-
-/** Each Gate A decision needs a recommended answer that works on this very version of the plan. */
-export function decisionErrors(raw: Raw | null): string[] {
-  if (raw?.decisions === undefined) return [];
-  if (!Array.isArray(raw.decisions)) return [`prereqs.json: decisions must be an array, e.g. [${DECISION_EXAMPLE}]`];
-  const seen = new Set<string>();
-  return raw.decisions.flatMap((d, i) => {
-    const parsed = DecisionShape.safeParse(d);
-    if (!parsed.success) return [`prereqs.json: decisions[${i}]: ${parsed.error.issues.map((x) => `${x.path.join(".") || "entry"}: ${x.message}`).join("; ")}. Example: ${DECISION_EXAMPLE}`];
-    const { id, options, recommended } = parsed.data;
-    if (seen.has(id)) return [`prereqs.json: two decisions have id "${id}"`];
-    seen.add(id);
-    const pick = options.find((o) => o.id === recommended);
-    if (!pick) return [`prereqs.json: decision ${id} recommends "${recommended}", which isn't one of its options (${options.map((o) => o.id).join(", ")})`];
-    if (pick.action === "approve") return [];
-    return [`prereqs.json: decision ${id} recommends "${recommended}", whose action is ${pick.action} (${DECISION_ACTIONS[pick.action]}). The recommended answer must work when the person approves this version: plan a workable default, recommend that option with action "approve", and keep "${recommended}" as an option with action "later"`];
-  });
-}
-
-const DECISIONS_TITLE = "# Decisions at Gate A\n";
-
-/** needs-ruling.md, written from the decisions so the person reads exactly what the engine checked. */
-export function renderDecisions(dir: string): void {
-  const all = decisions(rawPrereqs(dir));
-  const file = join(dir, "needs-ruling.md");
-  if (!all.length) {
-    // One this wrote for an earlier attempt, whose decisions are gone.
-    if (existsSync(file) && readFileSync(file, "utf8").startsWith(DECISIONS_TITLE)) rmSync(file);
-    return;
-  }
-  const lines = all.map((d, i) => {
-    const pick = d.options.find((o) => o.id === d.recommended);
-    const rest = d.options.filter((o) => o !== pick);
-    return [
-      `${i + 1}. **${oneLineOf(d.question)}** (\`${d.id}\`)`,
-      ...rest.map((o) => `   ${o.action === "later" ? "Later, after go-live:" : o.action === "approve" ? "Or, in this version:" : "Instead, with a new plan:"} ${oneLineOf(o.what)}`),
-      // Last, because Gate A takes everything after it as the recommendation (open-decisions.ts).
-      ...(pick ? [`   **Recommended:** ${oneLineOf(pick.what)}`] : []),
-    ].join("\n");
-  });
-  writeAtomic(file, `${DECISIONS_TITLE}\n${lines.join("\n\n")}\n`);
+/**
+ * Why a to-do marked `after_launch` is due before go-live after all, going by its fields: null when they don't say. Its
+ * words are never judged; Gate A and Gate B show the person that the plan leaves it for after go-live.
+ */
+export function neededForGoLive(x: { neededBy: string; required?: boolean; setting?: { name: string }; connection?: string; reason?: string }): string | null {
+  if (x.neededBy !== "after_launch" || x.required === false) return null;
+  if (x.setting) return `the workflow reads ${x.setting.name} on every run`;
+  if (x.connection) return `the workflow uses the ${x.connection} connection`;
+  return x.reason ? `its reason (${x.reason}) is one that stops Build` : null;
 }
 
 const TODO_FIX = 'Set neededBy "launch". If the workflow needs a value from it, add "setting":{"name":"fallback_owner_id","where":"<where the person finds it>","kind":"id"}: Build leaves it empty and holds the rows that reach it';
@@ -477,6 +407,10 @@ function todoErrors(raw: Raw): string[] {
   const errors: string[] = [];
   const names = new Map<string, string>();
   const signals = engineSignals(raw);
+  for (const x of openTodos(raw)) {
+    const why = neededForGoLive(x);
+    if (why) errors.push(`prereqs.json: to-do ${x.key} says neededBy "after_launch", but ${why}, so it is due before go-live. Set neededBy "launch", or "required": false when the workflow does its job without it`);
+  }
   for (const entry of list(raw.external)) {
     const key = str(entry.key) ?? "?";
     const at = `prereqs.json: to-do ${key}`;
@@ -511,16 +445,13 @@ function todoErrors(raw: Raw): string[] {
 }
 
 /**
- * What a new plan must get right about what a person owes and decides. Run when Plan finishes, never at Gate A: a
+ * What a new plan must get right about what a person owes. Run when Plan finishes, never at Gate A: a
  * plan written before these rules is read leniently (dueBy) and never fails on them.
  */
 export function openPlanErrors(dir: string): string[] {
   const raw = rawPrereqs(dir);
   if (!raw) return [];
-  const errors = [...todoErrors(raw), ...decisionErrors(raw)];
-  if (!list(raw.decisions).length && existsSync(join(dir, "needs-ruling.md"))) {
-    errors.push(`needs-ruling.md is written by Greenware from prereqs.json "decisions". Delete it and put each question there, with a recommended answer that works if the person approves: ${DECISION_EXAMPLE}`);
-  }
+  const errors = todoErrors(raw);
   const owed = openTodos(raw).filter((x) => x.setting);
   if (owed.length && existsSync(join(dir, "plan.md"))) {
     const node = planGraph(dir)?.graph.nodes.find((n) => n.name === SETTINGS_NODE);

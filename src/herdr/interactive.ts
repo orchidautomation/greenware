@@ -334,6 +334,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (shown) say(`gate hash ${shown} · the approval is bound to exactly this review`, dim);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
       const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
+      // All of it, however long: a question cut off here would be answered unread.
+      const questions = () => {
+        if (!pending.needsRuling) return;
+        say("The planner needs your ruling", bold, 0);
+        say(plainText(pending.needsRuling), undefined, 0);
+      };
       if (play.deliverable !== "workflow") {
         say(plainText(play.statusMessage ?? ""));
         say(plainText(clayTarget(f, play)));
@@ -342,6 +348,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           console.log(bold(file));
           say(read(file), undefined, 0);
         }
+        questions();
       } else if (gate === "A") {
         say("Goal", bold, 0);
         say(section(read("spec.md"), "## Goal", 6), undefined, 0);
@@ -355,10 +362,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           for (const x of assumed) say(plainText(`  ${assumedLine(x)}`));
           say(`  change one: ${changeAssumed(play)}`, dim);
         }
-        if (pending.needsRuling) {
-          say("The planner needs your ruling", bold, 0);
-          say(plainText(pending.needsRuling).split("\n").slice(0, 24).join("\n"), undefined, 0);
-        }
+        questions();
         if (pending.blocked.length) {
           say("Blocked requirements (only you can answer)", bold, 0);
           for (const b of pending.blocked) say(plainText(`  ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`));

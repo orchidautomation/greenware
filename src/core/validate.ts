@@ -1,6 +1,7 @@
 import { loadGoLive } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { decisionsText, gateDecisions } from "./gate-decisions.ts";
 import { personsWords } from "./open-decisions.ts";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
@@ -831,7 +832,7 @@ export const PLAN_DEVIATIONS = "## Deviations from your answers";
 
 /**
  * A person's Clarify answers bind Plan as they bind Spec (ORCHID-297): plan.md cites each answered question by id,
- * and an answer the plan doesn't follow is listed under PLAN_DEVIATIONS and put to the person in needs-ruling.md,
+ * and an answer the plan doesn't follow is listed under PLAN_DEVIATIONS and put to the person as a decision,
  * so Gate A stops for their ruling. A deviation a person already ruled on (a Gate A ruling in feedback/ naming the
  * question) needs no new ruling. Citation only: whether a cited line really applies the answer is the person's to
  * check at Gate A, where each answer is shown beside the plan lines that cite it.
@@ -844,7 +845,8 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const plan = readFileSync(planPath, "utf8");
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
-  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
+  const listed = gateDecisions(dir, "workflow");
+  const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
     ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")
@@ -853,9 +855,9 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   for (const x of q.questions.filter(humanAnswered)) {
     const said = x.answer!.trim().slice(0, 60);
     if (!cites(plan, x.id) && !cites(asked, x.id)) {
-      errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in needs-ruling.md`);
+      errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling: a prereqs.json decision whose question names ${x.id}`);
     } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
-      errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so needs-ruling.md must ask for the person's ruling on ${x.id} (they answered "${said}"): a plan never overrides a person's answer on its own`);
+      errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so a prereqs.json decision must ask for the person's ruling on ${x.id}, naming it in its question (they answered "${said}"): a plan never overrides a person's answer on its own`);
     }
   }
 }
