@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -361,7 +362,7 @@ function machine(...agents: string[]) {
     GW_NO_UPDATE_CHECK: "1",
   };
   return {
-    home, skills, command, release,
+    home, skills, command, release, env,
     app: join(home, ".greenware", "app"),
     /** Every run must finish: whatever happens to the skills, the install goes on to its last line and exits 0. */
     install(tarball: string, opts: Record<string, string> = {}): string {
@@ -492,3 +493,201 @@ if [ "$*" = "plugin marketplace list --json" ]; then echo '[{"name":"greenware",
   expect(out).toContain("marketplace from someone/greenware; left as is. Its skills may not match this gw: gw skills status checks.");
   expect(readFileSync(join(m.home, "claude.calls"), "utf8")).toBe("plugin marketplace list --json\n");
 }, 60_000);
+
+// A failed or interrupted install leaves the old gw working, and running it again finishes (ORCHID-759). These run the
+// installer to its first refusal or cut it off part way, so none of them can use `install()`, which expects the end.
+const script = () => readFileSync(install, "utf8");
+type Machine = ReturnType<typeof machine>;
+/** Pipes the installer into sh, as curl does, and returns whatever happened. GREENWARE_TARBALL "" downloads. */
+const attempt = (m: Machine, opts: Record<string, string> = {}, text = script(), shell = "sh") => {
+  const r = Bun.spawnSync([shell], { cwd: m.home, env: { ...m.env, ...opts }, stdin: Buffer.from(text) });
+  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+};
+/** A release whose version says which one it is. */
+const versioned = (m: Machine, version: string, edit: (dir: string) => void = () => {}) =>
+  m.release(version, (dir) => {
+    const file = join(dir, "src", "version.ts");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/VERSION = "[^"]*"/, `VERSION = "${version}"`));
+    edit(dir);
+  });
+const version = (m: Machine) => Bun.spawnSync([join(m.home, ".local", "bin", "gw"), "version"], { cwd: m.home, env: m.env, stdin: "ignore" }).stdout.toString();
+/** Nothing half-done is left: no staging folder, no old copy, no unfinished launcher. */
+const clean = (m: Machine) => {
+  expect(readdirSync(join(m.home, ".greenware")).filter((n) => n.startsWith("app"))).toEqual(["app"]);
+  expect(readdirSync(join(m.home, ".local", "bin"))).toEqual(["gw"]);
+};
+
+test("a download of the installer cut off anywhere runs nothing", () => {
+  using m = machine();
+  const text = script();
+  const lines = text.split("\n");
+  for (const part of [0.2, 0.5, 0.8, 0.99]) attempt(m, {}, lines.slice(0, Math.floor(lines.length * part)).join("\n"));
+  attempt(m, {}, text.slice(0, text.lastIndexOf("main")));
+  expect(readdirSync(m.home).sort()).toEqual(["tools"]);
+});
+
+test("a step that fails before the swap says why, leaves the old gw working, and the next run finishes", () => {
+  using m = machine();
+  m.install(versioned(m, "0.0.1"));
+  expect(version(m)).toContain("0.0.1");
+  const damaged = join(m.home, "damaged.tar.gz");
+  writeFileSync(damaged, readFileSync(versioned(m, "0.0.2")).subarray(0, 100_000));
+  const cases: Array<[string, string, string]> = [
+    ["a damaged download", damaged, "couldn't unpack the release"],
+    ["dependencies that don't install", versioned(m, "0.0.3", (dir) => writeFileSync(join(dir, "bun.lock"), "not a lockfile")), "couldn't install the release's dependencies"],
+    ["a version that doesn't start", versioned(m, "0.0.4", (dir) => writeFileSync(join(dir, "src", "cli", "main.ts"), "throw new Error('broken build')\n")), "the new version doesn't start here"],
+  ];
+  for (const [what, tarball, says] of cases) {
+    const r = attempt(m, { GREENWARE_TARBALL: tarball });
+    expect(r.code, what).toBe(1);
+    expect(r.out, what).toContain(says);
+    expect(r.out, what).toContain("The gw you had is unchanged and still works.");
+    expect(version(m), what).toContain("0.0.1");
+    clean(m);
+  }
+  m.install(versioned(m, "0.0.5"));
+  expect(version(m)).toContain("0.0.5");
+  clean(m);
+}, 120_000);
+
+for (const [signal, code] of [["INT", 130], ["TERM", 143], ["HUP", 129]] as const) {
+  test(`an install stopped by SIG${signal} while it works leaves the old gw, and the next run finishes`, async () => {
+    using m = machine();
+    m.install(versioned(m, "0.0.1"));
+    // The signal goes to the installer and everything it started, as Ctrl-C or a closed terminal sends it, while Bun
+    // installs the new release's dependencies.
+    const cut = join(m.home, "cut");
+    rmSync(join(m.home, "tools", "bun"));
+    m.command("bun", `if [ "$1" = install ] && [ ! -e "${cut}" ]; then : > "${cut}"; kill -${signal} 0; fi\nexec "${process.execPath}" "$@"`);
+    const tarball = versioned(m, "0.0.2");
+    const child = spawn("sh", [], { cwd: m.home, env: { ...m.env, GREENWARE_TARBALL: tarball }, detached: true, stdio: ["pipe", "ignore", "ignore"] });
+    child.stdin.end(script());
+    expect(await new Promise((done) => child.once("exit", done))).toBe(code);
+    expect(existsSync(cut)).toBe(true);
+    expect(version(m)).toContain("0.0.1");
+    clean(m);
+    m.install(tarball);
+    expect(version(m)).toContain("0.0.2");
+    clean(m);
+  }, 60_000);
+}
+
+test("an install killed between the swap's two moves: gw still runs the old version, and the next run puts things right", () => {
+  using m = machine();
+  m.install(versioned(m, "0.0.1"));
+  // What a power cut there leaves: the old version moved aside, the new one not in place yet.
+  Bun.spawnSync(["mv", m.app, `${m.app}.old`]);
+  mkdirSync(`${m.app}.new`);
+  expect(version(m)).toContain("0.0.1");
+  const offline = attempt(m, { GREENWARE_TARBALL: join(m.home, "nothing.tar.gz") });
+  expect(offline.out).toContain("Put back the version an interrupted install had moved aside.");
+  expect(version(m)).toContain("0.0.1");
+  // gw update from the moved-aside copy names that copy's folder.
+  Bun.spawnSync(["mv", m.app, `${m.app}.old`]);
+  m.install(versioned(m, "0.0.2"), { GREENWARE_HOME: `${m.app}.old` });
+  expect(version(m)).toContain("0.0.2");
+  clean(m);
+}, 60_000);
+
+test("no network: one line says so and gw is as it was; an address GitHub refuses says that instead", () => {
+  using m = machine();
+  const fake = (exit: number) => {
+    rmSync(join(m.home, "tools", "curl"), { force: true });
+    m.command("curl", `exit ${exit}`);
+  };
+  fake(6);
+  const fresh = attempt(m);
+  expect(fresh.code).toBe(1);
+  expect(fresh.out).toContain("couldn't reach github.com to download the release (curl exit 6). Check your network, VPN or proxy, then run this again. Nothing was installed.");
+  expect(existsSync(m.app)).toBe(false);
+  m.install(versioned(m, "0.0.1"));
+  for (const exit of [7, 18, 28, 35]) {
+    fake(exit);
+    expect(attempt(m).out).toContain(`(curl exit ${exit}). Check your network, VPN or proxy, then run this again. The gw you had is unchanged and still works.`);
+  }
+  fake(22);
+  expect(attempt(m).out).toContain("couldn't download https://github.com/");
+  expect(version(m)).toContain("0.0.1");
+  clean(m);
+}, 60_000);
+
+test("missing tools are all named at once, with how to install them; unzip and bash only count when Bun has to be installed", () => {
+  using m = machine();
+  const tarball = m.release();
+  rmSync(join(m.home, "tools", "bun"));
+  rmSync(join(m.home, "tools", "gzip"));
+  const r = attempt(m, { GREENWARE_TARBALL: tarball });
+  expect(r.code).toBe(1);
+  expect(r.out).toContain("this needs tools that aren't here: gzip bash unzip.");
+  expect(r.out).toContain("sudo apt-get install gzip bash unzip");
+  expect(r.out).toContain("brew install gzip bash unzip");
+  expect(r.out).toContain("Nothing was installed.");
+  expect(existsSync(join(m.home, ".greenware"))).toBe(false);
+});
+
+test("Bun's own installer failing half way is reported, not taken for Bun", () => {
+  using m = machine();
+  const tarball = m.release();
+  rmSync(join(m.home, "tools", "bun"));
+  rmSync(join(m.home, "tools", "curl"));
+  for (const t of ["bash", "tail"]) if (!existsSync(join(m.home, "tools", t))) symlinkSync(Bun.which(t, { PATH: "/usr/bin:/bin" })!, join(m.home, "tools", t));
+  m.command("unzip");
+  // curl -fsSL https://bun.sh/install -o <file>
+  m.command("curl", `printf 'echo "error: Failed to extract bun"; exit 1\\n' > "$4"`);
+  const r = attempt(m, { GREENWARE_TARBALL: tarball });
+  expect(r.code).toBe(1);
+  expect(r.out).toContain("error: Failed to extract bun");
+  expect(r.out).toContain("Bun didn't install (its last lines are above).");
+  expect(existsSync(m.app)).toBe(false);
+});
+
+test("a Bun that is too old is refused by version, needed and found, before anything is replaced", () => {
+  using m = machine();
+  m.install(versioned(m, "0.0.1"));
+  rmSync(join(m.home, "tools", "bun"));
+  const bun = (v: string) => m.command("bun", `[ "$1" != --version ] || { echo ${v}; exit 0; }\nexec "${process.execPath}" "$@"`);
+  const next = versioned(m, "0.0.2");
+  bun("1.2.23");
+  const r = attempt(m, { GREENWARE_TARBALL: next });
+  expect(r.code).toBe(1);
+  expect(r.out).toContain(`Bun is too old: this Greenware needs 1.3.0 or newer, and ${join(m.home, "tools", "bun")} is 1.2.23. Update it (bun upgrade`);
+  expect(version(m)).toContain("0.0.1");
+  clean(m);
+  bun("1.10.0-canary.3");
+  m.install(next);
+  expect(version(m)).toContain("0.0.2");
+}, 60_000);
+
+test.skipIf(process.getuid?.() === 0)("a folder it can't write in is refused before the download, naming the folder and the setting", () => {
+  using m = machine();
+  const tarball = m.release();
+  const locked = join(m.home, "locked");
+  mkdirSync(locked, { mode: 0o555 });
+  for (const [setting, dir] of [["GREENWARE_HOME", join(locked, "deep", "app")], ["GREENWARE_BIN", join(locked, "bin")]] as const) {
+    const r = attempt(m, { GREENWARE_TARBALL: tarball, [setting]: dir });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain(`can't write in ${locked}. Make it a folder your user can write in (don't run this with sudo), or choose another one with ${setting}=<folder>, then run this again. Nothing was installed.`);
+    expect(existsSync(m.app)).toBe(false);
+  }
+  expect(readdirSync(locked)).toEqual([]);
+});
+
+test("a PATH without the install folder: the line to add is added, or printed when the startup file can't take it", () => {
+  using m = machine();
+  const tarball = m.release();
+  const bin = join(m.home, ".local", "bin");
+  const line = `export PATH="${bin}:$PATH"`;
+  const zsh = { GREENWARE_NO_PROFILE: "", SHELL: "/bin/zsh" };
+  expect(m.install(tarball, zsh)).toContain(`✓ Added ${bin} to your PATH in ${m.home}/.zshrc`);
+  expect(m.install(tarball, zsh)).toContain(`✓ ${bin} is on your PATH in ${m.home}/.zshrc`);
+  expect(readFileSync(join(m.home, ".zshrc"), "utf8").split(line).length - 1).toBe(1);
+  // A Mac's bash never reads .bashrc in a new terminal.
+  m.command("uname", "echo Darwin");
+  writeFileSync(join(m.home, ".profile"), "# mine\n");
+  expect(m.install(tarball, { ...zsh, SHELL: "/bin/bash" })).toContain(`in ${m.home}/.profile`);
+  expect(existsSync(join(m.home, ".bashrc"))).toBe(false);
+  expect(m.install(tarball, { ...zsh, SHELL: "/usr/bin/fish" })).toContain(`Add this line to your shell's startup file: fish_add_path "${bin}"`);
+  rmSync(join(m.home, ".zshrc"));
+  mkdirSync(join(m.home, ".zshrc"));
+  expect(m.install(tarball, zsh)).toContain(`${m.home}/.zshrc can't be written. Add this line to your shell's startup file: ${line}`);
+}, 90_000);

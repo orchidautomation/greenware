@@ -7,8 +7,10 @@
 #   gw update                            # later: the newest release
 #
 # What it does:
-#   1. Installs Bun if it's missing (https://bun.sh).
-#   2. Downloads the release into ~/.greenware/app and puts a `gw` launcher in ~/.local/bin.
+#   1. Checks what it needs (tools, folders it can write in, no running play) before it changes anything.
+#   2. Downloads the release, installs Bun if it's missing (https://bun.sh), prepares and tries the new version beside
+#      the installed one, then swaps it into ~/.greenware/app and puts a `gw` launcher in ~/.local/bin. Until the swap
+#      a failure leaves the installed gw as it was, and running this again starts over cleanly.
 #   3. Claude Code (if installed): adds the release as the `greenware` plugin marketplace and installs
 #      greenware@greenware. The skills load from ~/.greenware/app, so `gw update` updates them too.
 #   4. Codex or OpenCode (if installed): links the same skills into ~/.agents/skills with `gw skills link`, which
@@ -28,23 +30,66 @@
 # GREENWARE_TARBALL (install a local greenware.tar.gz instead of downloading).
 set -eu
 REPO="${GREENWARE_REPO:-orchidautomation/greenware}"
-TAG="${1:-${GREENWARE_VERSION:-}}"
 DEST="${GREENWARE_HOME:-$HOME/.greenware/app}"
 BIN_DIR="${GREENWARE_BIN:-$HOME/.local/bin}"
+tmp=""
+swapping=""
 
 say() { printf '%s\n' "$*"; }
 note() { printf '  · %s\n' "$*"; }
 die() { printf 'greenware: %s\n' "$*" >&2; exit 1; }
-for c in curl tar; do command -v "$c" >/dev/null 2>&1 || die "'$c' is required."; done
+# Before the swap: say what is wrong and that the gw already here still works.
+stop() {
+  if [ -d "$DEST" ]; then die "$* The gw you had is unchanged and still works."; fi
+  die "$* Nothing was installed."
+}
+# Whether version $1 is older than $2, by their first three numbers.
+older() { awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) exit 0; if (x[i] + 0 > y[i] + 0) exit 1 } exit 1 }'; }
+# Stops unless a file can really be made in the folder $1, or in the one it will be made in; $2 is the setting that
+# picks another folder.
+can_write() {
+  at="$1"
+  while [ ! -e "$at" ] && [ ! -L "$at" ]; do
+    up="$(dirname "$at")"
+    [ "$up" != "$at" ] || break
+    at="$up"
+  done
+  if [ -d "$at" ] && probe="$(mktemp "$at/.greenware-check.XXXXXX" 2>/dev/null)"; then rm -f "$probe"; return 0; fi
+  stop "can't write in $at. Make it a folder your user can write in (don't run this with sudo)${2:+, or choose another one with $2=<folder>}, then run this again."
+}
+tidy() {
+  # A swap cut short between its two moves: put the old version back.
+  if [ -n "$swapping" ] && [ ! -e "$DEST" ] && [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST" || true; fi
+  rm -rf "$tmp" "$DEST.new" || true
+}
+
+# Everything runs from this function, called on the last line: a script cut off on its way through `curl | sh` runs
+# nothing, not half an install.
+main() {
+TAG="${1:-${GREENWARE_VERSION:-}}"
 case "$TAG" in "" | v[0-9]*) ;; *) die "\"$TAG\" isn't a release tag (like v0.5.0)";; esac
 
-# 1. Bun
+# 1. What this needs, all of it checked before anything changes
+if ! command -v bun >/dev/null 2>&1 && [ -x "$HOME/.bun/bin/bun" ]; then export PATH="$HOME/.bun/bin:$PATH"; fi
+missing=""
+for c in curl tar gzip mktemp awk sed; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
 if ! command -v bun >/dev/null 2>&1; then
-  if [ ! -x "$HOME/.bun/bin/bun" ]; then
-    say "Installing Bun (https://bun.sh)…"
-    curl -fsSL https://bun.sh/install | bash >/dev/null
-  fi
-  export PATH="$HOME/.bun/bin:$PATH"
+  # Bun's own installer needs these two.
+  for c in bash unzip; do command -v "$c" >/dev/null 2>&1 || missing="$missing $c"; done
+fi
+if [ -n "$missing" ]; then
+  stop "this needs tools that aren't here:$missing. Install them (Debian or Ubuntu: sudo apt-get install$missing; Fedora: sudo dnf install$missing; macOS: brew install$missing), then run this again."
+fi
+can_write "$(dirname "$DEST")" GREENWARE_HOME
+can_write "$BIN_DIR" GREENWARE_BIN
+command -v bun >/dev/null 2>&1 || can_write "$HOME/.bun" ""
+
+# An install killed between its two moves left the old version beside its place: put it back first, so gw works even
+# if this run stops too. A gw update started by that old version names the place it runs from now, not its own.
+if [ -d "$DEST" ] && [ "${DEST%.old}" != "$DEST" ] && [ ! -e "${DEST%.old}" ] && grep -qsF "gw_app=\"${DEST%.old}\"" "$BIN_DIR/gw"; then DEST="${DEST%.old}"; fi
+if [ ! -e "$DEST" ] && [ -d "$DEST.old" ]; then
+  mv "$DEST.old" "$DEST"
+  say "Put back the version an interrupted install had moved aside."
 fi
 
 # Plays with a live run hold a lease in <factory>/.greenware/locks (pid and host in the file). Their engines and
@@ -53,12 +98,16 @@ STATE="${GREENWARE_STATE_DIR:-$HOME/.greenware}"
 FACTORY="$(cat "$STATE/factory" 2>/dev/null || true)"
 if [ -d "$DEST" ] && [ -n "$FACTORY" ] && [ -d "$FACTORY/.greenware/locks" ]; then
   RUNNING=""
-  THIS_HOST="$(hostname 2>/dev/null || true)"
+  THIS_HOST="$(hostname 2>/dev/null || uname -n 2>/dev/null || true)"
+  # A Mac's name changes with its network; its boot session doesn't (bootId in src/core/lease.ts).
+  THIS_BOOT="$(/usr/sbin/sysctl -n kern.bootsessionuuid 2>/dev/null || true)"
   for lock in "$FACTORY"/.greenware/locks/*.lock; do
     [ -f "$lock" ] || continue
     pid="$(sed -n 's/.*"pid":\([0-9][0-9]*\).*/\1/p' "$lock" | head -n 1)"
     host="$(sed -n 's/.*"host":"\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
-    [ -n "$pid" ] && [ "$host" = "$THIS_HOST" ] && kill -0 "$pid" 2>/dev/null || continue
+    boot="$(sed -n 's/.*"bootId":"session-\([^"]*\)".*/\1/p' "$lock" | head -n 1)"
+    [ "$host" = "$THIS_HOST" ] || { [ -n "$boot" ] && [ "$boot" = "$THIS_BOOT" ]; } || continue
+    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || continue
     play="$(basename "$lock" .lock)"
     play="${play%.build-test}"
     RUNNING="$RUNNING
@@ -68,29 +117,75 @@ if [ -d "$DEST" ] && [ -n "$FACTORY" ] && [ -d "$FACTORY/.greenware/locks" ]; th
 Let them finish (gw wait <client>/<play>) or stop them (gw stop <client>/<play> --force --comment \"<why>\"), then run this again."
 fi
 
-# 2. The release
+# 2. The release, made ready in $DEST.new
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+trap tidy EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [ -n "$TAG" ]; then url="https://github.com/$REPO/releases/download/$TAG/greenware.tar.gz"
 else url="https://github.com/$REPO/releases/latest/download/greenware.tar.gz"; fi
 if [ -n "${GREENWARE_TARBALL:-}" ]; then
-  cp "$GREENWARE_TARBALL" "$tmp/greenware.tar.gz" # maintainers: test a build before releasing it
-elif say "Downloading Greenware ${TAG:-(latest)} from ${REPO}..." && ! curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null; then
-  # A private fork: the asset is only downloadable with an account that has access.
-  command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || die "couldn't download $url (for a private fork, install gh and run gh auth login)"
-  gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern greenware.tar.gz --dir "$tmp" || die "no greenware.tar.gz in $REPO ${TAG:-latest release}"
+  # Maintainers: test a build before releasing it.
+  cp "$GREENWARE_TARBALL" "$tmp/greenware.tar.gz" || stop "couldn't read GREENWARE_TARBALL."
+else
+  say "Downloading Greenware ${TAG:-(latest)} from ${REPO}..."
+  got=0
+  curl -fsSL "$url" -o "$tmp/greenware.tar.gz" 2>/dev/null || got=$?
+  case "$got" in
+    0) ;;
+    # curl's exits for a name, connection, timeout, TLS or cut-off transfer: github.com was never properly reached.
+    5 | 6 | 7 | 18 | 28 | 35 | 52 | 56) stop "couldn't reach github.com to download the release (curl exit $got). Check your network, VPN or proxy, then run this again." ;;
+    *)
+      # A private fork: the asset is only downloadable with an account that has access.
+      command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1 || stop "couldn't download $url (for a private fork, install gh and run gh auth login)."
+      gh release download ${TAG:+"$TAG"} --repo "$REPO" --pattern greenware.tar.gz --dir "$tmp" || stop "no greenware.tar.gz in $REPO ${TAG:-latest release}."
+      ;;
+  esac
 fi
-rm -rf "$DEST.new"
+rm -rf "$DEST.new" || stop "couldn't clear $DEST.new, left by an earlier install. Delete it, then run this again."
 mkdir -p "$DEST.new"
-tar -xzf "$tmp/greenware.tar.gz" -C "$DEST.new" --strip-components=1
-(cd "$DEST.new" && bun install --frozen-lockfile >/dev/null)
-rm -rf "$DEST.old"
-[ -d "$DEST" ] && mv "$DEST" "$DEST.old"
-mv "$DEST.new" "$DEST"
-rm -rf "$DEST.old"
+tar -xzf "$tmp/greenware.tar.gz" -C "$DEST.new" --strip-components=1 || stop "couldn't unpack the release: the download is damaged, or the disk is full. Run this again."
+
+# Bun, once the release says which version it needs
+if ! command -v bun >/dev/null 2>&1; then
+  say "Installing Bun (https://bun.sh)…"
+  curl -fsSL https://bun.sh/install -o "$tmp/bun-install.sh" 2>/dev/null || stop "couldn't download Bun's installer from https://bun.sh. Check your network, VPN or proxy, then run this again."
+  if ! BUN_INSTALL="$HOME/.bun" bash "$tmp/bun-install.sh" >"$tmp/bun.log" 2>&1 </dev/null || [ ! -x "$HOME/.bun/bin/bun" ]; then
+    tail -n 5 "$tmp/bun.log" >&2 || true
+    stop "Bun didn't install (its last lines are above). Install it yourself (https://bun.sh), then run this again."
+  fi
+  export PATH="$HOME/.bun/bin:$PATH"
+fi
+need_bun="$(sed -n 's/.*"bun" *: *">= *\([0-9][0-9.]*\)".*/\1/p' "$DEST.new/package.json" | head -n 1)"
+have_bun="$(bun --version 2>/dev/null </dev/null || true)"
+[ -n "$have_bun" ] || stop "Bun is at $(command -v bun) but doesn't run. Reinstall it (https://bun.sh), then run this again."
+if [ -n "$need_bun" ] && older "$have_bun" "$need_bun"; then
+  stop "Bun is too old: this Greenware needs $need_bun or newer, and $(command -v bun) is $have_bun. Update it (bun upgrade, or brew upgrade bun if Homebrew installed it), then run this again."
+fi
+(cd "$DEST.new" && bun install --frozen-lockfile >/dev/null </dev/null) || stop "couldn't install the release's dependencies (Bun's message is above). Check your network and disk space, then run this again."
+# Tried before it replaces a gw that works.
+(cd "$DEST.new" && GW_NO_UPDATE_CHECK=1 bun --config="$DEST.new/src/runtime.bunfig.toml" --no-env-file "$DEST.new/src/cli/main.ts" --help >/dev/null </dev/null) || stop "the new version doesn't start here (its message is above)."
+
+# The swap: two renames that a signal can't separate. A power cut can, and then the launcher runs $DEST.old until this
+# is run again.
+rm -rf "$DEST.old" || stop "couldn't clear $DEST.old, left by an earlier install. Delete it, then run this again."
+swapping=1
+trap '' HUP INT TERM
+if [ -d "$DEST" ]; then mv "$DEST" "$DEST.old" || stop "couldn't move $DEST aside."; fi
+if ! mv "$DEST.new" "$DEST"; then
+  if [ -d "$DEST.old" ]; then mv "$DEST.old" "$DEST"; fi
+  stop "couldn't move the new version into $DEST."
+fi
+swapping=""
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+rm -rf "$DEST.old" || note "Couldn't delete the old version in $DEST.old; delete it yourself."
 VERSION="$(sed -n 's/.*VERSION = "\(.*\)".*/\1/p' "$DEST/src/version.ts")"
 
 mkdir -p "$BIN_DIR"
+# Written beside the launcher and moved over it, so a gw started meanwhile never reads half of one.
 # The functions are PLAY_GUARD_SH in src/core/factory.ts (test/bun-start.test.ts keeps the copies the same): gw refuses to
 # start in a play or onboarding folder that holds a tsconfig.json or jsconfig.json, which Bun would read (ORCHID-720).
 {
@@ -137,10 +232,14 @@ gw_refuse() {
 if gw_planted; then gw_refuse "$@"; fi
 EOS
   cat <<EOS
-exec bun --config="$DEST/src/runtime.bunfig.toml" --no-env-file "$DEST/src/cli/main.ts" "\$@"
+gw_app="$DEST"
+# An install cut off between its two moves: the version it had moved aside still runs. The installer puts it back.
+if [ ! -e "\$gw_app/src/cli/main.ts" ] && [ -e "\$gw_app.old/src/cli/main.ts" ]; then gw_app="\$gw_app.old"; fi
+exec bun --config="\$gw_app/src/runtime.bunfig.toml" --no-env-file "\$gw_app/src/cli/main.ts" "\$@"
 EOS
-} > "$BIN_DIR/gw"
-chmod +x "$BIN_DIR/gw"
+} > "$BIN_DIR/.gw.new"
+chmod +x "$BIN_DIR/.gw.new"
+mv -f "$BIN_DIR/.gw.new" "$BIN_DIR/gw"
 say "✓ gw $VERSION → $DEST (launcher: $BIN_DIR/gw)"
 NEW_PATH=""
 case ":$PATH:" in
@@ -149,12 +248,28 @@ case ":$PATH:" in
     [ "$found" = "$BIN_DIR/gw" ] || note "'gw' on your PATH is $found, not this install. Remove it or put $BIN_DIR first."
     ;;
   *)
-    case "${SHELL:-}" in */zsh) rc="$HOME/.zshrc";; */bash) rc="$HOME/.bashrc";; */fish) rc="";; *) rc="$HOME/.profile";; esac
+    line="export PATH=\"$BIN_DIR:\$PATH\""
+    case "${SHELL:-}" in
+      */zsh) rc="$HOME/.zshrc" ;;
+      */bash)
+        rc="$HOME/.bashrc"
+        # A Mac's terminal opens bash as a login shell, which reads the first of these that exists and never .bashrc.
+        if [ "$(uname -s 2>/dev/null || true)" = Darwin ]; then
+          rc="$HOME/.bash_profile"
+          for f in .bash_profile .bash_login .profile; do if [ -e "$HOME/$f" ]; then rc="$HOME/$f"; break; fi; done
+        fi
+        ;;
+      */fish) rc=""; line="fish_add_path \"$BIN_DIR\"" ;;
+      *) rc="$HOME/.profile" ;;
+    esac
     if [ -n "${GREENWARE_NO_PROFILE:-}" ] || [ -z "$rc" ]; then
-      note "Add $BIN_DIR to your PATH (for example in your shell's startup file)."
-    else
-      grep -qs "# greenware PATH" "$rc" || printf '\nexport PATH="%s:$PATH" # greenware PATH\n' "$BIN_DIR" >> "$rc"
+      note "$BIN_DIR isn't on your PATH, so your shell won't find gw. Add this line to your shell's startup file: $line"
+    elif grep -qsF "$line # greenware PATH" "$rc"; then
+      say "✓ $BIN_DIR is on your PATH in $rc (new terminals pick it up)"
+    elif { printf '\n%s # greenware PATH\n' "$line" >> "$rc"; } 2>/dev/null; then
       say "✓ Added $BIN_DIR to your PATH in $rc (new terminals pick it up)"
+    else
+      note "$BIN_DIR isn't on your PATH, and $rc can't be written. Add this line to your shell's startup file: $line"
     fi
     NEW_PATH=1
     ;;
@@ -208,9 +323,7 @@ else
   min_herdr="$(sed -n 's/^min_herdr_version *= *"\(.*\)".*/\1/p' "$DEST/herdr-plugin/herdr-plugin.toml" 2>/dev/null | head -1 || true)"
   have_herdr="$(herdr --version 2>/dev/null | sed -n 's/[^0-9]*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -1 || true)"
   herdr_old=""
-  if [ -n "$min_herdr" ] && [ -n "$have_herdr" ]; then
-    herdr_old="$(awk -v a="$have_herdr" -v b="$min_herdr" 'BEGIN { split(a, x, "."); split(b, y, "."); for (i = 1; i <= 3; i++) { if (x[i] + 0 < y[i] + 0) { print "old"; exit } if (x[i] + 0 > y[i] + 0) exit } }')"
-  fi
+  if [ -n "$min_herdr" ] && [ -n "$have_herdr" ] && older "$have_herdr" "$min_herdr"; then herdr_old=1; fi
   if [ -n "$herdr_old" ]; then
     note "Herdr $have_herdr is older than $min_herdr, the oldest Greenware supports: older Herdr can cut a stage's launch command silently, and the stage then hangs. The Greenware plugin isn't linked; update Herdr (https://herdr.dev), then run gw herdr setup."
   elif [ "$linked" = "$DEST/herdr-plugin" ]; then
@@ -233,8 +346,9 @@ else
   if [ -e "$cfg" ] && { [ ! -r "$cfg" ] || [ ! -w "$cfg" ]; }; then
     note "Can't edit $cfg (it isn't readable and writable), so Greenware's Herdr keys weren't added. Fix its permissions and run this again, or add the keys by hand (gw herdr setup prints them)."
   elif [ -f "$cfg" ] && grep -q 'greenware\.' "$cfg"; then :
+  elif ! mkdir -p "$(dirname "$cfg")" 2>/dev/null || [ ! -w "$(dirname "$cfg")" ]; then
+    note "Can't write in $(dirname "$cfg"), so Greenware's Herdr keys weren't added. Fix its permissions and run this again, or add the keys by hand (gw herdr setup prints them)."
   else
-    mkdir -p "$(dirname "$cfg")"
     [ -f "$cfg" ] && cp "$cfg" "$cfg.bak-greenware"
     # Same keys as GREENWARE_KEYS in src/herdr/keys.ts. A key the config already binds is left out:
     # Herdr keeps the first binding of a key and disables the rest.
@@ -272,5 +386,8 @@ if [ -z "${GREENWARE_NO_START:-}" ] && ! "$BIN_DIR/gw" start --check; then
   fi
   say "Or in a terminal: gw start   (the same guided setup)"
 fi
-[ -n "$NEW_PATH" ] && say "      In this terminal first: export PATH=\"$BIN_DIR:\$PATH\""
+if [ -n "$NEW_PATH" ]; then say "      In this terminal first: $line"; fi
 say "Update later with: gw update"
+}
+
+main "$@"

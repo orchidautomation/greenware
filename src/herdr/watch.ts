@@ -23,7 +23,7 @@ import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
-import { hostName } from "../core/lease.ts";
+import { onThisHost } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -465,7 +465,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     if (Date.now() - seen.since < (o.settleMs ?? RELOAD_SETTLE_MS)) return false;
     // A run this process still holds (advance() releasing its lease) waits for the next tick.
     const lease = inspectRun(f, loadPlay(f, ref)).lease;
-    if (lease && lease.pid === process.pid && lease.host === hostName()) return false;
+    if (lease && lease.pid === process.pid && onThisHost(lease)) return false;
     const change = `${stampLabel(loaded)} → ${stampLabel(now)}`;
     // The new Bun starts in this folder, the play's own. Over a tsconfig.json there it doesn't start: this driver stays
     // up on the code it has and looks again on every tick, so deleting the file is all a person does.

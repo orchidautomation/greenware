@@ -5,7 +5,7 @@ import { isThere } from "./disk.ts";
 import { appendJsonl, badFileError, nowIso, readJson, slugify, UsageError, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT, verifyRecord } from "./integrity.ts";
+import { ensureSigningKey, hasFactorySecret, secretHelp, secretHint, verifyRecord } from "./integrity.ts";
 import { listed, printable } from "./printable.ts";
 import { isPlaceholder } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, refuseSecrets, shownBack } from "./secrets.ts";
@@ -110,7 +110,7 @@ export function loadPlay(f: Factory, ref: PlayRef): PlayState {
     throw badFileError(path, e, fix);
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new FactoryError(`${path} is not a play state object. ${fix}`);
-  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${MISSING_SECRET_HINT}`);
+  if (!hasFactorySecret(f.root)) throw new FactoryError(`${refString(ref)}: can't verify state.json: ${secretHelp(f.root)}`);
   if (!verifyRecord(f.root, raw)) {
     throw new FactoryError(
       `${refString(ref)}: state.json was modified outside the engine, or this factory's .greenware/secret isn't the one that signed it (signature mismatch); refusing to run it. If the factory was moved through git or copied to a new machine, copy the original .greenware/secret over (never through git)`,
@@ -233,6 +233,7 @@ export function createPlay(f: Factory, named: string, idea: string, opts: { id?:
       `Client ${client}'s pinned Clay workspace ${c.clayWorkspaceId} (${c.clayWorkspaceName}) may not be ${c.name}'s (${doubt}), and nobody has confirmed it. Every stage after Gate A would build there. Only a person can confirm it: ask the user to run this in their own terminal and answer its prompt (don't pass --yes):\n  gw client login ${client}`,
     );
   }
+  ensureSigningKey(f.root, "No play was started");
   const id = opts.id ?? uniqueId(f, client, playSlug(idea));
   const ref = { client, id };
   if (existsSync(join(playDir(f, ref), "state.json"))) throw new FactoryError(`Play ${refString(ref)} exists`);
@@ -284,7 +285,7 @@ export function listPlaysWithProblems(f: Factory, client?: string): { plays: Pla
     try {
       const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
       plays.push(readJson(path, PlayState, "Restore it from git, or move the play aside."));
-      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${MISSING_SECRET_HINT}` });
+      if (!secret) unverified.push({ ref, path, message: `can't verify it: ${secretHint(f.root)}` });
       else if (!verifyRecord(f.root, raw)) unverified.push({ ref, path, message: "its signature doesn't verify: state.json was edited outside the engine, or .greenware/secret isn't the one that signed it" });
     } catch (e) {
       problems.push({ ref, path, message: (e as Error).message });

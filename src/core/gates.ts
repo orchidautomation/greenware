@@ -1674,6 +1674,11 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
   return answered || unanswered ? "maybe" : null;
 }
 
+/** What stopped Publish, for the Build that has to fix it: the person's comment rarely repeats Clay's reason. */
+function stoppedPublish(state: PlayState): string {
+  return state.stage === "publish" && state.status === "blocked" && state.statusMessage ? `\n## What stopped Publish\n\n${state.statusMessage}\n` : "";
+}
+
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   rejectPlaceholder(d.comment, "--comment");
   rejectPlaceholderAnswers(d.comment);
@@ -1731,7 +1736,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     artifactHash: gateHash(f, ref, d.gate, true),
   });
   writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
-  writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n`);
+  writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n${stoppedPublish(state)}`);
   appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
   const back: StageId = legacy ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate);
   // With --json, console.log is stderr, so stdout stays one JSON object.

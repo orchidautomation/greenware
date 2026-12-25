@@ -13,7 +13,7 @@ import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
+import { hasFactorySecret, secretHint } from "../core/integrity.ts";
 import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
 import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
@@ -464,7 +464,7 @@ export function factorySecretCheck(f: Factory): Check | null {
   return {
     name: "factory secret",
     ok: false,
-    detail: `${MISSING_SECRET_HINT}.${plays}`,
+    detail: `${secretHint(f.root)}.${plays}`,
     fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
   };
 }

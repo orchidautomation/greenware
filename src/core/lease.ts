@@ -63,7 +63,7 @@ export class PlayBusyError extends FactoryError {
 }
 
 export function hostName(): string {
-  return hostname();
+  return machine.hostname();
 }
 
 export function newRunId(): string {
@@ -74,10 +74,35 @@ export function leasePath(f: Factory, ref: PlayRef): string {
   return join(f.root, ".greenware", "locks", `${ref.client}--${ref.id}.lock`);
 }
 
+/** What this machine can say about its boot and its processes. Linux has /proc; a Mac has sysctl and ps. Tests replace it to stand in for a Mac. */
+export const machine = {
+  proc: "/proc",
+  hostname,
+  uptime,
+  /** macOS's id for this boot, new on every boot and untouched by a clock change. By full path: cron's PATH lacks /usr/sbin. */
+  bootSession(): string | null {
+    if (process.platform !== "darwin") return null;
+    return output("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"]);
+  },
+  /** `ps`'s state and start stamp for a pid, in the caller's locale and time zone, or in fixed ones. */
+  ps(pid: number, fixed: boolean): string | null {
+    return output("ps", ["-p", String(pid), "-o", "stat=", "-o", "lstart="], fixed ? { ...process.env, LC_ALL: "C", TZ: "UTC" } : process.env);
+  },
+};
+
+function output(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): string | null {
+  try {
+    const r = spawnSync(command, args, { encoding: "utf8", timeout: 5_000, env });
+    return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Linux keeps a dead child as a zombie until its parent reaps it; a zombie is not a live process. */
 function procState(pid: number): string | null {
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`${machine.proc}/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
   } catch {
     return null;
@@ -96,6 +121,11 @@ export function pidAlive(pid: number): boolean {
 
 let boot: string | null = null;
 
+/** Ids read from a clock (`boot-<second>`), as earlier versions of gw wrote on a Mac. Two on one boot can differ, so they never prove a reboot. */
+const ESTIMATED = "boot-";
+/** Ids macOS gives the boot itself. */
+const MAC_SESSION = "session-";
+
 /**
  * This host boot's identity. A lease or attempt recorded in an earlier boot is dead, whatever pid it names now:
  * after a reboot a pid can belong to a completely unrelated process. Stable across processes on this boot.
@@ -103,21 +133,44 @@ let boot: string | null = null;
 export function bootId(): string {
   if (boot !== null) return boot;
   try {
-    const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const id = readFileSync(join(machine.proc, "sys/kernel/random/boot_id"), "utf8").trim();
     if (id) return (boot = id);
   } catch {
     /* not Linux */
   }
-  // Elsewhere: the boot instant from uptime, floored to the second so each process on this boot agrees.
-  boot = `boot-${Math.floor((Date.now() - uptime() * 1000) / 1000)}`;
+  const session = machine.bootSession();
+  // Neither: the boot instant from uptime. The clock moves under it, so it is kept for people to read and proves nothing.
+  boot = session ? `${MAC_SESSION}${session}` : `${ESTIMATED}${Math.floor((Date.now() - machine.uptime() * 1000) / 1000)}`;
   return boot;
 }
 
-/** A record with no boot id that predates this boot, with slack for uptime's one-second granularity. */
+/** Forgets the boot id already read. For tests that change `machine`. */
+export function rereadBoot(): void {
+  boot = null;
+}
+
+/** Whether two boot ids can be compared: both read from the system, the same way. */
+function comparable(a: string, b: string): boolean {
+  const kind = (id: string) => [ESTIMATED, MAC_SESSION].find((k) => id.startsWith(k)) ?? "linux";
+  return kind(a) === kind(b) && kind(a) !== ESTIMATED;
+}
+
+/**
+ * Whether a record was made on this machine. A Mac's name changes with the network it is on, so the same boot session
+ * counts too; a Linux boot id doesn't, because containers with their own pids share it.
+ */
+export function onThisHost(rec: { host: string; bootId?: string }): boolean {
+  return rec.host === hostName() || (rec.bootId?.startsWith(MAC_SESSION) === true && rec.bootId === bootId());
+}
+
+/** A record with no usable boot id or start time that predates this boot, with slack for uptime's one-second granularity. */
 function recordedBeforeBoot(iso: string, now = Date.now()): boolean {
   const at = Date.parse(iso);
-  return Number.isFinite(at) && at < now - uptime() * 1000 - 10_000;
+  return Number.isFinite(at) && at < now - machine.uptime() * 1000 - 10_000;
 }
+
+/** Marks a start stamp `ps` gave in fixed locale and time zone; earlier gw wrote it in whatever the shell or cron had. */
+const FIXED = "utc ";
 
 /**
  * A process's start time, stable for the process's whole life and never equal for a later process that reuses the
@@ -127,19 +180,34 @@ function recordedBeforeBoot(iso: string, now = Date.now()): boolean {
 export function procStartTime(pid: number): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`${machine.proc}/${pid}/stat`, "utf8");
     const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     // rest: state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice num_threads itrealvalue starttime
     return rest[19] ?? null;
   } catch {
     /* no /proc: try ps */
   }
-  try {
-    const r = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", timeout: 5_000 });
-    return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
-  } catch {
-    return null;
-  }
+  const stamp = psStamp(pid, true);
+  return stamp === null ? null : `${FIXED}${stamp}`;
+}
+
+/** The start stamp in `ps`'s answer: what follows the process state. */
+function psStamp(pid: number, fixed: boolean): string | null {
+  return /^\S+\s+(\S.*)$/.exec(machine.ps(pid, fixed) ?? "")?.[1]?.trim() ?? null;
+}
+
+/**
+ * Whether the live process `pid` is the one a start time was recorded for. "unknown" when this machine can't say:
+ * `ps` is refused (a sandbox), or the stamp is an older gw's from another locale or time zone.
+ */
+function identity(pid: number, start: string): "same" | "other" | "unknown" {
+  // Without /proc only ps can tell a dead child its parent hasn't reaped yet from a live process.
+  if (!existsSync(join(machine.proc, "self/stat")) && /^Z/.test(machine.ps(pid, true) ?? "")) return "other";
+  const now = procStartTime(pid);
+  if (now === null) return "unknown";
+  if (now === start) return "same";
+  if (!now.startsWith(FIXED) || start.startsWith(FIXED)) return "other";
+  return psStamp(pid, false) === start ? "same" : "unknown";
 }
 
 /** A recorded process: who it claims to be, and how to tell it from whatever holds its pid now. */
@@ -158,10 +226,16 @@ export interface ProcessRef {
  */
 export function sameProcess(rec: ProcessRef | undefined): boolean {
   if (!rec || !Number.isInteger(rec.pid) || rec.pid <= 0) return false;
-  if (rec.host !== hostName()) return false;
-  if (rec.bootId && rec.bootId !== bootId()) return false;
+  if (!onThisHost(rec)) return false;
+  if (rec.bootId && comparable(rec.bootId, bootId()) && rec.bootId !== bootId()) return false;
   if (!rec.start) return false;
-  return pidAlive(rec.pid) && procStartTime(rec.pid) === rec.start;
+  return pidAlive(rec.pid) && identity(rec.pid, rec.start) === "same";
+}
+
+/** Whether a process recorded on this host may still be running: false only when its boot, pid or start time says it isn't. */
+export function mayStillRun(rec: ProcessRef): boolean {
+  if (rec.bootId && comparable(rec.bootId, bootId()) && rec.bootId !== bootId()) return false;
+  return pidAlive(rec.pid) && (!rec.start || identity(rec.pid, rec.start) !== "other");
 }
 
 /**
@@ -182,11 +256,11 @@ export function groupAlive(pgid: number): boolean {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
-  if (!existsSync("/proc/self/stat")) return true;
-  for (const name of readdirSync("/proc")) {
+  if (!existsSync(join(machine.proc, "self/stat"))) return true;
+  for (const name of readdirSync(machine.proc)) {
     if (!/^\d+$/.test(name)) continue;
     try {
-      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      const stat = readFileSync(`${machine.proc}/${name}/stat`, "utf8");
       const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       // rest: state ppid pgrp …
       if (Number(rest[2]) === pgid && rest[0] !== "Z") return true;
@@ -272,16 +346,22 @@ function readLeaseFile(path: string): LeaseInfo | null {
 
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
 export function leaseExpiry(lease: LeaseInfo, now = Date.now()): string | null {
+  const beat = Date.parse(lease.heartbeatAt);
+  const silent = !Number.isFinite(beat) || now - beat > STALE_MS;
   // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
   // boot, or one whose pid now belongs to another process, protects nothing.
-  if (lease.host === hostName()) {
-    if (lease.bootId ? lease.bootId !== bootId() : recordedBeforeBoot(lease.startedAt, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
+  if (onThisHost(lease)) {
+    const id = lease.bootId && comparable(lease.bootId, bootId()) ? lease.bootId : null;
+    if (id ? id !== bootId() : !lease.pidStart && recordedBeforeBoot(lease.startedAt, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
     if (!pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
-    if (lease.pidStart && procStartTime(lease.pid) !== lease.pidStart) return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
+    if (!lease.pidStart) return null;
+    const is = identity(lease.pid, lease.pidStart);
+    if (is === "other") return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
+    // Something has that pid and nothing says it isn't the run: only an older gw's lease nobody refreshes is given up.
+    if (is === "unknown" && silent && !lease.pidStart.startsWith(FIXED)) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
     return null;
   }
-  const beat = Date.parse(lease.heartbeatAt);
-  if (!Number.isFinite(beat) || now - beat > STALE_MS) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
+  if (silent) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
   return null;
 }
 
