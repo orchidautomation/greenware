@@ -577,6 +577,23 @@ describe("a function an agent can call itself is judged for any inputs, not for 
     expect(kindsOf({ call: call("wf_a", test_) }, world({ wf_a: { again: call("wf_a", test_) } }))).toEqual(["unproven"]);
   });
 
+  test("an agent that many of its own functions call back is read once, and each of them is named once", () => {
+    const ids = Array.from({ length: 60 }, (_, i) => `wf_z${100 + i}`);
+    const odd = { type: "mcp_server", key: "hubspot" };
+    const f = world(Object.fromEntries(ids.map((id) => [id, { ask: agentOn("c_1"), other: agentOn("c_2") }])), { c_1: ids.map(routine), c_2: [odd] });
+    let reads = 0;
+    const g = draft({ ask: agentOn("c_1") });
+    const found = whole(g, { ...f, read: (a) => (reads++, f.read(a)) });
+    expect(reads).toBeLessThan(1000);
+    expect(new Set(found.map((w) => w.kind))).toEqual(new Set(["unproven"]));
+    const said = liveSteps(g, f, [])![0]!.why;
+    expect(said).not.toContain("of them)");
+    // An older version of itself, which only the call back may use, still counts.
+    const older = world({ wf_a: { ask: agentOn("c_1") } }, { c_1: [routine("wf_a")] });
+    const second: DraftFacts = { ...older, read: (a) => (a.join(" ") === "claygents get c_1" ? { ...(older.read(a) as object), version: { id: "v_2", number: 2 } } : older.read(a)) };
+    expect(whole(draft({ ask: { ...agentOn("c_1"), agentClaygentVersionId: "v_2" } }), second)).toEqual([expect.objectContaining({ kind: "unproven", why: expect.stringContaining("only the current version") })]);
+  });
+
   test("a lookup function an agent can call stays harmless, wherever it is called from", () => {
     const f = world({ wf_fn: { look: action("enrich-company"), ask: agentOn("c_1") } }, { c_1: [routine("wf_fn"), { type: "integration", key: "enrich-company" }] });
     for (const inputs of [{}, test_]) expect(kindsOf({ call: call("wf_fn", inputs), ask: agentOn("c_1") }, f)).toEqual([]);
@@ -637,6 +654,18 @@ describe("Gate B's line of a step names everything that sends or that nobody can
     for (const name of ['the MCP server "crm"', '"other"']) expect(bare).toContain(name);
     // An entry that is no object names nothing, and still counts.
     expect(why([], {}, { nodeType: "agent", agentPrompt: "x", tools: ["mcp:crm"] as unknown as object[] })).toContain("Greenware can't tell what that does");
+  });
+
+  test("what is inside a function is named first and its place after it, so a line that is cut loses the place", () => {
+    const ids = ["wf_z0", "wf_z1", "wf_z2", "wf_z3", "wf_z4", "wf_z5"];
+    const answers = Object.assign({}, ...ids.map((id, i) => ({
+      [`workflows get ${id}`]: { publishedSnapshotId: "s2" },
+      [`workflows snapshots get ${id} s2`]: published(id, "s2", draft({ Research: { nodeType: "agent", agentClaygentId: `c_z${i}`, agentPrompt: "x", tools: [] } }, id)),
+      [`claygents get c_z${i}`]: { id: `c_z${i}`, version: { id: "v_1", number: 1 }, tools: [MCP(`server-${i}`)] },
+    }))) as Record<string, unknown>;
+    const said = why(ids.map((id) => ({ type: "routine", routine: { id: `workflow:${id}` } })), answers);
+    for (const i of ids.keys()) expect(said).toContain(`the MCP server "server-${i}"`);
+    expect(said).toContain('It may also write or send through the MCP server "server-4" in "Research" in wf_z4 and the MCP server "server-5" in "Research" in wf_z5');
   });
 
   test("many of them: the line gives a few in full and every other one by name", () => {

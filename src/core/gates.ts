@@ -426,7 +426,7 @@ export interface GateDecision {
   asIs?: boolean | string[];
   /** Lines the person approving should see as Gate A applies: replaced filters, both counts, a boundary tolerance. */
   report?: (line: string) => void;
-  /** Called once an approval without a hash is recorded: which review it is about. Without it, the line goes to `report`. */
+  /** Called once Gate B is approved without a hash: which review that covered, to say after the decision. Without this it goes to `report`. */
   covered?: (line: string) => void;
   /** Called once an approval with a comment is recorded: what the comment does, for `--json`. The same sentence goes to `report`. */
   commented?: (c: ApprovalComment) => void;

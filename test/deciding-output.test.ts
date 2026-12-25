@@ -88,6 +88,8 @@ test("a play from Clarify to done through the deciding commands, each one styled
   const b = gw("approve", "acme/la-01", "--gate", "B", "--ack-no-standards");
   expect(b.code).toBe(0);
   expect(b.lines[0]).toBe("✓ Approved Gate B for acme/la-01");
+  // Without a hash the answer says which review that covered, after what was recorded.
+  expect(b.lines.slice(1).join(" ")).toStartWith("This approval covers the steps as Clay showed them when the play reached Gate B, at ");
   expect(b.lines.some((l) => l.startsWith("acme/la-01 is done"))).toBe(true);
   expect(b.lines.at(-1)).toStartWith("next: gw ");
   for (const l of b.lines) expect(visibleLength(l)).toBeLessThanOrEqual(80);

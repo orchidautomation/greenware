@@ -65,7 +65,7 @@ export interface WriteStep {
   declare?: string;
   /** It counts only because a read in Clay failed just now, so the same question may have another answer in a moment. */
   failed?: true;
-  /** What does it, in a few words, for a line with more on it than anyone would read in full. */
+  /** What does it, in a few words, for a line with more on it than anyone would read in full: its own name, then where it is. */
   what?: string;
   /** `why` without what to do about it, for a sentence about something that calls this. */
   bare?: string;
@@ -308,7 +308,7 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   // What the caller fixes on the function's inputs is what its own routes see.
   return reached(graph, null, facts, inputs, [...seen, any ? forAnyCaller(id) : id]).map(({ id: _, name, bare, ...w }): Finding => w.kind === "unread"
     ? { ...w, why: `calls the function ${id}, whose steps can't be read in full, so it counts as a write`, bare: `calls the function ${id}, whose steps can't be read in full`, what: id }
-    : { ...w, why: `calls a function that runs ${quoted(name, 100)}, which ${w.why}`, ...(bare ? { bare: `calls a function that runs ${quoted(name, 100)}, which ${bare}` } : {}), what: `${quoted(name)} in ${id}` });
+    : { ...w, why: `calls a function that runs ${quoted(name, 100)}, which ${w.why}`, ...(bare ? { bare: `calls a function that runs ${quoted(name, 100)}, which ${bare}` } : {}), what: `${w.what ? `${w.what} in ` : ""}${quoted(name)} in ${id}` });
 }
 
 /**
@@ -404,7 +404,7 @@ export function tableWrites(id: string, facts: DraftFacts, seen: readonly string
         const [sends, doubts] = [deeper?.filter((w) => w.kind === "sends") ?? [], deeper?.filter((w) => w.kind !== "sends") ?? []];
         settled ||= sends.length > 0 && !doubts.length;
         if (!sends.length || doubts.length) others.add(`Its column ${column} calls ${x}${!deeper ? ", which is too deep for Greenware to read, so it can't notice when that changes" : doubts.map((w) => `, which ${w.bare ?? w.why}`).join(" and")}`);
-        for (const w of sends) known.push({ kind: "sends", why: `calls the table function ${id}, whose column ${column} ${w.why}`, what: `${column} in ${id}${w.what ? ` (${w.what})` : ""}` });
+        for (const w of sends) known.push({ kind: "sends", why: `calls the table function ${id}, whose column ${column} ${w.why}`, what: `${w.what ? `${w.what} in ` : ""}${column} in ${id}` });
         if (doubts.some((w) => w.failed)) failed ??= `calls the table function ${id}, whose column ${column} calls ${x}`;
       }
       const does = tool && !/subroutine/i.test(tool) && !FUNCTION.test(tool) ? actionWrites(tool, "tool", undefined) : { why: "", kind: "unsure" as const };
@@ -455,7 +455,7 @@ export function agentWrites(body: Raw, facts: DraftFacts, seen: readonly string[
     // Its own tools were judged as a step's are.
     return whole || found.length ? found : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven", what: "an agent" }];
   }
-  if (opensMore(body)) found.push({ why: `is an agent (${id}) whose step turns on a browser or an MCP server (${opened(body)}), so it counts as a write`, kind: "unproven", what: `${id} (${opened(body)})` });
+  if (opensMore(body)) found.push({ why: `is an agent (${id}) whose step turns on a browser or an MCP server (${opened(body)}), so it counts as a write`, kind: "unproven", what: `${opened(body)} on ${id}` });
   // Clay keeps these itself and doesn't return them (`clay claygents get --help`), whatever id the step names.
   if (fields.some(([k, v]) => k === "agentType" && v === "account")) return [...found, ...unproven(`is an agent with account context (${id})`, ", whose tools Clay doesn't show", id, facts, !found.length)];
   // Its saved tools count too, beside what the step itself turns on.
@@ -532,7 +532,9 @@ function toolWrites(x: Raw, facts: DraftFacts, seen: readonly string[]): { sends
 export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = [], seen: readonly string[] = [], settles = true): Finding[] {
   const agent = /^[A-Za-z0-9_-]+$/.test(id) ? facts.read(["claygents", "get", id]) : undefined;
   if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id})`, " whose tools Clay didn't show", id, facts, settles);
-  const tools = inOrder(agent.tools as Raw[]).map((x) => ({ x, does: toolWrites(x, facts, [...seen, id]) }));
+  // One that something it calls uses again is being read already: its tools are found there. Which version is used differs by the caller.
+  const again = seen.includes(id);
+  const tools = again ? [] : inOrder(agent.tools as Raw[]).map((x) => ({ x, does: toolWrites(x, facts, [...seen, id]) }));
   const found: Finding[] = [];
   // What is known to send decides, whatever a person declared. Tools that do the same are named together.
   const same = new Map<string, Raw[]>();
@@ -542,7 +544,7 @@ export function claygentWrites(id: string, facts: DraftFacts, pins: readonly str
     found.push({ why: `is an agent (${id}) that can use ${names}, ${by.length === 1 ? `which ${tools.flatMap((t) => (t.x === by[0] && typeof t.does === "object" && "sends" in t.does ? [t.does.sends] : [])).join("")}` : `each of which ${does}`}`, kind: "sends", what: names });
   }
   for (const { does } of tools) if (Array.isArray(does)) found.push(...does.map((w) => ({ ...w, why: `is an agent (${id}) that ${w.why}`, ...(w.bare ? { bare: `is an agent (${id}) that ${w.bare}` } : {}) })));
-  if (opensMore(agent)) found.push({ why: `is an agent (${id}) that can use a browser or an MCP server (${opened(agent)}), so it counts as a write`, bare: `is an agent (${id}) that can use a browser or an MCP server (${opened(agent)})`, kind: "unproven", what: `${id} (${opened(agent)})` });
+  if (!again && opensMore(agent)) found.push({ why: `is an agent (${id}) that can use a browser or an MCP server (${opened(agent)}), so it counts as a write`, bare: `is an agent (${id}) that can use a browser or an MCP server (${opened(agent)})`, kind: "unproven", what: `${opened(agent)} on ${id}` });
   const { id: current, number } = agent.version;
   const older = !(pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1);
   const unknown = tools.flatMap(({ x, does }) => (does === "unknown" ? [toolName(x)] : []));
