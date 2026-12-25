@@ -192,7 +192,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
   for (const n of order) {
     const skip = (run: Run, detail: string) =>
       run.steps.set(n.id, { nodeId: n.id, name: n.name, nodeType: n.nodeType, status: "skipped", detail, inputs: null, output: null, credits: 0, actions: 0 });
-    const ready: { run: Run; calls: Call[]; items?: unknown[] }[] = [];
+    const ready: { run: Run; calls: Call[]; items?: unknown[]; reads: Set<string> }[] = [];
     for (const run of runs) {
       if (run.error !== undefined) {
         skip(run, "the run had already failed");
@@ -208,11 +208,11 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
     }
     const outcomes = execute(world, n, ready.flatMap((r) => r.calls), depth);
     let at = 0;
-    for (const { run, calls, items } of ready) {
+    for (const { run, calls, items, reads } of ready) {
       const mine = outcomes.slice(at, (at += calls.length));
       const step = items ? repeated(world, n, calls, mine, items) : single(world, n, calls[0]!, mine[0]!);
       const own = mine.some((o) => o.simulated);
-      if (own || world.edges(n).some((e) => run.simulated.has(e.sourceNode))) {
+      if (own || [...world.edges(n).map((e) => e.sourceNode), ...reads].some((id) => run.simulated.has(id))) {
         run.simulated.add(n.id);
         step.simulated = true;
         if (!own) step.detail = [step.detail, RESTS_ON].filter(Boolean).join("; ");
@@ -237,11 +237,16 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
   return runs.map((r) => ({ steps: [...r.steps.values()], ...(r.error === undefined ? {} : { error: r.error }), ...(r.declined ? { declined: true as const } : {}), ...(r.simulated.size ? { simulated: true as const } : {}) }));
 
   /** The node's inputs for one run: once, or once per item of a Repeat. */
-  function prepare(w: World, n: Node, outputs: Record<string, unknown>, given?: Record<string, unknown>): { calls: Call[]; items?: unknown[] } {
+  function prepare(w: World, n: Node, outputs: Record<string, unknown>, given?: Record<string, unknown>): { calls: Call[]; items?: unknown[]; reads: Set<string> } {
     const shared: string[] = [];
     const blank: string[] = [];
     const unsupplied: string[] = [];
-    const read = (nodeId: string, path: string) => readPath(outputs[nodeId], path);
+    /** The steps it takes a value from: a pin can name one that no edge leads from. */
+    const reads = new Set<string>();
+    const read = (nodeId: string, path: string) => {
+      reads.add(nodeId);
+      return readPath(outputs[nodeId], path);
+    };
     const pinned: Record<string, unknown> = {};
     for (const [name, field] of Object.entries(schemaOf(n.inputSchema).properties)) {
       if (given && Object.hasOwn(given, name)) pinned[name] = given[name];
@@ -264,7 +269,10 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
         for (const id of parents) {
           seen.add(id);
           const out = outputs[id];
-          for (const place of isObject(out) ? [out, out.result, out.fields] : []) if (found === undefined && isObject(place) && Object.hasOwn(place, name)) found = place[name];
+          for (const place of isObject(out) ? [out, out.result, out.fields] : []) if (found === undefined && isObject(place) && Object.hasOwn(place, name)) {
+            found = place[name];
+            reads.add(id);
+          }
         }
         level = parents;
       }
@@ -287,14 +295,14 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
       if (n.nodeType === "tool" && !Object.keys(mapping).length) Object.assign(inputs, pinned);
       return { inputs: { ...inputs, ...given }, variables, notes: [...shared], unsupplied, ...(item ? { item } : {}) };
     };
-    if (!isRepeat(n)) return { calls: [call()] };
+    if (!isRepeat(n)) return { calls: [call()], reads };
     const ref = isObject(n.listEntriesRef) ? n.listEntriesRef : undefined;
     const list = given && Array.isArray(given.entries) ? given.entries : ref ? read(String(ref.sourceNodeId), String(ref.path ?? "$")) : variables("entries");
     if (!Array.isArray(list)) {
       const why = ref ? `the list to repeat over, ${String(ref.path ?? "$")} of ${names.get(String(ref.sourceNodeId)) ?? String(ref.sourceNodeId)}, is not a list` : 'the step has no listEntriesRef and no "entries" list to repeat over';
-      return { calls: [{ inputs: {}, variables, notes: [], unsupplied, refused: why }] };
+      return { calls: [{ inputs: {}, variables, notes: [], unsupplied, refused: why }], reads };
     }
-    return { calls: list.map((value) => call({ value })), items: list };
+    return { calls: list.map((value) => call({ value })), items: list, reads };
   }
 }
 
@@ -572,12 +580,14 @@ function workflowFunction(world: World, id: string, calls: Call[], depth: number
   if (depth >= MAX_DEPTH) return calls.map(() => ({ error: `functions call each other more than ${MAX_DEPTH} deep` }));
   const ran = runGraph(fn.world, calls.map((c) => ({ outputs: Object.fromEntries(fn.world.triggerIds.map((t) => [t, c.inputs])) })), undefined, depth + 1);
   return ran.map(({ steps, error, declined, simulated }) => {
-    if (error !== undefined) return { error: `the function failed at ${error}`, ...(declined ? { declined: true as const } : {}) };
+    // The caller's step is all a reader sees of the function, so it carries what its simulated steps say of themselves.
+    const inside = steps.flatMap((s) => (s.simulated && s.detail && !s.detail.includes(RESTS_ON) ? [`inside the function: ${s.name}: ${s.detail}`] : []));
+    if (error !== undefined) return { error: `the function failed at ${error}`, notes: inside, ...(declined ? { declined: true as const } : {}), ...(simulated ? { simulated } : {}) };
     const outputs = Object.fromEntries(steps.map((s) => [s.nodeId, s.output]));
     const returned = steps.find((s) => s.status === "completed" && /return|output/i.test(s.nodeType));
     const bound = Object.entries(fn.outputs);
     const result = bound.length ? Object.fromEntries(bound.map(([k, ref]) => [k, readPath(outputs[ref.sourceNodeId], ref.path)])) : (returned?.output ?? {});
-    return { output: { success: true, result }, notes: bound.length || returned ? [] : ["the function declares no outputs"], ...(simulated ? { simulated } : {}) };
+    return { output: { success: true, result }, notes: [...(bound.length || returned ? [] : ["the function declares no outputs"]), ...inside], ...(simulated ? { simulated } : {}) };
   });
 }
 

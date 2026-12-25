@@ -65,6 +65,18 @@ test("lookalikes are held companies of a seed's industry, the nearest first, wit
     if (!want.length) expect(search(all)).toMatchObject({ result: null, note: expect.stringContaining("nothing found") });
   }
   expect(search({ company_identifier: "northwind.example, nope.example" }).note).toContain('It holds no company "nope.example"');
+  // A country nobody is in may be a slip: it is named, and the other countries still count. So is a limit Clay's description doesn't allow.
+  const odd: [Json, number, string][] = [
+    [{ country_names_exclude: ["Untied States"] }, 4, 'nothing in "Untied States", so that part of country_names_exclude leaves nothing out'], [{ country_names_exclude: "Untied States, Canada" }, 3, '"Untied States"'], [{ country_names: ["Untied States"] }, 0, 'so that part of country_names finds nothing'],
+    ...["all", 0, 500, 2.5, -1].map((limit): [Json, number, string] => [{ limit }, 4, `The limit ${JSON.stringify(limit)} is ${limit === 500 ? "over the most this action returns, 50, so simulated Clay used 50" : "not a whole number from 1 to 50, so simulated Clay used 10"}`]),
+  ];
+  for (const [inputs, count, says] of odd) {
+    const got = search({ company_identifier: "northwind.example", ...inputs });
+    expect([inputs, domains({ company_identifier: "northwind.example", ...inputs }).length, got.note, got.assumed]).toEqual([inputs, count, expect.stringContaining(says), expect.stringContaining(says)]);
+  }
+  for (const country_names_exclude of [["U.S."], "u.s.a.", "The United States"]) expect(domains({ company_identifier: "northwind.example", country_names_exclude })).toEqual(["fernwood.example"]);
+  for (const limit of [undefined, "", "3", 50]) expect(search({ company_identifier: "northwind.example", limit }).note).not.toContain("The limit");
+  expect(people({ company_identifier: "northwind.example", location_countries_exclude: "Untied States", limit: 25 }).note).toMatch(/"Untied States".*The limit 25 is over the most this action returns, 10/);
   // What the workspace has nothing to judge by never passes in silence.
   for (const [input, value] of [["funding_amounts", ["$1M"]], ["locations", "Berlin"], ["sizes", ["large"]], ["sizes", ["11-50", "large"]], ["minimum_member_count", "many"]] as const) {
     const got = search({ company_identifier: "northwind.example", [input]: value });

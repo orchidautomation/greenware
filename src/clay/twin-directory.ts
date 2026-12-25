@@ -1,6 +1,6 @@
 import { crmAccounts } from "./twin-crm.ts";
 import { RECORDS, type TwinRecord } from "./twin-records.ts";
-import { domainsOf, hostOf } from "./twin-world/hosts.ts";
+import { hostOf } from "./twin-world/hosts.ts";
 
 /**
  * What simulated Clay's search and enrichment steps answer from: the companies and people the workspace holds, in its
@@ -97,7 +97,12 @@ function terms(v: unknown): string[] {
   return v.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 }
 const COUNTRY = new Map([["us", "united states"], ["usa", "united states"], ["united states of america", "united states"], ["uk", "united kingdom"], ["gb", "united kingdom"], ["great britain", "united kingdom"], ["ca", "canada"], ["de", "germany"], ["au", "australia"]]);
-const country = (v: unknown) => COUNTRY.get(lower(v)) ?? lower(v);
+const country = (v: unknown) => {
+  const it = lower(v).replace(/\./g, "").replace(/^the /, "");
+  return COUNTRY.get(it) ?? it;
+};
+/** Every country a company or a person of the workspace is in. */
+const countries = () => new Set([...companies(), ...RECORDS.people.map((p) => p.fields)].flatMap((x) => (x.country ? [country(x.country)] : [])));
 
 /** The ranges of a size filter (`51-200`, `1,001-5,000 employees`, `10,001+`); undefined when it holds anything else. */
 function bands(v: unknown): [number, number][] | undefined {
@@ -124,7 +129,7 @@ const lives = (v: unknown) => {
 };
 /** A place that may be a city or a country. The workspace holds countries, and no cities. */
 const place: Filter<{ country: string | null }> = (v) => {
-  const held = new Set(companies().map((c) => country(c.country)));
+  const held = countries();
   return terms(v).every((t) => held.has(country(t))) ? lives(v) : undefined;
 };
 const not = <T>(of: (x: T) => boolean) => (x: T) => !of(x);
@@ -150,20 +155,33 @@ const PEOPLE_FILTERS: Record<string, Filter<Contact>> = {
   location_countries_include: lives,
   location_countries_exclude: (v) => not(lives(v)),
 };
+/** Filters that take countries. One the workspace doesn't hold matches nothing, and may be a slip: the answer names it. */
+const COUNTRIES = new Set(["country_names", "country_names_exclude", "location_countries_include", "location_countries_exclude"]);
 /** Inputs that say how to search, and not what to leave out. */
 const SETTINGS = new Set(["company_identifier", "company_identifier_type", "domain", "company_domain", "limit", "identifiers_only"]);
 const unset = (v: unknown) => v === undefined || v === null || v === false || (typeof v === "string" && !v.trim()) || (Array.isArray(v) && !v.length);
 
-function filtered<T>(all: readonly T[], filters: Record<string, Filter<T>>, inputs: Inputs): { kept: T[]; ignored: string[] } {
+function filtered<T>(all: readonly T[], filters: Record<string, Filter<T>>, inputs: Inputs): { kept: T[]; said: string[] } {
   const ignored: string[] = [];
+  const said: string[] = [];
   const tests = Object.entries(inputs).filter(([k, v]) => !SETTINGS.has(k) && !unset(v)).flatMap(([k, v]) => {
     const test = Object.hasOwn(filters, k) ? filters[k]!(v) : undefined;
     if (!test) ignored.push(k);
+    const held = COUNTRIES.has(k) ? countries() : undefined;
+    const strange = held ? terms(v).filter((x) => !held.has(country(x))) : [];
+    if (strange.length) said.push(`The workspace holds nothing in ${strange.map((x) => JSON.stringify(x)).join(", ")}, so that part of ${k} ${k.endsWith("_exclude") ? "leaves nothing out" : "finds nothing"}`);
     return test ? [test] : [];
   });
-  return { kept: all.filter((x) => tests.every((t) => t(x))), ignored };
+  return { kept: all.filter((x) => tests.every((t) => t(x))), said: [...(ignored.length ? [`Not applied, because the workspace holds nothing to judge ${ignored.join(", ")} by`] : []), ...said] };
 }
-const limitOf = (v: unknown, usual: number, most: number) => (Number.isInteger(Number(v)) && Number(v) >= 1 ? Math.min(Number(v), most) : usual);
+/** The limit a search uses, and what is odd about the one it was given. ASSUMED: that Clay goes on with its own. */
+function limitOf(v: unknown, usual: number, most: number): { limit: number; odd: string[] } {
+  if (v === undefined || v === null || v === "") return { limit: usual, odd: [] };
+  const n = Number(v);
+  const sound = typeof v !== "boolean" && Number.isInteger(n) && n >= 1;
+  const limit = sound ? Math.min(n, most) : usual;
+  return { limit, odd: n === limit && sound ? [] : [`The limit ${JSON.stringify(v)} is ${sound ? `over the most this action returns, ${most}` : `not a whole number from 1 to ${most}`}, so simulated Clay used ${limit}; what real Clay does is not recorded`] };
+}
 
 export interface Found {
   /** Null when nothing was found, as a real action answers. */
@@ -173,8 +191,8 @@ export interface Found {
 }
 /** Said on every answer, since a held company's name and size no longer say it by themselves. */
 export const SIMULATED = "Simulated: Clay searched nothing. This comes from the simulated workspace's own invented records, and real Clay will answer with other companies and people";
-const answer = (result: Found["result"], note: string, ignored: string[] = []): Found => {
-  const more = ignored.length ? `. Not applied, because the workspace holds nothing to judge ${ignored.join(", ")} by` : "";
+const answer = (result: Found["result"], note: string, said: string[] = []): Found => {
+  const more = said.map((x) => `. ${x}`).join("");
   return { result, note: `answered from this workspace's own records: ${note}${more}`, assumed: `${SIMULATED}${more}` };
 };
 const unknown = (what: unknown) => answer(null, `nothing found, since the workspace holds no company ${JSON.stringify(what ?? null)}`);
@@ -185,23 +203,27 @@ function lookalikes(inputs: Inputs, identifiers: unknown, most: number, usual: n
   const seeds = asked.map((id) => named(id, undefined, all));
   const known = [...new Set(seeds.filter((c) => c !== undefined))];
   if (!known.length) return unknown(identifiers);
-  const { kept, ignored } = filtered(all, COMPANY_FILTERS, inputs);
+  const { kept, said } = filtered(all, COMPANY_FILTERS, inputs);
+  const { limit, odd } = limitOf(inputs.limit, usual, most);
+  said.push(...odd);
   /** 0 to 100: half for the industry, the rest for the country and how near the size is. */
   const like = (c: Company) => Math.max(0, ...known.filter((s) => s.industry !== null && s.industry === c.industry).map((s) =>
     50 + (s.country !== null && s.country === c.country ? 20 : 0) + (s.employees && c.employees ? Math.round((30 * Math.min(s.employees, c.employees)) / Math.max(s.employees, c.employees)) : 0)));
   const found = kept.filter((c) => !known.includes(c)).map((c) => ({ c, similarity: like(c) })).filter((x) => x.similarity).sort((a, b) => b.similarity - a.similarity || a.c.clayId - b.c.clayId);
   const missing = asked.filter((_, i) => !seeds[i]);
   const without = missing.length ? `. It holds no company ${missing.map((m) => JSON.stringify(m)).join(", ")}` : "";
-  if (!found.length) return answer(null, `nothing found${without}`, ignored);
-  const shown = found.slice(0, limitOf(inputs.limit, usual, most));
-  return answer({ companies: shown.map(({ c, similarity }) => ({ name: c.name, domain: c.domain, similarity })) }, `${shown.length} of ${found.length} companies in the same industry${without}`, ignored);
+  if (!found.length) return answer(null, `nothing found${without}`, said);
+  const shown = found.slice(0, limit);
+  return answer({ companies: shown.map(({ c, similarity }) => ({ name: c.name, domain: c.domain, similarity })) }, `${shown.length} of ${found.length} companies in the same industry${without}`, said);
 }
 
 function people(c: Company | undefined, identifier: unknown, inputs: Inputs, most: number, usual: number, show: (p: Contact, c: Company) => Record<string, unknown>): Found {
   if (!c) return unknown(identifier);
-  const { kept, ignored } = filtered(contacts(c), PEOPLE_FILTERS, inputs);
-  const shown = kept.slice(0, limitOf(inputs.limit, usual, most));
-  return shown.length ? answer({ people: shown.map((p) => show(p, c)) }, `${shown.length} of the ${kept.length} contacts at ${c.name} that match`, ignored) : answer(null, `nothing found: no contact at ${c.name} matches`, ignored);
+  const { kept, said } = filtered(contacts(c), PEOPLE_FILTERS, inputs);
+  const { limit, odd } = limitOf(inputs.limit, usual, most);
+  said.push(...odd);
+  const shown = kept.slice(0, limit);
+  return shown.length ? answer({ people: shown.map((p) => show(p, c)) }, `${shown.length} of the ${kept.length} contacts at ${c.name} that match`, said) : answer(null, `nothing found: no contact at ${c.name} matches`, said);
 }
 
 const personOf = (p: Contact, c: Company) => {
