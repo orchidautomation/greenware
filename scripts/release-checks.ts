@@ -1,0 +1,194 @@
+#!/usr/bin/env bun
+/**
+ * The last checks before a release that need a Mac, a real Clay workspace, or eyes (ORCHID-734). RELEASE-CHECKS.md is
+ * the one page to run it by. Only a maintainer runs Parts B and C on live Clay: an agent runs them on a twin factory.
+ *
+ * Usage: bun scripts/release-checks.ts <a|b|c|show> [--client <id>] [--factory <path>] [--only <ids>]
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
+import { clayVersion } from "../src/cli/claycli.ts";
+import { type Answer, Clay, Made } from "./release-checks/clay.ts";
+import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
+import { CHECKS_B, partB } from "./release-checks/part-b.ts";
+import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, readyToWrite, type Waits } from "./release-checks/part-c.ts";
+import { exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo } from "./release-checks/record.ts";
+
+export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
+
+  a     on your Mac: no Clay login, no credits, about 12 minutes
+  b     live Clay, read only: about 8 minutes, no credits expected
+  c     live Clay, on a throwaway workflow in a TEST workspace: about 8 minutes, at most ${MOST_CREDITS} credits
+  show  what is settled so far
+
+  --client <id>     the client whose Clay login b or c uses
+  --factory <path>  the factory that client is in (default: the one gw uses here)
+  --only <ids>      just these checks of Part A, like A1,A8
+  --help            print this and exit
+
+b and c show every command before it is sent, and wait for a yes. Everything lands in one file, safe to hand to an
+agent: .agent-artifacts/release-checks/results.json. Exit 0: all passed. 1: something failed. 3: nothing failed, but
+something is still open. 2: it couldn't start.`;
+
+export interface Options {
+  part: "a" | "b" | "c" | "show";
+  client?: string;
+  factory?: string;
+  only?: string[];
+}
+
+/** The arguments, or why they can't be used. */
+export function parseArgs(argv: string[]): Options | string {
+  const [part, ...rest] = argv;
+  if (part !== "a" && part !== "b" && part !== "c" && part !== "show") return part ? `there is no part "${part}"` : "name a part: a, b, c or show";
+  const o: Options = { part };
+  for (let i = 0; i < rest.length; i += 2) {
+    const [flag, value] = [rest[i]!, rest[i + 1]];
+    if (!value || value.startsWith("--")) return `${flag} needs a value`;
+    if (flag === "--client") o.client = value;
+    else if (flag === "--factory") o.factory = value;
+    else if (flag === "--only") o.only = value.toUpperCase().split(",");
+    else return `there is no ${flag}`;
+  }
+  if ((part === "b" || part === "c") && !o.client) return `Part ${part.toUpperCase()} needs --client <id>`;
+  if (o.only && part !== "a") return "--only is for Part A: B and C ask before each check, so say no to the others";
+  const strange = o.only?.find((id) => !Object.values(CHECKS_A).some((c) => c.id === id));
+  return strange ? `Part A has no check ${strange}` : o;
+}
+
+export interface Setting {
+  io: Io;
+  /** Where the results and the list of made things go. */
+  out: string;
+  waits?: Waits;
+}
+
+/** What an interrupt has to put away: the folder and the processes of Part A. */
+let putAway = () => {};
+
+const git = (args: string[]) => (spawnSync("git", args, { cwd: REPO, encoding: "utf8", timeout: 20_000 }).stdout ?? "").trim();
+
+/** Which gw commands this checkout has: some checks are about commands that are still in open pull requests. */
+function commands(): (command: string) => boolean {
+  const help = new Map<string, string>();
+  return (command) => {
+    const topic = command.split(" ")[0]!;
+    if (!help.has(topic)) help.set(topic, spawnSync(process.execPath, [join(REPO, "src", "cli", "main.ts"), "help", topic], { cwd: tmpdir(), encoding: "utf8", timeout: 20_000 }).stdout ?? "");
+    return new RegExp(`^\\s*gw ${command}(?![\\w-])`, "m").test(help.get(topic)!);
+  };
+}
+
+/**
+ * Opens a client's Clay login: reads which workspace it is, shows it, and goes on only when the person types the
+ * client's name. A login that opens another workspace than the client's own is refused.
+ */
+async function openClient(part: "b" | "c", f: Factory, clientId: string, made: Made, rec: Recorder, io: Io): Promise<{ clay: Clay; balance: Answer }> {
+  const client = loadClient(f, clientId);
+  const clay = new Clay(f, client, part, made, io);
+  rec.known = clay.known = [client.id, client.name, client.domain ?? ""];
+  if (clay.simulated) io.say("SIMULATED CLAY: a rehearsal. Nothing here reaches Clay, and its results are kept apart.");
+  else if (!clayVersion()) throw new StopPart("Greenware's Clay CLI isn't installed here. Run: gw update");
+  if (!client.clayWorkspaceId) throw new StopPart(`${client.id} has no pinned workspace. Run: gw client login ${client.id}`);
+  await clay.agree([["whoami"], ["credits", "balance"]], "First, which workspace this login opens:");
+  const who = clay.whoami();
+  rec.known = clay.known = [...clay.known, ...who.words, client.clayWorkspaceId];
+  if (who.id !== client.clayWorkspaceId) throw new StopPart(`${client.id}'s login opens "${who.name}" (${who.id}), but the client is pinned to ${client.clayWorkspaceId}. Nothing more was sent.`);
+  clay.workspace = who.id;
+  io.say(`\n  Client:     ${client.name} (${client.id})\n  Workspace:  ${who.name} (${who.id})\n  Your role:  ${who.role}`);
+  if (part === "c") io.say(`\n  Part C makes two workflows and one saved audience here, starts at most ${MOST_RUNS} runs, and removes all of it again.\n  THE MOST IT CAN COST: ${MOST_CREDITS} credits. Expected: no data credits, since code steps are free. No run starts unless Clay prices it at 1 credit or less.`);
+  const typed = ((await io.ask(`\n  To go on, type the client's name (${client.name}): `)) ?? "").trim().toLowerCase();
+  if (typed !== client.name.toLowerCase()) throw new StopPart("Stopped: that isn't the client's name. Nothing more was sent.");
+  const ran: Ran[] = [];
+  return { clay, balance: clay.run(ran, ["credits", "balance"]) };
+}
+
+export async function main(argv: string[], s: Setting): Promise<number> {
+  const { io } = s;
+  if (argv.includes("--help") || argv.includes("-h")) {
+    io.say(USAGE);
+    return 0;
+  }
+  const o = parseArgs(argv);
+  if (typeof o === "string") {
+    io.say(`release-checks: ${o}\n\n${USAGE}`);
+    return 2;
+  }
+  const results = join(s.out, "results.json");
+  if (o.part === "show") return show(results, io);
+
+  const commit = `${git(["rev-parse", "--short=12", "HEAD"])}${git(["status", "--porcelain", "--untracked-files=no"]) ? " with uncommitted changes" : ""}`;
+  let release = () => {};
+  try {
+    // Without a person at the keyboard nobody can see the workspace or say yes.
+    if (!io.isTerminal) throw new StopPart("Run this yourself in a terminal: it asks before everything that matters.");
+    release = onlyOne(s.out);
+    if (o.part === "a") {
+      const rec = new Recorder(results, "live", commit, io);
+      const work = realpathSync(mkdtempSync(join(tmpdir(), "gw-release-check-")));
+      putAway = () => {
+        if (process.platform === "darwin") cleanCrontab();
+        stopIn(work);
+        rmSync(work, { recursive: true, force: true });
+      };
+      // An interrupted run may have left its line in the crontab.
+      if (process.platform === "darwin") cleanCrontab();
+      const has = commands();
+      await partA(rec, work, io, (id) => !o.only || o.only.includes(id), has);
+      return end(rec, io);
+    }
+    const f = loadFactory(o.factory && resolve(o.factory));
+    const simulated = f.config.clay === "twin";
+    const rec = new Recorder(simulated ? join(s.out, "rehearsal.json") : results, simulated ? "simulated" : "live", commit, io);
+    const made = new Made(join(s.out, simulated ? "made-rehearsal.json" : "made.json"));
+    const { clay, balance } = await openClient(o.part, f, o.client!, made, rec, io);
+    if (o.part === "b") {
+      const has = commands();
+      await partB(rec, clay, balance, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has);
+    } else {
+      await readyToWrite(clay, rec);
+      await new PartC(rec, clay, s.waits ?? { appear: 60_000, absent: 20_000, every: 2_000 }).all();
+    }
+    return end(rec, io);
+  } catch (e) {
+    io.say(`\nrelease-checks: ${e instanceof Error ? e.message : String(e)}`);
+    return 2;
+  } finally {
+    putAway();
+    putAway = () => {};
+    release();
+  }
+}
+
+function end(rec: Recorder, io: Io): number {
+  io.say(`\n${rec.done.map((r) => `${mark(r.verdict)} ${r.id}  ${r.verdict.padEnd(13)} ${r.title}`).join("\n")}\n\nResults: ${rec.path}`);
+  return exitCode(rec.done);
+}
+
+/** Every check of the page, settled or not. */
+function show(path: string, io: Io): number {
+  const { results, creditsUsed } = readReport(path, "live");
+  const all = [CHECKS_A, CHECKS_B, CHECKS_C].flatMap((c) => Object.values(c));
+  const head = git(["rev-parse", "--short=12", "HEAD"]);
+  for (const c of all) {
+    const r = results.find((x) => x.id === c.id);
+    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r && !r.commit.startsWith(head) ? `  (on ${r.commit})` : ""}`);
+  }
+  if (creditsUsed) io.say(`\nPart C used ${creditsUsed.partC ?? "an unknown number of"} credits (at most ${creditsUsed.most}).`);
+  io.say(existsSync(path) ? `\nResults: ${path}` : "\nNothing was run yet.");
+  return results.length < all.length ? 3 : exitCode(results);
+}
+
+if (import.meta.main) {
+  const io = terminalIo();
+  process.on("SIGINT", () => {
+    io.say("\nInterrupted. What finished is kept. If this was Part C, run it again: it first removes what it made, by exact id.");
+    putAway();
+    process.exit(130);
+  });
+  const code = await main(process.argv.slice(2), { io, out: join(REPO, ".agent-artifacts", "release-checks") });
+  io.close();
+  process.exit(code);
+}

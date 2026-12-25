@@ -1,0 +1,270 @@
+/** What the release checks share: the one result file, what may be written to it, and how a person is asked. */
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+export type Verdict = "pass" | "fail" | "couldn't tell";
+
+/** One Clay (or gw) command as it is kept: no ids, names, addresses or row data. */
+export interface Ran {
+  command: string;
+  exitCode: number;
+  answer: string;
+}
+
+export interface Outcome {
+  verdict: Verdict;
+  why: string;
+}
+
+export interface Result extends Outcome {
+  id: string;
+  title: string;
+  /** The claim this settles, with the pull request that makes it. */
+  settles: string;
+  /** What to do when it isn't a pass. */
+  otherwise: string;
+  /** The commit the check ran on: results of an older one stay in the file until that check runs again. */
+  commit: string;
+  at: string;
+  seconds: number;
+  ran: Ran[];
+}
+
+export interface Report {
+  about: string;
+  clay: "live" | "simulated";
+  creditsUsed?: { partC: number | null; most: number };
+  results: Result[];
+}
+
+export interface Check {
+  id: string;
+  title: string;
+  settles: string;
+  otherwise: string;
+}
+
+/** The person said no, or there was nobody to ask: the check isn't run, and nothing else stops. */
+export class NotRun extends Error {}
+/** Nothing more may run in this part: the login changed workspace, or the person left. */
+export class StopPart extends Error {}
+
+export interface Io {
+  say(line?: string): void;
+  /** One typed line, or null when the terminal was closed or Ctrl-D was pressed. */
+  ask(question: string): Promise<string | null>;
+  isTerminal: boolean;
+}
+
+export function terminalIo(): Io & { close(): void } {
+  const decoder = new TextDecoder();
+  const waiting: ((line: string | null) => void)[] = [];
+  const lines: string[] = [];
+  let part = "";
+  let ended = false;
+  const end = () => {
+    ended = true;
+    for (const w of waiting.splice(0)) w(null);
+  };
+  process.stdin.on("data", (d: Uint8Array) => {
+    part += decoder.decode(d, { stream: true });
+    for (let i = part.indexOf("\n"); i >= 0; i = part.indexOf("\n")) {
+      const line = part.slice(0, i).replace(/\r$/, "");
+      part = part.slice(i + 1);
+      const w = waiting.shift();
+      if (w) w(line);
+      else lines.push(line);
+    }
+  });
+  process.stdin.on("end", end);
+  process.stdin.on("error", end);
+  process.stdin.pause();
+  return {
+    isTerminal: !!process.stdin.isTTY && !!process.stdout.isTTY,
+    say: (line = "") => void process.stdout.write(`${line}\n`),
+    ask(question) {
+      // What was typed before the question isn't an answer to it.
+      lines.length = 0;
+      process.stdout.write(question);
+      if (ended) return Promise.resolve(null);
+      process.stdin.resume();
+      return new Promise((resolve) => waiting.push(resolve)).then((line) => {
+        process.stdin.pause();
+        if (line === null) process.stdout.write("\n");
+        return line as string | null;
+      });
+    },
+    close: () => process.stdin.destroy(),
+  };
+}
+
+/** Only a typed yes is a yes: Enter, Ctrl-D and anything else are a no. */
+export async function yes(io: Io, question: string): Promise<boolean> {
+  return /^y(es)?$/i.test(((await io.ask(`${question} Type yes or no: `)) ?? "").trim());
+}
+
+/** What the person saw, for a check only eyes can make. */
+export async function saw(io: Io, question: string): Promise<Verdict> {
+  const said = ((await io.ask(`${question} [y/n/? if unsure]: `)) ?? "?").trim().toLowerCase();
+  return /^y(es)?$/.test(said) ? "pass" : /^no?$/.test(said) ? "fail" : "couldn't tell";
+}
+
+// What may be kept --------------------------------------------------------------------------------------------------
+
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Takes out of Clay's own sentences what names somebody or opens something. `known` are this client's own words. */
+export function scrub(text: string, known: readonly string[] = []): string {
+  let out = text.replace(/https?:\/\/[^\s"'<>)]+/gi, "<url>").replace(/[^\s"'<>@=:,;()]+@[^\s"'<>@,;()]+\.[^\s"'<>@,;()]+/g, "<email>");
+  for (const word of [...new Set(known)].filter((w) => w.trim().length > 2).sort((a, b) => b.length - a.length)) {
+    out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped(word.trim())}(?![\\p{L}\\p{N}])`, "giu"), "<name>");
+  }
+  return out
+    .replace(/\b([a-z]{1,12})_(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{4,}\b/g, "<$1 id>")
+    // A Salesforce ID: 15 or 18 letters and digits, always with several digits.
+    .replace(/\b(?=(?:[A-Za-z]*\d){3})[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?\b/g, "<id>")
+    .replace(/\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{20,}\b/g, (m) => (/^[0-9a-f]{8}-[0-9a-f]{4}-/.test(m) ? "<id>" : "<key>"))
+    .replace(/\+?\d[\d ().-]{8,}\d/g, (m) => (/^\d{4}-\d{2}-\d{2}/.test(m) ? m : "<number>"));
+}
+
+/** Clay's messages quote what the person wrote or a record holds. */
+const unquoted = (s: string) => s.replace(/"[^"]{1,200}"/g, '"<text>"').replace(/'[^']{2,200}'/g, "'<text>'");
+
+const WORD_KEYS = new Set(["status", "action", "decision", "code", "kind", "type", "nodeType", "triggerType", "dataType", "operator", "operation", "entityType", "combinationMode", "tier", "scopeType", "recurrenceType", "periodUnit", "timeUnit", "mode", "waitStatus", "role", "key", "actionKey"]);
+const NUMBER_KEYS = new Set(["count", "balance", "actionExecutionBalance", "limit", "number", "data", "action", "dataCreditsUsed", "actionCreditsUsed", "status", "nodeCount", "basic", "actionExecution"]);
+/** Objects whose keys are the client's own field and input names. */
+const NAMED_BY_CLIENT = new Set(["properties", "inputs", "values", "fields", "inputMappingConfig", "inputOverrides", "inputSchema", "mappedParameters"]);
+
+function textShape(key: string, v: string): string {
+  if (/^\d{4}-\d{2}-\d{2}T[\d:]+(\.\d+)?/.test(v)) return /\.\d+/.test(v) ? "<date with milliseconds>" : "<date>";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return "<date>";
+  if (/^https?:/i.test(v)) return "<url>";
+  if (/@/.test(v)) return "<email>";
+  const id = /^([a-z]{1,12})_[A-Za-z0-9]{3,}$/.exec(v);
+  if (id && /\d/.test(v)) return `<${id[1]} id>`;
+  if (WORD_KEYS.has(key) && /^[A-Za-z][\w.:-]{0,40}$/.test(v)) return v;
+  return v === "" ? "" : "<text>";
+}
+
+/** The shape of Clay's answer: every key and type, and no value that belongs to the client. `rows` hides words and numbers too. */
+export function shape(v: unknown, o: { rows?: boolean } = {}, key = "", depth = 0): unknown {
+  if (v === null || typeof v === "boolean") return v;
+  if (typeof v === "number") return !o.rows && NUMBER_KEYS.has(key) ? v : "<number>";
+  if (typeof v === "string") return o.rows ? textShape("", v) : textShape(key, v);
+  if (Array.isArray(v)) return depth > 9 ? "<list>" : [...v.slice(0, 2).map((x) => shape(x, o, key, depth + 1)), ...(v.length > 2 ? [`… ${v.length - 2} more`] : [])];
+  if (typeof v !== "object") return "<unknown>";
+  if (depth > 9) return "<object>";
+  const hidden = NAMED_BY_CLIENT.has(key);
+  return Object.fromEntries(Object.entries(v).map(([k, x], i) => [!hidden && /^[A-Za-z][A-Za-z_|]{0,39}$/.test(k) ? k : `<key ${i + 1}>`, shape(x, o, k, depth + 1)]));
+}
+
+const MOST_KEPT = 1_800;
+const cut = (s: string) => (s.length > MOST_KEPT ? `${s.slice(0, MOST_KEPT)} … cut` : s);
+
+/** Clay's answer as it is shown and kept. */
+export function kept(a: { json?: unknown; error?: { code: string; message: string; details?: unknown } }, known: readonly string[], o: { rows?: boolean } = {}): string {
+  if (a.error) {
+    const { code, message, details } = a.error;
+    return cut(JSON.stringify({ error: { code, message: scrub(unquoted(message), known).slice(0, 400), ...(details === undefined ? {} : { details: shape(details, o) }) } }));
+  }
+  return a.json === undefined ? "(no JSON)" : cut(JSON.stringify(shape(a.json, o)));
+}
+
+// The result file ----------------------------------------------------------------------------------------------------
+
+const ABOUT = "Greenware's last checks before a release (RELEASE-CHECKS.md). Hand this file to an agent: each result says what it settles and what to do when it isn't a pass. Names, addresses, ids, keys and row data are left out.";
+
+export function readReport(path: string, clay: Report["clay"]): Report {
+  if (!existsSync(path)) return { about: ABOUT, clay, results: [] };
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as Report;
+  } catch {
+    // Somebody's edit broke it: keep that copy, and never lose a result over it.
+    renameSync(path, `${path}.unreadable`);
+    return { about: ABOUT, clay, results: [] };
+  }
+}
+
+/** Written whole and then renamed, so a run that is cut off never leaves half a file. */
+export function writePrivate(path: string, value: unknown): void {
+  mkdirSync(dirname(path), { recursive: true });
+  const part = `${path}.${process.pid}.part`;
+  writeFileSync(part, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  renameSync(part, path);
+}
+
+export class Recorder {
+  readonly done: Result[] = [];
+  /** The client's own words, which no saved sentence may hold. */
+  known: string[] = [];
+
+  constructor(
+    readonly path: string,
+    private readonly clay: Report["clay"],
+    private readonly commit: string,
+    private readonly io: Io,
+  ) {}
+
+  /** Runs one check. Whatever goes wrong inside it is its own result, and the next one still runs. */
+  async run(c: Check, body: (ran: Ran[]) => Promise<Outcome>): Promise<Result> {
+    this.io.say(`\n── ${c.id}  ${c.title}`);
+    const began = Date.now();
+    const ran: Ran[] = [];
+    let outcome: Outcome;
+    let stop: StopPart | undefined;
+    try {
+      outcome = await body(ran);
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (e instanceof StopPart) stop = e;
+      outcome = { verdict: "couldn't tell", why: e instanceof NotRun || e instanceof StopPart ? message : `The check itself broke: ${message}` };
+    }
+    const result = this.keep(c, { ...outcome, ran, seconds: Math.round((Date.now() - began) / 1000) });
+    if (stop) throw stop;
+    return result;
+  }
+
+  keep(c: Check, o: Outcome & { ran: Ran[]; seconds: number }): Result {
+    const clean = (s: string) => scrub(s, this.known);
+    const result: Result = {
+      id: c.id, title: c.title, verdict: o.verdict, why: clean(o.why), settles: c.settles, otherwise: c.otherwise, commit: this.commit,
+      at: new Date().toISOString(), seconds: o.seconds, ran: o.ran.map((r) => ({ command: clean(r.command), exitCode: r.exitCode, answer: clean(r.answer) })),
+    };
+    const report = readReport(this.path, this.clay);
+    report.results = [...report.results.filter((r) => r.id !== c.id), result].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+    writePrivate(this.path, report);
+    this.done.push(result);
+    this.io.say(`${mark(result.verdict)} ${c.id} ${result.verdict}: ${result.why}`);
+    return result;
+  }
+
+  credits(used: number | null, most: number): void {
+    writePrivate(this.path, { ...readReport(this.path, this.clay), creditsUsed: { partC: used, most } });
+  }
+}
+
+export const mark = (v: Verdict) => (v === "pass" ? "✓" : v === "fail" ? "✗" : "?");
+
+/** 1 when something failed, 3 when nothing failed but something is still open, 0 when everything passed. */
+export const exitCode = (results: readonly Outcome[]): number => (results.some((r) => r.verdict === "fail") ? 1 : results.some((r) => r.verdict !== "pass") ? 3 : 0);
+
+/** One run at a time in this checkout: two would write the same result file and list of created things. */
+export function onlyOne(dir: string): () => void {
+  mkdirSync(dir, { recursive: true });
+  const lock = join(dir, "running.lock");
+  const holder = existsSync(lock) ? Number(readFileSync(lock, "utf8")) : 0;
+  if (holder) {
+    let alive = true;
+    try {
+      process.kill(holder, 0);
+    } catch (e) {
+      alive = (e as NodeJS.ErrnoException).code === "EPERM";
+    }
+    if (alive) throw new Error(`the release checks are already running here (pid ${holder})`);
+    rmSync(lock, { force: true });
+  }
+  const fd = openSync(lock, "wx", 0o600);
+  writeFileSync(fd, String(process.pid));
+  closeSync(fd);
+  return () => rmSync(lock, { force: true });
+}
