@@ -2,7 +2,7 @@
 
 For each Gate A-approved `destination:t_ID` in `prereqs.json`, build one code node named exactly `[GREENWARE] result t_ID` whose output is a flat object keyed by the destination columns. A person uses its CSV; never add a direct table write. For an approved source, read only that table, e.g. `gw clay tables rows list t_ID --limit 10`. A table function's `tableId` refers to the function; it is not permission to read its rows.
 
-Use the exact `pathNode` names from the contract. After gate feedback, a changed markdown file is not a Clay change: apply the requested draft edit through `gw clay` and read it back. If the feedback only calls for new test runs, make no edit and set `"retestOnly": "<why no draft change is needed>"` in `build.json`; the engine then sends the play on to Verify. Never make an unrelated edit just to pass validation, and never set `retestOnly` when the feedback asks for a change to the draft.
+Use the exact `pathNode` names from the contract. After gate feedback, a changed markdown file is not a Clay change: apply the requested draft edit through `gw clay` and read it back. If the feedback only calls for new test runs, make no edit and set `"retestOnly": "<why no draft change is needed>"` in `build.json`; the engine then sends the play on to Verify. When the feedback is that the first step failed on every real record, find out why: fix the step if it is wrong, and if it is right as it is, say why in `retestOnly`, in words a person at Gate B can read. Never bend a correct query so that a test gets past it. Never make an unrelated edit just to pass validation, and never set `retestOnly` when the feedback asks for a change to the draft.
 
 ## Requirements Research established
 

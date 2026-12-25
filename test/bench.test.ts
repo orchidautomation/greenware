@@ -127,7 +127,7 @@ test("bench run writes one row per configuration and measured stage, scored from
     expect(byStage.build!.buildLoops).toEqual({ total: 0, mean: 0 });
     expect(byStage.build!.credits!.meanPerRun).not.toBeNull();
     // fixtures/scripted/lookalikes/verify/script.ts: A1, A3, A4 pass; A2 is unverified without gold holdouts.
-    expect(byStage.verify!.verdicts).toEqual({ passed: 3, failed: 0, unverified: 1 });
+    expect(byStage.verify!.verdicts).toEqual({ passed: 3, stepTested: 0, failed: 0, unverified: 1 });
     expect(byStage.spec!.buildLoops).toBeNull();
     expect(byStage.spec!.verdicts).toBeNull();
   }

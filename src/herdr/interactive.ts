@@ -444,7 +444,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           leave("No reason to publish with failed assertions. ");
           continue;
         }
-        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds])].join(", ")} unverified (blank = wait) › `))?.trim() : undefined;
+        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ") || "nothing"} ${coverage.onlyStepTestedIds.length ? `not confirmed, and ${coverage.onlyStepTestedIds.join(", ")} only by step tests on made-up inputs` : "unverified"} (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) {
           leave("No reason to publish with unverified assertions. ");
           continue;

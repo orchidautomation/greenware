@@ -2,6 +2,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { confirmedChecks, onlyStepTests, onlyStepTestsLine } from "./confirmed.ts";
 import { withoutCostCaps } from "./credits.ts";
 import { nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -586,15 +587,19 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
         .filter(({ verdict }) => verdict?.status !== "passed" && verdict?.status !== "failed")
         .map(({ id, verdict }) => ({ id, evidence: verdict?.evidence ?? "no verdict recorded" }));
   const unverifiedHoldoutIds = unverifiedHoldouts.map((h) => h.id);
+  // Step tests aren't unverified, but alone they show no record: a person says why to publish on them (ORCHID-782).
+  const confirmed = confirmedChecks(f, ref);
+  const onlyStepTestedIds = confirmed && onlyStepTests(confirmed) ? confirmed.by.step_test : [];
   return {
     ...coverage,
+    onlyStepTestedIds,
     waivedHoldoutIds,
     unverifiedHoldouts,
     unverifiedHoldoutIds,
     excusedHoldoutIds: standing ? notPassedWaived : [],
     holdoutsDecision: standing,
     exceedsShare: coverage.requiresAcceptance && coverage.unverifiedIds.length > 0,
-    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0,
+    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0 || onlyStepTestedIds.length > 0,
     requiresFailedAcceptance: coverage.failedIds.length > 0,
   };
 }
@@ -623,7 +628,8 @@ function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pic
   const unverifiedHoldout = coverage.unverifiedHoldouts.length
     ? coverage.unverifiedHoldouts.map((h) => `${h.id} is a holdout that did not pass (${h.evidence})`).join("; ")
     : "";
-  return `Gate B: ${[share, waived, unverifiedHoldout].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
+  const stepTests = onlyStepTestsLine(coverage.onlyStepTestedIds);
+  return `Gate B: ${[share, waived, unverifiedHoldout, stepTests].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds, ...coverage.onlyStepTestedIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
 }
 
 /**

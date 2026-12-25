@@ -6,6 +6,7 @@ import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { sleepSync } from "../clay/twin-store.ts";
 import { signalCreateArgs, signalNow } from "./engine-signals.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { confirmedChecks, confirmedLine } from "./confirmed.ts";
 import { isRealOrigin } from "./coverage.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
@@ -528,7 +529,9 @@ export function evidenceSection(f: Factory, play: PlayState, rows: ReadonlyMap<s
   ];
   const note = madeEventsNote(f, play);
   const only = onlyOnMade(f, play);
+  const confirmed = confirmedChecks(f, play);
   return [
+    ...(confirmed ? [confirmedLine(confirmed)] : []),
     `${tested.length ? `${tested.length} test row${tested.length === 1 ? " was" : "s were"} run: ${parts.join(", ")}.` : "No test row was run."}${madeTested.length ? " Nobody observed the events Greenware made." : ""} Greenware counted this itself; where the report below says otherwise, this is right.`,
     ...(only.length ? [`Proven only on events Greenware made: ${only.map((a) => a.id).join(", ")}.`] : []),
     ...(note ? [note] : []),

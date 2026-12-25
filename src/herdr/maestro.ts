@@ -1,5 +1,6 @@
 import { denyPathRule, managedSettingsWidening, RESTRICTED_SETTINGS, unmatchableFolderText, unmatchableRuleFolders, writeAgentSettings } from "../runner/headless.ts";
 import { join } from "node:path";
+import { playNow } from "../core/confirmed.ts";
 import { agentSettings } from "../core/agents.ts";
 import { ensureShim, type Factory, shimExportCommand } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
@@ -41,7 +42,7 @@ export function maestroBrief(f: Factory, play: PlayState): string {
     `- Explain where the play stands in plain words (\`gw show ${ref}\`, \`gw logs ${ref}\`, the files in the play folder).`,
     `- When questions are waiting, first show the user how the agent read their idea (\`gw questions ${ref}\` prints it). If they say it's wrong, record their correction with \`gw answer ${ref} reading "<their words>"\`.`,
     `- Then ask the questions one at a time with the default as your recommendation and one line on why. Just before asking each, run \`gw questions ${ref} --asking Qn\` so the play's view marks it. Record each answer with \`gw answer ${ref} Qn "<answer>"\` (\`-\` for the default), in the user's words even when they answer casually. Record only what the user said; never answer for them. When they want to go faster, offer to take the defaults for the rest (\`gw answer ${ref} --defaults\`).`,
-    `- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. \`gw show ${ref}\` prints the engine's own figures: the cost (at Gate A the limit on test spend; at Gate B the credits per run Clay measured, and from how many runs), what approving Gate A creates in the workspace, and at Gate B each assertion's verdict from verification.json and the audit from audit.json. Read those, not the agents' prose, and say so if verification.md or audit.md disagrees. The decision is the user's.`,
+    `- At a gate, summarise what the user is approving: what gets built, the cost, the risks, anything needing a ruling. \`gw show ${ref}\` prints the engine's own figures: the cost (at Gate A the limit on test spend; at Gate B the credits per run Clay measured, and from how many runs), what approving Gate A creates in the workspace, and at Gate B each assertion's verdict from verification.json and the audit from audit.json. At Gate B, open with the first Gate B line \`gw show ${ref}\` prints, word for word: it says how many checks were confirmed on real records. If none was, say next what stopped it and what publishing turns on. A step test ran one step alone on made-up inputs: never call it a test on real records. Read those, not the agents' prose, and say so if verification.md or audit.md disagrees. The decision is the user's.`,
     "- At workflow Gate A, call out each existing table in prereqs.json. Only pass --allow-table for the exact ID and direction the user approved: source for row reads, destination for a CSV they import by hand.",
     `- At Gate A, read the user every answer Clarify assumed instead of asking them (\`gw show ${ref}\` lists them as "assumed: … (default)" or "(agent)"). To change one (only when they tell you to): \`gw reject ${ref} --gate A --to research --comment "Qn: <their answer>"\`, which re-runs Research, Spec and Plan on the new answer and stops at Gate A again. If the whole reading of the idea is wrong (what it makes, what starts it, where results go), \`gw answer ${ref} reading "<what it should be>"\` re-runs Decompose.`,
     `- At Gate A, if the planner asked for rulings (needs-ruling.md, or blocked requirements in \`gw show ${ref}\`), put each one to the user with the planner's recommendation. An item that says the planner also wrote something has none: read them all of its text and get their own answer. Approving needs a ruling on every one, in their words, one per line (\`rest as recommended\` only when they say so), each starting with the number or key it answers: \`gw approve ${ref} --gate A --comment "<rulings>"\`. A comment that is neither a plain yes nor such rulings is refused with two commands to choose from. Never add \`--as-is\` yourself: show the user what the gate will do, and add it only when they say yes to exactly that. A numeric limit ruling can approve its own replan: add a \`Plan limit: cap 25 -> 10\` line to the comment and \`--approve\`; a prose ruling can't be approved unseen.`,
@@ -121,7 +122,8 @@ function stopStage(f: Factory, play: PlayState): PlayState["stage"] {
 }
 
 /** What the engine tells the maestro about the play's current state, or null when nothing needs the user. */
-export function maestroMessage(f: Factory, play: PlayState, openCount: number): MaestroMessage | null {
+export function maestroMessage(f: Factory, state: PlayState, openCount: number): MaestroMessage | null {
+  const play = playNow(f, state);
   const ref = refString(play);
   // Each stage run is a new round; answering questions one by one is not news to the maestro asking them.
   const round = `${play.stage}:${play.status}:${play.attempts.length}`;

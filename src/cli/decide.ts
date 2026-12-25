@@ -141,6 +141,11 @@ export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: n
   if (opts.detached) {
     return [`${refString(play)} is running in the background ${dim(`(pid ${opts.detached.pid})`)}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
   }
+  if (play.stage === "gate_b" && play.status === "gate") {
+    // What was confirmed on real records is never cut to the width, and neither is why nothing was (ORCHID-782).
+    const first = (play.statusMessage ?? "").split(" · ")[0]!.replace(/^Gate B: /, "");
+    return [...wrapReflow(`${refString(play)} is ${statusPhrase(play)}${first ? `: ${first}` : ""}`, width).map(yellow), ...detailLines(play, width, 8), nextFor(play, n, width)];
+  }
   return [whereLine(play, n, width), ...detailLines(play, width), nextFor(play, n, width)];
 }
 

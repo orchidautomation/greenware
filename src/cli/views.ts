@@ -2,6 +2,7 @@
  * What `gw` prints about plays, as text lines and as `--json` objects. Pure reads through src/core; the
  * engine's rules (next step, run state) come from core, never re-derived here.
  */
+import { playNow } from "../core/confirmed.ts";
 import { damageFrom, type GateReplan, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { BUILD_BLOCKED } from "../core/blocked-build.ts";
 import { existsSync } from "node:fs";
@@ -107,7 +108,8 @@ export function statusItem(f: Factory, play: PlayState) {
   }
 }
 
-function soundItem(f: Factory, play: PlayState) {
+function soundItem(f: Factory, state: PlayState) {
+  const play = playNow(f, state);
   const r = inspectRun(f, play);
   const since = waitingSince(f, play);
   return {
@@ -155,7 +157,8 @@ function replanJson(f: Factory, play: PlayState) {
 }
 
 /** `gw show --json`. */
-export function showJson(f: Factory, play: PlayState) {
+export function showJson(f: Factory, state: PlayState) {
+  const play = playNow(f, state);
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;

@@ -17,6 +17,7 @@ import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { forReader } from "./next-words.ts";
+import { playNow } from "../core/confirmed.ts";
 import { playExitCode, playLine, runJson, runLines } from "./views.ts";
 
 /** Where output goes: text lines, or (with --json) one JSON object on stdout. */
@@ -64,7 +65,7 @@ export interface Landing {
 
 /** Where a play landed after a command: the play line and next step (text), or the result object (--json). */
 export function landing(f: Factory, l: Landing): Result {
-  const play = l.play;
+  const play = playNow(f, l.play);
   const run = inspectRun(f, play);
   const ran = play.attempts.filter((a) => a.startedAt >= l.t0).map((a) => ({ stage: a.stage, attempt: a.attempt, outcome: a.outcome ?? null }));
   const ref = refString(l.ref);
@@ -278,7 +279,8 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
   }
 }
 
-function timedOut(f: Factory, play: PlayState, run: ReturnType<typeof inspectRun>, waitedMs: number): Result {
+function timedOut(f: Factory, state: PlayState, run: ReturnType<typeof inspectRun>, waitedMs: number): Result {
+  const play = playNow(f, state);
   const ref = refString(play);
   const open = openAttempt(play);
   const last = readEvents(f, play).at(-1);

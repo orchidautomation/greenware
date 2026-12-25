@@ -221,8 +221,8 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
       if (!raw) return [{ text: "No contract yet. Spec writes it; it is frozen at Gate A.", tone: "dim" }];
       try {
         const c = Contract.parse(JSON.parse(raw));
-        const mark = { pending: "·", claimed: "·", passed: "✓", failed: "✗", unverified: "?" } as const;
-        const tone = { pending: "dim", claimed: "dim", passed: "good", failed: "bad", unverified: "warn" } as const;
+        const mark = { pending: "·", claimed: "·", passed: "✓", step_tested: "◇", failed: "✗", unverified: "?" } as const;
+        const tone = { pending: "dim", claimed: "dim", passed: "good", step_tested: "warn", failed: "bad", unverified: "warn" } as const;
         return c.assertions.flatMap((a) => [
           { text: `${mark[a.status]} ${a.id} [${a.kind}] ${a.statement}`, tone: tone[a.status] },
           ...(a.verdictEvidence ? [{ text: `    ${a.verdictEvidence}`, tone: "dim" as const }] : []),

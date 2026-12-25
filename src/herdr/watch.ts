@@ -3,6 +3,7 @@ import { terminalGone } from "../cli/terminal-gone.ts";
 import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
+import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
@@ -421,13 +422,14 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     const play = loadPlay(f, ref);
     shown = play;
     const open = openQuestions(loadQuestions(f, play)).length;
-    tellMaestro(play, open);
+    const said = playNow(f, play); // Gate B's opening line, whichever Greenware brought the play here
+    tellMaestro(said, open);
     const priced = creditEstimate(f, play);
     // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
-    const att: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(play, open, priced ? creditsShort(priced) : undefined);
-    chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
+    const att: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, priced ? creditsShort(priced) : undefined);
+    chrome?.tick(said, att, creditsToken(priced?.total, priced?.atLeast), n);
     const waits = reloadWaits ? wrap(reloadWaits.why, termWidth()) : [];
-    const screen = [renderPlay(f, play, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
+    const screen = [renderPlay(f, said, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;

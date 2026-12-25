@@ -89,7 +89,7 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   const nb = nextStep(t!.f, verified);
   expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B --ack-no-standards`, needsHuman: true });
   expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
-  expect(nb.reason).toContain("every unverified assertion");
+  expect(nb.reason).toContain("every assertion that isn't confirmed on real records");
 });
 
 test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-workflow, re-approve Gate A, else fix and retry", () => {

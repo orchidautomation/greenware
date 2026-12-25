@@ -11,11 +11,12 @@ import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { madeEventRows } from "./made-events.ts";
 import { Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
+import { SETTINGS_NODE } from "./open-settings.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
+import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
 
 /** The trigger types on the tested draft, from the engine-signed snapshot. */
 export function draftTriggerTypes(snap: SnapshotRecord): string[] {
@@ -50,6 +51,32 @@ export function rowlessPassErrors(id: string, check: RowlessCheck, nodeId: strin
       (isCommand(e, "workflows", "graph", "get") && (e.args.includes("--mode=full") || e.args[e.args.indexOf("--mode") + 1] === "full"));
   });
   return ran ? [] : [`verification.json: ${id} passes without rows, but Verify ran no successful ${CHECK_WORDS[check]} on this draft since the latest gate feedback or snapshot. Run it, or mark ${id} unverified`];
+}
+
+/**
+ * For Verify's prompt: what can confirm each assertion of this contract, by the rules its report is checked against, so a
+ * check the graph settles is never left waiting for a record (ORCHID-782). Empty when the records can't be read yet.
+ */
+export function confirmGuide(f: Factory, play: PlayState): string {
+  const dir = playDir(f, play);
+  const snap = snapshotOf(f, play);
+  if (!snap || !existsSync(join(dir, "contract.json"))) return "";
+  const { assertions } = readJson(join(dir, "contract.json"), Contract);
+  const declared = play.deliverable === "workflow" ? loadPrereqs(dir)?.triggers : [];
+  const rowless = !!declared && rowlessPlay(draftTriggerTypes(snap), declared);
+  const steps = Object.entries(snap.draftNodes ?? {}).filter(([id]) => !id.startsWith("("));
+  const scope = { nodes: steps.map(([, n]) => ({ name: n.name, type: n.nodeType ?? null })), ...pathTriggers(dir, declared ?? []) };
+  const lines = assertions.filter((a) => !costCap(a.statement)).map((a) => {
+    const target: PathTarget = a.pathNode ? resolvePathNode(a.pathNode, scope) : { kind: "none" };
+    const types = target.kind === "nodes" ? target.names.map((name) => steps.find(([, n]) => n.name === name)?.[1].nodeType) : [];
+    const check = rowlessCheck(a);
+    const rows = `${f.config.minRealRowsPerAssertion} real rows that finish ${a.pathNode ? `"${a.pathNode}"` : "its pathNode"}`;
+    if (check === "graph") return `- ${a.id}: the graph. Read it in full; no row is needed.`;
+    const refusal = check ? (rowless ? null : stepTestRefusal(a, types)) : "";
+    if (check && !refusal) return `- ${a.id}: a test of the step alone (\`${check === "code-test" ? "workflows code test" : "workflows nodes test"}\`), which is \`step_tested\`${rowless ? "" : `; or ${rows}, which is \`passed\``}.`;
+    return `- ${a.id}: ${rows}.${refusal ? ` A step test can't confirm it: ${refusal}.` : ""}`;
+  });
+  return lines.length ? `\n\n## How each check can be confirmed\n\n${lines.join("\n")}\n` : "";
 }
 
 export function reportHash(f: Factory, ref: PlayRef): string {
@@ -140,6 +167,94 @@ function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapsho
   return ids;
 }
 
+interface RunNode { status?: string; nodeId?: string; nodeName?: string; errors?: unknown }
+interface RunRead { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; error?: unknown; nodes?: RunNode[] }
+
+/** The step a run failed at. `first`: it failed before any step after the trigger finished, so its row tested nothing. */
+interface Stop { step: string; error?: string; first: boolean }
+
+const errorText = (e: unknown): string | undefined => {
+  const one = Array.isArray(e) ? e[0] : e;
+  const said = typeof one === "string" ? one : (one as { message?: unknown } | null | undefined)?.message;
+  return typeof said === "string" && said.trim() ? said.replace(/\s+/g, " ").trim().slice(0, 400) : undefined;
+};
+
+/** `setup`: the steps that finishing says nothing of a record, its trigger and the ones that only hand on fixed values. */
+function stopOf(run: RunRead, setup: ReadonlySet<string>): Stop | null {
+  if (run.status !== "failed") return null;
+  const steps = (run.nodes ?? []).filter((n) => !setup.has(n.nodeId ?? ""));
+  const failed = steps.find((n) => n.status === "failed");
+  const error = errorText(failed?.errors) ?? errorText(run.error);
+  return { step: failed?.nodeName ?? "", first: !steps.some((n) => n.status === "completed"), ...(error ? { error } : {}) };
+}
+
+/** Where the most real rows failed, of the `of` that ran. `tested`: how many of them got a step done. */
+export function whereStopped(stops: ReadonlyMap<string, Stop>, of: number, tested: number): Verification["stopped"] {
+  const named = [...stops.values()].filter((s) => s.step);
+  const step = named.map((s) => s.step).sort((a, b) => named.filter((s) => s.step === b).length - named.filter((s) => s.step === a).length)[0];
+  if (!step) return undefined;
+  const there = named.filter((s) => s.step === step);
+  const error = there.find((s) => s.error)?.error;
+  return { step, rows: there.length, of, first: tested === 0 && stops.size === of && [...stops.values()].every((s) => s.first), ...(error ? { error } : {}) };
+}
+
+/** Every `simulatorAssumption` in a step's output, however deep (a Repeat keeps one for each item). */
+function assumptionsIn(value: unknown, found: Set<string>): Set<string> {
+  if (Array.isArray(value)) for (const x of value) assumptionsIn(x, found);
+  else if (value && typeof value === "object") {
+    for (const [key, x] of Object.entries(value)) {
+      if (key === "simulatorAssumption" && typeof x === "string" && x.trim()) found.add(x.replace(/\s+/g, " ").trim());
+      else assumptionsIn(x, found);
+    }
+  }
+  return found;
+}
+
+/** The steps a path rests on: its own and everything wired before them. Every step when the snapshot doesn't record the wiring. */
+function upstreamOf(ids: readonly string[], nodes: NonNullable<SnapshotRecord["draftNodes"]>): Set<string> {
+  const steps = Object.entries(nodes).filter(([id]) => !id.startsWith("("));
+  if (steps.some(([, n]) => !n.from)) return new Set(steps.map(([id]) => id));
+  const seen = new Set<string>();
+  const queue = [...ids];
+  while (queue.length) {
+    const id = queue.pop()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    queue.push(...(nodes[id]?.from ?? []));
+  }
+  return seen;
+}
+
+/** What a verdict earned: the engine's own word for it, whatever Verify called it. */
+export interface Earned {
+  status: "passed" | "step_tested";
+  confirmedBy?: "records" | "made_events" | "graph";
+  assumptions?: string[];
+}
+
+/**
+ * What simulated Clay assumed in the steps that led each row-proven verdict to its path (ORCHID-782). Clay itself assumes
+ * nothing, so a live play has none.
+ */
+export function assumptionReader(f: Factory, play: PlayState, workflowId: string, nodes: NonNullable<SnapshotRecord["draftNodes"]>): (runIds: readonly string[], pathIds: readonly string[]) => string[] {
+  const read = new Map<string, { nodeId?: string; status?: string; stepOutputs?: unknown }[]>();
+  return (runIds, pathIds) => {
+    if (f.config.clay !== "twin" || !pathIds.length) return [];
+    const on = upstreamOf(pathIds, nodes);
+    const found = new Set<string>();
+    for (const id of runIds) {
+      if (!read.has(id)) {
+        const r = clayx(["workflows", "runs", "steps", workflowId, id], { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+        if (r.exitCode !== 0) throwIfClayUnavailable(r);
+        // Simulated Clay keeps no steps for a run it didn't follow through the graph: such a run assumed nothing it can name.
+        read.set(id, r.exitCode === 0 ? ((r.json as { data?: { nodeId?: string; status?: string; stepOutputs?: unknown }[] } | undefined)?.data ?? []) : []);
+      }
+      for (const s of read.get(id)!) if (s.status === "completed" && on.has(s.nodeId ?? "")) assumptionsIn(s.stepOutputs, found);
+    }
+    return [...found];
+  };
+}
+
 export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<string[]> {
   const v = readJson(join(playDir(f, play), "verification.json"), Verification);
   const snap = snapshotOf(f, play);
@@ -156,6 +271,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const errors: string[] = [];
   const covered = new Set<string>();
   const real = new Set<string>();
+  /** Every real row that ran, and where the ones that failed stopped: a row whose first step failed was run, not tested. */
+  const ran = new Set<string>();
+  const stops = new Map<string, Stop>();
   const byNode = new Map<string, Set<string>>();
   /** Rows by the trigger they entered through, the events Greenware made included: a finished run on a trigger's row started at that trigger. */
   const byTrigger = new Map<string, Set<string>>();
@@ -174,17 +292,28 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     else errors.push(`No matching test run for ${runId} on ${rowId} since the latest gate feedback or snapshot`);
   }
   const pairs = [...cited];
-  const results = await clayxReads(pairs.map(([id]) => ["workflows", "runs", "get", id, "--nodes"]), {
+  const readRuns = (ids: readonly string[]) => clayxReads(ids.map((id) => ["workflows", "runs", "get", id, "--nodes"]), {
     factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify",
   });
+  const results = await readRuns(pairs.map(([id]) => id));
+  const setupSteps = new Set([
+    ...held.triggers.flatMap((t) => [t.id, ...(t.nodeId ? [t.nodeId] : [])]),
+    ...Object.entries(snap.draftNodes ?? {}).filter(([, n]) => n.nodeType === "merge" || n.name === SETTINGS_NODE).map(([id]) => id),
+  ]);
+  const noteStop = (rowId: string, run: RunRead): Stop | null => {
+    const stop = stopOf(run, setupSteps);
+    ran.add(rowId);
+    if (!stop) stops.delete(rowId);
+    else if (!stops.has(rowId) || stops.get(rowId)!.first) stops.set(rowId, stop);
+    return stop;
+  };
   for (const [i, [runId, rowId]] of pairs.entries()) {
     if (results[i]!.exitCode !== 0) {
       throwIfClayUnavailable(results[i]!);
       errors.push(`Could not read cited run ${runId}`);
       continue;
     }
-    const result = results[i]!.json as
-      { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; nodes?: { status?: string; nodeId?: string; nodeName?: string }[] } | undefined;
+    const result = results[i]!.json as RunRead | undefined;
     const started = Date.parse(result?.startedAt ?? "");
     if (result?.runId !== runId || result.workflow?.id !== snap.workflowId || !onTested.has(runId) || !Number.isFinite(started) || started < latest) {
       errors.push(`${runId} is stale, from another draft, or has no verifiable start time`);
@@ -202,6 +331,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const isReal = isRealOrigin(dataset.get(rowId)!) || signalRows.has(rowId);
     // An event Greenware made can support a verdict, but it is never one of the real records tested.
     if (!isReal && !made.has(rowId)) continue;
+    // A row that failed before any step finished tested nothing: it isn't a tested record, and it proves nothing of the trigger either.
+    if (isReal && noteStop(rowId, result)?.first) continue;
     if (isReal) real.add(rowId);
     const entered = held.rows.get(rowId)?.trigger;
     if (entered) byTrigger.set(entered, (byTrigger.get(entered) ?? new Set<string>()).add(rowId));
@@ -227,9 +358,11 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     ...pathTriggers(playDir(f, play), prereqs?.triggers ?? []),
   };
   const recordedTriggers = new Map(Object.entries(snap.planTriggers ?? {}).map(([id, name]) => [name, id]));
+  const earned = new Map<string, Earned>();
+  const assumed = assumptionReader(f, play, snap.workflowId, snap.draftNodes ?? {});
   for (const assertion of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === assertion.id);
-    if (verdict?.status !== "passed") continue;
+    if (verdict?.status !== "passed" && verdict?.status !== "step_tested") continue;
     errors.push(...holdoutGoldGaps(clientDir(f, play.client), [assertion]));
     const target: PathTarget = assertion.pathNode ? resolvePathNode(assertion.pathNode, scope) : { kind: "none" };
     // Clay's node ids for the path: every node it names must be reached, or the trigger itself.
@@ -242,28 +375,53 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       const reached = triggerId ? (byTrigger.get(triggerId) ?? new Set<string>()) : rowsThroughAll(nodeId, pathIds, byNode);
       return [
         ...(onPath ? [] : [`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
-        ...passingRowErrors([{ ...verdict, nodeId }], new Map([[nodeId, reached]]), minRows),
+        ...passingRowErrors([{ ...verdict, status: "passed", nodeId }], new Map([[nodeId, reached]]), minRows),
       ];
     };
     const check = rowlessCheck(assertion);
-    // A deterministic graph read is proven by the graph in any play (ORCHID-733); a node or code test only in a play no
-    // trigger of which can supply real rows (ORCHID-604).
-    if (!check || (!rowless && check !== "graph")) {
-      errors.push(...byRows());
+    const offPath = onPath ? [] : [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`];
+    // A deterministic graph read is proven by the graph in any play (ORCHID-733).
+    const graphErrors = check === "graph" ? [...offPath, ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls)] : null;
+    if (graphErrors && !graphErrors.length) {
+      earned.set(assertion.id, { status: "passed", confirmedBy: "graph" });
       continue;
     }
-    const graphErrors = [
-      ...(onPath ? [] : [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
-      ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls),
-    ];
-    if (!graphErrors.length) continue;
-    // Where the play has real rows, the rows a verdict cites still prove it when the graph read is missing.
-    const rowErrors = rowless ? [] : byRows();
-    if (rowless || rowErrors.length) errors.push(...new Set([...graphErrors, ...rowErrors]));
+    // Rows prove any check they reached, a graph or step test's included. Verify's own "step_tested" claims none.
+    const rowErrors = verdict.status === "passed" ? byRows() : null;
+    if (rowErrors && !rowErrors.length) {
+      const rows = new Set(verdict.rowIds);
+      const assumptions = assumed(pairs.filter(([, row]) => rows.has(row)).map(([run]) => run), pathIds.flat());
+      earned.set(assertion.id, { status: "passed", confirmedBy: [...rows].filter((row) => real.has(row)).length >= minRows ? "records" : "made_events", ...(assumptions.length ? { assumptions } : {}) });
+      continue;
+    }
+    if (graphErrors) {
+      errors.push(...new Set([...graphErrors, ...(rowless ? [] : rowErrors ?? [])]));
+      continue;
+    }
+    // A test of the step alone is its own result (ORCHID-782). A play no trigger of which can supply real rows may rest any
+    // node or code test on it (ORCHID-604); one with real rows only what the step's own logic decides.
+    const refusal = check && rowless ? null : stepTestRefusal(assertion, pathIds.flat().map((id) => snap.draftNodes?.[id]?.nodeType));
+    if (!check || refusal) {
+      errors.push(...(rowErrors ?? []), ...(check || !rowErrors ? [`verification.json: ${assertion.id} can't rest on a step test: ${refusal}. Pass it on ${minRows} real rows, or mark it unverified`] : []));
+      continue;
+    }
+    const tested = rowless ? [verdict.nodeId ?? ""] : pathIds.map((ids) => ids.find((id) => !rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls).length) ?? ids[0] ?? "");
+    const testErrors = [...offPath, ...new Set(tested.flatMap((id) => rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls)))];
+    if (testErrors.length) errors.push(...testErrors, ...(rowless ? [] : rowErrors ?? []));
+    else earned.set(assertion.id, { status: "step_tested" });
   }
   if (!errors.length) {
     const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
-    recordRealRows(playDir(f, play), real.size, toldRows(f, play, [...real].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; })));
+    if (!real.size) {
+      // Rows Verify ran and didn't cite: they prove nothing, but where they failed is why nothing was tested.
+      const uncited = [...receipts].filter(([runId, rowId]) => !cited.has(runId) && onTested.has(runId) && (isRealOrigin(dataset.get(rowId) ?? "") || signalRows.has(rowId))).slice(0, 20);
+      for (const [i, r] of (await readRuns(uncited.map(([id]) => id))).entries()) {
+        const run = r.exitCode === 0 ? (r.json as RunRead | undefined) : undefined;
+        if (run && ["completed", "failed"].includes(run.status ?? "")) noteStop(uncited[i]![1], run);
+      }
+    }
+    const told = toldRows(f, play, [...real].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; }));
+    recordRealRows(playDir(f, play), real.size, told, { earned, stopped: whereStopped(stops, ran.size, real.size) });
   }
   return errors;
 }
@@ -295,13 +453,15 @@ export function toldRows(f: Factory, play: PlayRef, rows: readonly { source: Row
  * missing `realRecordsTested` is never a reason to fail, and Gate B must show the counted number. verification.md
  * gets a line saying so, since its prose may still give the other one.
  */
-export function recordRealRows(dir: string, counted: number, told: ToldRows = {}): void {
+export function recordRealRows(dir: string, counted: number, told: ToldRows = {}, found: { earned: ReadonlyMap<string, Earned>; stopped?: Verification["stopped"] } = { earned: new Map() }): void {
   const file = join(dir, "verification.json");
   const report = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
   // Where the rows came from is the engine's to say too, never Verify's.
-  const { csvRows, ownRows, runRows, suppliersRead, ...rest } = report;
+  const { csvRows, ownRows, runRows, stopped, suppliersRead, ...rest } = report;
   const right = report.realRecordsTested === counted;
-  const next = { ...rest, realRecordsTested: counted, ...told };
+  // So is what each verdict rests on: a step test Verify called a pass is recorded as one here.
+  const verdicts = ((report.verdicts ?? []) as Record<string, unknown>[]).map(({ confirmedBy, assumptions, ...verdict }) => ({ ...verdict, ...found.earned.get(String(verdict.id)) }));
+  const next = { ...rest, verdicts, realRecordsTested: counted, ...told, ...(found.stopped ? { stopped: found.stopped } : {}) };
   if (canonical(report) !== canonical(next)) writeJson(file, next);
   if (right) return;
   const said = typeof report.realRecordsTested === "number" ? `verification.json said ${report.realRecordsTested}` : "verification.json gave no number";

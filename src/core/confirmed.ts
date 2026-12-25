@@ -1,0 +1,182 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { withoutCostCaps } from "./credits.ts";
+import type { Factory } from "./factory.ts";
+import { readJson, writeAtomic } from "./fsutil.ts";
+import { goLiveView } from "./golive.ts";
+import { madeEventRows } from "./made-events.ts";
+import { oneLineOf } from "./open-settings.ts";
+import { buildsFunction } from "./pipeline.ts";
+import { playDir, type PlayRef } from "./play.ts";
+import { type Assertion, BuildRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { snapshotOf } from "./snapshot.ts";
+import { rowlessCheck } from "./trigger-plan.ts";
+
+/**
+ * What each check was confirmed by, and the words every view uses for it (ORCHID-782): Gate B, `gw show`, the board,
+ * the maestro and the finished document. Counted from the play's files, so a play that reached Gate B under an older
+ * Greenware reads the same.
+ */
+
+/** What one verdict rests on. `assumed`: rows went through, but through a step where simulated Clay had to assume something. */
+export type Proof = "records" | "assumed" | "made_events" | "graph" | "step_test" | "failed" | "unverified";
+
+type Verdict = Verification["verdicts"][number];
+
+export interface Confirmed {
+  total: number;
+  /** Assertion ids by what they rest on, cost caps left out. */
+  by: Record<Proof, string[]>;
+  realRecords: number;
+  /** An older Greenware counted the real records by Clay's label alone, so nothing checked who supplied them. */
+  unchecked?: true;
+  stopped?: NonNullable<Verification["stopped"]>;
+  /** What Verify wrote of the first check it couldn't confirm, for a report that names no step. */
+  why?: { id: string; evidence: string };
+}
+
+export function proofOf(verdict: Verdict, assertion: Pick<Assertion, "tool" | "kind"> | undefined, made: { has(id: string): boolean }, realRecords: number): Proof {
+  if (verdict.status === "failed" || verdict.status === "unverified") return verdict.status;
+  if (verdict.status === "step_tested") return "step_test";
+  if (verdict.assumptions?.length) return "assumed";
+  if (verdict.confirmedBy) return verdict.confirmedBy;
+  // A report from before the engine wrote it down: the check its contract names says how it could have passed.
+  const check = assertion ? rowlessCheck(assertion) : null;
+  if (check === "graph") return "graph";
+  if (check && (!verdict.rowIds.length || !realRecords)) return "step_test";
+  return verdict.rowIds.some((id) => made.has(id)) ? "made_events" : "records";
+}
+
+/** Null when there is no readable report, or it holds only cost caps. */
+export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
+  const dir = playDir(f, ref);
+  if (!existsSync(join(dir, "verification.json"))) return null;
+  try {
+    const report = readJson(join(dir, "verification.json"), Verification);
+    const contract = existsSync(join(dir, "contract.json")) ? readJson(join(dir, "contract.json"), Contract) : null;
+    const verdicts = contract ? withoutCostCaps(f, ref, report.verdicts) : report.verdicts;
+    if (!verdicts.length) return null;
+    const made = "deliverable" in ref && (ref as PlayState).deliverable === "workflow" ? madeEventRows(f, ref as PlayState) : new Map<string, unknown>();
+    const by: Confirmed["by"] = { records: [], assumed: [], made_events: [], graph: [], step_test: [], failed: [], unverified: [] };
+    for (const v of verdicts) by[proofOf(v, contract?.assertions.find((a) => a.id === v.id), made, report.realRecordsTested)].push(v.id);
+    const open = verdicts.find((v) => v.status === "failed") ?? verdicts.find((v) => v.status === "unverified");
+    return {
+      total: verdicts.length,
+      by,
+      realRecords: report.realRecordsTested,
+      ...(report.realRecordsTested && !report.suppliersRead ? { unchecked: true as const } : {}),
+      ...(report.stopped ? { stopped: report.stopped } : {}),
+      ...(open ? { why: { id: open.id, evidence: open.evidence } } : {}),
+    };
+  } catch {
+    return null; // The views name an unreadable report themselves (gateBReport problems).
+  }
+}
+
+/** Step tests say how a step decides, never that a record got there: alone, they need a person's reason to publish. */
+export const onlyStepTests = (c: Confirmed): boolean => c.by.step_test.length > 0 && !c.by.records.length && !c.by.assumed.length && !c.by.made_events.length;
+
+/** Why such a play still needs `--accept-unverified`; empty when it doesn't. */
+export const onlyStepTestsLine = (ids: readonly string[]): string =>
+  ids.length ? `nothing was confirmed on a record: ${ids.join(", ")} ${ids.length === 1 ? "is confirmed only by a step test" : "are confirmed only by step tests"} on made-up inputs` : "";
+
+const checks = (n: number) => `${n} check${n === 1 ? "" : "s"}`;
+const records = (n: number) => `${n} real record${n === 1 ? "" : "s"}`;
+
+/** The counts that aren't on real records, in one order everywhere. */
+function otherCounts(c: Confirmed): string[] {
+  const n = (proof: Proof, words: string) => (c.by[proof].length ? [`${c.by[proof].length} ${words}`] : []);
+  return [
+    ...n("assumed", "on real records but resting on something simulated Clay assumed"),
+    ...n("made_events", "on events Greenware made"),
+    ...n("step_test", "by step tests on made-up inputs"),
+    ...n("graph", "by reading the workflow"),
+    ...n("unverified", "not confirmed"),
+    ...n("failed", "failed"),
+  ];
+}
+
+/** Gate B's first line. */
+export function confirmedLine(c: Confirmed): string {
+  const real = c.by.records.length;
+  const unchecked = c.unchecked ? `; an older Greenware counted ${c.realRecords === 1 ? "that record" : "those records"} without checking who supplied ${c.realRecords === 1 ? "it" : "them"}` : "";
+  if (!real) return `Nothing was confirmed on real records: 0 of ${checks(c.total)}, ${c.realRecords ? `though ${records(c.realRecords)} ${c.realRecords === 1 ? "was" : "were"} tested` : "and no real record was tested"}${unchecked}.`;
+  return `${[`${real} of ${checks(c.total)} ${real === 1 ? "was" : "were"} confirmed on real records`, ...otherCounts(c)].join(", ")}${unchecked}.`;
+}
+
+/** The counts alone, for a line that has no room for more: "0 of 10 checks confirmed on real records, 4 by step tests on made-up inputs, 6 not confirmed". */
+export const confirmedCounts = (c: Confirmed): string => [`${c.by.records.length} of ${checks(c.total)} confirmed on real records`, ...otherCounts(c)].join(", ");
+
+const cut = (s: string, max: number) => {
+  const line = oneLineOf(s).replaceAll(" · ", ", ").replace(/[.\s]+$/, "");
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+
+function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
+  const s = c.stopped;
+  if (!s) return c.why && !c.by.records.length ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
+  const where = `It stopped at "${s.step}"${s.first ? ", the first step" : ""}: ${s.rows === s.of ? (s.of === 1 ? "the 1 real record that was run" : `all ${s.of} real records that were run`) : `${s.rows} of the ${s.of} real records that were run`} failed there${s.error ? ` (${cut(s.error, 200)})` : ""}.`;
+  if (!s.first || !play.firstStepSent) return where;
+  let answer: string | undefined;
+  try {
+    answer = readJson(join(playDir(f, play), "build.json"), BuildRecord).retestOnly;
+  } catch {
+    // An unreadable build.json only costs Build's answer here.
+  }
+  return `${where} Build was sent this error once${answer ? ` and changed nothing: ${cut(answer, 200)}` : ", and the step still fails"}.`;
+}
+
+/** What approving starts, in a sentence; the go-live section below it has every value. */
+function turnsOn(f: Factory, play: PlayState): string | null {
+  if (buildsFunction(play.deliverable)) return "Publishing makes this function available to every workflow in the workspace.";
+  if (play.deliverable !== "workflow") return null;
+  const v = goLiveView(f, play, snapshotOf(f, play));
+  const triggers = v.triggers.map((t) => `${t.type}${t.audience ? ` on ${t.audience}` : ""}${t.schedule ? `, ${t.schedule}` : ""}`);
+  const edits = v.edits.slice(0, 3).map((e) => cut(e, 160));
+  if (!triggers.length && !edits.length) return null;
+  const starts = triggers.length ? `Publishing turns on ${triggers.length === 1 ? "its trigger" : `its ${triggers.length} triggers`} (${triggers.join("; ")})` : "Publishing";
+  return `${starts}${edits.length ? `${triggers.length ? " and" : ""} changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}` : ""}.`;
+}
+
+/** Gate B's opening: the counts, then, when nothing was confirmed on real records, what else was, what stopped it and what publishing turns on. */
+export function confirmedLines(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
+  const c = confirmedChecks(f, play);
+  if (!c) return [];
+  if (c.by.records.length) return [confirmedLine(c)];
+  const others = otherCounts(c);
+  // "0 of 10" already says that every check is unconfirmed.
+  const rest = c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
+  return [confirmedLine(c), rest, stoppedLine(f, play, c), opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
+}
+
+/**
+ * A play's status message with Gate B's opening in it. One that reached Gate B under an older Greenware kept a message
+ * without it, so a view shows it from the play's files.
+ */
+export function messageNow(f: Factory, play: PlayState): string | undefined {
+  const message = play.statusMessage;
+  if (play.stage !== "gate_b" || play.status !== "gate") return message;
+  const lines = confirmedLines(f, play);
+  if (!lines.length || message?.includes(lines[0]!)) return message;
+  return `Gate B: ${[...lines, (message ?? "").replace(/^Gate B: /, "")].filter(Boolean).join(" · ")}`;
+}
+
+/** The play as a view shows it: its status message is `messageNow`'s. */
+export const playNow = (f: Factory, play: PlayState): PlayState => {
+  const statusMessage = messageNow(f, play);
+  return statusMessage === play.statusMessage ? play : { ...play, statusMessage };
+};
+
+const OPEN = "<!-- greenware:confirmed -->";
+const CLOSE = "<!-- /greenware:confirmed -->";
+const SECTION = new RegExp(`\\n*${OPEN}[\\s\\S]*?${CLOSE}\\n*`, "g");
+
+/** Put what was confirmed at the top of the finished README, under its title, in the engine's words whatever the agent wrote. */
+export function noteConfirmed(f: Factory, play: PlayState): void {
+  const file = join(playDir(f, play), "deliverables", "README.md");
+  const lines = confirmedLines(f, play, { published: true });
+  if (!lines.length || !existsSync(file)) return;
+  const was = readFileSync(file, "utf8").replace(SECTION, "\n\n");
+  const title = /^#\s[^\n]*\n/.exec(was)?.[0] ?? "";
+  writeAtomic(file, `${title}\n${OPEN}\n## What was confirmed\n\n**${lines[0]}**${lines.slice(1).map((l) => `\n\n${l}`).join("")}\n${CLOSE}\n\n${was.slice(title.length).replace(/^\n+/, "")}`);
+}

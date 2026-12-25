@@ -267,7 +267,8 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
 describe("both gates print the Clay mode and the workspace (deferred from M3)", () => {
   test("Gate A and Gate B reviews lead with the mode and the pinned workspace", async () => {
     const ref = await toGateA({ gold: true });
-    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate)[0]!.text;
+    // Gate B says what was confirmed on real records before anything else (ORCHID-782).
+    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate).filter((l) => !/confirmed on real records/.test(l.text))[0]!.text;
     expect(first("A")).toContain("Clay: twin");
     expect(first("A")).toContain("workspace ws_demo");
     await advance(t.f, ref, { runner: scripted, maxSteps: 30 });

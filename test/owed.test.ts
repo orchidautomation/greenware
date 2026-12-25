@@ -58,7 +58,12 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   return ref;
 }
 const approveB = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
-const shown = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
+/** What Gate B shows under its first line, which counts what was confirmed on real records (ORCHID-782). */
+const shown = (ref: PlayRef) => {
+  const [first, ...rest] = gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
+  expect(first).toContain("confirmed on real records");
+  return rest;
+};
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 
 const slack = { key: "slack.connect", what: "Connect Slack in Clay", neededBy: "launch" };
@@ -82,7 +87,8 @@ test("Gate B leads with every open to-do, each with what fails without it and it
   expect(loadPlay(t.f, ref).statusMessage).toContain("or approve with --ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org to publish anyway");
   // The next step leads with them, and publishing without them is a separate command the person chooses.
   const next = nextStep(t.f, loadPlay(t.f, ref));
-  expect(next.reason).toStartWith("first tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
+  expect(next.reason).toStartWith("tell the user this before anything else, word for word: ");
+  expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
   expect(next.command).not.toContain("--ack-todo");
   expect(next.alternatives![0]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
   // Refused once, naming all four; nothing is recorded.

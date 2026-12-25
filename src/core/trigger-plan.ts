@@ -107,6 +107,25 @@ export function rowlessCheck(assertion: { tool: string; kind?: string }): Rowles
   return assertion.kind === "deterministic" && GRAPH_CHECK_TOOL.test(assertion.tool) ? "graph" : null;
 }
 
+/** Who is included or left out, and where something is written: only a record that went there shows it. */
+const NEEDS_RECORD: readonly [RegExp, string][] = [
+  [/\b(?:includ|exclud|exclusion|suppress|omit|qualif|eligib)\w*|\b(?:left|leaves?|kept|keeps?) out\b|\bselects?\b|\bonly\b[^.;]*\b(?:continues?|enters?|reach(?:es)?|pass(?:es)?|go(?:es)? on)\b/i, "who is included or left out"],
+  [/\b(?:writ(?:es?|ten|ing)|sav(?:es?|ed)|creat(?:es?|ed)|updat(?:es?|ed)|upserts?|upserted|posts?|posted|sends?|sent|stamp(?:s|ed)?)\b|\b(?:routed|assigned|goes|go|delivered) to\b/i, "where something is written or sent"],
+];
+
+/**
+ * Why a test of a step alone can't confirm an assertion in a play that has real rows, or null when it can (ORCHID-782). It
+ * counts, as its own result and never as a pass on real records, for a `deterministic` claim about how a code or
+ * conditional step decides.
+ */
+export function stepTestRefusal(assertion: { statement: string; kind?: string; tool: string }, nodeTypes: readonly (string | undefined)[]): string | null {
+  if (rowlessCheck(assertion) !== "node-test") return "its contract tool isn't `workflows nodes test`";
+  if (assertion.kind !== "deterministic") return `it is a ${assertion.kind ?? "judgment"} check, not a deterministic one`;
+  if (!nodeTypes.length || nodeTypes.some((t) => t !== "code" && t !== "conditional")) return "its pathNode isn't a code or conditional step";
+  const about = NEEDS_RECORD.find(([words]) => words.test(assertion.statement))?.[1];
+  return about ? `it says ${about}, which only a real record shows` : null;
+}
+
 /**
  * The trigger types whose test rows Clay does not take from a real source on their own: no dataset at all, or one that
  * holds typed or generated rows until a real payload or run exists. Only a play built from these may prove an
