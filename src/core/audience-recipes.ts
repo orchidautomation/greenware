@@ -4,8 +4,10 @@ import { clayx } from "../clay/clayx.ts";
 import { sameFilter } from "./audience-filter.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { nowIso, writeAtomic } from "./fsutil.ts";
+import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
 import { unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { hideFilter, hideQuery, keep, rawOf } from "./kept-filter.ts";
+import { readPlan } from "./plan-people.ts";
 import { loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { type AudienceRecipe, AudienceRecipesFile, type Prereqs, SAVED_AUDIENCE_ID, type WorkspaceAudience, type WorkspaceFacts } from "./schemas.ts";
 import { audienceTable, type AudienceRow, section } from "./validate.ts";
@@ -75,9 +77,33 @@ export function readRecipesFile(path: string, root?: string): ReadRecipes {
   return { recipes: parsed.data.recipes, problem: null, exists: true };
 }
 
-/** This client's recipes, signature checked. */
+/** This client's recipes, signature checked, with the cuts as Clay has them where this machine keeps them. */
 export function loadRecipes(f: Factory, clientId: string): ReadRecipes {
-  return readRecipesFile(recipesPath(f, clientId), f.root);
+  const read = readRecipesFile(recipesPath(f, clientId), f.root);
+  return { ...read, recipes: read.recipes.map((r) => rawRecipe(f.root, r)) };
+}
+
+/** The filter and count query as recorded. Still hidden, with its `cutHash`, when they aren't on this machine. */
+function rawRecipe(root: string, r: AudienceRecipe): AudienceRecipe {
+  const cut = r.cutHash === undefined ? undefined : rawOf<Pick<AudienceRecipe, "filter" | "dsl">>(root, { shown: r, hash: r.cutHash });
+  if (!cut) return r;
+  const { cutHash: _, ...recipe } = r;
+  return { ...recipe, ...cut };
+}
+
+const shownCut = (root: string, r: AudienceRecipe) => ({ filter: hideFilter(r.filter, root), dsl: r.dsl && hideQuery(r.dsl, root) });
+
+/** The recipe as the committed file keeps it: opt-outs and contacts counted, the cut itself in `.greenware/`. */
+function keptRecipe(root: string, r: AudienceRecipe): AudienceRecipe {
+  if (r.cutHash) return r;
+  const cut = keep(root, { filter: r.filter, dsl: r.dsl }, () => shownCut(root, r));
+  return cut.hash ? { ...r, ...cut.shown, cutHash: cut.hash } : r;
+}
+
+/** The recipes file as a stage's context has it, which git ignores. Not signed: no stage checks a signature. */
+export function writeRecipesContext(f: Factory, clientId: string, path: string): void {
+  const read = loadRecipes(f, clientId);
+  if (read.exists && !read.problem && readRecipesFile(path).recipes.some((r) => r.cutHash)) writeJson(path, { recipes: read.recipes });
 }
 
 /** What the live workspace says about a recipe: whether its saved audience changed or is gone, and how far its count moved. */
@@ -98,7 +124,8 @@ export function recipeLive(recipe: AudienceRecipe, facts: WorkspaceFacts | null)
   const live = liveAudience(recipe, facts);
   if (live === undefined) return { stale: null, liveCount: null, countMoved: false };
   if (live === null) return { stale: `audience ${recipe.audienceId} is no longer in the workspace (archived or deleted)`, liveCount: null, countMoved: false };
-  const stale = live.filter && !sameFilter(live.filter, recipe.filter) ? `the saved filter of ${recipe.audienceId} changed since ${recipe.play} recorded it` : null;
+  // A cut whose opt-outs aren't on this machine can't be compared here; Gate A refuses it.
+  const stale = live.filter && !recipe.cutHash && !sameFilter(live.filter, recipe.filter) ? `the saved filter of ${recipe.audienceId} changed since ${recipe.play} recorded it` : null;
   const liveCount = typeof live.count === "number" ? live.count : null;
   return { stale, liveCount, countMoved: countMoved(recipe.countAt, liveCount) };
 }
@@ -123,16 +150,18 @@ function percent(recorded: number, live: number): string {
 /** Sign and write the recipes, then re-render audiences.md. */
 export function saveRecipes(f: Factory, clientId: string, recipes: AudienceRecipe[]): void {
   const sorted = [...recipes].sort((a, b) => a.key.localeCompare(b.key));
-  writeSignedRecord(f, recipesPath(f, clientId), "audience-recipes.json", { recipes: sorted });
+  writeSignedRecord(f, recipesPath(f, clientId), "audience-recipes.json", { recipes: sorted.map((r) => keptRecipe(f.root, r)) });
   renderAudiencesMd(f, clientId);
 }
 
 /** Rewrite clients/<id>/audiences.md from the recipes and the latest workspace inventory. */
 export function renderAudiencesMd(f: Factory, clientId: string): void {
-  const { recipes, problem } = loadRecipes(f, clientId);
+  const { recipes: raw, problem } = loadRecipes(f, clientId);
+  const recipes = raw.map((r) => ({ ...r, ...shownCut(f.root, r) }));
+  const recorded = new Map(raw.map((r) => [r.key, r]));
   const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
   const line = (r: AudienceRecipe) => {
-    const live = recipeLive(r, facts);
+    const live = recipeLive(recorded.get(r.key)!, facts);
     const count = r.countAt === null ? "count unknown" : `${r.countAt.toLocaleString("en-US")} records on ${r.countOn ?? "?"}`;
     const parts = [
       `- \`${r.key}\` (cite \`recipe ${RECIPE_KEY.exec(r.key)?.[2] ?? r.key}\`): ${r.name} (${r.audienceId}, ${r.entityType}), ${count}`,
@@ -227,7 +256,7 @@ export function recordRecipes(f: Factory, ref: PlayRef, prereqs: Prereqs | null,
   const dir = playDir(f, ref);
   const planPath = join(dir, "plan.md");
   if (!existsSync(planPath)) return { recorded: [], skipped: [] };
-  const planText = readFileSync(planPath, "utf8");
+  const planText = readPlan(planPath);
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => (RECIPE_ROLES as readonly string[]).includes(r.role.toLowerCase()) && RECIPE_KEY.test(r.key));
   if (!rows.length) return { recorded: [], skipped: [] };
   const read = loadRecipes(f, play.client);
@@ -348,7 +377,7 @@ export function recipeReviewEntries(f: Factory, ref: PlayRef, prereqs: Prereqs, 
   const dir = playDir(f, ref);
   const planPath = join(dir, "plan.md");
   if (!existsSync(planPath)) return [];
-  const rows = audienceTable(section(readFileSync(planPath, "utf8"), "## Audiences")).rows.filter((r) => citedRecipes(r.justification).length);
+  const rows = audienceTable(section(readPlan(planPath), "## Audiences")).rows.filter((r) => citedRecipes(r.justification).length);
   if (!rows.length) return [];
   const read = loadRecipes(f, ref.client);
   if (!read.exists) return [];
@@ -363,6 +392,7 @@ export function recipeReviewEntries(f: Factory, ref: PlayRef, prereqs: Prereqs, 
       const r = findRecipe(read.recipes, slug, role);
       if (!r || r.role !== role) throw new FactoryError(`Gate A: the ${role} row "${row.audience.slice(0, 60)}" cites recipe ${slug}, which isn't one of ${ref.client}'s ${role} recipes now. Reject Gate A to replan. No prerequisites were created.`);
       if (r.status === "superseded") throw new FactoryError(`Gate A: recipe ${slug} (${r.key}) was superseded since Plan: ${r.supersededWhy ?? "the saved audience changed"}. Reject Gate A to replan the cut. No prerequisites were created.`);
+      if (r.cutHash && ids.includes(r.audienceId)) throw new FactoryError(`Gate A can't review recipe ${slug} (${r.key}): its filter lists opt-outs, which ${RECIPES_FILE} leaves out, and the filter itself (.greenware/filters/${r.cutHash}.json) isn't on this machine. Copy .greenware/filters/ from the machine that recorded it, or reject Gate A to replan the cut. No prerequisites were created.`);
       if (!ids.includes(r.audienceId) || reviewed.has(r.audienceId) || entries.some((e) => e.id === r.audienceId)) continue;
       const { liveCount, countMoved: moved } = recipeLive(r, facts);
       report?.(`recipe ${r.key}: reviewing ${r.audienceId} (${r.name}) against the recipe's filter${r.dsl ? " and DSL" : ""}, recorded by ${r.play}${moved && r.countAt !== null && liveCount !== null ? `; ${countMovedPhrase(r.countAt, liveCount)} since then (${percent(r.countAt, liveCount)})` : ""}`);
@@ -404,7 +434,7 @@ export function recipeAudienceKeep(f: Factory, clientId: string, audienceId: str
     }
     const plan = join(playDir(f, other), "plan.md");
     if (!existsSync(plan)) continue;
-    const cites = audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows.some((r) => citedRecipes(r.justification).some((c) => c === recipe.key || c === slug));
+    const cites = audienceTable(section(readPlan(plan), "## Audiences")).rows.some((r) => citedRecipes(r.justification).some((c) => c === recipe.key || c === slug));
     if (cites) plays.add(`${name} (cites recipe ${slug})`);
   }
   const pins = new Set([...(usage.pinnedBy.get(audienceId)?.values() ?? [])]);

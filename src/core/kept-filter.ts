@@ -1,0 +1,149 @@
+/**
+ * Saved audience filters and count queries as committed files keep them (ORCHID-765). A filter can list the people and
+ * companies who opted out, so a committed file keeps what the filter does, how many values it leaves out and a keyed
+ * hash of them; the filter as Clay has it stays in `.greenware/filters/`, which git ignores.
+ *
+ * Nothing is compared on the hidden form. `sameAsKept` compares the filter Clay answers with a keyed hash of the one
+ * that was recorded, so what is hidden, or how, can never make two filters look alike or different.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { FactoryError, writeAtomic } from "./fsutil.ts";
+import { canonical, keyedHash, MISSING_SECRET_HINT } from "./integrity.ts";
+import { hideClay, hidePeople, holdsMarker, marker } from "./private-data.ts";
+
+/** A target list this long is a list of accounts, not a rule. */
+const A_LIST = 5;
+const NOT_VALUES = /^(?:not|no)?(?:empty|withinlast|withinnext|true|false)$/i;
+const LEAVES_OUT = /^(?:not?(?=[A-Z_ ])|not$|does ?_?not|ne$|neq$|nin$|exclud)/i;
+const ADDRESS = /^(?:https?:\/\/)?(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:[/?#]\S{0,400})?$/iu;
+/** Fields that say who, whose values are people and companies whatever they look like. */
+const WHO = /(?:^|[^a-z])(?:name|email|domain|website|url|linkedin|phone|company|account|contact|person)s?(?:$|[^a-z])/i;
+
+const isPerson = (v: string) => hidePeople(v) !== v;
+const words = (v: unknown): string => (typeof v === "string" ? v.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_/g, " ") : Array.isArray(v) ? v.map(words).join(" ") : "");
+
+/** The values of one condition, hidden when they are people or companies; the same value otherwise. */
+function hideValues(value: unknown, leavesOut: boolean, field: string, root: string | null): unknown {
+  const list = (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string" && v.trim().length > 0);
+  const all = list.flatMap((v) => (/[,;\n]/.test(v) ? v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [v.trim()]));
+  if (!all.length || all.every(holdsMarker)) return value;
+  const people = all.filter(isPerson).length;
+  const who = all.some((v) => ADDRESS.test(v));
+  const hide = people > 0 || (leavesOut ? who || WHO.test(field) || all.length >= 3 : who && all.length >= A_LIST);
+  if (!hide) return value;
+  const kind = leavesOut ? "opt-out value" : people ? "contact" : "company";
+  const said = `${all.length} ${all.length === 1 ? kind : kind === "company" ? "companies" : `${kind}s`}`;
+  const hash = root === null ? null : keyedHash(root, canonical(value));
+  const mark = marker(said, hash ? hash.slice(0, 16) : "");
+  return Array.isArray(value) ? [mark] : mark;
+}
+
+/** A filter AST with its opt-out values, contacts and keys hidden, each list by its count and keyed hash. The same object when it holds none. */
+export function hideFilter<T>(filter: T, root: string | null = null): T {
+  const visit = (node: unknown, leavesOut: boolean): unknown => {
+    if (Array.isArray(node)) {
+      const next = node.map((x) => visit(x, leavesOut));
+      return next.every((x, i) => x === node[i]) ? node : next;
+    }
+    if (!node || typeof node !== "object") return typeof node === "string" && isPerson(node) ? hidePeople(node) : node;
+    const n = node as Record<string, unknown>;
+    const operator = [n.operator, n.op].find((o): o is string => typeof o === "string") ?? "";
+    const out = leavesOut || (LEAVES_OUT.test(operator) && !NOT_VALUES.test(operator));
+    const field = [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" ");
+    const next = Object.fromEntries(Object.entries(n).map(([k, v]) => [k, k === "value" || k === "values" ? (v && typeof v === "object" && !Array.isArray(v) ? visit(v, out) : hideValues(v, out, field, root)) : visit(v, out)]));
+    return Object.entries(next).every(([k, v]) => v === n[k]) ? node : next;
+  };
+  return visit(hideClay(filter), false) as T;
+}
+
+/** The same for a DSL count query: `email not in ("…", "…")`, `domain != "…"`. */
+export function hideQuery(query: string, root: string | null = null): string {
+  const mark = (all: string, start: string, field: string, value: string, end = "") => {
+    const items = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? "");
+    const safe = hideValues(items, true, field, root);
+    return safe === items ? all : `${start}"${(safe as string[])[0]}"${end}`;
+  };
+  return hidePeople(
+    query
+      .replace(/(([\w.]{1,80})\s{1,8}not\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi, (all, start: string, field: string, value: string, end: string) => mark(all, start, field, value, end))
+      .replace(/(([\w.]{1,80})\s{0,8}(?:!=|<>|\bnot\s{1,8}(?:contains|like)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')/gi, (all, start: string, field: string, value: string) => mark(all, start, field, value)),
+  );
+}
+
+export interface Kept<T> {
+  shown: T;
+  /** The keyed hash of the whole raw value; absent when nothing in it is hidden and `shown` is all of it. */
+  hash?: string;
+}
+
+const storePath = (root: string, hash: string) => join(root, ".greenware", "filters", `${hash}.json`);
+
+/** What a committed file keeps of `raw`, once `raw` itself is in `.greenware/filters/`. */
+export function keep<T>(root: string, raw: T, hide: (raw: T) => T): Kept<T> {
+  const shown = hide(raw);
+  if (canonical(shown) === canonical(raw)) return { shown: raw };
+  const hash = keyedHash(root, canonical(raw));
+  if (!hash) throw new FactoryError(`can't record an audience filter: ${MISSING_SECRET_HINT}`);
+  const path = storePath(root, hash);
+  if (!existsSync(path)) writeAtomic(path, `${JSON.stringify(raw)}\n`, 0o600);
+  return { shown, hash };
+}
+
+export const keepFilter = (root: string, raw: unknown) => keep(root, raw, (x) => hideFilter(x, root));
+
+/** The recorded value as it was, or undefined when what was hidden isn't on this machine. */
+export function rawOf<T>(root: string, kept: Kept<T>): T | undefined {
+  if (!kept.hash) return kept.shown;
+  if (!/^[0-9a-f]{64}$/.test(kept.hash)) return undefined;
+  try {
+    const raw = JSON.parse(readFileSync(storePath(root, kept.hash), "utf8")) as T;
+    return keyedHash(root, canonical(raw)) === kept.hash ? raw : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Whether `live` is exactly what was recorded, judged on the raw values. */
+export const sameAsKept = (root: string, kept: Kept<unknown>, live: unknown): boolean => (kept.hash ? keyedHash(root, canonical(live ?? null)) === kept.hash : canonical(kept.shown ?? null) === canonical(live ?? null));
+
+/** Where a person finds what a committed file hid, for a command that puts it back. */
+export const keptAt = (root: string, hash: string) => storePath(root, hash);
+
+// ---------------------------------------------------------------- workspace.json
+
+/**
+ * `gw client refresh` writes workspace.json before a factory has its signing secret, so its raw filters are found by
+ * the collection they came from, not by a hash.
+ */
+const factsStore = (path: string) => join(dirname(dirname(dirname(path))), ".greenware", "workspace", `${basename(dirname(path))}.json`);
+
+type Lists = Record<string, Array<{ id: string; filter?: unknown }>>;
+
+/** The facts as workspace.json keeps them, and the raw filters beside the factory's secret. */
+export function keepFacts<T extends { collectedAt: string; audiences: Lists }>(root: string, path: string, facts: T): T {
+  const hidden: Record<string, unknown> = {};
+  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => {
+    const filter = hideFilter(a.filter, root);
+    if (filter === a.filter) return a;
+    hidden[a.id] = a.filter;
+    return { ...a, filter };
+  })]));
+  if (!Object.keys(hidden).length) return facts;
+  writeAtomic(factsStore(path), `${JSON.stringify({ collectedAt: facts.collectedAt, filters: hidden })}\n`, 0o600);
+  return { ...facts, audiences };
+}
+
+/** The facts with the filters Clay has. A hidden one that isn't on this machine reads as unknown, never as its marker. */
+export function rawFacts<T extends { collectedAt: string; audiences: Lists }>(path: string, facts: T): T {
+  if (!Object.values(facts.audiences).some((list) => list.some((a) => holdsMarker(JSON.stringify(a.filter ?? null))))) return facts;
+  let filters: Record<string, unknown> = {};
+  try {
+    const kept = JSON.parse(readFileSync(factsStore(path), "utf8")) as { collectedAt?: unknown; filters?: Record<string, unknown> };
+    if (kept.collectedAt === facts.collectedAt && kept.filters) filters = kept.filters;
+  } catch {
+    // A clone without .greenware: `gw client refresh` reads the filters again.
+  }
+  const audiences = Object.fromEntries(Object.entries(facts.audiences).map(([type, list]) => [type, list.map((a) => (holdsMarker(JSON.stringify(a.filter ?? null)) ? { ...a, filter: filters[a.id] ?? null } : a))]));
+  return { ...facts, audiences };
+}

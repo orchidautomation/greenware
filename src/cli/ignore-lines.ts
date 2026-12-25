@@ -4,7 +4,6 @@
  * down, or a link in its place has let them back in. `gw doctor` says what git would commit; `gw doctor --fix` adds
  * lines, changes nothing a person wrote, and names the line at fault when adding can't help.
  */
-import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +13,8 @@ import { addMissingIgnores, type Factory, listClients, loadClient, loadFactory, 
 import { playDirs } from "../core/play.ts";
 import { printable, shellArg } from "../core/printable.ts";
 import type { Check } from "./doctor.ts";
+import { decided, git } from "./git-asked.ts";
+import { hideOldLogs, privateFiles } from "./private-files.ts";
 
 const NAME = "factory .gitignore";
 
@@ -41,8 +42,19 @@ const PLAY: readonly Sample[] = [
   { path: "deliverables/results.json", pattern: "plays/*/*/deliverables/results.json" },
   { path: "results.json", pattern: "plays/*/*/results.json" },
   { path: ".table-export-x/runs.csv", pattern: "plays/*/*/.table-export-*/" },
+  { path: "test-rows/start.json", pattern: "plays/*/*/test-rows/" },
+  { path: "build/node.json", pattern: "plays/*/*/build/*" },
+  { path: "evidence/run.json", pattern: "plays/*/*/evidence/" },
+  { path: "notes/people.jsonl", pattern: "plays/*/*/*/**/*.jsonl" },
+  { path: "people.jsonl", pattern: "plays/*/*/[!e]*.jsonl" },
+  { path: "enriched.jsonl", pattern: "plays/*/*/e[!v]*.jsonl" },
   { path: ".greenware/context.md", pattern: "plays/*/*/.greenware/" },
   { path: "state.json.1.2.tmp", pattern: "*.tmp" },
+];
+/** Lists of people and companies, wherever someone put them. */
+const LISTS: readonly Sample[] = [
+  ...[["closed-won.csv", "*.[cC][sS][vV]"], ["LEADS.CSV", "*.[cC][sS][vV]"], ["leads.csv.bak", "*.[cC][sS][vV].*"], ["leads.tsv", "*.[tT][sS][vV]"], ["leads.xls", "*.[xX][lL][sS]"], ["leads.XLSX", "*.[xX][lL][sS][xXmMbB]"], ["leads.numbers", "*.numbers"], ["leads.ndjson", "*.ndjson"], ["leads.parquet", "*.parquet"]].map(([path, pattern]) => ({ path: path!, pattern: pattern! })),
+  ...["results", "rows", "records", "people", "contacts", "leads", "accounts"].flatMap((word) => [{ path: `new-${word}.json`, pattern: `*${word}.json` }, { path: `${word}-2026-01.json`, pattern: `*${word}[-_.0-9]*[0-9].json` }]),
 ];
 const FACTORY: readonly Sample[] = [
   { path: ".greenware/secret", pattern: ".greenware/", key: true },
@@ -70,37 +82,19 @@ function samples(f: Factory): Sample[] {
   });
   return [
     ...FACTORY,
+    ...["", "out/", "clients/any-client/", "clients/any-client/research/", "plays/any-client/any-play/", "plays/any-client/any-play/notes/"].flatMap((dir) => LISTS.map((s) => ({ ...s, path: `${dir}${s.path}` }))),
     ...["any-client", ...clients].flatMap((id) => under(`clients/${id}`, CLIENT)),
     ...["any-client/any-play", ...playDirs(f).map((r) => `${r.client}/${r.id}`)].flatMap((ref) => under(`plays/${ref}`, PLAY)),
     ...own,
   ];
 }
 
-/** git in `cwd`, without the person's own ignore file: a teammate's clone doesn't have it. Null when git can't answer. */
-function git(cwd: string, args: string[], opts: { input?: string; gitDir?: string } = {}): string | null {
-  const { GIT_DIR: _, GIT_WORK_TREE: __, GIT_INDEX_FILE: ___, ...env } = process.env;
-  const r = spawnSync("git", ["-c", "core.excludesFile=/dev/null", ...args], {
-    cwd,
-    input: opts.input,
-    encoding: "utf8",
-    timeout: 20_000,
-    maxBuffer: 1 << 28,
-    env: opts.gitDir ? { ...env, GIT_DIR: opts.gitDir, GIT_WORK_TREE: cwd } : env,
-  });
-  return !r.error && (r.status === 0 || (r.status === 1 && args[0] === "check-ignore")) ? r.stdout : null;
-}
-
-/** For each path, the line that decides it ("clients/acme/.gitignore", 2, "!.clay/"), or null when none does. */
-function decided(cwd: string, paths: string[], gitDir?: string): Map<string, { file: string; line: number; pattern: string } | null> | null {
-  const out = git(cwd, ["check-ignore", "-v", "-n", "--no-index", "-z", "--stdin"], { input: `${paths.join("\0")}\0`, gitDir });
-  if (out === null) return null;
-  const cells = out.split("\0");
-  const found = new Map<string, { file: string; line: number; pattern: string } | null>();
-  for (let i = 0; i + 3 < cells.length; i += 4) found.set(cells[i + 3]!, cells[i] ? { file: cells[i]!, line: Number(cells[i + 1]), pattern: cells[i + 2]! } : null);
-  return found;
-}
+/** The record of what was built, which a person's own `build/` line keeps out: `!` can't let a file back in under a folder that is ignored. */
+const BUILT = "plays/any-client/any-play/build/graph.json";
 
 interface Exposed {
+  /** The line that keeps the record of what was built out of git, when one does. */
+  keepsOut: string | null;
   /** The factory is in a git repository now, so the next commit is at stake. */
   inGit: boolean;
   key: boolean;
@@ -124,11 +118,11 @@ function exposed(f: Factory): Exposed {
   try {
     const inGit = git(f.root, ["rev-parse", "--is-inside-work-tree"])?.trim() === "true";
     const all = samples(f);
-    const paths = all.map((s) => s.path);
+    const paths = [...all.map((s) => s.path), BUILT];
     // Not in git yet: an empty repository answers what git would do once it is.
     const empty = join(scratch, "repo", ".git");
     const rules = git(scratch, ["init", "-q", "repo"]) === null ? null : decided(f.root, paths, inGit ? undefined : empty);
-    if (!rules) return { inGit, key: false, missing: missingIgnores(f.root), byHand: [] }; // no git to ask
+    if (!rules) return { inGit, key: false, missing: missingIgnores(f.root), byHand: [], keepsOut: null }; // no git to ask
     const open = all.filter((s) => {
       const rule = rules.get(s.path);
       return !rule || rule.pattern.startsWith("!");
@@ -145,7 +139,10 @@ function exposed(f: Factory): Exposed {
       else missing.add(s.pattern); // never there, or undone in the factory's own file, where a line at the end wins
     }
     if (isLink(f.root)) byHand.add(".gitignore is a link, and git doesn't read one through a link: put the file itself there, then run gw doctor --fix");
-    return { inGit, key: open.some((s) => s.key), missing: [...missing], byHand: [...byHand] };
+    const built = rules.get(BUILT);
+    // Said once the factory's own lines are there: the one that lets it in is among them.
+    const keepsOut = built && !built.pattern.startsWith("!") && !missing.size ? `line ${built.line} of ${printable(built.file)} (${printable(built.pattern)})` : null;
+    return { inGit, key: open.some((s) => s.key), missing: [...missing], byHand: [...byHand], keepsOut };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
@@ -175,20 +172,18 @@ function letIn(root: string, tree: string, gitDir: string, path: string): { file
   return null;
 }
 
-/** Logins and secrets git has already: ignoring a file doesn't take it out. */
-function tracked(f: Factory): string[] {
-  const folders = samples(f).filter((s) => s.key && !s.yaml && s.pattern.endsWith("/") && !s.pattern.includes("*")).map((s) => `:(literal)${s.path.slice(0, s.path.lastIndexOf("/"))}`);
-  const out = git(f.root, ["ls-files", "-z", "--", ":(glob)clients/*/.clay*/**", ":(glob)clients/*/clay-login/**", ...new Set(folders)]);
-  return out?.split("\0").filter(Boolean) ?? [];
-}
+/** The folders logins are kept in under a name of their own. */
+const loginFolders = (f: Factory) => [...new Set(samples(f).filter((s) => s.key && !s.yaml && s.pattern.endsWith("/") && !s.pattern.includes("*")).map((s) => s.path.slice(0, s.path.lastIndexOf("/"))))];
 
 /** Null when git keeps everything out. A login or secret git would commit is a failure; the rest is a note, and so is all of it while the factory isn't in git. */
 export function ignoreLinesCheck(f: Factory): Check | null {
   let x: Exposed;
-  let had: string[];
+  let had: string[] = [];
+  let holds: ReturnType<typeof privateFiles> = { files: [], waiting: [], logs: [], key: false };
   try {
     x = exposed(f);
-    had = x.inGit ? tracked(f) : [];
+    if (x.inGit) holds = privateFiles(f, loginFolders(f));
+    had = holds.files.filter((t) => t.why === "login").map((t) => t.path);
   } catch (e) {
     const path = join(f.root, ".gitignore");
     const refused = diskProblem(e as Error, [f.root]);
@@ -199,21 +194,52 @@ export function ignoreLinesCheck(f: Factory): Check | null {
       fix: refused ? commented("gw doctor", "again, once that is done") : `restore ${path} from git, or move it aside, then run gw doctor --fix`,
     };
   }
-  const { missing, byHand } = x;
-  if (!missing.length && !byHand.length && !had.length) return null;
+  const { missing, byHand, keepsOut } = x;
+  const { logs } = holds;
+  const others = holds.files.filter((t) => t.why !== "login");
+  const { waiting } = holds;
+  if (!missing.length && !byHand.length && !holds.files.length && !waiting.length && !logs.length && !keepsOut) return null;
   const detail = [
     ...(missing.length ? [`git would commit files that hold client data or logins, because ${missing.length === 1 ? "a line is" : `${missing.length} lines are`} missing or undone further down: ${missing.map(printable).join(", ")}`] : []),
     ...(byHand.length ? [`${missing.length ? "and by hand: " : "git would commit files that hold client data or logins: "}${byHand.join("; ")}`] : []),
     ...(had.length ? [`git already has ${had.length === 1 ? "a file" : `${had.length} files`} of a login or secret, which ignoring doesn't take out: ${printable(had[0]!)}${had.length > 1 ? ", …" : ""} (if it was ever pushed, sign in again too)`] : []),
+    ...(others.length ? [`git already has ${others.length === 1 ? "a file" : `${others.length} files`} with private data in: ${others.slice(0, 5).map((t) => `${printable(t.path)} (${t.why})`).join(", ")}${others.length > 5 ? `, and ${others.length - 5} more` : ""}`] : []),
+    ...(waiting.length ? [`git would commit ${waiting.length === 1 ? "a file" : `${waiting.length} files`} with private data in: ${waiting.slice(0, 5).map((t) => `${printable(t.path)} (${t.why})`).join(", ")}${waiting.length > 5 ? `, and ${waiting.length - 5} more` : ""}`] : []),
+    ...(logs.length ? [`${logs.length === 1 ? "an event log" : `${logs.length} event logs`} in git ${logs.length === 1 ? "was" : "were"} written before gw left private data out: ${logs.slice(0, 5).map(printable).join(", ")}${logs.length > 5 ? ", …" : ""}`] : []),
+    ...(holds.key ? ["whoever can read the repository, or its history, has the key: revoke it where it was made, then use a new one"] : []),
+    ...(keepsOut ? [`${keepsOut} keeps each play's build/graph.json, gw's record of what was built, out of git; it holds no private data`] : []),
   ].join("; ");
+  // The files stay where they are; git only stops following them. What it recorded before stays in its history.
+  const untrack = [...new Set([...had.map(dirname), ...others.filter((t) => t.why !== "a key").map((t) => t.path)])];
+  // A file no line of the factory's matches needs one of its own, or the next `git add -A` takes it again.
+  const own = [...others, ...waiting].filter((t) => t.why === "people's contacts" || t.why === "a list of companies" || t.why === "opt-outs").map((t) => t.path).slice(0, 5);
+  const ownLines = own.length ? `printf '%s\\n' ${own.map((p) => shellArg(`/${p.replace(/[\\*?[\]!# ]/g, "\\$&")}`)).join(" ")} >> ${shellArg(join(f.root, ".gitignore"))}` : "";
+  const keyed = [...others, ...waiting].find((t) => t.why === "a key")?.path;
   const fix = isLink(f.root)
     ? copyInPlace(f.root)
     : missing.length
-      ? commented("gw doctor --fix", "adds the missing lines at the end and changes nothing else")
+      ? commented("gw doctor --fix", "adds the missing lines at the end, and takes private data out of older event logs")
       : byHand.length
         ? `${byHand[0]!.replace(/, which lets .*/, "")}, then run gw doctor again`
-        : `git -C ${shellArg(f.root)} rm -r --cached -- ${[...new Set(had.map((p) => shellArg(dirname(p))))].slice(0, 5).join(" ")} && git -C ${shellArg(f.root)} commit -m "stop tracking logins"`;
-  return { name: NAME, ok: x.inGit && (x.key || had.length > 0) ? false : null, detail, fix };
+        : untrack.length
+          ? `${ownLines && `${ownLines} && `}git -C ${shellArg(f.root)} rm -r --cached -- ${untrack.slice(0, 5).map(shellArg).join(" ")} && git -C ${shellArg(f.root)} commit -m "stop tracking ${had.length ? "logins" : "private data"}"${untrack.length > 5 ? "   # the first 5; run gw doctor again for the rest" : ""}`
+          : logs.length
+            ? commented("gw doctor --fix", "takes the private data out of those event logs, then commit them")
+            : ownLines
+              ? ownLines
+              : keyed
+                ? keyAdvice(keyed)
+                : `take ${keepsOut} out, or make it name the folder you mean, such as /build/`;
+  return { name: NAME, ok: x.inGit && (x.key || had.length > 0 || holds.key || waiting.some((t) => t.why === "a key")) ? false : null, detail, fix };
+}
+
+/**
+ * What to do about a key in a file git has. gw signs its own records and an approval covers a play's files, so changing
+ * one by hand stops the play; the key is worthless once it is revoked, and that is the fix for the history too.
+ */
+function keyAdvice(path: string): string {
+  if (/^plays\/|^clients\/[^/]+\/audience-recipes\.json$/.test(path)) return `revoke the key where it was made and put a new one in Clay; leave ${printable(path)} as it is, because gw signed it or an approval covers it (a snapshot.json is written without keys the next time Build runs)`;
+  return `revoke the key where it was made, then take it out of ${printable(path)} by hand and commit that`;
 }
 
 function copyInPlace(root: string): string {
@@ -227,9 +253,10 @@ export function ignoreLinesFixed(root: string): string | null {
   const { missing } = exposed(f);
   const lines: string[] = [];
   if (missing.length) {
-    addMissingIgnores(root, missing);
-    lines.push(`✓ Added ${missing.length} line${missing.length === 1 ? "" : "s"} to .gitignore: ${missing.map(printable).join(", ")}`);
+    const added = addMissingIgnores(root, missing);
+    lines.push(`✓ Added ${added.length} line${added.length === 1 ? "" : "s"} to .gitignore: ${added.map(printable).join(", ")}`);
   }
+  if (git(root, ["rev-parse", "--is-inside-work-tree"])?.trim() === "true") lines.push(...hideOldLogs(f));
   // Asked again: what is still open needs a person.
   const left = exposed(f);
   for (const what of [...left.byHand, ...left.missing.map((p) => `${printable(p)} is in .gitignore now, and git still doesn't follow it`)]) lines.push(`✗ .gitignore: ${what}`);

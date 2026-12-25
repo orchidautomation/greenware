@@ -13,6 +13,7 @@ import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayStat
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
 import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./fields.ts";
+import { missingPeople, readPlan } from "./plan-people.ts";
 import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
@@ -108,7 +109,8 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     return [part];
   });
   if (gate === "B" && deliverable === "workflow") {
-    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref))) {
+    // In the form the snapshot records them, so an approval made on an older snapshot still stands.
+    for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref, snapshotOf(f, ref)?.suppressionHashes ?? {}))) {
       files[`suppression/${name}`] = hash;
       parts.push(`suppression/${name}\n${hash}`);
     }
@@ -578,7 +580,7 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
 export function gateBStandards(f: Factory, ref: PlayRef): { total: number; applied: string[]; requiresAck: boolean } {
   const standards = loadStandards(f, ref.client);
   const planPath = join(playDir(f, ref), "plan.md");
-  const planText = existsSync(planPath) ? readFileSync(planPath, "utf8") : "";
+  const planText = existsSync(planPath) ? readPlan(planPath) : "";
   const applied = standards.filter((s) => standardApplies(planText, s.key)).map((s) => s.key);
   return { total: standards.length, applied, requiresAck: applied.length === 0 };
 }
@@ -1326,6 +1328,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.decision === "rejected") {
     requireSubstance(d.comment!, "A rejection comment");
     requireSpecific(d.comment!, `gw reject ${refString(ref)} --gate ${d.gate} --comment "<what is wrong>"`);
+  }
+  if (d.gate === "A" && d.decision === "approved") {
+    const left = missingPeople(playDir(f, state));
+    if (left) throw new FactoryError(`Gate A: ${left}`);
   }
   const flags: ApprovalFlags = { ...d, waiveGold };
   if (d.decision === "approved" && !d.byRuling) {
