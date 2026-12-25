@@ -2,7 +2,46 @@
 
 The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on accounts known to be in the CRM before go-live (07, rule 7). It leaves out the live-run check that goes before each write (07, rule 8). Add it, and send the step before the write there instead: a code step's `transition_to` names its target, so change that name too.
 
-Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section below is also in the cookbook page `route-to-reps`, and the two must stay the same.
+Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section "The graph" is also in the cookbook page `route-to-reps`, and the two must stay the same.
+
+## Each account's latest won new-business deal, with its owner
+
+For a play that starts from won deals: which account, when it closed, and who owns the deal. SOQL can't return one deal per account together with its owner, so the query sorts and a code step keeps the first. Run it once, not once per record.
+
+```sql
+SELECT Id, Name, AccountId, Account.Name, Account.Website, CloseDate, Owner.Id, Owner.Name, Owner.Email, Owner.IsActive FROM Opportunity WHERE IsWon = true AND RecordType.DeveloperName = 'New_Business' AND CloseDate = LAST_N_DAYS:45 ORDER BY CloseDate DESC, Id LIMIT 500
+```
+
+- **`New_Business` is a guess until someone confirms it.** Each Salesforce names its own record types, and some mark new business in `Type` or in a field of their own. `rt_new_business` in Clay's synced deals is Clay's value, not Salesforce's. `RecordTypeId` takes only an ID. To see the names: `SELECT DeveloperName, Name FROM RecordType WHERE SobjectType = 'Opportunity' AND IsActive = true`.
+- `LAST_N_DAYS:45` counts today, and `CloseDate` takes no quotes.
+- An empty answer means no such deal or a wrong name, so check it against the won deals Clay has synced before reading it as "no wins".
+
+The code step takes the query's whole output, `$`, as `deals`, and starts with the shared code below:
+
+```python
+# Latest win per account
+def handler(context):
+    won = rows(context.get_input("deals"))
+    if len(won) >= 500:
+        raise ValueError("500 deals came back, so older ones may be cut off: shorten the window")
+    latest, held = {}, []
+    for deal in won:
+        first = latest.setdefault(deal["AccountId"], deal)
+        same_day = first["CloseDate"] == deal["CloseDate"] and (first["Owner"] or {}).get("Id") != (deal["Owner"] or {}).get("Id")
+        if same_day and first["AccountId"]:
+            held.append({"account": deal["AccountId"], "reason": "two owners won a deal there on the same day"})
+    unsure = {h["account"] for h in held}
+    picked = []
+    for account, deal in latest.items():
+        owner, reason, check = owned(deal, "Name")
+        if not account:
+            held.append({"account": "", "reason": f"the deal {deal['Name']} ({deal['Id']}) has no account"})
+        elif reason:
+            held.append({"account": account, "reason": f"{reason}: {check}"})
+        elif account not in unsure:
+            picked.append({"account": account, "website": deal["Account"]["Website"], "closed": deal["CloseDate"], "owner": owner, "email": deal["Owner"]["Email"]})
+    return {"picked": picked, "held": held}
+```
 
 ## The graph
 

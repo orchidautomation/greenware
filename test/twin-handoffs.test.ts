@@ -416,7 +416,7 @@ test("an answer in a shape Clay doesn't declare says so in the step's output; a 
   expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result.domain).toBe("northwind.example");
 });
 
-test("SOQL answers the subset a routing play needs, reads names in any case, and refuses the rest", () => {
+test("SOQL answers what a routing play needs, reads names in any case, and refuses the rest", () => {
   const good: [string, number][] = [
     ["select id, name from account where website like '%NORTHWIND.example' limit 1", 1],
     ["SELECT Id FROM Account WHERE OwnerId IN ('005SIM000000001', '005SIM000000002AAA') AND Name IN ('Northwind', 'Globex', 'Harbor Goods')", 2],
@@ -434,13 +434,13 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
   for (const slow of [`${"%".repeat(40)}!`, `${"%a".repeat(40)}!`, `${"%_".repeat(40)}!`]) expect(query(`SELECT Id FROM Account WHERE Website LIKE '${slow}'`)).toMatchObject({ status: "completed", result: null });
   expect(performance.now() - began).toBeLessThan(10_000);
   for (const [soql, why] of [
-    ["SELECT Id FROM Account WHERE Name = 'a' OR Name = 'b'", "does not model \"OR\""], ["SELECT Id FROM Account ORDER BY Name", "does not model \"ORDER\""], ["SELECT COUNT() FROM Account", "does not model COUNT"],
-    ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "does not model the value"],
-    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "can't be read"], ["SELECT Id FROM Account WHERE OwnerId = ''", "not a Salesforce record Id"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
-    ["SELECT Id FROM User WHERE IsActive = 'true'", "holds a boolean"],
+    ["SELECT COUNT() FROM Account", "does not model COUNT()"], ["SELECT Id FROM Opportunity ORDER BY StageName", "does not model the order of StageName"], ["SELECT Id FROM Opportunity WHERE CloseDate = THIS_FISCAL_QUARTER", "does not model THIS_FISCAL_QUARTER"],
+    ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "INVALID_FIELD: Status holds text"],
+    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "INVALID_QUERY_FILTER_OPERATOR: OwnerId holds a Salesforce ID"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
+    ["SELECT Id FROM User WHERE IsActive = 'true'", "IsActive holds true or false, and the query compares it with the text 'true'"],
     // Names every JavaScript object has are no Salesforce name.
     ["SELECT constructor.name FROM Account", "does not model constructor.name"], ["SELECT __proto__.Id FROM Account", "does not model __proto__.Id"], ["SELECT Id, __proto__ FROM Account", "does not model the field __proto__"],
-    ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "does not model the value"],
+    ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "\"constructor\" is not in quotes"],
   ] as const) expect([soql, query(soql)]).toEqual([soql, expect.objectContaining({ status: "failed", error: expect.stringContaining(why) })]);
 });
 

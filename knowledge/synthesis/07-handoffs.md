@@ -60,6 +60,7 @@ There is no "create task" action. Tasks, leads and accounts are all objects.
 - **People there** [CRM], before a new lead: `SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50`, and `SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50`. Any row means hold. Only the client's own rule can send a single open lead to its owner. Say in the spec what this still misses: an account with neither a website nor contacts, and contacts on a sub-domain address.
 - **New lead** [CRM]: `Company`, `LastName` (required: the buyer found, else "Unknown"), `Website` (the next run finds it by this), `OwnerId`. Create an Account only when the client allows it.
 - **Task** [CRM]: `OwnerId`, `Subject`, and `WhatId` for an account or `WhoId` for a lead, never both for a lead. With no `OwnerId` it goes to whoever connected Salesforce. An inactive owner is refused.
+- **Won deals** [CRM]: 07b has the query for each account's latest won deal and its owner. `RecordTypeId` takes only an ID: filter by `RecordType.DeveloperName`.
 - **Open task**: a stable subject, then `WhatId = … AND Subject = … AND IsClosed = false`; for a lead, `WhoId = …`.
 
 ## HubSpot

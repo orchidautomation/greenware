@@ -7,6 +7,7 @@ import { signalEventRowIds } from "../core/ledger.ts";
 import type { Factory } from "../core/factory.ts";
 import { personsWords, withoutPlanners } from "../core/open-decisions.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { simulatedQueryGuide } from "../core/plan-queries.ts";
 import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
 import { loadRequirements, requirementsDigest } from "../core/requirements.ts";
@@ -165,6 +166,7 @@ export function renderStagePrompt(
       prompt += `\n\n## Suppression lists the standards name that aren't saved yet\n\nThis client's standards require ${unsaved.map((n) => `\`suppression/${n}\``).join(", ")}, and its Clay plan has no Audiences, so Plan can only apply lists saved with \`gw client suppression ${play.client} <name> --csv <file>\`. None of these is saved. Ask one P0 human question that names them and asks the person to save each now (the command is above) or say which to leave out, so Plan doesn't stop on them later. Don't assume them.\n`;
     }
   }
+  if (stage === "plan" && f.config.clay === "twin") prompt += simulatedQueryGuide();
   if (stage === "verify") {
     const rows = [...signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay)];
     if (rows.length) {
