@@ -431,7 +431,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           continue;
         }
         const coverage = gate === "B" && checksEvidence ? gateBCoverage(f, play) : null;
-        const acceptFailed = coverage?.requiresFailedAcceptance ? (await r.question(`Reason to publish with ${coverage.failedIds.join(", ")} failed and accepted (blank = wait) › `))?.trim() : undefined;
+        const acceptFailed = coverage?.requiresFailedAcceptance ? (await r.question(`Reason to publish with ${coverage.failedIds.join(", ")} failed (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresFailedAcceptance && !acceptFailed) {
           leave("No reason to publish with failed assertions. ");
           continue;

@@ -1416,6 +1416,7 @@ Signal not created paused: the create of signal.news failed without a clear answ
 - **Held for approval (`aar_…`):** approving it in Clay performs the create, paused. Then find the new signal with `gw clay signals list` and record its `sig_` id (the `signal.id`, not the `td_` trigger id) with `gw todo done`.
 - **No clear answer:** the create is never sent twice, even on `gw retry`. Look for the signal by name with `gw clay signals list`. If it's there, record it; if it isn't, create it yourself with `gw action <client>/<play> --confirm -- signals create …` (paused) and record that one.
 - **`… with a different config`:** an earlier approval of this play already created the signal, and the plan's config has changed since. The engine creates one signal per play and to-do. Keep the old one and record it, or delete it with `gw action` and create the approved one yourself, then record it.
+- **`the signal for … isn't in Clay any more`:** it was deleted there, and the workflow would listen to nothing. `gw todo recreate <client>/<play> <key>` has the approved one created again, paused, and the play carries on. `gw retry` alone stops on it again.
 - **`the create was refused (…)`:** Clay or the guard refused it and nothing was created. Fix what it names (often the client's login or workspace), then `gw retry`. A refusal that names the approval or the arguments means the plan changed after Gate A: reject Gate A to replan.
 
 Never mark the to-do done by editing `setup.json`. `next:` names `gw todo done` or `gw retry`, whichever comes first.
@@ -1428,10 +1429,22 @@ gw: Gate A: you already have a signal in Clay for signal.news (sig_twin2, trigge
 
 An earlier approval of this play created the signal, or you recorded its id, and the plan now describes another one. `gw show <client>/<play>` has both configs. Nothing was approved or created. Do one of these, then approve again:
 
-- **Keep the old signal for this plan:** run the `gw todo done … --value "<sig_ id>"` command shown.
+- **Keep the old signal for this plan:** run the `gw todo done … --value "<sig_ id>"` command shown. The workflow then listens to that one, with its own schedule, filter and audience, not the plan's. Gate A, Verify, Audit and `ops.md` describe it as it is. If the audience the plan watches is made again in Clay later, Gate A asks once more.
 - **Use the new one:** run the `gw action … -- signals delete <td_ id>` command shown. Approving reads in Clay that the old one is gone, and Greenware creates the new one paused.
 
 `nothing on file says which config it was made with` means an older `gw` recorded the id. If the signal is the one the plan describes, keep it.
+
+`… is recorded done without a signal id` means an older `gw` recorded the to-do with no value. If you have no such signal in Clay, `gw todo recreate <client>/<play> <key>` clears the record, and approving creates it paused. If you have one, name it with the `gw todo done … --value` command shown.
+
+`the signal for … isn't in Clay any more` means it was deleted there. Run the `gw todo recreate` command shown, then approve again.
+
+### `gw todo recreate`: "is still in Clay, so it isn't created again"
+
+Greenware creates a signal again only when Clay says the old one is gone, so you never pay for two. To replace it, delete it with the command shown, then run `gw todo recreate` again. To keep it, there is nothing to do.
+
+- **`Clay couldn't say whether … is gone`:** Clay didn't answer. Nothing was changed; run it again.
+- **`Clay has a signal named …`:** the record has no id, and Clay holds a signal with the plan's name. Name it with the `gw todo done … --value` command shown.
+- **`… what was built listens to the old signal`:** the play is past Build. Send it back with the `gw reject … --to build` command shown. Build stops on the missing signal, and then the command works.
 
 ### "setup.json failed signature verification (edited by hand?)"
 

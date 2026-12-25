@@ -14,7 +14,7 @@ import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDir
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
-import { ENGINE_SIGNAL_BY, forgetSignalClaim, readSignalClaim, signalNow, unsettledSignal } from "./engine-signals.ts";
+import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
@@ -160,7 +160,7 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   const now = recorded.length ? asksNow(f, ref) : null;
   const past = !now || pastGateA(f, ref);
   const answered = (x: Asked, engine: SignalPrereq | undefined): boolean => {
-    if (engine && !past) return signalNow(f, ref, engine).state === "same";
+    if (engine && !past) return ["same", "kept"].includes(signalNow(f, ref, engine).state);
     const b = recorded.find((s) => s.key === x.key);
     const s = b && now ? standing(b, x, now(x)) : null;
     // An older record says no more than its wording: it stands for the plan it was made under, not for a later one.
@@ -306,6 +306,11 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   const asked = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key);
   const asks = asked ? asksNow(f, ref)(asked) : undefined;
   if (asks?.signal && value === null) throw new FactoryError(`${key} stands for a signal, so it needs --value "<its sig_ id>": the workflow listens to that id. Nothing was recorded.`);
+  const engine = asks?.signal && value !== null ? loadPrereqs(playDir(f, ref))?.signals.find((s) => s.key === key) : undefined;
+  const kept = engine && opts.by !== ENGINE_SIGNAL_BY ? keptSignal(f, ref, engine, value!, !pastGateA(f, ref)) : undefined;
+  // The signal this one takes the place of stays in Clay, so it stays on file.
+  const replaced = engine && entry.status === "done" && entry.value && entry.value !== value ? [{ key, id: entry.value }] : [];
+  const oldSignals = [...(setup.oldSignals ?? []), ...replaced].filter((x) => x.id !== value);
   const by = opts.by.trim() || "human";
   const at = nowIso();
   const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}) };
@@ -314,12 +319,23 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   withPlayLease(f, ref, () => {
     const current = readFileSync(p, "utf8");
     if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
-    const external = raw.external.map((x) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at } : x));
-    writeSignedRecord(f, p, "setup.json", { ...raw, external });
+    const external = raw.external.map(({ kept: was, ...x }) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at, ...(kept ? { kept } : {}) } : was ? { ...x, kept: was } : x));
+    const { oldSignals: _, ...rest } = raw;
+    writeSignedRecord(f, p, "setup.json", { ...rest, external, ...(oldSignals.length ? { oldSignals } : {}) });
     appendEvent(f, ref, "note", { todoDone: done });
     refreshOwedDocs(f, ref);
   });
   return done;
+}
+
+/** Forget what setup.json records for a signal's to-do, so the engine creates the signal again (recreateSignal, which holds the play's lease). */
+export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
+  const problem = setupProblem(f, ref);
+  if (problem) throw new FactoryError(`${problem}, so nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(refString(ref)) : "Copy the original .greenware/secret in, then run the command again."}`);
+  const setup = loadSetup(f, ref);
+  if (!setup) return;
+  const external = setup.external.map((x) => (x.key === key ? { key: x.key, what: x.what, neededBy: x.neededBy, status: "pending" as const, value: null } : x));
+  writeSignedRecord(f, join(playDir(f, ref), "setup.json"), "setup.json", { ...setup, external } as unknown as Record<string, unknown>);
 }
 
 /** How to recover a setup.json whose signature fails. */
@@ -662,11 +678,14 @@ export function applySetup(
   for (const s of prereqs.signals) {
     const watched = { audiences: Object.fromEntries(saved), existingAudiences };
     const { state } = signalNow(f, ref, s, watched);
-    if (state !== "same") notCreated.add(s.key);
+    if (state !== "same" && state !== "kept") notCreated.add(s.key);
     const stop = unsettledSignal(f, ref, s, watched, call, (args) => clayx(args, o));
     if (stop) throw new FactoryError(`Gate A: ${stop} Nothing was approved or created.`);
     if (state === "changed" || state === "unknown") forgetSignalClaim(f, ref, s.key);
   }
+
+  // Read before the new setup.json replaces what the last one knew.
+  const oldSignals = stillLeft(leftoverSignals(f, ref, prereqs.signals), call, (args) => clayx(args, o)).flatMap((x) => (x.id ? [{ key: x.key, id: x.id }] : []));
 
   for (const line of changes.flatMap((c) => c.lines)) consent.report?.(line);
 
@@ -784,8 +803,12 @@ export function applySetup(
       records,
       external: prereqs.external.map((x) => {
         const kept = keep(x);
-        return kept ? { ...kept, what: x.what, neededBy: due(x) } : { key: x.key, what: x.what, neededBy: due(x), status: "pending" as const, value: null };
+        const signal = prereqs.signals.find((s) => s.key === x.key);
+        const { kept: was, ...record } = kept ?? { kept: undefined };
+        const mine = signal && keptForPlan(was, signal, { audiences, existingAudiences });
+        return kept ? { ...(record as Recorded), what: x.what, neededBy: due(x), ...(mine ? { kept: mine } : {}) } : { key: x.key, what: x.what, neededBy: due(x), status: "pending" as const, value: null };
       }),
+      ...(oldSignals.length ? { oldSignals } : {}),
     });
     writeSignedRecord(f, join(dir, "setup.json"), "setup.json", setup as unknown as Record<string, unknown>);
     appendEvent(f, ref, "note", { setup: { fields: Object.keys(fields).length, audiences: Object.keys(audiences).length, records: Object.keys(records).length, external: setup.external.length } }, "gate_a");
