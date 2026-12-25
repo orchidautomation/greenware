@@ -798,8 +798,6 @@ describe("a new client starts clean", () => {
 });
 
 describe("a held idea never starts by accident", () => {
-  /** These run src/cli/main.ts and the views, whose calls into hold.ts are in the shared-file patch. */
-  const wiredHold = test.skipIf(!readFileSync(MAIN, "utf8").includes("releaseHold("));
   const held = { client: "acme", id: "held-01" };
   const text = "lookalikes of Globex customers";
   const MOVE = /gw stop acme\/held-01 --force --comment "meant for globex" && tail -n \+3 \S+idea\.md \| gw idea globex -/;
@@ -873,7 +871,7 @@ describe("a held idea never starts by accident", () => {
     expect((r.json!.held as { move: string }).move).toEndWith("| gw idea globex - --not-a-secret");
   });
 
-  wiredHold("[shared patch] gw run with no play named starts the rest and names it, in text and --json; gw run <play> starts it", async () => {
+  test("gw run with no play named starts the rest and names it, in text and --json; gw run <play> starts it", async () => {
     const f = await withHeld("p-01", "p-02");
     const r = gw(f.root, ["run"]);
     expect(r.code).toBe(0);
@@ -893,7 +891,7 @@ describe("a held idea never starts by accident", () => {
     expect(JSON.parse(gw(f.root, ["run", "--json"]).out)).toEqual({ command: "run", results: [], held: [] });
   });
 
-  wiredHold("[shared patch] gw retry never starts it, held or stopped, with or without --from", async () => {
+  test("gw retry never starts it, held or stopped, with or without --from", async () => {
     const f = await withHeld();
     expect(gw(f.root, ["retry", "acme/held-01"]).code).toBe(1);
     for (const from of [[], ["--from", "decompose"]]) {
@@ -903,7 +901,7 @@ describe("a held idea never starts by accident", () => {
     }
   });
 
-  wiredHold("[shared patch] show, status, inbox, board and questions all say it waits, and none offers the bare gw run", async () => {
+  test("show, status, inbox, board and questions all say it waits, and none offers the bare gw run", async () => {
     const f = await withHeld();
     const show = gw(f.root, ["show", "acme/held-01"]).out;
     expect(show).toContain("acme/held-01 is waiting on you: The idea names Globex too");
@@ -927,7 +925,7 @@ describe("a held idea never starts by accident", () => {
     expect(loadBoard(f).counts).toMatchObject({ running: 0, questions: 0 });
   });
 
-  wiredHold("[shared patch] gw doctor and gw init see nothing wrong with it", async () => {
+  test("gw doctor and gw init see nothing wrong with it", async () => {
     const f = await withHeld();
     const before = readFileSync(join(playDir(f, held), "state.json"), "utf8");
     for (const args of [["doctor"], ["init", f.root], ["recheck"]]) {
@@ -938,7 +936,7 @@ describe("a held idea never starts by accident", () => {
     expect(readFileSync(join(playDir(f, held), "state.json"), "utf8")).toBe(before);
   });
 
-  wiredHold("[shared patch] Herdr: gw run opens no tab for it, a tab's driver leaves it, and every label asks which client", async () => {
+  test("Herdr: gw run opens no tab for it, a tab's driver leaves it, and every label asks which client", async () => {
     const f = await withHeld("p-01");
     const log = join(f.root, "herdr.log");
     writeFileSync(log, "");
