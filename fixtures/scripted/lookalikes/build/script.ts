@@ -22,41 +22,18 @@ const fieldIds = new Map(wanted.map((f) => {
   if (!id) throw new Error(`No signed setup id for companies:${f.name}`);
   return [f.name, id] as const;
 }));
-const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);
-const ref = (expression: string) => ({ type: "reference", expression });
-const lit = (value: unknown) => ({ type: "static", value });
-const tool = (actionKey: string, inputMappingConfig: Record<string, unknown>) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
-/** The live ledger write for one outcome, by the inputs Clay's upsert-audiences-record takes. */
-function audienceWrite(outcome: string): Record<string, unknown> {
-  const values = new Map([
-    [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(`${play.id}:${outcome}`)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
-    ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
-  ]);
-  return {
-    entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
-    "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
-    ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
-  };
-}
 const state = JSON.parse(readFileSync("state.json", "utf8"));
 if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json"))) {
   const { workflowId, nodes } = JSON.parse(readFileSync("build.json", "utf8"));
   const description = state.goLive === "applying" ? "Go-live read-back fixture" : `Revised after ${state.gateFeedback.at}`;
   gw("workflows", "nodes", "update", workflowId, nodes[0].id, "--input", JSON.stringify({ description }));
   gw("workflows", "nodes", "get", workflowId, nodes[0].id);
-  // Rebind an Audiences write whose inputs Clay no longer takes, as an agent does when validation names one: a draft
-  // built under v0.20.1 bound entity_type, match_key and fields.
-  for (const { id, name } of nodes as { id: string; name: string }[]) {
-    const outcome = name.match(/^Write to Audiences: (.+)$/)?.[1];
-    if (!outcome) continue;
-    const bound = Object.keys(gw("workflows", "nodes", "get", workflowId, id).tools?.[0]?.inputMappingConfig ?? {});
-    if (bound.includes("entityType")) continue;
-    gw("workflows", "actions", "schema", "pkg_clay", "upsert-audiences-record");
-    gw("workflows", "nodes", "update", workflowId, id, "--input", JSON.stringify({ tools: tool("upsert-audiences-record", audienceWrite(outcome)) }));
-    gw("workflows", "nodes", "get", workflowId, id);
-  }
   process.exit(0);
 }
+const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);
+const ref = (expression: string) => ({ type: "reference", expression });
+const lit = (value: unknown) => ({ type: "static", value });
+const tool = (actionKey: string, inputMappingConfig: Record<string, unknown>) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
 // Read each action's real inputs first, as the build prompt requires.
 for (const key of ["find-similar-companies", "find-people", "upsert-audiences-record"]) gw("workflows", "actions", "schema", "pkg_clay", key);
 gw("functions", "get", "function:t_suppress");
@@ -90,8 +67,16 @@ for (const [key, outcome, edge] of [
       ] } }] }, incomingEdges: [edge],
     });
     terminals.push({ id: guard, name, nodeType: "conditional" });
+    const values = new Map([
+      [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(status)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
+      ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
+    ]);
     const write = "Write to Audiences: " + outcome;
-    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: tool("upsert-audiences-record", audienceWrite(outcome)), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
+    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: tool("upsert-audiences-record", {
+      entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
+      "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
+      ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
+    }), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
     terminals.push({ id, name: write, nodeType: "tool" });
     outputEdges = [{ sourceNode: guard, isDefaultRoute: true }, { sourceNode: id }];
   }

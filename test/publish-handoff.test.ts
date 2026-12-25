@@ -1,9 +1,9 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -183,31 +183,4 @@ test("the done hint prints gw export only when the workflow has a [GREENWARE] re
   const body = JSON.parse(readFileSync(build, "utf8")) as { nodes: Array<Record<string, unknown>> };
   writeFileSync(build, JSON.stringify({ ...body, nodes: [...body.nodes, { ...body.nodes[0], id: "n_result", name: "[GREENWARE] result" }] }));
   expect(done()).toContain("gw export acme/lookalikes-01");
-});
-
-test("a draft Clay refuses to publish sends the person to reopen Gate B, and Build is told Clay's reason (ORCHID-759)", async () => {
-  const ref = await toPublish();
-  const why = 'Cannot publish: Tool node "Write" maps "entity_type", which is not an input of upsert-audiences-record';
-  let refusing = true;
-  ClayTwin.prototype.exec = function (args, cwd, scenario) {
-    if (refusing && args.slice(0, 2).join(" ") === "workflows publish") return { exitCode: 2, stdout: "", stderr: JSON.stringify({ error: { code: "validation_error", message: why } }) + "\n" };
-    return realExec.call(this, args, cwd, scenario);
-  };
-  const play = await advance(t.f, ref, { runner });
-  expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-  expect(play.statusMessage).toContain("nothing went live");
-  const next = nextStep(t.f, play);
-  expect(next).toMatchObject({ action: "reopen", needsHuman: true });
-  expect(next.command).toBe(`gw reopen acme/lookalikes-01 --gate B --comment "Fix what Clay refused to publish"`);
-  // A play an older gw blocked there keeps its own words.
-  expect(nextStep(t.f, { ...play, statusMessage: `Publish: publish failed: ${why}` }).command).toBe(next.command);
-
-  reopenGate(t.f, ref, { gate: "B", comment: "Fix what Clay refused to publish" });
-  const feedback = join(playDir(t.f, ref), "feedback");
-  const note = readdirSync(feedback).find((x) => x.startsWith("gate-B-reopened"))!;
-  expect(readFileSync(join(feedback, note), "utf8")).toContain(why);
-  refusing = false;
-  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
-  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "document", status: "done" });
 });

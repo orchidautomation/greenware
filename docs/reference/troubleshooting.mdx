@@ -1645,16 +1645,6 @@ Someone (or something) edited the workflow in Clay after you approved, and Publi
 gw reopen acme/lookalikes-01 --gate B --comment "The draft was edited in Clay after approval; re-verify it"
 ```
 
-### "Clay refused to publish this draft, so nothing went live"
-
-Clay judged the approved draft itself invalid, for example because a node maps an input its action no longer has. (An older gw said "publish failed: Cannot publish …".) `gw retry` would send the same draft and get the same answer, so `gw show` offers the way on:
-
-```bash
-gw reopen acme/lookalikes-01 --gate B --comment "Fix what Clay refused to publish"
-```
-
-Build gets Clay's reason with your comment and fixes the draft, Verify and Audit run again, and you approve Gate B again. This can meet a play that an older gw built and you approve after `gw update`.
-
 ### Publish says "still shows no published version" or "not the snapshot Gate B approved"
 
 A workflow play's Publish never trusts Clay's answer to `workflows publish`: it reads the workflow before and after. If Clay accepted the publish but `workflows get` still shows no published snapshot, or shows a snapshot Gate B never approved, nothing is recorded and the play is `blocked`. `gw retry` reads the workflow first and publishes only if it isn't already live, so retrying after a crash or an odd answer never publishes a second version. When the read finds the approved snapshot already live (an earlier run published it and stopped before saving its record), Publish records it, marks `published.json` with `recoveredAfterInterruption`, and says in `ops.md` that the version number is unknown.

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, CLAY_REFUSED_DRAFT, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
@@ -456,17 +456,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           needsHuman: true,
           reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
           review: existing(f, play, GATE_B_FILES),
-        };
-      }
-      // Clay judged the approved draft itself invalid (older gw said "publish failed: Cannot publish"): only Build can change it.
-      if (play.status === "blocked" && play.stage === "publish" && (msg.startsWith(`Publish: ${CLAY_REFUSED_DRAFT}`) || msg.startsWith("Publish: publish failed: Cannot publish"))) {
-        return {
-          action: "reopen",
-          command: `gw reopen ${ref} --gate B --comment "Fix what Clay refused to publish"`,
-          needsHuman: true,
-          reason: `${cut(msg.replace(/^Publish: /, ""), 300)}. A retry sends the same draft and gets the same answer. Reopening Gate B gives Build Clay's reason to fix; Verify and Audit run again, and the user approves again`,
-          review: existing(f, play, GATE_B_FILES),
-          alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
       const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;

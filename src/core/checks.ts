@@ -64,11 +64,6 @@ function approvalRequestId(stderr: string): string | null {
   }
 }
 
-/** The Clay CLI's exit for a request it judged invalid: sending the same draft again gets the same answer. */
-const INVALID_DRAFT = 2;
-/** How Publish's error starts when Clay refuses the approved draft itself; next.ts leads with the rebuild that fixes it. */
-export const CLAY_REFUSED_DRAFT = "Clay refused to publish this draft, so nothing went live: ";
-
 function errorMessage(stderr: string): string {
   try {
     return (JSON.parse(stderr.trim().split("\n").at(-1)!) as { error: { message: string } }).error.message;
@@ -615,7 +610,6 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
       if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) {
         if (!definitelyNotAccepted(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
         rmSync(journal);
-        if (result.exitCode === INVALID_DRAFT) return { ok: false, error: `${CLAY_REFUSED_DRAFT}${errorMessage(result.stderr)}` };
         return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
       }
       submission.requestId = id;
@@ -832,8 +826,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if (r.exitCode !== 0) return { ok: false, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
     out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
-  } else if (r.exitCode === INVALID_DRAFT) return { ok: false, error: `${CLAY_REFUSED_DRAFT}${errorMessage(r.stderr)}` };
-  else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
+  } else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
   // Clay's answer is a claim; only a read of the workflow shows what is live.
   const after = readWorkflow();
   const retry = "gw retry reads the workflow before publishing again, so it never publishes twice";
