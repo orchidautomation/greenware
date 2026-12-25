@@ -1,167 +1,281 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { publishedObject } from "../clay/soql-fields.ts";
-import { FILLED, parseSoql, RECORD_ID, resolveField, soqlProblems, type SoqlQuery, SoqlRefused, SoqlUnwritten, soqlTests } from "../clay/soql.ts";
+import { hole, holesIn, parseSoql, RECORD_ID, resolveField, soqlDoubts, soqlProblems, type SoqlQuery, soqlTests, withSubqueries } from "../clay/soql.ts";
 import { simulatedLookupGap, simulatedObjects, simulatedSoqlGaps } from "../clay/twin-crm.ts";
 import { loadRequirements } from "./requirements.ts";
 import { QuestionsFile } from "./schemas.ts";
 import { type PlanNode, primitiveNodes } from "./standard-constraints.ts";
 
 /**
- * What a plan's CRM and message steps can get wrong that only Build used to find (ORCHID-776). A query Salesforce refuses,
- * or that can never match, is a plan error with a form that works. A query Salesforce takes is never one: what simulated
- * Clay can't answer, and what Research didn't confirm, are lines at Gate A (`planQueryNotes`).
+ * What a plan's CRM and message steps can get wrong that only Build used to find (ORCHID-776).
+ *
+ * The rule: a plan is refused only when the step, as the plan writes it, is certain to fail or do the wrong thing on
+ * real Salesforce, HubSpot, Outreach or Slack. A good play that gets stuck is worse than a bad query Build finds, so
+ * whatever this can't read, doesn't know or only suspects passes, and is a line at Gate A (`planQueryNotes`).
  */
 const SOQL_ACTION = "salesforce-lookup-via-soql";
-/** How a plan writes a value a step fills in: {{domain}}, ${domain}, {domain}, <domain>, $.fields.domain. */
-const PLACEHOLDER = /\{\{([^{}]*)\}\}|\$?\{([\w.$ -]+)\}|<([A-Za-z_$][^<>'=]*)>|(\$\.[\w.[\]]*\w)/g;
-/** Said anywhere about the value, this is a plan that thought about an empty one. */
-const EMPTY = /\b(?:blank|empty|missing|null|absent|present|unsafe|unusable|invalid|without an?|no (?:value|domain|email|id|owner|account|match)|has (?:a|an|no) (?:value|domain|email|id|owner)|not found|nothing found)\b|\b(?:non|not)[- ]?(?:blank|empty)\b/i;
+const ACTIONS = new Set(catalog.actions.map((a) => a.key));
 
 interface PlanQuery {
   /** How messages name the step: `node 3 (Find won deals)`. */
   step: string;
   name: string;
   node: PlanNode;
-  /** The values its steps fill in, by their last name. */
+  /** What the plan has where each hole is, by its last name: `company` for `{{row.company}}`. */
   filled: string[];
-  parsed: SoqlQuery | SoqlRefused | SoqlUnwritten;
+  parsed: SoqlQuery;
+  /** This is the query the step runs, so a mistake in it is certain to reach Salesforce. */
+  certain: boolean;
 }
 
 const read = (dir: string, name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : "");
-/** What a text has in backticks or a code block; a query without the name of the input it is for. */
-const spans = (text: string) => [...text.matchAll(/```[^\n]*\n([\s\S]*?)```|`([^`]+)`/g)].map((m) => (m[1] ?? m[2]!).trim().replace(/^soql_query\s*[:=]\s*(["']?)(select\s[\s\S]*)\1$/i, "$2"));
-const isQuery = (span: string) => /^select\s[\s\S]*\sfrom\s/i.test(span);
-/** `Find won deals` in "Tool (clay_action): Find won deals, `salesforce-…`; …". */
 const nameOf = (n: PlanNode) => (/^[^:`\n]*:\s*([^,;`\n(]+)/.exec(n.text)?.[1] ?? "").trim();
 const label = (n: PlanNode) => `node ${n.n}${nameOf(n) ? ` (${nameOf(n)})` : ""}`;
+const mentions = (text: string, name: string) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`, "i").test(text);
+
+/** What a text has in backticks or a code block, and what stands before it. */
+interface Span {
+  text: string;
+  before: string;
+  /** Written as the step's `soql_query` input. */
+  named: boolean;
+}
+const spans = (text: string): Span[] =>
+  [...text.matchAll(/```[^\n]*\n([\s\S]*?)```|`([^`]+)`/g)].map((m) => {
+    const inside = (m[1] ?? m[2]!).trim();
+    const input = /^soql_query\s*[:=]\s*(["']?)([\s\S]*)\1$/i.exec(inside);
+    return { text: input ? input[2]!.trim() : inside, before: text.slice(Math.max(0, m.index - 60), m.index), named: !!input };
+  });
+/** A SELECT, but not a sentence that starts with that word: "Select one owner from the list". */
+function isQuery(text: string): boolean {
+  const m = /^(select)\s([\s\S]*?)\s(from)\s+(\S+)/i.exec(text);
+  if (!m) return false;
+  if (m[1] === "SELECT" && m[3] === "FROM") return true;
+  return !/^(?:the|an?|each|every|this|that|these|those|our|your|their|its|all|any)$/i.test(m[4]!) && !/^\w+ \w+ \w+/.test(m[2]!) && !/^(?:one|the|an?|all|any|each|every|only)\s/i.test(m[2]!);
+}
+/** Right before a query, this says the step doesn't run it. */
+const NOT_THIS = /\b(?:not|never|instead of|rather than|unlike|avoid(?:s|ing)?|replac(?:es|ing)|(?:old|previous|earlier|wrong)(?: query)?)[:,]?\s*$/i;
+
+/** The kinds of step that call no action, whatever their text names. */
+const NO_ACTION = /^\W*(?:code|agent|claygent|conditional|merge|delay|trigger|search)(?:\s+(?:step|node))?\s*(?:[^\w\s]|$)/i;
+/** The one action a step runs: the first its text names, as a plan writes a tool. Null for a step that only mentions one. */
+function actionOf(n: PlanNode): string | null {
+  if (NO_ACTION.test(n.text)) return null;
+  const keys = [...n.text.matchAll(/(?<![\w-])[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?![\w-])/g)].map((m) => m[0]);
+  const key = keys.find((k) => ACTIONS.has(k)) ?? null;
+  // `create-object` is Salesforce's key; a plan may use it loosely for another CRM.
+  if (key && /^(?:create|update|upsert)-object$/.test(key) && /hubspot|dynamics|activecampaign|marketo|pipedrive|zoho|attio|notion/i.test(n.text) && !/salesforce/i.test(n.text)) return null;
+  return key;
+}
+
+/** A step that sends a query to Salesforce, by its action or, where the plan leaves that to verify, as a SOQL tool. */
+const isLookup = (n: PlanNode): boolean => actionOf(n) === SOQL_ACTION || (actionOf(n) === null && /^\W*tool\b/i.test(n.text) && /\bsoql\b/i.test(withoutQueries(n.text)) && /salesforce/i.test(n.text));
+
+/**
+ * A plan's query with a hole for each value a step fills in, however the plan writes one: {{domain}}, {domain},
+ * ${domain}, $.fields.domain, <domain>, [domain], :domain, @domain, %s or ?.
+ */
+function fillIn(query: string): { text: string; filled: string[] } {
+  const filled: string[] = [];
+  let text = "";
+  let quoted = false;
+  const take = (re: RegExp, at: number) => {
+    re.lastIndex = at;
+    return re.exec(query);
+  };
+  for (let at = 0; at < query.length; ) {
+    const c = query[at]!;
+    if (quoted && c === "\\" && /['\\]/.test(query[at + 1] ?? "")) {
+      text += query.slice(at, (at += 2));
+      continue;
+    }
+    if (c === "'") quoted = !quoted;
+    const whole = quoted && /['%]/.test(text.at(-1) ?? ""); // the start of a quoted value
+    const m =
+      c === "{" ? take(/\{\{([^{}]*)\}\}|\{([^{}]*)\}/y, at)
+      : c === "$" ? take(/\$\{([^{}]*)\}|\$\.([\w.[\]*]*\w)|\$([A-Za-z_]\w*)/y, at)
+      : c === "<" ? (quoted || !afterField(text.slice(-200)) ? take(/<([A-Za-z_$][^<>'=]*)>/y, at) : null)
+      : c === "[" ? (quoted && !whole ? null : take(quoted ? /\[([^[\]'=<>]*)\](?=['%])/y : /\[([^[\]'=<>]*)\]/y, at))
+      : c === "%" ? take(quoted ? (whole ? /%(?:\((\w+)\))?s(?=['%])/y : /%\((\w+)\)s/y) : /%(?:\((\w+)\))?[sd]\b/y, at)
+      : quoted ? null
+      : c === ":" ? take(/:([A-Za-z_][\w.]*)/y, at)
+      : c === "@" ? take(/@([A-Za-z_][\w.]*)/y, at)
+      : c === "?" ? take(/\?/y, at)
+      : null;
+    if (!m) {
+      text += c;
+      at++;
+      continue;
+    }
+    // LAST_N_DAYS:n keeps its colon.
+    if (c === ":" && /\w/.test(text.at(-1) ?? "")) text += ":";
+    text += hole(filled.length);
+    const inside = m.slice(1).find((g) => g !== undefined) ?? "";
+    filled.push(inside.split("|")[0]!.match(/[A-Za-z_]\w*/g)?.at(-1) ?? "");
+    at += m[0].length;
+  }
+  return { text, filled };
+}
+/** Whether what comes next compares a field: `WHERE CloseDate <TODAY` is no placeholder. */
+const afterField = (text: string) => /(?:\b(?:WHERE|AND|OR|NOT)\b|\()\s*(?!(?:NOT|SELECT)\b)[A-Za-z_][\w.]*\s*$/i.test(text) || /\)\s*$/.test(text);
 
 function queriesOf(nodes: PlanNode[]): { written: PlanQuery[]; unwritten: PlanNode[] } {
   const written: PlanQuery[] = [];
   const unwritten: PlanNode[] = [];
   for (const node of nodes) {
-    // A code step may write the queries another step runs, so its own are read as well.
-    const looksUp = node.text.includes(SOQL_ACTION);
-    if (!looksUp && !/salesforce|soql/i.test(node.text)) continue;
-    const all = spans(node.text).filter(isQuery);
-    if (looksUp && !all.length) unwritten.push(node);
-    for (const span of all) {
-      const filled: string[] = [];
-      const text = span.replace(PLACEHOLDER, (_m, ...groups: (string | undefined)[]) => {
-        const inside = groups.slice(0, 4).find((g) => g !== undefined) ?? "";
-        filled.push(inside.trim().split(/[.\s]/).filter(Boolean).at(-1) ?? "");
-        return FILLED;
-      });
-      let parsed: PlanQuery["parsed"];
-      try {
-        parsed = /…|\.\.\./.test(text) ? new SoqlUnwritten("it is shortened with …") : parseSoql(text);
-      } catch (e) {
-        if (!(e instanceof SoqlRefused) && !(e instanceof SoqlUnwritten)) throw e;
-        parsed = e;
-      }
-      written.push({ step: label(node), name: nameOf(node) || label(node), node, filled, parsed });
-    }
+    const looksUp = isLookup(node);
+    // A code step may write the query another step runs, or quote another database's: it is read, never refused.
+    if (!looksUp && !/\bsoql\b|salesforce-lookup-via-soql/i.test(node.text)) continue;
+    const all = spans(node.text).filter((s) => (s.named || isQuery(s.text)) && !NOT_THIS.test(s.before));
+    const own = all.some((s) => s.named) ? all.filter((s) => s.named) : all;
+    const readable = own.filter((s) => isQuery(s.text) && !/…|\.\.\./.test(s.text));
+    if (looksUp && (!own.length || readable.length < own.length)) unwritten.push(node);
+    const queries = readable.map((s) => {
+      const { text, filled } = fillIn(s.text);
+      return { step: label(node), name: nameOf(node) || label(node), node, filled, parsed: parseSoql(text, { plan: true }) };
+    });
+    // Of several, one that is fine may be the one the step runs.
+    const certain = looksUp && (own.some((s) => s.named) || queries.every((q) => soqlProblems(q.parsed).length > 0));
+    written.push(...queries.map((q) => ({ ...q, certain })));
   }
   return { written, unwritten };
 }
-
-const mentions = (text: string, name: string) => new RegExp(`(?<![A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Za-z0-9_])`, "i").test(text);
-const withoutQueries = (text: string) => spans(text).filter(isQuery).reduce((out, q) => out.replace(q, ""), text);
 
 export function planQueryErrors(dir: string): string[] {
   const nodes = primitiveNodes(read(dir, "plan.md"));
   const research = `${read(dir, "research.md")}\n${read(dir, "requirements.json")}`;
   const errors: string[] = [];
   for (const q of queriesOf(nodes).written) {
-    const refuse = (e: SoqlRefused, more = "") => errors.push(`plan.md: Salesforce would refuse or never match the query of ${q.step} under "## Primitives": ${e.message}.${more}${e.fix ? ` Instead: ${e.fix}` : ""}`);
-    if (q.parsed instanceof SoqlRefused) {
-      refuse(q.parsed);
-      continue;
-    }
-    if (q.parsed instanceof Error) continue;
+    if (!q.certain) continue;
     for (const e of soqlProblems(q.parsed)) {
       const value = /compares it with "([^"]+)"/.exec(e.message)?.[1];
-      refuse(e, value && mentions(research, value) ? ` Research names ${JSON.stringify(value)}, but a value read from Clay's own data is no proof of what Salesforce stores: use Salesforce's own name for it, marked as a guess until someone confirms it, or read it from the Clay field Research found it in.` : "");
-    }
-    for (const name of new Set(q.filled)) {
-      const about = nodes.filter((n) => n === q.node || mentions(n.text, name)).map((n) => withoutQueries(n.text));
-      if (!about.some((text) => EMPTY.test(text))) {
-        errors.push(`plan.md: ${q.step} under "## Primitives" fills {{${name}}} into its query, and no step says what happens when it is empty. An empty value matches every record in a LIKE search and is refused as an ID. Say it in that node, and which step holds the rest, e.g. runs only when {{${name}}} has a value`);
-      }
-      if (/name|company|title/i.test(name) && !/domain|id$/i.test(name) && !about.some((text) => /escap|apostrophe|backslash/i.test(text))) {
-        errors.push(`plan.md: ${q.step} under "## Primitives" puts {{${name}}} into its query as text. An apostrophe in it (O'Brien) ends the value early, and Salesforce refuses the query. Search by domain or ID, or have a code step write each ' as \\' first and say so in the node`);
-      }
+      const more = value && mentions(research, value) ? ` Research names ${JSON.stringify(value)}, but a value read from Clay's own data is no proof of what Salesforce stores: use Salesforce's own name for it, marked as a guess until someone confirms it, or read it from the Clay field Research found it in.` : "";
+      errors.push(`plan.md: Salesforce would refuse or never match the query of ${q.step} under "## Primitives": ${e.message}.${more}${e.fix ? ` Instead: ${e.fix}` : ""}`);
     }
   }
-  return [...new Set([...errors, ...inputErrors(nodes)])];
+  for (const n of nodes) for (const x of inputFindings(n)) if (x.certain) errors.push(`plan.md: ${label(n)} under "## Primitives" sets ${x.input} to ${JSON.stringify(x.value)}: ${x.why}`);
+  return [...new Set(errors)];
 }
+
+// ── Other lookups, writes and messages ──
 
 /** The inputs a node names with a value, from backticked `Input: value` or `Input = value`. */
 const inputsOf = (n: PlanNode): [string, string][] =>
-  spans(n.text).flatMap((span): [string, string][] => {
-    const m = isQuery(span) ? null : /^([\w]+(?:\\?\|[\w.]+)?)\s*[:=]\s*(\S.*)$/.exec(span);
+  spans(n.text).flatMap((s): [string, string][] => {
+    const m = s.named || isQuery(s.text) ? null : /^([\w]+(?:\\?\|[\w.]+)?)\s*[:=]\s*(\S.*)$/.exec(s.text);
     return m ? [[m[1]!.replace("\\|", "|"), m[2]!.trim().replace(/^(["'])(.*)\1$/, "$2")]] : [];
   });
-const filledIn = (value: string) => value.search(PLACEHOLDER) >= 0;
+/** An address written out, and nothing else: not a variable, a path or a description of one. */
+const isEmail = (value: string) => /^[^\s@{}<>[\]$:]+@[^\s@{}<>[\]$:]+\.[a-z]{2,}$/i.test(value);
+const isNumber = (value: string) => /^\d+$/.test(value);
+const isSlackId = (value: string) => /^[UW][A-Z0-9]{7,}$/.test(value);
+/** Reads like a value a step fills in, or a description of an ID, rather than the value itself. */
+const refers = (value: string) => /[${}<>[\]]|\bids?\b|\w\.\w|Id\b|_id\b|\b(?:owner|user|account|contact|lead|record|node|step|from|the)\b/i.test(value);
+const saysEmail = (value: string) => !isEmail(value) && /e-?mail(?:_?address)?\W*$/i.test(value);
 
-/** The same late surprise in the other lookups and writes: a value the tool can never take, where the plan writes it out. */
-function inputErrors(nodes: PlanNode[]): string[] {
-  const out: string[] = [];
-  for (const n of nodes) {
-    const inputs = inputsOf(n);
-    const uses = (...keys: string[]) => keys.some((k) => mentions(n.text, k));
-    const say = (input: string, value: string, why: string) => out.push(`plan.md: ${label(n)} under "## Primitives" sets ${input} to ${JSON.stringify(value)}: ${why}`);
-    const from = (value: string) => value.match(/\w+/g)?.at(-1) ?? "";
-    for (const [input, value] of inputs) {
-      const [container, field = ""] = input.split("|");
-      if (uses("salesforce-lookup-record-v2", "salesforce-lookup-by-id", "create-object", "update-object", "upsert-object")) {
-        const idField = input === "recordId" || ((container === "object_fields" || container === "dynamicFields") && /^(?:Id|(?:Owner|Account|Contact|RecordType|What|Who|Parent|Campaign)Id)$/i.test(field));
-        if (idField && !filledIn(value) && !RECORD_ID.test(value)) say(input, value, `it takes a Salesforce ID, 15 or 18 letters and digits. Look the record up first, and pin its Id${/RecordTypeId/i.test(field) ? " (a RecordType, by DeveloperName and SobjectType)" : ""}`);
-        const relation = container === "object_fields" ? /^(Owner|Account|What|Who|RecordType)(?:\.\w+)?$/i.exec(field)?.[1] : undefined;
-        if (relation) say(input, value, `a write can't set a related record, so the value would be lost. Set object_fields|${relation}Id to its ID`);
-      }
-      if (uses("hubspot-create-object", "hubspot-lookup-object") && field === "hubspot_owner_id" && (filledIn(value) ? /email/i.test(from(value)) : !/^\d+$/.test(value))) say(input, value, "a HubSpot owner is a number, not an email or a Salesforce ID. Find it by email with hubspot-find-owner");
-      if (uses("outreach-create-task") && (input === "subject_id" || input === "owner_id") && (filledIn(value) ? /email/i.test(from(value)) : !/^\d+$/.test(value))) say(input, value, "Outreach takes its own number here, not an email or a CRM ID. Find it with Lookup Prospect or Lookup Mailbox by Email Address");
+interface InputFinding {
+  input: string;
+  value: string;
+  why: string;
+  certain: boolean;
+}
+/** A value the tool can never take. Certain only for one the plan writes out; a name that suggests one is a suspicion. */
+function inputFindings(n: PlanNode): InputFinding[] {
+  const out: InputFinding[] = [];
+  const action = actionOf(n);
+  if (!action) return out;
+  const inputs = inputsOf(n);
+  const say = (input: string, value: string, why: string, certain: boolean) => out.push({ input, value, why, certain });
+  for (const [input, value] of inputs) {
+    const [container, field = ""] = input.split("|");
+    if (/^(?:salesforce-lookup-(?:record-v2|by-id)|(?:create|update|upsert)-object)$/.test(action)) {
+      const idField = (input === "recordId" && action === "update-object") || ((container === "object_fields" || container === "dynamicFields") && /^(?:Id|(?:Owner|Account|Contact|RecordType|What|Who|Parent|Campaign)Id)$/i.test(field));
+      const why = `it takes a Salesforce ID, 15 or 18 letters and digits. Look the record up first, and pin its Id${/RecordTypeId/i.test(field) ? " (a RecordType, by DeveloperName and SobjectType)" : ""}`;
+      if (idField && (isEmail(value) || (isNumber(value) && !RECORD_ID.test(value)))) say(input, value, why, true);
+      else if (idField && (saysEmail(value) || (!RECORD_ID.test(value) && !refers(value)))) say(input, value, why, false);
+      const relation = container === "object_fields" ? /^(Owner|Account|What|Who|RecordType)(?:\.\w+)?$/i.exec(field)?.[1] : undefined;
+      if (relation) say(input, value, `it names a related record, which a write may drop without an error. object_fields|${relation}Id takes its ID`, false);
     }
-    if (uses("slack-send-message-to-dm")) {
-      const by = inputs.find(([k]) => k === "recipientType")?.[1];
-      const to = inputs.find(([k]) => k === "recipient")?.[1];
-      const email = to === undefined ? undefined : filledIn(to) ? /email/i.test(from(to)) : to.includes("@");
-      if (!mentions(n.text, "recipientType")) out.push(`plan.md: ${label(n)} under "## Primitives" sends a Slack message with no recipientType, which Clay requires. Write \`recipientType: email\` and pin the person's address as the recipient`);
-      else if (by && email !== undefined && /^email$/i.test(by) !== email) say("recipientType", by, `but its recipient, ${to}, is ${email ? "an email address" : "not one"}. Make the two match`);
-    }
+    const number = /^hubspot-(?:create|update|lookup)-object$/.test(action) && field === "hubspot_owner_id" ? "a HubSpot owner is a number. Find it by email with hubspot-find-owner"
+      : action === "outreach-create-task" && (input === "subject_id" || input === "owner_id") ? "Outreach takes its own number here. Find it with Lookup Prospect or Lookup Mailbox by Email Address" : "";
+    if (number && (isEmail(value) || /^00[1356QT](?:[A-Za-z0-9]{12}|[A-Za-z0-9]{15})$/.test(value))) say(input, value, number, !isNumber(value));
+    else if (number && saysEmail(value)) say(input, value, number, false);
+  }
+  if (action === "slack-send-message-to-dm") {
+    const by = inputs.find(([k]) => k === "recipientType")?.[1];
+    const to = inputs.find(([k]) => k === "recipient")?.[1] ?? "";
+    const wantsEmail = by !== undefined && /^email$/i.test(by);
+    const wantsId = by !== undefined && /^(?:slack[ _-]?)?(?:user[ _-]?)?id$/i.test(by);
+    if (!mentions(n.text, "recipientType")) say("recipientType", "nothing", "Clay needs one: email, with the person's address as the recipient", false);
+    else if (wantsEmail && isSlackId(to)) say("recipientType", by, `but its recipient, ${to}, is a Slack user ID. Make the two match`, true);
+    else if (wantsId && isEmail(to)) say("recipientType", by, `but its recipient, ${to}, is an email address. Make the two match`, true);
+    else if (wantsId && saysEmail(to)) say("recipientType", by, `but its recipient, ${to}, sounds like an email address`, false);
   }
   return out;
 }
 
+// ── Gate A ──
+
 export interface PlanQueryNotes {
-  /** Fields and values of a query that Research didn't confirm for this client. */
+  /** Fields and values of a query that nothing confirmed for this client's Salesforce. */
   guesses?: string;
   /** Simulated Clay only: what it can't answer, so Build can't test it. */
   notSimulated?: string;
-  /** Lookups whose query the plan doesn't write out. */
-  unwritten?: string;
+  /** Queries, and parts of them, that no rule here looked at. */
+  unchecked?: string;
+  /** Values a step puts into a query with no word on escaping them, or on an empty one. */
+  values?: string;
+  /** What may be wrong but isn't certain to be. */
+  suspects?: string;
 }
 
-/** What Gate A says about a plan's queries: one line each, and nothing when there is nothing to say. Never a plan error. */
-export function planQueryNotes(dir: string, clay: "live" | "twin"): PlanQueryNotes {
+/**
+ * What Gate A says about a plan's queries: one line each, and nothing when there is nothing to say. Never a plan error.
+ * `simulatedReads`: Research read simulated Clay, whose Salesforce is made up, so nothing it read there confirms anything.
+ */
+export function planQueryNotes(dir: string, clay: "live" | "twin", simulatedReads = clay === "twin"): PlanQueryNotes {
   const nodes = primitiveNodes(read(dir, "plan.md"));
   const { written, unwritten } = queriesOf(nodes);
-  const known = confirmations(dir);
+  const known = confirmations(dir, simulatedReads);
   const guesses = new Map<string, string>();
   const gaps = new Set<string>();
-  for (const q of written) {
-    if (q.parsed instanceof SoqlUnwritten) unwritten.push(q.node);
-    if (q.parsed instanceof Error) continue;
-    for (const what of guessesOf(q.parsed, known)) guesses.set(what, guesses.get(what) ?? q.name);
-    if (clay === "twin") for (const gap of simulatedSoqlGaps(q.parsed)) gaps.add(`${gap}, in ${q.name}`);
-  }
-  if (clay === "twin") for (const n of nodes) for (const gap of simulatedLookupGap(n.text, inputsOf(n).filter(([, v]) => !filledIn(v)))) gaps.add(`${gap}, in ${nameOf(n) || label(n)}`);
   const names = [...new Set(unwritten.map((n) => nameOf(n) || label(n)))];
+  const unchecked = new Set(names.length ? [`the quer${names.length > 1 ? "ies" : "y"} of ${names.join(", ")}, which the plan doesn't write out`] : []);
+  const suspects = new Set<string>();
+  const unescaped = new Set<string>();
+  const empty = new Set<string>();
+  for (const q of written) {
+    const own = isLookup(q.node);
+    // A code step's SELECT counts only when it reads an object Salesforce has.
+    if (!own && !publishedObject(q.parsed.object) && !/__c$/i.test(q.parsed.object)) continue;
+    if (!q.certain) for (const e of soqlProblems(q.parsed)) suspects.add(`${e.message}, in ${q.name}`);
+    for (const what of soqlDoubts(q.parsed)) unchecked.add(`${what}, in ${q.name}`);
+    for (const one of withSubqueries(q.parsed)) for (const what of guessesOf(one, known)) guesses.set(what, guesses.get(what) ?? q.name);
+    if (clay === "twin" && !soqlProblems(q.parsed).length) for (const gap of simulatedSoqlGaps(q.parsed)) if (!soqlDoubts(q.parsed).some((d) => gap.startsWith(d))) gaps.add(`${gap}, in ${q.name}`);
+    for (const { text, isId } of quotedValues(q.parsed)) for (const n of holesIn(text)) {
+      const name = q.filled[n] ?? "";
+      const what = `${name ? `{{${name}}}` : "a value"} (${q.name})`;
+      if (!isId && !isEscaped(nodes, name)) unescaped.add(what);
+      if (!saysEmpty(nodes, q.node, name)) empty.add(what);
+    }
+  }
+  for (const n of nodes) {
+    if (clay === "twin") for (const gap of simulatedLookupGap(n.text, inputsOf(n).filter(([, v]) => !/[${}<>]/.test(v)))) gaps.add(`${gap}, in ${nameOf(n) || label(n)}`);
+    for (const x of inputFindings(n)) if (!x.certain) suspects.add(`${nameOf(n) || label(n)} sets ${x.input} to ${x.value}, and ${x.why}`);
+  }
+  const all = (x: Iterable<string>) => [...x].join("; ");
+  const values = [
+    ...(unescaped.size ? [`nothing says ${all(unescaped)} is escaped, so an apostrophe or a backslash in it can break the query or change what it finds`] : []),
+    ...(empty.size ? [`nothing says what happens when ${all(empty)} is empty`] : []),
+  ];
   return {
-    ...(guesses.size ? { guesses: `Guess: Research didn't confirm for this client's Salesforce ${[...guesses].map(([what, step]) => `${what} (${step})`).join("; ")}. If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce` } : {}),
-    ...(gaps.size ? { notSimulated: `Simulated Clay can't answer ${[...gaps].join("; ")}. Real Clay can, but Build here will stop on it: reject to Plan for another form, or run this play on live Clay` } : {}),
-    ...(names.length ? { unwritten: `Salesforce queries the plan doesn't write out, so nothing checked them: ${names.join(", ")}` } : {}),
+    ...(guesses.size ? { guesses: `Guess: nothing confirms for this client's Salesforce ${[...guesses].map(([what, step]) => `${what} (${step})`).join("; ")}. If it differs, the lookup finds nothing or fails: check it with whoever runs their Salesforce` } : {}),
+    ...(gaps.size ? { notSimulated: `Simulated Clay can't answer ${all(gaps)}. Real Clay can, but Build here will stop on it: reject to Plan for another form, or run this play on live Clay` } : {}),
+    ...(unchecked.size ? { unchecked: `Not checked in the plan's Salesforce queries: ${all(unchecked)}` } : {}),
+    ...(values.length ? { values: `Values put into a Salesforce query: ${values.join(". And ")}` } : {}),
+    ...(suspects.size ? { suspects: `May not work, and Build will show it: ${all(suspects)}` } : {}),
   };
 }
 
@@ -174,46 +288,90 @@ This factory runs on simulated Clay, whose Salesforce answers only part of what 
 
 - It answers SELECT with plain and related fields, WHERE with =, !=, <, >, LIKE, IN, NOT IN, AND, OR, NOT and brackets, dates and date literals, ORDER BY, LIMIT and OFFSET. It does not answer COUNT() or any other function, GROUP BY, a subquery, TYPEOF, a fiscal date literal, LAST_N_YEARS, or ORDER BY on a picklist: sort, count and group in a code step.
 - It holds these objects and fields: ${simulatedObjects()}. Owner, Account and RecordType can be followed.
+- Its records are made up. What a lookup returns here never confirms a field, a stage or a record type of the client's own Salesforce.
 `;
 
-/** What the verified requirements and the person's own answers say, one text each. */
-function confirmations(dir: string): string[] {
-  const verified = (loadRequirements(dir)?.requirements ?? []).filter((r) => r.status === "verified").map((r) => `${r.need}\n${r.answer}\n${r.evidence}`);
-  let asked: string[] = [];
+/** The quoted values of a query and of those inside it, and whether each is for an ID. An empty number or date fails the query; an empty text can match every record. */
+function quotedValues(q: SoqlQuery): { text: string; isId: boolean }[] {
+  return withSubqueries(q).flatMap((one) => soqlTests(one.where).flatMap((t) => {
+    const type = one.object ? resolveField(one.object, t.field).type : null;
+    return t.values.flatMap((v) => (v.kind === "text" ? [{ text: v.text, isId: type === "id" || type === "ref" }] : []));
+  }));
+}
+
+const withoutQueries = (text: string) => spans(text).filter((s) => isQuery(s.text)).reduce((out, s) => out.replace(s.text, ""), text);
+/**
+ * The one form a planner is told to use: a code step makes `<name>_soql` with both characters escaped, and says so. A
+ * name alone proves nothing, and neither does a step that escapes something else.
+ */
+const isEscaped = (nodes: PlanNode[], name: string): boolean =>
+  /_soql$/i.test(name) && nodes.some((n) => /^\W*code\b/i.test(n.text) && mentions(/outputs?:([\s\S]*)$/i.exec(n.text)?.[1] ?? "", name) && /\bescap(?:es?|ed|ing)\b/i.test(n.text) && !/\b(?:not|never|no|without|isn't|doesn't)\b[^.;\n]{0,20}\bescap/i.test(n.text));
+
+const EMPTY = /\b(?:blank|empty|missing|null|absent|unsafe|unusable|not found|nothing found|without an?|no (?:value|domain|email|id|owner|account|match)|has (?:a|an|no) (?:value|domain|email|id|owner))\b/i;
+/** Something in the lookup itself says when it runs, or a sentence about this value says what an empty one does. */
+const saysEmpty = (nodes: PlanNode[], own: PlanNode, name: string): boolean => {
+  const sentences = (n: PlanNode) => withoutQueries(n.text).split(/[;\n]|\.\s/);
+  return sentences(own).some((s) => EMPTY.test(s) || /\b(?:runs?|only|skip(?:s|ped)?)\b.*\b(?:when|if|after|exactly one)\b/i.test(s)) || !!name && nodes.some((n) => n !== own && mentions(n.text, name) && sentences(n).some((s) => EMPTY.test(s) && (mentions(s, name) || mentions(s, name.replace(/_soql$/i, "")))));
+};
+
+/** One thing the play knows. `says` is what may give the value, and `about` the text that must name Salesforce's field. */
+interface Known {
+  says: string;
+  about: string;
+  /** Lists the connected Salesforce's fields, so it confirms a field but no value. */
+  fieldsOnly?: true;
+}
+/** An answer with one of these may be saying the opposite, or that the person isn't sure. */
+const IN_DOUBT = /\?|\b(?:no|not|never|isn't|aren't|wasn't|don't|doesn't|didn't|won't|can't|cannot|unsure|unknown|unclear|maybe|perhaps|probably|possibly|might|may|think|guess|assum\w*|wrong|used to|formerly|previously|old|instead|except)\b/i;
+const isRead = /\bsalesforce-lookup-[\w-]+|\bsoql\b|\bselect\b[\s\S]+\bfrom\b/i;
+
+/** What confirms something about the client's own Salesforce: a person's answer that gives it, or a read of Salesforce. In doubt, neither. */
+function confirmations(dir: string, simulatedReads: boolean): Known[] {
+  const out: Known[] = [];
+  if (!simulatedReads) for (const r of loadRequirements(dir)?.requirements ?? []) {
+    // Another play's reads may have been simulated, and this one can't tell.
+    if (r.status !== "verified" || r.source === "precedent" || r.source === "none" || /simulat|\btwin\b|[0-9A-Z]{3}SIM\d/i.test(`${r.answer} ${r.evidence}`)) continue;
+    const lists = /dynamic-fields/i.test(r.evidence) && /salesforce|\b(?:create|update|upsert)-object\b|object_fields|d0c0a70d/i.test(r.evidence);
+    if ((!isRead.test(r.evidence) && !lists) || IN_DOUBT.test(r.answer.replace(/[‘’]/g, "'"))) continue;
+    out.push({ says: `${r.answer}\n${r.evidence}`, about: `${r.need}\n${r.answer}\n${r.evidence}`, ...(isRead.test(r.evidence) ? {} : { fieldsOnly: true }) });
+  }
   try {
     const file = QuestionsFile.safeParse(JSON.parse(read(dir, "questions.json") || "null"));
-    asked = file.success ? file.data.questions.filter((x) => x.answeredBy === "human").map((x) => `${x.question}\n${x.answer ?? ""}`) : [];
+    // The question's own words are the agent's: only the answer can give a value.
+    if (file.success) for (const x of file.data.questions) if (x.answeredBy === "human" && x.answer && !IN_DOUBT.test(x.answer.replace(/[‘’]/g, "'"))) out.push({ says: x.answer, about: `${x.question}\n${x.answer}` });
   } catch {
     // A questions.json that can't be read confirms nothing, and Clarify's own check reports it.
   }
-  return [...verified, ...asked];
+  return out;
 }
 
-function guessesOf(q: SoqlQuery, known: string[]): string[] {
+function guessesOf(q: SoqlQuery, known: Known[]): string[] {
   const out: string[] = [];
+  if (!q.object) return out;
+  const hasField = (name: string) => known.some((k) => mentions(k.says, name));
   /** A value counts only beside the Salesforce field it is for: Clay's own copy of a value names another field. */
-  const confirmed = (value: string, ...beside: string[]) => known.some((text) => mentions(text, value) && (!beside.length || beside.some((w) => mentions(text, w))));
-  if (/__\w$/.test(q.object) && !confirmed(q.object)) out.push(`the object ${q.object}`);
-  const fields = [...q.fields, ...q.orderBy.map((o) => o.field), ...soqlTests(q.where).filter((t) => !t.fn).map((t) => t.field)];
+  const hasValue = (value: string, beside: string[]) => known.some((k) => !k.fieldsOnly && mentions(k.says, value) && (!beside.length || beside.some((w) => mentions(k.about, w))));
+  if (/__\w$/.test(q.object) && !hasField(q.object)) out.push(`the object ${q.object}`);
+  const tests = soqlTests(q.where);
   const seen = new Set<string>();
-  for (const path of fields) {
+  for (const path of [...q.fields, ...q.others, ...q.orderBy.map((o) => o.field), ...tests.map((t) => t.field)]) {
     const f = resolveField(q.object, path);
     const own = f.path.at(-1)!;
     const custom = path.find((x) => /__\w+$/.test(x));
     const name = f.path.join(".");
     if (seen.has(name.toLowerCase()) || f.type) continue;
     seen.add(name.toLowerCase());
-    if (custom ? !confirmed(custom) : f.on && f.on !== "Name" && publishedObject(f.on) && !confirmed(own)) out.push(`the field ${name}${custom ? "" : `, which Salesforce's own list of ${f.on} fields doesn't have`}`);
+    if (custom ? !hasField(custom) : f.on && f.on !== "Name" && !hasField(own)) out.push(`the field ${name}${custom ? "" : `, which Salesforce's own list of ${f.on} fields doesn't have`}`);
   }
-  for (const t of soqlTests(q.where)) {
-    if (t.subquery) out.push(...guessesOf(t.subquery, known));
+  for (const t of tests) {
     if (t.fn) continue;
     const f = resolveField(q.object, t.field);
     const own = f.path.at(-1)!;
     // A list of values each client sets for itself, a record type's names, a fixed ID and the client's own fields.
-    const theirs = f.type === "id" || f.type === "ref" || ((f.type === "picklist" || f.type === "multi") && f.on !== "Name" && own !== "SobjectType") || (f.on === "RecordType" && /^(?:Developer)?Name$/.test(own)) || (!f.type && /__c$/.test(own));
+    const theirs = f.type === "id" || f.type === "ref" || ((f.type === "picklist" || f.type === "multi") && f.on !== "Name" && own !== "SobjectType") || (f.on === "RecordType" && /^(?:Developer)?Name$/.test(own)) || (!f.type && /__c$/.test(own)) || (!f.on && t.field.at(-2) === "RecordType");
     if (!theirs) continue;
-    for (const v of t.values) if (v.kind === "text" && !v.filled && v.text && !confirmed(v.text, ...(own === "Id" ? [] : f.on === "RecordType" ? ["RecordType", "record type", "DeveloperName"] : [own]))) out.push(`${f.path.join(".")} '${v.text}'`);
+    const beside = own === "Id" ? [] : f.on === "RecordType" || t.field.at(-2) === "RecordType" ? ["RecordType", "record type", "record types", "DeveloperName"] : [own];
+    for (const v of t.values) if (v.kind === "text" && !v.filled && v.text.trim() && !hasValue(v.text, beside)) out.push(`${f.path.join(".")} '${v.text}'`);
   }
   return [...new Set(out)];
 }

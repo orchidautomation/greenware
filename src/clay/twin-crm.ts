@@ -1,8 +1,8 @@
-import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, SoqlRefused, soqlTests } from "./soql.ts";
+import { parseSoql, RECORD_ID, soqlProblems, type SoqlQuery, soqlTests } from "./soql.ts";
 import { RECORD_TYPES, recordTypeId } from "./twin-record-types.ts";
 import { deals, OWNER_ID, RECORDS } from "./twin-records.ts";
 import { isObject, simulatedId } from "./twin-simulate.ts";
-import { answerSoql, named, type Row, sameId, soqlGaps } from "./twin-soql.ts";
+import { answerSoql, named, type Row, sameId, soqlAssumed, soqlGaps } from "./twin-soql.ts";
 
 /**
  * The simulated Salesforce, HubSpot and Slack behind the recorded handoff actions
@@ -112,23 +112,19 @@ function fieldOf(t: ReturnType<typeof table>, name: string): string {
 }
 
 /** What Salesforce refuses is an error of its kind; what only the simulator lacks says nothing about real Clay. */
-function soql(query: string): Record<string, unknown>[] {
-  const problem = (e: SoqlRefused) => new Refused(`${e.code}: ${e.message}. Salesforce refuses this query${e.fix ? `. Instead: ${e.fix}` : ""}`);
-  let q: SoqlQuery;
-  try {
-    q = parseSoql(query);
-  } catch (e) {
-    throw e instanceof SoqlRefused ? problem(e) : e;
-  }
-  const wrong = soqlProblems(q)[0];
-  if (wrong) throw problem(wrong);
+function soql(query: string): Answer {
+  const q = parseSoql(query);
+  const wrong = soqlProblems(q);
+  if (wrong.length) throw new Refused(`${wrong.map((e) => `${e.code}: ${e.message}${e.fix ? `. Instead: ${e.fix}` : ""}`).join("; ")}. Salesforce refuses this query, or never matches it`);
   const gaps = soqlGaps(q, TABLES);
   if (gaps.length) throw notSimulated(gaps.join("; nor "));
   for (const t of soqlTests(q.where)) {
     const [v] = t.values;
     if (t.op === "LIKE" && v?.kind === "text" && !v.text.replace(/[%_]/g, "").trim()) throw new Refused(`the SOQL query asks for ${t.field.join(".")} LIKE '${v.text}', which matches every record: the value it was built from is empty`);
   }
-  return answerSoql(q, TABLES);
+  const answer = found(answerSoql(q, TABLES), READ);
+  const assumed = [answer.assumed, soqlAssumed(q)].filter(Boolean).join(". ");
+  return assumed ? { ...answer, assumed } : answer;
 }
 
 /** What simulated Salesforce can't answer in a valid query, for the planner to know before Build does. */
@@ -299,7 +295,7 @@ function slackSend(actionKey: string, inputs: Inputs): Answer {
 export function handoffAnswer(actionKey: string, inputs: Inputs): Answer | undefined {
   try {
     switch (actionKey) {
-      case "salesforce-lookup-via-soql": return found(soql(String(inputs.soql_query)), READ);
+      case "salesforce-lookup-via-soql": return soql(String(inputs.soql_query));
       case "salesforce-lookup-record-v2": {
         const t = table(String(inputs.object_type));
         const exact = inputs.exact_match === true;

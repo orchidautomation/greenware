@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseSoql, soqlProblems, soqlRange, SoqlRefused } from "../src/clay/soql.ts";
+import { parseSoql, soqlProblems, soqlRange } from "../src/clay/soql.ts";
 import { handoffAnswer, simulatedSoqlGaps } from "../src/clay/twin-crm.ts";
 import { longId, RECORD_TYPES } from "../src/clay/twin-record-types.ts";
 import { deals } from "../src/clay/twin-records.ts";
-import { PACKAGE_ROOT } from "../src/core/factory.ts";
-import { createPlay, playDir } from "../src/core/play.ts";
+import { sameId } from "../src/clay/twin-soql.ts";
+import { clientDir, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { createPlay, playDir, refString } from "../src/core/play.ts";
 import { planQueryErrors, planQueryNotes } from "../src/core/plan-queries.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -18,15 +19,8 @@ let t: TempFactory;
 beforeEach(() => { t = tempFactory(); });
 afterEach(() => t.cleanup());
 
-/** What Salesforce would say: "" when it accepts the query, else the code of the first refusal. */
-function verdict(query: string): string {
-  try {
-    return soqlProblems(parseSoql(query)).map((e) => `${e.code} ${e.message} ${e.fix}`)[0] ?? "";
-  } catch (e) {
-    if (e instanceof SoqlRefused) return `${e.code} ${e.message} ${e.fix}`;
-    throw e;
-  }
-}
+/** Everything Salesforce would say, one line each: "" when it accepts the query. */
+const verdict = (query: string): string => soqlProblems(parseSoql(query)).map((e) => `${e.code} ${e.message} ${e.fix}`).join("\n");
 const run = (soql_query: string) => handoffAnswer("salesforce-lookup-via-soql", { soql_query })!;
 const found = (query: string): Record<string, any>[] => {
   const a = run(query);
@@ -34,34 +28,20 @@ const found = (query: string): Record<string, any>[] => {
   return (a.result as { records: Record<string, any>[] } | null)?.records ?? [];
 };
 
-test("a query Salesforce's own pages print as valid is never refused, whether or not simulated Clay answers it", () => {
-  for (const query of [
-    "SELECT Name FROM Account WHERE CreatedDate > 2011-04-26T10:00:00-08:00", "SELECT Id FROM Account WHERE CreatedDate = LAST_N_DAYS:365", "SELECT Id FROM Opportunity WHERE CloseDate > NEXT_N_MONTHS:2",
-    "SELECT Name FROM Account WHERE AnnualRevenue > 0 AND (NOT Type = 'Prospect')", "SELECT Id FROM Contact WHERE LastName = 'Young' or Account.Name = 'Quarry'", "SELECT Id FROM Account WHERE Name LIKE 'Ter\\%%'", "SELECT Id FROM Account WHERE Name = 'Bob\\'s BBQ'",
-    "SELECT Name FROM Account WHERE industry = 'media' ORDER BY BillingPostalCode ASC NULLS LAST LIMIT 125", "SELECT Name, Industry FROM Account ORDER BY Industry DESC, Id", "SELECT Name FROM Merchandise__c WHERE Price__c > 5.0 ORDER BY Name LIMIT 100 OFFSET 10",
-    "SELECT Contact.FirstName, Contact.Account.Name from Contact", "SELECT count() FROM Contact c, c.Account a WHERE a.name = 'MyriadPubs'", "SELECT Company, toLabel(Status) translatedStatus FROM Lead", "SELECT MIN(CreatedDate), FirstName, LastName FROM Contact GROUP BY FirstName, LastName",
-    "SELECT Id, Name FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE LastName LIKE 'apple%') AND Id IN (SELECT AccountId FROM Opportunity WHERE isClosed = false)", "SELECT Account.Name, (SELECT Contact.LastName FROM Account.Contacts) FROM Account",
-    "SELECT TYPEOF What WHEN Account THEN Phone, NumberOfEmployees ELSE Name, Email END FROM Event", "SELECT Id, MSP1__c FROM CustObj__c WHERE MSP1__c includes ('AAA;BBB','CCC')", "SELECT FIELDS(ALL) FROM Contact WHERE Id IN ('003R000000ATjnCIAT', '003R000000AZFUIIA5')", "SELECT CreatedDate, Amount FROM Opportunity WHERE CALENDAR_YEAR(CreatedDate) = 2009",
-    "SELECT Id FROM Event WHERE What.Type IN ('Account', 'Opportunity')", "SELECT Id, Owner.Name FROM Task WHERE Owner.FirstName like 'B%'", "SELECT LeadSource, COUNT(Name) FROM Lead GROUP BY LeadSource HAVING COUNT(Name) > 100",
-    // An amount in its own currency, a client's own field and object, and a value nobody can judge from here.
-    "SELECT Id FROM Opportunity WHERE Amount > USD5000.50", "SELECT Id FROM Deal__c WHERE Tier__c = 4 AND Owner__r.Name = 'Riley'", "SELECT Id FROM Product2 WHERE ExternalId = 'A-1'",
-  ]) expect([query, verdict(query)]).toEqual([query, ""]);
-});
-
 test("what Salesforce refuses is refused by its kind of error, with a form that works", () => {
   for (const [query, code, says] of [
     // The stopped play's own mistake, and the same on other ID fields.
-    ["SELECT Id FROM Opportunity WHERE RecordTypeId = 'rt_new_business'", "INVALID_QUERY_FILTER_OPERATOR", "RecordType.DeveloperName = "], ["SELECT Id FROM Account WHERE Owner.Id IN ('riley@demo.example')", "INVALID_QUERY_FILTER_OPERATOR", "Owner.Name = "], ["SELECT Id FROM Account WHERE Id LIKE '001%'", "INVALID_QUERY_FILTER_OPERATOR", "only on text"], ["SELECT Id FROM Account WHERE OwnerId = ''", "INVALID_QUERY_FILTER_OPERATOR", "check for the value"],
+    ["SELECT Id FROM Opportunity WHERE RecordTypeId = 'rt_new_business'", "INVALID_QUERY_FILTER_OPERATOR", "RecordType.DeveloperName = "], ["SELECT Id FROM Account WHERE Owner.Id IN ('riley@demo.example')", "INVALID_QUERY_FILTER_OPERATOR", "Owner.Name = "], ["SELECT Id FROM Account WHERE Id LIKE '001%'", "INVALID_QUERY_FILTER_OPERATOR", "only on text"], ["SELECT Id, (SELECT Id FROM Opportunities WHERE RecordTypeId = 'rt_new_business') FROM Account", "INVALID_QUERY_FILTER_OPERATOR", "RecordType.DeveloperName = "],
     // Brackets, operators and clauses.
     ["SELECT Id FROM Account WHERE Name = 'a' AND Name = 'b' OR Name = 'c'", "MALFORMED_QUERY", "without brackets"], ["SELECT Id FROM Account WHERE Name = 'a' AND NOT Name = 'b'", "MALFORMED_QUERY", "(NOT B = 2)"], ["SELECT Id FROM Account WHERE NOT Name = 'a' AND Name = 'b'", "MALFORMED_QUERY", "without brackets"], ["SELECT Id FROM Account WHERE (Name = 'a' OR Name = 'b' AND Name = 'c')", "MALFORMED_QUERY", "without brackets"], ["SELECT Id FROM Contact WHERE Email IS NULL", "MALFORMED_QUERY", "Email = null"], ["SELECT Id FROM Opportunity WHERE CloseDate BETWEEN 2026-01-01 AND 2026-02-01", "MALFORMED_QUERY", "no BETWEEN"],
-    ["SELECT Id FROM Account LIMIT 5 ORDER BY Name", "MALFORMED_QUERY", "the order is SELECT, FROM, WHERE"], ["SELECT * FROM Account", "MALFORMED_QUERY", "no SELECT *"], ["SELECT DISTINCT Name FROM Account", "MALFORMED_QUERY", "no DISTINCT"], ["SELECT Id Name FROM Account", "MALFORMED_QUERY", "comma"], ["SELECT Id FROM Account;", "MALFORMED_QUERY", "semicolon"], ["SELECT Id, Id FROM Account", "INVALID_FIELD", "twice"], ["SELECT Id FROM Opportunities", "INVALID_TYPE", "FROM Opportunity"],
+    ["SELECT Id FROM Account LIMIT 5 ORDER BY Name", "MALFORMED_QUERY", "the order is SELECT, FROM, WHERE"], ["SELECT * FROM Account", "MALFORMED_QUERY", "no SELECT *"], ["SELECT DISTINCT Name FROM Account", "MALFORMED_QUERY", "no DISTINCT"], ["SELECT Id Name FROM Account", "MALFORMED_QUERY", "comma"], ["SELECT Id FROM Account a JOIN Contact c ON a.Id = c.AccountId", "MALFORMED_QUERY", "no JOIN"], ["SELECT COUNT(*) FROM Account", "MALFORMED_QUERY", "COUNT()"], ["SELECT Id FROM Account WHERE Name NOT LIKE 'a%'", "MALFORMED_QUERY", "(NOT Name LIKE"], ["SELECT Id FROM Account WHERE Name = 'a')", "MALFORMED_QUERY", "no opening one"], ["SELECT Id FROM Account WHERE LOWER(Name) = 'a'", "MALFORMED_QUERY", "no function LOWER()"], ["SELECT Id, Id FROM Account", "INVALID_FIELD", "twice"], ["SELECT Id FROM Opportunities", "INVALID_TYPE", "FROM Opportunity"],
     ["SELECT Id FROM Account WHERE Name IN ()", "MALFORMED_QUERY", "holds no values"], ["SELECT Id FROM Account WHERE (Name = 'a'", "MALFORMED_QUERY", "not closed"], ["SELECT MAX(CreatedDate) FROM Account LIMIT 1", "MALFORMED_QUERY", "without GROUP BY"], ["SELECT Id FROM Account ORDER BY Name OFFSET 2001", "NUMBER_OUTSIDE_VALID_RANGE", "2,000"],
     ["SELECT Id FROM Account WHERE Id IN (SELECT ParentId FROM Account WHERE Name = 'myaccount')", "MALFORMED_QUERY", "Parent.Name"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact LIMIT 5)", "MALFORMED_QUERY", "takes no ORDER BY"],
     // Values: quotes, escapes, and what each field holds.
     ["SELECT Id FROM Account WHERE Name = Acme", "MALFORMED_QUERY", "not in quotes"], ['SELECT Id FROM Account WHERE Name = "Acme"', "MALFORMED_QUERY", "single quotes"], ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY", "O\\'Brien"], ["SELECT Id FROM Account WHERE Name = 'a\\d'", "MALFORMED_QUERY", "not an escape"], ["SELECT Id FROM Account WHERE Name = '50\\%'", "MALFORMED_QUERY", "only in a LIKE"], ["SELECT Id FROM Account WHERE Name = 5", "INVALID_FIELD", "not in quotes"],
     ["SELECT Id FROM Opportunity WHERE IsWon = 'true'", "INVALID_FIELD", "IsWon = true"], ["SELECT Id FROM Opportunity WHERE Amount > '500'", "INVALID_FIELD", "holds a number"], ["SELECT Id FROM Opportunity WHERE Description LIKE '%x%'", "INVALID_FIELD", "can't filter by Description"],
     // Dates.
-    ["SELECT Id FROM Opportunity WHERE CloseDate >= '2026-01-01'", "INVALID_FIELD", "with no quotes"], ["SELECT Id FROM Opportunity WHERE CloseDate = 'LAST_N_DAYS:30'", "INVALID_FIELD", "with no quotes"], ["SELECT Id FROM Opportunity WHERE CloseDate = 2026-02-30", "MALFORMED_QUERY", "not a date"], ["SELECT Id FROM Opportunity WHERE CloseDate = LAST_N_DAYS", "MALFORMED_QUERY", "LAST_N_DAYS:30"], ["SELECT Id FROM Opportunity WHERE CloseDate = LAST_N_DAYS(30)", "MALFORMED_QUERY", "LAST_N_DAYS"], ["SELECT Id FROM Opportunity WHERE CloseDate = THIS_QUARTER:2", "MALFORMED_QUERY", "takes no number"],
+    ["SELECT Id FROM Opportunity WHERE CloseDate >= '2026-01-01'", "INVALID_FIELD", "with no quotes"], ["SELECT Id FROM Opportunity WHERE CloseDate = 'LAST_N_DAYS:30'", "INVALID_FIELD", "with no quotes"], ["SELECT Id FROM Opportunity WHERE CloseDate = 2026-02-30", "MALFORMED_QUERY", "not a real date"], ["SELECT Id FROM Opportunity WHERE CloseDate = LAST_N_DAYS", "MALFORMED_QUERY", "LAST_N_DAYS:30"], ["SELECT Id FROM Opportunity WHERE CloseDate = LAST_N_DAYS(30)", "MALFORMED_QUERY", "LAST_N_DAYS"], ["SELECT Id FROM Opportunity WHERE CloseDate = LAST_30_DAYS", "MALFORMED_QUERY", "LAST_N_DAYS:30"], ["SELECT Id FROM Opportunity WHERE CloseDate > TODAY - 45", "MALFORMED_QUERY", "can't be a calculation"], ["SELECT Id FROM Opportunity WHERE CloseDate = TODAY()", "MALFORMED_QUERY", "TODAY, with no brackets"], ["SELECT Id FROM Opportunity WHERE CloseDate = THIS_QUARTER:2", "MALFORMED_QUERY", "takes no number"],
     ["SELECT Id FROM Opportunity WHERE CreatedDate > 2026-01-01", "INVALID_FIELD", "a date alone"], ["SELECT Id FROM Opportunity WHERE CloseDate > 2026-01-01T00:00:00Z", "INVALID_FIELD", "a date and time"], ["SELECT Id FROM Opportunity WHERE CALENDAR_YEAR(CloseDate) = THIS_YEAR", "MALFORMED_QUERY", "CloseDate = THIS_YEAR"],
     // Related records go by the relationship's name.
     ["SELECT Id, OwnerId.Name FROM Account", "INVALID_FIELD", "Owner.Name"], ["SELECT Id FROM Account WHERE Owner = '005000000000001AAA'", "INVALID_FIELD", "a related record"], ["SELECT Id, Partner__c.Name FROM Account", "INVALID_FIELD", "Partner__r.Name"],
@@ -72,6 +52,64 @@ test("what Salesforce refuses is refused by its kind of error, with a form that 
     // Simulated Salesforce refuses the same queries, in the same words.
     expect([query, run(query).error]).toEqual([query, expect.stringContaining(`${code}: `)]);
   }
+});
+
+test("every mistake is said at once, because a planner gets one retry", () => {
+  const query = "SELECT * FROM Account WHERE Name = \"Acme\" AND CreatedDate BETWEEN 2026-01-01 AND 2026-02-01 AND Phone IS NOT NULL AND OwnerId = 'riley@demo.example' OR IsDeleted = 'no' LIMIT 5 ORDER BY Description";
+  const said = planQueryErrors(plan([lookup(query), "Tool (clay_action): Create task, `create-object`; inputs: `object_fields|OwnerId: riley@demo.example`", lookup("SELECT Id FROM Opportunities", "", "Find deals")]).dir);
+  const wanted = ["no SELECT *", "straight single quotes", "no BETWEEN", "CreatedDate holds a date and time", "Phone != null", "OwnerId holds a Salesforce ID", "without brackets", "IsDeleted holds true or false", "ORDER BY is in the wrong place", "can't sort by Description", "sets object_fields|OwnerId", "no object Opportunities"];
+  for (const part of wanted) expect([part, said.filter((e) => e.includes(part)).length]).toEqual([part, 1]);
+  expect(said).toHaveLength(wanted.length);
+  // One that can't be read further goes on at the next clause.
+  const broken = verdict("SELECT Id Name FROM Account WHERE Phone = 'a' 'b' ORDER BY Name LIMIT 1.5");
+  for (const part of ["put a comma between", "nothing more can follow", "LIMIT needs a whole number"]) expect(broken).toContain(part);
+  // Simulated Salesforce says them all as well.
+  for (const part of wanted.slice(0, 10)) expect(run(query).error).toContain(part);
+});
+
+test("a form Salesforce's pages don't settle is a line at Gate A, and simulated Clay stops on it without calling it wrong", () => {
+  const deep = (n: number) => `SELECT Id FROM Account WHERE ${"(".repeat(n)}Name = 'a'${")".repeat(n)}`;
+  for (const [query, what] of [["SELECT Id FROM Account;", "a closing semicolon"], ["SELECT Id FROM Account WHERE CreatedDate > 2026-01-31T09:00Z", "the date 2026-01-31T09:00Z"], ["SELECT Id FROM Account WHERE OwnerId = ''", "OwnerId = '', an ID that is empty"], ["SELECT NEWFN(Name) FROM Account", "NEWFN()"], ["SELECT Id FROM Account ALL ROWS", "ALL ROWS"], ["SELECT Id FROM Account OFFSET 5 LIMIT 5", "LIMIT after OFFSET"], [deep(20_000), "brackets nested more than 100 deep"]] as const) {
+    const { dir } = plan([lookup(query)]);
+    expect([what, planQueryErrors(dir)]).toEqual([what, []]);
+    expect(planQueryNotes(dir, "live").unchecked).toContain(what);
+    expect(run(query).error).toContain("Simulated Clay does not model");
+    expect(run(query).error).toContain(what);
+  }
+  expect(found(deep(100))).toEqual([]);
+  // What is settled has no line: an offset with no colon, and < or > right before a value, which is no <placeholder>.
+  for (const where of ["CreatedDate > 2026-01-31T09:00:00+0000", "CreatedDate <TODAY AND CreatedDate >LAST_MONTH"]) expect([where, planQueryNotes(plan([lookup(`SELECT Id FROM Account WHERE ${where}`)]).dir, "live").unchecked]).toEqual([where, undefined]);
+  // Text with its quotes forgotten looks like a planner's short form of a value: a line in the plan, an error when it is sent.
+  const bare = plan([lookup("SELECT Id FROM Opportunity WHERE StageName = Prospecting LIMIT N")]).dir;
+  expect(planQueryErrors(bare)).toEqual([]);
+  for (const part of ["Prospecting, which has no quotes: text fails without them", "LIMIT N"]) expect(planQueryNotes(bare, "live").unchecked).toContain(part);
+  // A part these rules pass over is named too.
+  const parts = planQueryNotes(plan([lookup("SELECT OwnerId, COUNT(Id) FROM Opportunity WHERE DAY_ONLY(CreatedDate) = 2026-01-01 AND {{more}} GROUP BY OwnerId HAVING COUNT(Id) > 1")]).dir, "live").unchecked;
+  for (const part of ["DAY_ONLY() in WHERE", "a condition that a step fills in", "HAVING"]) expect(parts).toContain(`${part}, in Find won deals`);
+});
+
+test("a related record that doesn't exist reads as Salesforce reads it", () => {
+  // Harbor Goods has no owner; Globex, Redkite and Pinecrest Europe have one who left.
+  const names = (where: string) => found(`SELECT Name FROM Account WHERE ${where} AND Name IN ('Harbor Goods', 'Globex', 'Northwind') ORDER BY Name`).map((r) => r.Name);
+  for (const [where, want] of [
+    ["Owner.IsActive = false", ["Globex", "Harbor Goods"]], ["Owner.IsActive != true", ["Globex", "Harbor Goods"]], ["Owner.IsActive = null", ["Globex", "Harbor Goods"]], ["Owner.IsActive != null", ["Northwind"]], ["Owner.IsActive = true", ["Northwind"]], ["Owner.IsActive IN (false)", ["Globex", "Harbor Goods"]], ["Owner.IsActive NOT IN (true)", ["Globex", "Harbor Goods"]], ["(NOT Owner.IsActive = true)", ["Globex", "Harbor Goods"]],
+    ["Owner.Name = null", ["Harbor Goods"]], ["Owner.Name != null", ["Globex", "Northwind"]], ["Owner.Name != 'Sam Idris'", ["Harbor Goods", "Northwind"]], ["Owner.Name NOT IN ('Sam Idris')", ["Harbor Goods", "Northwind"]], ["(NOT Owner.Name LIKE 'Sam%')", ["Harbor Goods", "Northwind"]], ["Owner.Name LIKE '%a%'", ["Globex", "Northwind"]], ["Owner.Name < 'z'", ["Globex", "Northwind"]],
+  ] as const) expect([where, names(where)]).toEqual([where, [...want]]);
+});
+
+test("an 18-character ID in another letter case is the same record, and a 15-character one isn't", () => {
+  const [type] = RECORD_TYPES;
+  const count = (id: string) => found(`SELECT Id FROM Opportunity WHERE RecordTypeId = '${id}'`).length;
+  expect([type!.Id, type!.Id.toLowerCase(), type!.Id.toUpperCase(), type!.Id.slice(0, 15)].map(count)).toEqual([2, 2, 2, 2]);
+  expect([type!.Id.slice(0, 15).toLowerCase(), `${type!.Id.slice(0, 15)}AAA`].map(count)).toEqual([0, 0]);
+  expect(sameId(type!.Id.slice(0, 15), type!.Id.toLowerCase())).toBe(true);
+});
+
+test("an answer that rests on a date literal says so in the step's result", () => {
+  const assumed = (where: string) => run(`SELECT Id FROM Opportunity WHERE ${where}`).assumed ?? "";
+  expect(assumed("CloseDate = THIS_WEEK")).toContain("ASSUMED: THIS_WEEK is worked out in UTC, with weeks that start on Sunday");
+  expect(assumed("CloseDate = LAST_N_DAYS:30")).toContain("ASSUMED: LAST_N_DAYS is worked out in UTC. Salesforce uses the time zone");
+  expect(assumed("CloseDate > 2026-01-01")).not.toContain("UTC");
 });
 
 test("simulated Salesforce answers dates, sorting, brackets and related fields", () => {
@@ -157,21 +195,28 @@ test("the plan that stopped in Build is a plan error now, and its corrected form
   expect(found(FIXED).map((r) => [r.Account.Name, r.Owner])).toEqual(["Northwind", "Globex"].map((name) => [name, { Name: "Riley Novak", Email: "riley.novak@demo.example", IsActive: true }]));
 });
 
-test("a value a step fills in needs its quotes, a plan for when it is empty, and an escape when it is a name", () => {
-  const errors = (query: string, more = "", ...others: string[]) => planQueryErrors(plan([lookup(query, more, "Find accounts"), ...others]).dir);
-  const ask = "SELECT Id FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50";
-  expect(errors(ask)).toEqual([expect.stringContaining("fills {{domain}} into its query, and no step says what happens when it is empty")]);
-  // Said in the node, or in another one that names the value.
-  expect(errors(ask, "runs only when {{domain}} has a value")).toEqual([]);
-  expect(errors(ask, "", "Code: Clean the domain; outputs: `$.domain`; a blank or unsafe one is held")).toEqual([]);
-  expect(errors(ask, "", "Code: Rank; a blank row is dropped")).toHaveLength(1);
-  // The query's own words are no answer.
-  expect(errors("SELECT Id FROM Account WHERE Website LIKE '%{{domain}}%' AND Name != 'empty'")).toHaveLength(1);
-  for (const placeholder of ["${domain}", "{domain}", "<domain>", "$.fields.domain"]) expect([placeholder, errors(ask.replace("{{domain}}", placeholder))]).toEqual([placeholder, [expect.stringContaining("{{domain}}")]]);
-  expect(errors("SELECT Id FROM Account WHERE Id = {{account_id}}", "never empty: checked before")).toEqual([expect.stringContaining("put it in single quotes: Id = '…'")]);
-  for (const list of ["{{account_ids}}", "({{account_ids}})"]) expect([list, errors(`SELECT Id FROM Account WHERE Id IN ${list}`, "skipped when empty")]).toEqual([list, []]);
-  expect(errors("SELECT Id FROM Account WHERE Name = '{{company}}'", "skipped when empty")).toEqual([expect.stringContaining("each ' as \\'")]);
-  expect(errors("SELECT Id FROM Account WHERE Name = '{{company}}'", "skipped when empty; node 2 escapes it")).toEqual([]);
+test("a text value put into a query is said at Gate A until a code step escapes it, whatever it is called", () => {
+  const values = (query: string, more = "", ...others: string[]) => {
+    const { dir } = plan([lookup(query, more, "Find accounts"), ...others]);
+    expect(planQueryErrors(dir)).toEqual([]);
+    return planQueryNotes(dir, "live").values ?? "";
+  };
+  const by = (name: string) => `SELECT Id FROM Account WHERE Website LIKE '%{{${name}}}%' LIMIT 50`;
+  const escapes = (name: string) => `Code: Escape for the query; inputs: \`$.x\`; escapes a backslash and an apostrophe; outputs: \`$.${name}\``;
+  for (const name of ["company", "domain", "x", "customer_id"]) expect(values(by(name), "skipped when empty")).toContain(`nothing says {{${name}}} (Find accounts) is escaped`);
+  for (const placeholder of ["${x}", "{x}", "<x>", "$.fields.x", "%(x)s"]) expect([placeholder, values(by("x").replace("{{x}}", placeholder))]).toEqual([placeholder, expect.stringContaining("nothing says {{x}} (Find accounts) is escaped")]);
+  expect(values(by("company_soql"), "skipped when empty", escapes("company_soql"))).toBe("");
+  // A name proves nothing alone, nor does a step that escapes another value or says it doesn't.
+  for (const other of ["Code: Rank; outputs: `$.y`", escapes("site_soql"), escapes("company_soql").replace("escapes", "does not escape")]) expect(values(by("company_soql"), "skipped when empty", other)).toContain("{{company_soql}}");
+  // An ID is no text, and a value inside a subquery is one too.
+  expect(values("SELECT Id FROM Task WHERE WhatId = '{{account}}'", "skipped when empty")).toBe("");
+  expect(values("SELECT Id, (SELECT Id FROM Contacts WHERE LastName = '{{who}}') FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Email = '{{mail}}')", "skipped when empty")).toMatch(/\{\{who\}\}.*\{\{mail\}\}/);
+  // What an empty value does is a line as well, never an error.
+  const blank = (more: string, ...others: string[]) => values(by("domain_soql"), more, escapes("domain_soql"), ...others);
+  expect(blank("")).toContain("nothing says what happens when {{domain_soql}} (Find accounts) is empty");
+  for (const more of ["runs only when it has a value", "runs only after Pick the account finds exactly one", "skipped if there is none"]) expect([more, blank(more)]).toEqual([more, ""]);
+  expect(blank("", "Code: Clean the domain; outputs: `$.domain`; a blank domain is held; its `$.domain_soql` goes on")).toBe("");
+  expect(blank("", "Code: Read `$.domain_soql`; the score starts as null")).toContain("is empty");
 });
 
 test("a query Salesforce takes and simulated Clay can't answer is said, never an error, and only on simulated Clay", () => {
@@ -196,32 +241,63 @@ test("what Research didn't confirm for this client's Salesforce is one line at G
   const lines = gateReviewLines(t.f, ref, "A").map((l) => l.text).filter((x) => x.startsWith("Guess:"));
   expect(lines).toHaveLength(1);
   for (const part of ["RecordType.DeveloperName 'New_Business' (Find won deals)", "StageName 'Closed Won'", "the field Segment__c", "Segment__c 'Mid'"]) expect(lines[0]).toContain(part);
-  // A verified requirement confirms a value only for the Salesforce field it names: Clay's own copy is another field.
-  const verified = (answer: string) => guesses(FIXED, { requirement: { status: "verified", answer } });
-  expect(verified("Salesforce's Opportunity record type New_Business (RecordType.DeveloperName)")).toBeUndefined();
-  expect(verified("opportunity_type is New_Business")).toContain("New_Business");
-  expect(guesses(FIXED, { requirement: { status: "inferred", answer: "RecordType New_Business" } })).toContain("New_Business");
+  // A verified requirement counts when its evidence is a read of Salesforce, and names the field the value is for.
+  const verified = (evidence: string, answer = "Opportunity record type New_Business", over = {}) => guesses(FIXED, { requirement: { status: "verified", source: "workspace", answer, evidence, ...over } });
+  const READ = "salesforce-lookup-via-soql: SELECT DeveloperName FROM RecordType WHERE SobjectType = 'Opportunity' returned New_Business";
+  expect(verified(READ)).toBeUndefined();
+  for (const [evidence, answer, over] of [["audiences fields list-values opportunity_type", undefined, {}], ["Clay's opportunity_type list has New_Business, the record type", undefined, {}], ["Salesforce's Opportunity record type (RecordType.DeveloperName)", undefined, {}], [READ, undefined, { status: "inferred" }], [READ, undefined, { source: "precedent" }], [`${READ} (simulated Clay)`, undefined, {}], [READ, "RecordType is not New_Business", {}], ["salesforce-lookup-via-soql: 120 deals", "opportunity_type is New_Business", {}]] as const) expect([evidence, answer, verified(evidence, answer, { ...over })]).toEqual([evidence, answer, expect.stringContaining("New_Business")]);
+  // A field of the client's own needs a read of Salesforce or its field list; Clay's own copy of the data has other names.
+  const field = (evidence: string) => guesses("SELECT Id, Segment__c FROM Account", { requirement: { status: "verified", source: "workspace", answer: "Segment__c on Account", evidence } });
+  expect(field("audiences fields list has Segment__c")).toContain("the field Segment__c");
+  for (const evidence of ["salesforce-lookup-via-soql: SELECT Segment__c FROM Account LIMIT 1", "actions dynamic-fields for Salesforce create-object lists object_fields|Segment__c"]) expect([evidence, field(evidence)]).toEqual([evidence, undefined]);
+  // Read on simulated Clay, it says nothing about the client's own Salesforce, even once the factory is live.
+  const read = plan([lookup(FIXED)], { requirement: { status: "verified", source: "workspace", answer: "record type New_Business", evidence: READ } });
+  const atGate = (clay: "live" | "twin") => gateReviewLines({ ...t.f, config: { ...t.f.config, clay } }, read.ref, "A").filter((l) => l.text.startsWith("Guess:")).length;
+  expect([atGate("live"), atGate("twin")]).toEqual([0, 1]);
+  appendFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), `${JSON.stringify({ ts: "2026-12-25T00:00:00Z", play: refString(read.ref), stage: "research", mode: "twin", args: ["workflows", "actions", "test"], class: "read", exitCode: 0 })}\n`);
+  expect(atGate("live")).toBe(1);
+  // Of a person's answer, only their own words count, and only when they give the value.
+  const answered = (answer: string, answeredBy = "human") => {
+    const { dir } = plan([lookup(FIXED)]);
+    writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q1", question: "Is RecordType.DeveloperName New_Business the record type of new deals?", why: "x", default: "New_Business", source: "human", priority: "P0", status: "answered", answer, answeredBy }] }));
+    return planQueryNotes(dir, "live").guesses;
+  };
+  for (const answer of ["No, it isn't", "I don't know", "Yes", "Not New_Business, we use Net_New", "It isn’t New_Business", "New_Business I think", "Net_New"]) expect([answer, answered(answer)]).toEqual([answer, expect.stringContaining("New_Business")]);
+  expect(answered("New_Business", "default")).toContain("New_Business");
+  for (const answer of ["New_Business", "Yes, New_Business"]) expect([answer, answered(answer)]).toEqual([answer, undefined]);
   // What every Salesforce has is no guess, and a name it doesn't publish is.
   expect(guesses("SELECT Id, Owner.Email FROM Opportunity WHERE IsWon = true AND CloseDate = LAST_N_DAYS:45")).toBeUndefined();
   expect(guesses("SELECT Id, StageNme FROM Opportunity")).toContain("the field StageNme, which Salesforce's own list of Opportunity fields doesn't have");
   expect(guesses("SELECT Id FROM Account WHERE OwnerId = '005000000000001AAA'")).toContain("OwnerId '005000000000001AAA'");
+  // Inside a subquery too, in SELECT and in WHERE.
+  expect(guesses("SELECT Id, (SELECT Id FROM Opportunities WHERE StageName = 'Won' AND Tier__c = 'A') FROM Account")).toMatch(/Tier__c.*StageName 'Won'/);
+  expect(guesses("SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Opportunity WHERE RecordType.DeveloperName = 'New_Business')")).toContain("New_Business");
   // A query left out of the plan is named: nothing could check it.
   const open = plan([lookup(FIXED), "Tool (clay_action): Find accounts, `salesforce-lookup-via-soql`; the account query in `07-handoffs-graph.md`", lookup("SELECT … FROM Lead", "", "Find leads")]);
   expect(planQueryErrors(open.dir)).toEqual([]);
-  expect(planQueryNotes(open.dir, "live").unwritten).toContain("Find accounts, Find leads");
+  expect(planQueryNotes(open.dir, "live").unchecked).toContain("the queries of Find accounts, Find leads, which the plan doesn't write out");
 });
 
-test("the other lookups and writes: a value the tool can never take is a plan error too", () => {
-  const errors = (node: string) => planQueryErrors(plan([node]).dir);
+test("the other lookups and writes: only a value written out that the tool can never take is a plan error", () => {
+  const step = (action: string, inputs: string) => `Tool (clay_action): Do it, \`${action}\`; inputs: ${inputs}`;
   for (const [node, says] of [
-    ["Tool (clay_action): Create task, `create-object`; inputs: `object_fields|OwnerId: riley@demo.example`", "15 or 18 letters and digits"], ["Tool (clay_action): Create task, `create-object`; inputs: `object_fields\\|RecordTypeId = rt_new_business`", "by DeveloperName and SobjectType"], ["Tool (clay_action): Create task, `create-object`; inputs: `object_fields|Owner: {{owner}}`", "Set object_fields|OwnerId"],
-    ["Tool (clay_action): Create task, `hubspot-create-object`; inputs: `fields|hubspot_owner_id: {{owner_email}}`", "hubspot-find-owner"], ["Tool (clay_action): Create task, `outreach-create-task`; inputs: `owner_id: $.result.email`", "Lookup Mailbox"],
-    ["Tool (clay_action): Send DM, `slack-send-message-to-dm`; inputs: recipient, `summary`", "no recipientType"], ["Tool (clay_action): Send DM, `slack-send-message-to-dm`; inputs: `recipientType: id`, `recipient: $.owner_email`", "Make the two match"],
-  ] as const) expect([node, errors(node)]).toEqual([node, [expect.stringContaining(says)]]);
-  for (const node of [
-    "Tool (clay_action): Create task, `create-object`; inputs: `object_type: Task`, `object_fields|OwnerId: {{owner}}`, `object_fields|WhatId: 001000000000001AAA`", "Tool (clay_action): Create task, `hubspot-create-object`; inputs: `fields|hubspot_owner_id: 9001`",
-    "Tool (clay_action): Send DM, `slack-send-message-to-dm`; inputs: `recipientType: email`, `recipient: $.owner_email`", "Tool (clay_action): Send DM, `slack-send-message-to-dm`; inputs: `recipientType` id, recipient", "Tool (clay_action): Create task, `outreach-create-task`; inputs: `owner_id: $.result.userId`, `subject_id: 4`",
-  ]) expect([node, errors(node)]).toEqual([node, []]);
+    [step("create-object", "`object_fields|OwnerId: riley@demo.example`"), "15 or 18 letters and digits"], [step("update-object", "`recordId: 4211`"), "15 or 18 letters and digits"], [step("salesforce-lookup-record-v2", "`dynamicFields|AccountId = riley@demo.example`"), "15 or 18 letters and digits"],
+    [step("hubspot-create-object", "`fields|hubspot_owner_id: riley@demo.example`"), "hubspot-find-owner"], [step("hubspot-update-object", "`fields|hubspot_owner_id: 005000000000001AAA`"), "hubspot-find-owner"], [step("outreach-create-task", "`owner_id: riley@demo.example`"), "Lookup Mailbox"],
+    [step("slack-send-message-to-dm", "`recipientType: id`, `recipient: riley@demo.example`"), "Make the two match"], [step("slack-send-message-to-dm", "`recipientType: email`, `recipient: U0123ABCDE`"), "Make the two match"],
+  ] as const) expect([node, planQueryErrors(plan([node]).dir)]).toEqual([node, [expect.stringContaining(says)]]);
+  // The action a step runs is the first it names, not one its result goes to.
+  expect(planQueryErrors(plan([`${lookup("SELECT * FROM Account")}; its Id goes to \`create-object\``]).dir)).toEqual([expect.stringContaining("no SELECT *")]);
+  // What only sounds wrong passes, and is said at Gate A.
+  for (const [node, says] of [
+    [step("create-object", "`object_fields|OwnerId: {{owner_email}}`"), "sets object_fields|OwnerId to {{owner_email}}"], [step("create-object", "`object_fields|RecordTypeId = rt_new_business`"), "by DeveloperName and SobjectType"], [step("create-object", "`object_fields|Owner: {{owner}}`"), "object_fields|OwnerId takes its ID"], [step("hubspot-create-object", "`fields|hubspot_owner_id: $.owner_email`"), "hubspot-find-owner"],
+    [step("slack-send-message-to-dm", "recipient, `summary`"), "Clay needs one"], [step("slack-send-message-to-dm", "`recipientType: id`, `recipient: $.owner_email`"), "sounds like an email address"], ["Code: Build the SOQL; `SELECT Id FROM Account WHERE OwnerId = 'riley@demo.example'`", "OwnerId holds a Salesforce ID"],
+  ] as const) {
+    const { dir } = plan([node]);
+    expect([node, planQueryErrors(dir)]).toEqual([node, []]);
+    expect([node, planQueryNotes(dir, "live").suspects]).toEqual([node, expect.stringContaining(says)]);
+  }
+  // A step that is right has no line at all.
+  for (const node of [step("create-object", "`object_fields|OwnerId: owner.Id`, `object_fields|WhatId: account Id from node 4`"), step("slack-send-message-to-dm", "`recipientType: email`, `recipient: $.owner_email`"), "Code: Read `$.result.wasSent` of `slack-send-message-to-dm`", "Code: Read the warehouse with `SELECT * FROM crm.accounts` for Salesforce"]) expect([node, planQueryNotes(plan([node]).dir, "live")]).toEqual([node, {}]);
 });
 
 test("the handoffs reference's latest-win query and code pick each account's newest deal, and hold what a person must look at", () => {

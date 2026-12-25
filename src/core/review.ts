@@ -5,7 +5,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { type PlayRef, playDir, readEvents } from "./play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
@@ -15,7 +15,7 @@ import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
-import { signalEventRowIds } from "./ledger.ts";
+import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
@@ -302,7 +302,9 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 /** What Build or a live run could find out late about the plan's CRM queries (ORCHID-776), one line each. */
 function queryLines(f: Factory, play: PlayState): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
-  return Object.values(planQueryNotes(playDir(f, play), f.config.clay)).map((text: string) => ({ text, tone: "warn" as const }));
+  // What Research read on simulated Clay says nothing about the client's Salesforce, even once the factory is live.
+  const simulated = f.config.clay === "twin" || readLedger(f, play.client).calls.some((c) => c.play === refString(play) && c.mode === "twin");
+  return Object.values(planQueryNotes(playDir(f, play), f.config.clay, simulated)).map((text: string) => ({ text, tone: "warn" as const }));
 }
 
 /** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */

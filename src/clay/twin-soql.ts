@@ -1,9 +1,11 @@
 import { publishedField } from "./soql-fields.ts";
-import { ANY_ONE, ANY_TEXT, resolveField, soqlRange, type SoqlCondition, type SoqlQuery, soqlTests, type SoqlValue } from "./soql.ts";
+import { ANY_ONE, ANY_TEXT, resolveField, soqlDoubts, soqlRange, type SoqlCondition, type SoqlQuery, soqlTests, type SoqlValue } from "./soql.ts";
+import { withCase } from "./twin-record-types.ts";
 
 /**
- * Answers a SOQL query that `parseSoql` and `soqlProblems` passed from the few records of twin-crm.ts. A date literal is
- * worked out in UTC, with weeks starting on Sunday; Salesforce uses the locale and time zone of the connected user.
+ * Answers a SOQL query that `parseSoql` and `soqlProblems` passed from the few records of twin-crm.ts. ASSUMED: a date
+ * literal is worked out in UTC, with weeks starting on Sunday, and `soqlAssumed` says so in the step's result. Salesforce
+ * uses the locale and time zone of the connected user.
  */
 type Value = string | number | boolean | null;
 export type Row = Record<string, Value>;
@@ -11,8 +13,17 @@ export type Tables = Record<string, () => Row[]>;
 
 const lower = (v: unknown) => String(v ?? "").toLowerCase();
 export const named = <T>(all: Record<string, T>, name: string): string | undefined => Object.keys(all).find((k) => k.toLowerCase() === name.toLowerCase());
-/** A Salesforce Id is 15 characters, or the same 15 and a 3-character checksum. */
-export const sameId = (a: unknown, b: unknown) => lower(a).trim() !== "" && lower(b).trim() !== "" && String(a).slice(0, 15) === String(b).slice(0, 15);
+/**
+ * A Salesforce Id is 15 characters whose letter case counts, or the same 15 and a 3-character "case-insensitive
+ * extension" (the SOAP API guide's MALFORMED_ID), which says which letters are capitals. So an 18-character Id in another
+ * letter case is the same record, and a 15-character one isn't.
+ */
+export function sameId(a: unknown, b: unknown): boolean {
+  const [x, y] = [String(a ?? "").trim(), String(b ?? "").trim()];
+  if (!x || !y) return false;
+  if (x.length === 18 && y.length === 18) return x.toLowerCase() === y.toLowerCase();
+  return x.slice(0, 15) === y.slice(0, 15) || withCase(x) === withCase(y);
+}
 
 const held = (tables: Tables, object: string) => tables[object]!()[0] ?? {};
 /** The objects a relationship can lead to here: one, or any of them when Salesforce answers from its Name object. */
@@ -39,8 +50,8 @@ function fieldGap(tables: Tables, object: string, path: string[]): string | null
 /** What a valid query asks for that simulated Salesforce doesn't hold or work out, by name. Real Salesforce answers it. */
 export function soqlGaps(q: SoqlQuery, tables: Tables): string[] {
   const object = named(tables, q.object);
-  const out = q.beyond.map((x) => `${x} in a SOQL query`);
-  if (!object) return [...new Set([`the Salesforce object ${JSON.stringify(q.object)} (it holds ${Object.keys(tables).join(", ")})`, ...out])];
+  const out = [...new Set([...q.beyond, ...soqlDoubts(q)])].map((x) => `${x} in a SOQL query`);
+  if (!object) return [...new Set([...(q.object || !out.length ? [`the Salesforce object ${JSON.stringify(q.object)} (it holds ${Object.keys(tables).join(", ")})`] : []), ...out])];
   const tests = soqlTests(q.where);
   for (const path of [...q.fields, ...tests.filter((t) => !t.fn).map((t) => t.field), ...q.orderBy.map((o) => o.field)]) out.push(fieldGap(tables, object, path) ?? "");
   // select_orderby: a picklist sorts in the order its setup gives, which nothing here records.
@@ -50,6 +61,12 @@ export function soqlGaps(q: SoqlQuery, tables: Tables): string[] {
     if (v.kind === "currency") out.push(`the amount ${v.text}`);
   }
   return [...new Set(out.filter(Boolean))];
+}
+
+/** What the answer rests on that a client's Salesforce may do otherwise, or "" when nothing does. */
+export function soqlAssumed(q: SoqlQuery): string {
+  const named = soqlTests(q.where).flatMap((t) => t.values.flatMap((v) => (v.kind === "range" ? [v.name] : [])));
+  return named.length ? `ASSUMED: ${[...new Set(named)].join(" and ")} ${named.length > 1 ? "are" : "is"} worked out in UTC${named.some((x) => /WEEK/.test(x)) ? ", with weeks that start on Sunday" : ""}. Salesforce uses the time zone and locale of the connected user` : "";
 }
 
 /** SOQL's LIKE: `%` is any text, `_` one character. It goes back only to the last `%`, so no pattern is slow. */
@@ -128,7 +145,10 @@ export function answerSoql(q: SoqlQuery, tables: Tables): Record<string, unknown
     const { type, path: names } = resolveField(object, path);
     const get = (row: Row): Value => {
       const at = follow(row, names.slice(0, -1));
-      return at ? (at[named(at, names.at(-1)!) ?? ""] ?? null) : null;
+      const value = at ? (at[named(at, names.at(-1)!) ?? ""] ?? null) : null;
+      // relationships_lookup: "Boolean fields on outer-joined objects are treated as false when no records match", and
+      // an empty one is false too. Any other field of a missing record is null, as an empty field of the record itself.
+      return value === null && type === "boolean" ? false : value;
     };
     return { type, names, get };
   };

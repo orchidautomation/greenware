@@ -111,11 +111,12 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
 
   const clean = code("Clean the domain", { domain: row("domain") }, from(d.start));
   const domain = pin(clean, "$.domain");
+  const domain_soql = pin(clean, "$.domain_soql");
   const safe = rules("Safe to search?", { ok: pin(clean, "$.ok", "boolean") }, [rule("safe", { dataPath: ["ok"], operator: "True" })], from(clean));
-  const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain }, from(safe, { ruleId: "safe" }));
+  const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain_soql }, from(safe, { ruleId: "safe" }));
   const account = code("Pick the account", { found: whole(accounts), domain }, from(accounts));
   const who = rules("Who gets it?", { route: pin(account, "$.route") }, [rule("owner", is("route", "owner")), rule("none", is("route", "none"))], from(account));
-  const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain };
+  const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain, domain_soql };
   const open = find("Find open account task", ACCOUNT_TASK, accountPins, from(who, { ruleId: "owner" }));
   // The step before a write names where it goes, so a live-run check in between has to be named there instead.
   const fresh = made("New account task?", { nodeType: "conditional", conditionalMode: "code", code: codeOf("New account task?").replace('"Create account task"', settings.runMode ? '"Run mode"' : '"Create account task"'), inputSchema: inputs({ tasks: whole(open) }), ...from(open) });
@@ -126,15 +127,15 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
     made("Would create the task", { nodeType: "code", code: "def handler(context):\n    return {'account': context.get_input('account'), 'owner': context.get_input('owner')}\n", inputSchema: inputs(accountPins), ...from(check, { isDefaultRoute: true }) });
     create("Create account task", task("WhatId", "account"), accountPins, from(check, { ruleId: "live" }));
   } else create("Create account task", task("WhatId", "account"), accountPins, from(fresh, { transitionId: "new" }));
-  const leads = find("Find open leads", LEADS, { domain }, from(who, { ruleId: "none" }));
+  const leads = find("Find open leads", LEADS, { domain_soql }, from(who, { ruleId: "none" }));
   const lead = code("Pick the lead", { found: whole(leads), domain }, from(leads));
   const known = rules("Lead already?", { route: pin(lead, "$.route") }, [rule("lead", is("route", "lead")), rule("none", is("route", "none"))], from(lead));
-  const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain };
+  const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain, domain_soql };
   const openLead = find("Find open lead task", LEAD_TASK, leadPins, from(known, { ruleId: "lead" }));
   const freshLead = choose("New lead task?", { tasks: whole(openLead) }, from(openLead));
   create("Create lead task", task("WhoId", "lead"), leadPins, from(freshLead, { transitionId: "new" }));
-  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain }, from(known, { ruleId: "none" }));
-  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain }, from(contacts));
+  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain_soql }, from(known, { ruleId: "none" }));
+  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain_soql }, from(contacts));
   const people = code("Who is known there", { contacts: whole(contacts), leads: whole(emailLeads), new_owner: row("new_owner") }, from(emailLeads));
   const unknown = rules("New to the CRM?", { route: pin(people, "$.route") }, [rule("new", is("route", "new"))], from(people));
   const rep = find("Find the rep", FIND_REP, { new_owner: row("new_owner") }, from(unknown, { ruleId: "new" }));
@@ -284,7 +285,7 @@ test("stage agents get the same graph: the page's section is in the knowledge fo
 
 test("a failed lookup stops the run, whatever onNodeFailure says: it never reads as a company the CRM doesn't know", () => {
   // Without its quotes the query is one Salesforce can't read: a step set up wrong, which Clay's help says still fails the run.
-  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain\}\}%?)'/, "{{domain}}");
+  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain_soql\}\}%?)'/, "{{domain_soql}}");
   for (const onNodeFailure of [undefined, "continue_empty"]) for (const [setting, soql, name, next] of [["accounts", ACCOUNTS, "Find accounts", "Pick the account"], ["contacts", CONTACTS, "Find contacts there", "Find leads by email"], ["emailLeads", EMAIL_LEADS, "Find leads by email", "Who is known there"]] as const) {
     const [run] = routing({ ...(onNodeFailure ? { onNodeFailure } : {}), [setting]: broken(soql) }).run("initech.example");
     expect([name, run!.status, run!.done, run!.at(name).status, run!.at(next).status]).toEqual([name, "failed", [], "failed", "skipped"]);
@@ -322,6 +323,9 @@ test("the page's code stops on an empty answer or another shape, and says no acc
   expect(known(list({ Id: "003000000000001AAA", Email: "a@acme.com" }), list()).output).toMatchObject({ route: "hold", check: "contact a@acme.com (003000000000001AAA), on no account" });
 
   const clean = (domain: string) => step("Clean the domain", { domain }).output.domain;
+  // What a query gets is escaped, by the one function every text value goes through.
+  const escaped = Bun.spawnSync(["python3", "-I", "-c", `${SHARED}\nimport sys\nprint(soql(sys.argv[1]))`, "O'Neil \\ Sons"]).stdout.toString().trim();
+  expect(escaped).toBe("O\\'Neil \\\\ Sons");
   expect(["HTTPS://WWW.Acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"].map(clean)).toEqual(["acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"]);
   const held = ["about.gitlab.com", "co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.asso.fr", "acme.firm.in", "acme.pages.dev", "web.app", "squarespace.com", "netlify.app", "uk.com", "acme.com?x=1", "50%.com", "a_c.com"];
   expect(held.map((domain) => [domain, clean(domain)])).toEqual(held.map((domain) => [domain, ""]));
@@ -436,7 +440,7 @@ test("SOQL answers what a routing play needs, reads names in any case, and refus
   for (const [soql, why] of [
     ["SELECT COUNT() FROM Account", "does not model COUNT()"], ["SELECT Id FROM Opportunity ORDER BY StageName", "does not model the order of StageName"], ["SELECT Id FROM Opportunity WHERE CloseDate = THIS_FISCAL_QUARTER", "does not model THIS_FISCAL_QUARTER"],
     ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "INVALID_FIELD: Status holds text"],
-    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "INVALID_QUERY_FILTER_OPERATOR: OwnerId holds a Salesforce ID"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
+    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "does not model OwnerId = '', an ID that is empty"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
     ["SELECT Id FROM User WHERE IsActive = 'true'", "IsActive holds true or false, and the query compares it with the text 'true'"],
     // Names every JavaScript object has are no Salesforce name.
     ["SELECT constructor.name FROM Account", "does not model constructor.name"], ["SELECT __proto__.Id FROM Account", "does not model __proto__.Id"], ["SELECT Id, __proto__ FROM Account", "does not model the field __proto__"],

@@ -16,6 +16,13 @@ interface RecordType {
 export const longId = (id: string): string =>
   id + [0, 5, 10].map((from) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345"[[...id.slice(from, from + 5)].reduce((bits, c, i) => bits | (/[A-Z]/.test(c) ? 1 << i : 0), 0)]).join("");
 
+/** The first 15 characters of an 18-character ID, in the letter case its checksum gives; any other ID as it is. */
+export function withCase(id: string): string {
+  if (id.length !== 18) return id;
+  const sums = [...id.slice(15).toUpperCase()].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ012345".indexOf(c));
+  return [...id.slice(0, 15)].map((c, i) => (sums[Math.floor(i / 5)]! & (1 << (i % 5)) ? c.toUpperCase() : c.toLowerCase())).join("");
+}
+
 const type = (id: string, Name: string, DeveloperName: string, IsActive = true): RecordType => ({ Id: longId(id), Name, DeveloperName, SobjectType: "Opportunity", IsActive });
 
 export const RECORD_TYPES: readonly RecordType[] = [
