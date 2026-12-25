@@ -1,6 +1,6 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { WRITE_WORDS } from "../clay/action-reach.ts";
-import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
+import { SIGNAL_EVENT_TRIGGER, TRIGGER_TYPES } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, isDryRun, nodeFacts, nodeReach } from "./golive.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
@@ -42,7 +42,7 @@ export type ReadJson = (args: string[]) => unknown;
 export type WriteKind = "sends" | "saves" | "changes" | "unproven" | "unsure" | "unread";
 /** What a step is known to do, whatever else can't be read. */
 export const KNOWN: ReadonlySet<WriteKind> = new Set(["sends", "saves", "changes"]);
-/** What is known to stay inside Clay. Any other finding may leave it. */
+/** Writes to Clay's own Audiences. They leave Clay only through something live that starts from Audiences (startsFromAudiences). Any other finding may leave it by itself. */
 export const STAYS_IN_CLAY: ReadonlySet<WriteKind> = new Set(["saves", "changes"]);
 
 export interface WriteStep {
@@ -105,11 +105,17 @@ function onlyGets(v: unknown, action: string): boolean {
 
 type Finding = Omit<WriteStep, "id" | "name">;
 
+/** Whether an action, as nodeFacts records it, writes to Clay's Audiences. */
+function writesAudiences(tool: string): boolean {
+  const action = /^clay_action:[^/]*\/([^?]*)/.exec(tool)?.[1] ?? "";
+  return /(?:^|-)audiences?(?:-|$)/.test(action) && WRITE_WORDS.test(action);
+}
+
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
 function actionWrites(tool: string, nodeType: string, body: unknown): Finding | null {
   const [, id = "", action = ""] = /^clay_action:([^/]*\/([^?]*))/.exec(tool) ?? [];
   // An update needs a record that exists; every other write can add one.
-  if (/(?:^|-)audiences?(?:-|$)/.test(action) && WRITE_WORDS.test(action)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
+  if (writesAudiences(tool)) return { why: "writes to Audiences", kind: action.startsWith("update-") ? "changes" : "saves" };
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     return onlyGets(body, action) ? { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" } : { why: `can send to a web address (${action}, with a method that isn't fixed at GET)`, kind: "sends" };
@@ -233,6 +239,88 @@ export function claygentWrites(id: string, facts: DraftFacts, pins: readonly str
   const { id: current, number } = agent.version;
   if (pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1) return [];
   return unproven(`is an agent (${id}) of which Clay shows only the current version, and this step may use an older one`, id, facts);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What a write to Audiences can set off
+
+/** Triggers that a change in Audiences can fire: a segment's members, the next sweep of one, or a signal on its records. */
+const FROM_AUDIENCES: ReadonlySet<string> = new Set(["audience_segment", "audience_scheduled", SIGNAL_EVENT_TRIGGER]);
+/** Triggers that only a person, a time, a request, a file or another source fires. A type that is in neither list counts as one that may. */
+const FROM_ELSEWHERE: ReadonlySet<string> = new Set([...TRIGGER_TYPES.filter((x) => !FROM_AUDIENCES.has(x)), "webhook_subscription"]);
+/** Clay's own words (its help) for one that isn't running. Any other status counts as running. */
+const STOPPED_TRIGGER: ReadonlySet<unknown> = new Set(["draft", "paused"]);
+const STOPPED_SIGNAL: ReadonlySet<unknown> = new Set(["Paused", "Errored", "Disabled", "Testing"]);
+const STOPPED_SYNC: ReadonlySet<unknown> = new Set(["DRAFT", "PAUSED"]);
+const ENDED_SYNC: ReadonlySet<unknown> = new Set(["DONE", "FAILED", "BULK_ENRICHMENT_FAILED"]);
+const MAX_PAGES = 5;
+/** Each table takes a read of its own, and every test waits for them. A workspace with more counts as unread. */
+const MAX_TABLES = 20;
+
+/** Every row of a list, or null when it can't be read to its end. */
+function everyRow(read: ReadJson, args: readonly string[]): Raw[] | null {
+  const rows: Raw[] = [];
+  let cursor = "";
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const answer = read([...args, ...(cursor ? ["--cursor", cursor] : [])]);
+    if (!isRecord(answer) || !Array.isArray(answer.data) || !answer.data.every(isRecord) || answer.hasMore === true || answer.truncated === true) return null;
+    rows.push(...(answer.data as Raw[]));
+    cursor = str(answer.cursor);
+    if (!cursor) return rows;
+  }
+  return null;
+}
+
+/**
+ * What in the workspace is live and starts from Audiences records, a segment or a field change, in words that finish
+ * "writes to Audiences, and …"; null when Clay shows there is nothing. A test's row can be a real person, and what it
+ * saves could make another workflow message them. What can't be read counts, so null is the only yes.
+ *
+ * Clay shows it in five lists (each command's help): published workflow triggers, signals, active sequences, ad syncs,
+ * and tables, whose source is only on the table itself. A draft's own trigger isn't live, so a play never stops itself.
+ */
+export function startsFromAudiences(read: ReadJson): string | null {
+  const named = (x: Raw) => `"${(str(x.name).trim() || str(x.id)).replace(/[\s\p{Cc}]+/gu, " ").slice(0, 80)}"`;
+  const unread = (what: string) => `Clay didn't show every ${what} in this workspace, so something live may start from Audiences`;
+
+  const triggers = ["workflows", "triggers", "list"];
+  const published = read([...triggers, "--scope", "live"]);
+  const live = isRecord(published) && published.scope === "live" ? everyRow(() => published, triggers) : null;
+  // The live list leaves out a published trigger whose settings Clay can't work out (its help). The other list has it.
+  const all = live && everyRow(read, triggers);
+  if (!live || !all) return unread("published trigger");
+  const ids = new Set(live.map((x) => str(x.id)));
+  const starts = [...live, ...all.filter((x) => !ids.has(str(x.id)))].find((x) => !STOPPED_TRIGGER.has(x.status) && !FROM_ELSEWHERE.has(str(x.triggerType)));
+  if (starts) {
+    const wf = isRecord(starts.reactionSettings) ? str(starts.reactionSettings.workflowId) : "";
+    return `the live workflow ${wf || "behind trigger " + str(starts.id)} ${FROM_AUDIENCES.has(str(starts.triggerType)) ? "starts" : "may start"} from Audiences (${str(starts.triggerType) || "an unknown"} trigger)`;
+  }
+
+  const signals = everyRow(read, ["signals", "list"]);
+  if (!signals) return unread("signal");
+  const signal = signals.find((x) => !STOPPED_SIGNAL.has(x.runStatus) && (!isRecord(x.input) || (x.input.audiences !== null && x.input.audiences !== undefined) || (isRecord(x.signal) && x.signal.type === "AudienceFieldChange")));
+  if (signal) return `the running signal ${named(signal)} watches Audiences records`;
+
+  const sequences = everyRow(read, ["sequences", "list", "--filter", "status=active", "--limit", "100"]);
+  if (!sequences) return unread("active sequence");
+  const sequence = sequences.find((x) => x.audience !== null && x.audience !== undefined);
+  if (sequence) return `the active sequence ${named(sequence)} takes its leads from an audience`;
+
+  const syncs = everyRow(read, ["ad-syncs", "list", "--limit", "100"]);
+  if (!syncs) return unread("ad sync");
+  const sync = syncs.find((x) => !STOPPED_SYNC.has(x.status) && !(ENDED_SYNC.has(x.status) && isRecord(x.schedule) && x.schedule.scheduleType === "ONE_TIME"));
+  if (sync) return `the ad sync ${named(sync)} pushes an audience to an ad platform`;
+
+  const tables = everyRow(read, ["tables", "list", "--limit", "100"]);
+  if (!tables || tables.length > MAX_TABLES) return unread("table");
+  for (const table of tables) {
+    const columns = /^t_[A-Za-z0-9_-]+$/.test(str(table.id)) ? everyRow(read, ["tables", "columns", "get", str(table.id)]) : null;
+    if (!columns?.length) return unread("table's source");
+    const sources = columns.filter((c) => c.type === "source").map((c) => (Array.isArray(c.sources) && c.sources.every(isRecord) ? (c.sources as Raw[]) : null));
+    if (sources.includes(null)) return unread("table's source");
+    if (sources.some((x) => x!.some((s) => (s.audience !== null && s.audience !== undefined) || /audience/i.test(str(s.sourceType))))) return `the table ${named(table)} takes its rows from an audience`;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

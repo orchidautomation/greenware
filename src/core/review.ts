@@ -385,7 +385,7 @@ export interface GateBReport {
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
   planGraph?: { source: "table"; differences: string[] };
-  /** Steps that can send or write outside Clay, which no test ran for real (ORCHID-752). */
+  /** Steps that may send or write outside Clay, which no test ran for real, each with the reason (ORCHID-752). */
   neverRun?: { name: string; why: string }[];
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
@@ -512,8 +512,9 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   }
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
   if (r.neverRun) {
-    lines.push({ text: `Never run for real: ${r.neverRun.length} step${r.neverRun.length === 1 ? "" : "s"} that can send or write outside Clay. Tests stop before ${r.neverRun.length === 1 ? "it" : "them"}; after publishing, ops.md says how to try ${r.neverRun.length === 1 ? "it" : "them"} on a few records first`, tone: "warn" });
-    for (const s of r.neverRun) lines.push({ text: `  "${cut(s.name, 60)}": ${cut(s.why)}`, tone: "warn" });
+    lines.push({ text: `Never run for real: ${r.neverRun.length} step${r.neverRun.length === 1 ? "" : "s"} that may send or write outside Clay. Tests stop before ${r.neverRun.length === 1 ? "it" : "them"}; after publishing, ops.md says how to try ${r.neverRun.length === 1 ? "it" : "them"} on a few records first`, tone: "warn" });
+    // Whole: the reason can end with the command that would let a test run it.
+    for (const s of r.neverRun) lines.push({ text: `  "${cut(s.name, 60)}": ${cut(s.why, 400)}`, tone: "warn" });
   }
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });

@@ -24,7 +24,7 @@ import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
-import { cachedSnapshots, type HeldTest, recordProven, testRefusal } from "../core/test-guard.ts";
+import { cachedSnapshots, type HeldTest, recordJudged, testRefusal } from "../core/test-guard.ts";
 import { ClayTwin } from "./twin.ts";
 import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
@@ -1389,7 +1389,8 @@ interface HeldCall { test?: HeldTest; rows?: string[]; typed: boolean; sourceRun
  */
 function outsideRefusal(o: ClayCallOptions, ref: PlayRef, args: string[], path: string[], workflowId: string | undefined, held: HeldCall | undefined) {
   const deadline = Date.now() + METER_DEADLINE_MS;
-  const live = (words: string[]) => meterRead(words, o, deadline);
+  // The draft is read last too, whatever time the workspace's own lists took.
+  const live = (words: string[]) => meterRead(words, o, words[1] === "graph" ? Date.now() + METER_DEADLINE_MS : deadline);
   const { given, positionals, flags } = argParts(args, path.length);
   const command = path.join(" ");
   const invented = (read: ReadJson) => {
@@ -1419,7 +1420,7 @@ function outsideRefusal(o: ClayCallOptions, ref: PlayRef, args: string[], path: 
         return undefined;
       }
     },
-    proven: (steps) => recordProven(o.factory, ref, o.mode, steps),
+    judged: (steps, refused) => recordJudged(o.factory, ref, o.mode, steps, refused),
   });
 }
 

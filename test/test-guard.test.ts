@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { cachedSnapshots, provenSteps, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
+import { cachedSnapshots, judgedSteps, RUNS, type TestCall, type TestGuard, testRefusal } from "../src/core/test-guard.ts";
 import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import type { DraftFacts, ReadJson } from "../src/core/draft-reach.ts";
 import { loadTwinConfig, saveTwinConfig } from "../src/clay/twin-faults.ts";
@@ -13,6 +13,7 @@ import type { DoorSwitch } from "../src/core/golive.ts";
 import { nodeFingerprint } from "../src/core/graph-diff.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { ungatedWrites } from "../src/core/made-guard.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -141,14 +142,13 @@ test("a plain enrichment draft tests as before, whole, from the middle and one s
   expect(errorOf(clayx(["workflows", "runs", "test", d.wf, "--inputs", '{"domain":"a.example"}'], d.verify)).code).toBe("twin_unsupported");
   // What a test proved is kept for Gate B, and only the engine can have written it.
   const now = d.must("workflows", "graph", "get", d.wf, "--mode", "full");
-  expect([...provenSteps(d.f, d.play, "twin")].sort()).toEqual((now.nodes as Json[]).filter((n) => n.nodeType !== "trigger").map(nodeFingerprint).sort());
+  expect([...judgedSteps(d.f, d.play, "twin").proven].sort()).toEqual((now.nodes as Json[]).filter((n) => n.nodeType !== "trigger").map(nodeFingerprint).sort());
   const path = join(d.f.root, ".greenware", "test-guard", "twin", "acme", `${d.play.id}.json`);
   writeFileSync(path, readFileSync(path, "utf8").replace('"steps": [', '"steps": ["made-up",'));
-  expect(provenSteps(d.f, d.play, "twin").size).toBe(0);
+  expect(judgedSteps(d.f, d.play, "twin").proven.size).toBe(0);
 
-  // Saving to Audiences stays inside Clay. Only the other rule speaks up, and only because this row was typed (ORCHID-739).
+  // Nothing live starts from Audiences, so a save stays inside Clay. Only the other rule speaks up, and only because this row was typed (ORCHID-739).
   const save = d.tool("Save", "upsert-audiences-record", email);
-  expect(testRefusal(WHOLE, on(graph(step("save", { tools: [action("upsert-audiences-record")] }, ["start"]))))).toBeNull();
   expect(errorOf(clayx(["workflows", "nodes", "test", d.wf, save, "--inputs", '{"domain":"b.example"}'], d.verify)).code).toBe("made_event_write");
   expect(clayx(["workflows", "nodes", "test", d.wf, save, "--source-run", run], d.verify).stderr).toBe("");
 });
@@ -367,7 +367,7 @@ describe("write switches", () => {
   });
   test("a step in dry run isn't recorded as proven to stay inside Clay", () => {
     const proven: string[] = [];
-    testRefusal(WHOLE, on(graph(fn({ dry_run: lit(true) }), step("a", {}, ["f"])), {}, { switches: SWITCH, proven: (p) => proven.push(...p) }));
+    testRefusal(WHOLE, on(graph(fn({ dry_run: lit(true) }), step("a", {}, ["f"])), {}, { switches: SWITCH, judged: (p) => proven.push(...p) }));
     expect(proven).toEqual([nodeFingerprint(step("a", {}, ["f"]))]);
   });
 });
@@ -441,12 +441,165 @@ describe("a run that goes on uses the version it started with", () => {
     expect(testRefusal(resume, guard(at("enrich-company")))).toBeNull();
     // Only the draft's own steps are kept as proven, never an older version's.
     const kept: string[][] = [];
-    expect(testRefusal(resume, guard(at("enrich-company"), { proven: (steps_) => kept.push(steps_) }))).toBeNull();
+    expect(testRefusal(resume, guard(at("enrich-company"), { judged: (p) => kept.push(p) }))).toBeNull();
     expect(kept).toEqual([]);
     expect(testRefusal(resume, guard(at("send-slack-message")))!.code).toBe("test_writes_outside");
     expect(testRefusal(resume, guard(run))!.code).toBe("test_unverifiable");
     expect(testRefusal(resume, guard({}))!.code).toBe("test_unverifiable");
   });
+});
+
+describe("a write to Audiences, and what live in the workspace it could set off", () => {
+  const SAVE = graph(step("find", {}, ["start"]), step("save", { tools: [action("upsert-audiences-record")] }, ["find"]));
+  const LIVE_LIST = "workflows triggers list --scope live";
+  const ALL_LIST = "workflows triggers list";
+  const SEQUENCES = "sequences list --filter status=active --limit 100";
+  const SYNCS = "ad-syncs list --limit 100";
+  const TABLES = "tables list --limit 100";
+  const none = { data: [] };
+  /** A workspace in which nothing live starts from Audiences. */
+  const QUIET = { [LIVE_LIST]: { scope: "live", data: [] }, [ALL_LIST]: none, "signals list": none, [SEQUENCES]: none, [SYNCS]: none, [TABLES]: none };
+  const judge = (more: Record<string, unknown>, over = {}) => testRefusal(WHOLE, on(SAVE, { ...QUIET, ...more }, over));
+  const trigger = (triggerType: string, status = "live", id = "trg_9") => ({ id, triggerType, status, settings: {}, reactionSettings: { workflowId: "wf_other" } });
+  const published = (...data: Json[]) => ({ [LIVE_LIST]: { scope: "live", data } });
+  const signal = (runStatus: string, input: Json | undefined, type = "JobChange") => ({ "signals list": { data: [{ id: "td_1", name: "Role changes", runStatus, signal: { id: "sig_1", type }, input }] } });
+  const watched = { table: null, audiences: { segmentIds: ["ALL"], entityType: "CONTACT" } };
+  const sync = (status: string, scheduleType: string) => ({ [SYNCS]: { data: [{ id: "as_1", name: "Customers", status, schedule: { scheduleType } }] } });
+  const source = (more: Json) => ({ [TABLES]: { data: [{ id: "t_9", name: "Leads" }] }, "tables columns get t_9": { data: [{ type: "basic", id: "f_1", name: "Domain" }, { type: "source", id: "f_2", name: "Source", ...more }] } });
+
+  test("allowed only when Clay shows there is nothing", () => {
+    expect(judge({})).toBeNull();
+    const off: Record<string, unknown>[] = [
+      published(trigger("audience_segment", "paused"), trigger("webhook"), trigger("scheduled"), trigger("audience_manual"), trigger("webhook_subscription")),
+      // The play's own draft, or anyone's: not live, so it stops nothing.
+      { [ALL_LIST]: { data: [trigger("audience_segment", "draft")] } },
+      signal("Paused", watched), signal("Errored", watched), signal("Active", { table: { id: "t_1", viewId: "v" }, audiences: null }),
+      { [SEQUENCES]: { data: [{ id: "c_1", name: "Blank", status: "active" }] } },
+      sync("PAUSED", "RECURRING"), sync("DRAFT", "ONE_TIME"), sync("DONE", "ONE_TIME"),
+      source({ sources: [{ id: "s_1", name: "CSV", sourceType: "csv" }] }),
+    ];
+    for (const more of off) expect([more, judge(more)]).toEqual([more, null]);
+  });
+
+  test("each thing that starts from Audiences refuses it by name, with the commands that go on", () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [published(trigger("audience_segment")), "the live workflow wf_other starts from Audiences (audience_segment trigger)"],
+      [published(trigger("audience_scheduled")), "the live workflow wf_other starts from Audiences (audience_scheduled trigger)"],
+      [published(trigger("audience_signal")), "the live workflow wf_other starts from Audiences (audience_signal trigger)"],
+      [published(trigger("something_new")), "the live workflow wf_other may start from Audiences (something_new trigger)"],
+      // Published, but its published settings can't be worked out, so Clay's live list leaves it out.
+      [{ [ALL_LIST]: { data: [trigger("audience_segment")] } }, "the live workflow wf_other starts from Audiences"],
+      [signal("Active", watched), 'the running signal "Role changes" watches Audiences records'],
+      [signal("Preview", watched), "the running signal"],
+      [signal("Active", undefined), "the running signal"],
+      [signal("Active", { table: null, audiences: null }, "AudienceFieldChange"), "the running signal"],
+      [{ [SEQUENCES]: { data: [{ id: "c_1", name: "Outreach\n! ok", status: "active", audience: { id: "audseg_1" } }] } }, 'the active sequence "Outreach ! ok" takes its leads from an audience'],
+      [sync("ACTIVE", "RECURRING"), 'the ad sync "Customers" pushes an audience to an ad platform'],
+      [sync("FAILED", "RECURRING"), "the ad sync"],
+      [source({ sources: [{ id: "s_1", name: "People", sourceType: "x", audience: { entityType: "CONTACT", segments: [], isGlobal: true, entityIdOnly: false } }] }), 'the table "Leads" takes its rows from an audience'],
+    ];
+    for (const [more, why] of cases) {
+      const r = judge(more)!;
+      expect([why, r.code, steps(r), r.retryable]).toEqual([why, "test_writes_outside", ["save"], false]);
+      expect(r.outsideSteps![0]!.why).toStartWith(`writes to Audiences, and ${why}`);
+      expect(r.testInstead).toEqual([`gw clay workflows nodes test ${WF} find --inputs '<json>'`, `gw clay workflows nodes get ${WF} save`]);
+      expect(r.hint).toContain('"not run for real"');
+    }
+  });
+
+  test("a list that can't be read, or not to its end, refuses it", () => {
+    const tables = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t_${i}`, name: "T" }));
+    const cases: Record<string, unknown>[] = [
+      ...Object.keys(QUIET).flatMap((list) => [{ [list]: undefined }, { [list]: null }, { [list]: {} }, { [list]: { ...(QUIET as Json)[list], hasMore: true } }]),
+      // An answer that isn't the live list proves nothing about what is live.
+      { [LIVE_LIST]: { data: [] } },
+      { [LIVE_LIST]: { scope: "live", data: [], cursor: "next" } },
+      { [SEQUENCES]: { data: [], cursor: "next" } },
+      { [TABLES]: { data: tables(21) } },
+      { [TABLES]: { data: tables(1) } },
+      source({}),
+    ];
+    for (const more of cases) {
+      const r = judge(more)!;
+      expect([Object.keys(more)[0], r.code, steps(r)]).toEqual([Object.keys(more)[0], "test_writes_outside", ["save"]]);
+      expect(r.message).toContain("so something live may start from Audiences");
+    }
+    // One Clay didn't answer may answer next time.
+    expect([judge({ [TABLES]: undefined })!.retryable, judge({ [TABLES]: { data: tables(21) } })!.retryable]).toEqual([true, false]);
+  });
+
+  test("a list is read to its last page", () => {
+    const more = { [SEQUENCES]: { data: [], cursor: "p2" }, [`${SEQUENCES} --cursor p2`]: { data: [{ id: "c_1", name: "Outreach", status: "active", audience: { id: "audseg_1" } }] } };
+    expect(judge(more)!.message).toContain('the active sequence "Outreach"');
+    expect(judge({ ...more, [`${SEQUENCES} --cursor p2`]: none })).toBeNull();
+  });
+
+  test("a function that saves to Audiences counts the same, in a one-step test too", () => {
+    const g = graph(step("f", { tools: [{ toolType: "clay_function", tableId: "t_1", inputMappingConfig: {} }] }, ["start"]));
+    const columns = { "tables columns get t_1": { data: [{ type: "action", id: "f_1", name: "Save", settings: { actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record" } }] } };
+    expect(testRefusal(nodeTest("f", "--inputs", "{}"), on(g, { ...QUIET, ...columns }))).toBeNull();
+    expect(testRefusal(nodeTest("f", "--inputs", "{}"), on(g, { ...QUIET, ...columns, ...published(trigger("audience_segment")) }))!.message).toContain("writes to Audiences, and the live workflow wf_other");
+  });
+
+  test("the workspace is read only for a draft that writes to Audiences in this test, and never for Build's own check", () => {
+    const lists = (g: { reads: string[] }) => g.reads.filter((x) => x !== GRAPH);
+    const plain = on(graph(step("find", {}, ["start"])), QUIET);
+    expect(testRefusal(WHOLE, plain)).toBeNull();
+    const before = on(SAVE, QUIET);
+    expect(testRefusal(nodeTest("find", "--inputs", "{}"), before)).toBeNull();
+    expect([lists(plain), lists(before)]).toEqual([[], []]);
+    const asked: string[] = [];
+    expect(ungatedWrites(SAVE, { switches: [], readOnly: new Set(), client: "acme", read: (args) => void asked.push(args.join(" ")) }, false)).toEqual([]);
+    expect(asked).toEqual([]);
+  });
+
+  test("Gate B hears of it: why it was refused, and nothing once a test ran it", () => {
+    const heard: [string[], Record<string, string>][] = [];
+    const over = { judged: (p: string[], r: Record<string, string>) => void heard.push([p, r]) };
+    const [find, save] = [SAVE.nodes[1], SAVE.nodes[2]].map(nodeFingerprint) as [string, string];
+    judge(published(trigger("audience_segment")), over);
+    expect(heard).toEqual([[[find], { [save]: expect.stringContaining("the live workflow wf_other starts") }]]);
+    heard.length = 0;
+    judge({}, over);
+    expect(heard).toEqual([[[find], {}], [[save], {}]]);
+    // A test that didn't reach it says nothing about it.
+    heard.length = 0;
+    testRefusal(nodeTest("find", "--inputs", "{}"), on(SAVE, QUIET, over));
+    expect(heard).toEqual([[[find], {}]]);
+  });
+});
+
+test("another live workflow on Audiences: the save never runs, what comes before it still tests, and pausing that workflow allows it", () => {
+  const d = draft();
+  const twin = (...args: string[]) => {
+    const r = new ClayTwin(d.f.root).exec(args, d.f.root)!;
+    if (r.exitCode !== 0) throw new Error(`${args.slice(0, 3).join(" ")}: ${r.stderr}`);
+    return JSON.parse(r.stdout) as Json;
+  };
+  const people = d.must("workflows", "triggers", "create", d.wf, "--input", '{"triggerType":"audience_segment","segmentId":"audseg_closedwon45d","entityType":"ACCOUNT"}');
+  const company = d.tool("Company", "enrich-company");
+  const save = d.node("Save", { nodeType: "tool", tools: [action("upsert-audiences-record", { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["domain"]), "recordFields|domain": ref("{{domain}}") })] }, company);
+  const test_ = (...args: string[]) => clayx(["workflows", ...args], d.verify);
+  const row = (test_("test-data", "seed", d.wf, "--trigger", people.resourceId).json as Json).data[0].id as string;
+
+  // The play's own segment trigger is only a draft: it doesn't count.
+  const whole = test_("test-data", "run", d.wf, "--trigger", people.resourceId, "--rows", row);
+  expect([whole.exitCode, whole.stderr]).toEqual([0, ""]);
+  const run = (whole.json as Json).runs[0].workflowRunId as string;
+  d.settle(run);
+
+  const other = twin("workflows", "create", "--name", "Welcome message").id as string;
+  const start = twin("workflows", "triggers", "create", other, "--input", '{"triggerType":"audience_segment","segmentId":"audseg_closedwon45d","entityType":"ACCOUNT"}');
+  twin("workflows", "nodes", "create", other, "--input", JSON.stringify({ name: "Look up", nodeType: "tool", tools: [real("enrich-company")], incomingEdges: [{ sourceNode: start.workflowNodeId }] }));
+  twin("workflows", "publish", other);
+  for (const args of [["test-data", "run", d.wf, "--trigger", people.resourceId, "--rows", row], ["nodes", "test", d.wf, save, "--source-run", run], ["nodes", "test", d.wf, company, "--source-run", run, "--from-here"]]) {
+    const e = errorOf(test_(...args));
+    expect([args[0], e.code]).toEqual([args[0], "test_writes_outside"]);
+    expect(e.message).toContain(`the step "Save" (${save}), which writes to Audiences, and the live workflow ${other} starts from Audiences`);
+  }
+  expect(test_("nodes", "test", d.wf, company, "--source-run", run).stderr).toBe("");
+  twin("workflows", "triggers", "update", start.resourceId, "--input", '{"status":"paused"}');
+  expect(test_("nodes", "test", d.wf, save, "--source-run", run).stderr).toBe("");
 });
 
 describe("held requests", () => {

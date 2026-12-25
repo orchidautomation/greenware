@@ -1309,6 +1309,12 @@ export class ClayTwin {
           internetSearchEnabled: true, peopleAndCompaniesSearchEnabled: false, tools: agent.tools ?? [],
         });
       }
+      // The simulated workspace has none of these: an empty list is Clay's own answer for that (each command's help).
+      // ASSUMED: a function's own table isn't in `tables list`.
+      case "sequences list":
+      case "ad-syncs list":
+      case "tables list":
+        return ok({ data: [] });
       case "tables columns get": {
         const want = (pos0[0] ?? "").replace(/^function:/, "");
         const columns = cat.functions.find((f) => f.id === `function:${want}`)?.columns;
@@ -1582,14 +1588,7 @@ export class ClayTwin {
       }
       case "workflows triggers list": {
         const id = flag(args, "workflow-id");
-        if (flag(args, "scope") === "live") {
-          if (!id || args.length !== path.length + 4) return null;
-          const w = getWf(id);
-          if ("exitCode" in w) return w;
-          return w.publishedSnapshotId === null && w.versions === 0 ? ok({ scope: "live", data: [] }) : null;
-        }
-        const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
-        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => ({
+        const row = (w: z.infer<typeof Workflow>, t: z.infer<typeof Trigger>) => ({
           id: t.id,
           nodeId: t.nodeId,
           triggerType: t.triggerType,
@@ -1600,7 +1599,19 @@ export class ClayTwin {
           hasUnpublishedChanges: false,
           liveVersionId: w.publishedSnapshotId,
           isSystemGenerated: false,
-        }))) });
+        });
+        // The whole workspace's published triggers. ASSUMED: settings changed since then are shown as they are now.
+        if (flag(args, "scope") === "live" && args.length === path.length + 2) {
+          return ok({ scope: "live", data: Object.values(s.workflows).filter((w) => w.publishedSnapshotId).flatMap((w) => w.triggers.filter((t) => t.status !== "draft").map((t) => row(w, t))) });
+        }
+        if (flag(args, "scope") === "live") {
+          if (!id || args.length !== path.length + 4) return null;
+          const w = getWf(id);
+          if ("exitCode" in w) return w;
+          return w.publishedSnapshotId === null && w.versions === 0 ? ok({ scope: "live", data: [] }) : null;
+        }
+        const workflows = Object.values(s.workflows).filter((w) => !id || w.id === id);
+        return ok({ data: workflows.flatMap((w) => w.triggers.map((t) => row(w, t))) });
       }
       case "workflows triggers get": {
         const trigger = Object.values(s.workflows).flatMap((w) => w.triggers).find((t) => t.id === pos[0]);

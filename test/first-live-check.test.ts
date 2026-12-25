@@ -1,14 +1,15 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { outsideCallsPath } from "../src/clay/twin.ts";
+import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { firstLiveCheck, neverRunForReal } from "../src/core/first-live-check.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBLines, gateBReport } from "../src/core/review.ts";
+import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -60,6 +61,41 @@ test("the sample play tests end to end, its suppression function included, and g
   expect(existsSync(outsideCallsPath(t.f.root))).toBe(false);
 });
 
+test("an agent that first shows up in Build, and that Clay doesn't show: Gate A can't ask, nothing stops, and Gate B says why and how", async () => {
+  t = tempFactory({ gold: true });
+  const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage !== "build") return r;
+    // Behind a live-run check, so the rest of the draft still tests whole.
+    const file = join(ctx.dir, "build.json");
+    const b = JSON.parse(readFileSync(file, "utf8"));
+    const add = (name: string, spec: object, from: string, edge: object = {}) => {
+      const made = new ClayTwin(t.f.root).exec(["workflows", "nodes", "create", b.workflowId, "--input", JSON.stringify({ name, ...spec, incomingEdges: [{ sourceNode: from, ...edge }] })], t.f.root)!;
+      if (made.exitCode !== 0) throw new Error(made.stderr);
+      const id = JSON.parse(made.stdout).nodeId as string;
+      b.nodes.push({ id, name, nodeType: (spec as { nodeType: string }).nodeType });
+      b.planDeltas.push({ kind: "node-added", node: name, reason: "the test adds it" });
+      return id;
+    };
+    const mode = add("Partner settings", { nodeType: "merge", mergeInputMappingConfig: { run_mode: { type: "static", value: "test" } } }, b.nodes[0].id);
+    const check = add("Partner live run?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: { type: "string", sourceNodeId: mode, sourcePath: "$.run_mode" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" } }] } }, mode);
+    add("Partner check", { nodeType: "agent", agentClaygentId: "c_partner", agentPrompt: "Is this company a partner?" }, check, { ruleId: "live" });
+    add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
+    writeFileSync(file, JSON.stringify(b));
+    return r;
+  } };
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "late" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).not.toContain("c_partner");
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+  const why = "is an agent (c_partner) whose tools Clay didn't show, so it counts as a write. If it only reads, say so once with gw client read-only acme c_partner";
+  expect(report(ref).neverRun).toEqual([{ name: "Partner check", why }]);
+  expect(lines(ref)).toContain(`  "Partner check": ${why}`);
+});
+
 test("Gate B lists each step no test ran for real, one line each in the order they run, and ops.md says how a person tries them", async () => {
   const ref = await gateB();
   const slack = "clay_action:ad402586-6ea0-418c-8f42-3eae964728e9/send-message-to-channel-botname";
@@ -74,7 +110,7 @@ test("Gate B lists each step no test ran for real, one line each in the order th
   ]);
   const at = lines(ref).findIndex((l) => l.startsWith("Never run for real"));
   expect(lines(ref).slice(at, at + 3)).toEqual([
-    "Never run for real: 2 steps that can send or write outside Clay. Tests stop before them; after publishing, ops.md says how to try them on a few records first",
+    "Never run for real: 2 steps that may send or write outside Clay. Tests stop before them; after publishing, ops.md says how to try them on a few records first",
     '  "Create account task": calls create-object, which can reach outside Clay',
     '  "Tell the team": calls send-message-to-channel-botname, which can reach outside Clay',
   ]);

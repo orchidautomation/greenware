@@ -862,11 +862,31 @@ What else is refused, and why:
 
 - **An agent** whose Claygent has an MCP server, an integration or a function, has account context, or uses a version Clay doesn't show. Searching the web and reading documents are fine.
 - **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
+- **A write to Audiences**, while something live in the workspace may start from Audiences ([below](#a-write-to-audiences)).
 - **A web address** (an HTTP step), even with the method fixed at `GET`: Greenware can't prove that the address only reads.
 - **A one-step test, with or without `--from-here`,** of anything the draft holds off. `--inputs` and `--source-run` bring other values than the draft's, so test it in a run of the whole draft.
 - **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
 
-When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress`. If you know it only reads, run it once: it holds for every play of the client.
+When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress`. If you know it only reads, run it once: it holds for every play of the client. Gate A asks about the ones the plan reuses. One that first shows up in Build is listed at Gate B under "Never run for real", with the same command; run it, then `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
+
+#### A write to Audiences
+
+A test row can be a real person, and saving them could make another workflow message them. So before a test that would write to Audiences, Greenware asks Clay what is live in the workspace. It refuses the write, and names what it found, when there is:
+
+- a published workflow with an `audience_segment`, `audience_scheduled` or `audience_signal` trigger that isn't paused, or a trigger type Greenware doesn't know
+- a running signal that watches Audiences records or field changes
+- an active sequence whose leads come from an audience
+- an ad sync that isn't a draft, paused or a finished one-time export
+- a table whose rows come from an audience
+
+```txt
+this test would run the step "Save fit" (wfn_…), which writes to Audiences, and the live workflow wf_…
+starts from Audiences (audience_segment trigger)
+```
+
+The play's own draft never counts, because it isn't live. "Clay didn't show every … in this workspace" means one of those lists couldn't be read to its end, so nothing proves the write safe. For tables that is the usual answer outside Clay's Enterprise plans, whose logins alone can list tables, and in a workspace with more than 20 tables.
+
+You don't have to do anything: Verify tests every step before the write, and Gate B lists the write as never run for real. Don't pause a client's live workflow just for a test. To let the whole draft run in one test, the write goes behind the live-run check, like any other.
 
 ### `test_unverifiable` (exit 77)
 

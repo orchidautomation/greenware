@@ -118,6 +118,7 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     writeFileSync(join(playDir(t.f, play), "prereqs.json"), readFileSync(join(playDir(t.f, play), "prereqs.json"), "utf8").replaceAll("audience_signal", "audience_scheduled"));
     checkDeclarations(t.f, play);
     expect(openDeclarations(t.f, play)).toEqual([{ id: "t_closed", name: "t_closed" }]);
+    expect(asked(play)).toEqual([expect.stringContaining("won't run a test through it"), "  gw client read-only acme t_closed"]);
     // A plan that reuses nothing costs no read and is asked nothing.
     const bare = createPlay(t.f, "acme", "lookalikes", { id: "bare" });
     plan(bare, "None.");

@@ -2,21 +2,25 @@ import type { Factory } from "./factory.ts";
 import { inRunOrder, nodeReach, type OutsideStep } from "./golive.ts";
 import type { PlayRef } from "./play.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { provenSteps } from "./test-guard.ts";
+import { judgedSteps } from "./test-guard.ts";
 
 /**
  * The steps no test ever ran for real (ORCHID-752): the test guard stops before a step that can send or write outside
  * Clay, so approving Gate B is the first time it runs. Gate B names each one, and ops.md says how a person tries them on
- * a few records first. Read from the engine-signed snapshot. A function or Claygent the guard read and proved stays
- * inside Clay is left out; when that record is missing or was edited, more steps are listed, never fewer.
+ * a few records first. Read from the engine-signed snapshot. A step the guard read and proved stays inside Clay is left
+ * out. A write to Audiences is listed when a test was refused for what it could set off, and not while the draft only
+ * holds it off: that is the play's own record. The reason is the one the guard gave. When the guard's record is missing
+ * or was edited, every step outside Clay is still listed.
  */
 export function neverRunForReal(f: Factory, ref: PlayRef): OutsideStep[] {
   const nodes = Object.entries(snapshotOf(f, ref)?.draftNodes ?? {}).filter(([id, n]) => !id.startsWith("(") && n.nodeType !== "trigger");
-  const proven = provenSteps(f, ref);
+  const { proven, refused } = judgedSteps(f, ref);
   const steps = nodes.map(([id, n]) => ({ id, ...n }));
   return inRunOrder(steps, steps.flatMap((n) => (n.from ?? []).map((from) => [from, n.id] as const))).flatMap((n): OutsideStep[] => {
     const reach = n.nodeType ? nodeReach(n.nodeType, n.tools) : { inside: false, why: "a step whose type Build didn't record" };
-    return reach.inside || proven.has(n.hash) ? [] : [{ id: n.id, name: n.name || n.id, why: reach.why }];
+    if (proven.has(n.hash)) return [];
+    const why = refused.get(n.hash) ?? (reach.inside ? undefined : reach.why);
+    return why ? [{ id: n.id, name: n.name || n.id, why }] : [];
   });
 }
 

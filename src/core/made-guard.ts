@@ -51,7 +51,8 @@ const NO_SAMPLE: ReadonlySet<WriteKind> = new Set(["sends", "saves", "unproven",
 /**
  * Why Build isn't done: every step that writes or sends and that a test would really run (ORCHID-739). On a signal that
  * is every write, because its tests run on invented events. Any other play is tested on real records, so what counts is
- * what could leave Clay, as the test guard counts it (ORCHID-752). Only what the draft itself fixes holds one off, on
+ * what could leave Clay by itself, as the test guard counts it (ORCHID-752). A save to Audiences that something live
+ * starts from isn't Build's to fix: the test guard keeps tests away from it. Only what the draft itself fixes holds one off, on
  * every play. A function or an agent Clay doesn't show isn't Build's to fix, and only a person can settle it; Gate A and
  * Gate B say how, and until then the test guard keeps every test away from it.
  */
