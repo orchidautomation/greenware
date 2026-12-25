@@ -252,7 +252,7 @@ Practitioners strongly agree that fixed rules should route and agents should onl
 - **Run conditions on every expensive column.** Pull mobiles only for ICP rows; gate the tech-stack step (Hamza Saqib, yt:7ccAtqN0L7A). Five credit savers: conditional runs, Jev, per-user budgets, having Codex or Claude analyze a workflow for savings, Claygent auto-mode (nl:gtme/10-metrics-and-grok-bot-content-system).
 - **Bring your own keys**, so Clay stops charging for enrichments paid for elsewhere (Yakubson). An enrichment returning no result costs neither credits nor actions (Crustdata, yt:QXZvda0Htd8).
 - **Enrich once, reuse forever** through Audience custom fields (yt:RQbJYQq_2xM). Turn on "reuse saved data from audiences" in waterfalls (yt:nRh4F859Xjo).
-- **Estimate credits before building**, workflow by workflow, working back from inbound volume and the enrichments wanted (Alex, Clay, yt:FFOZAl7wihE). The AIMS deck build totals 16 credits per account before asking whether it is worth it (yt:KB9o58xbcsg).
+- **Practitioners estimate credits before building** (Greenware measures them in Verify instead), workflow by workflow, working back from inbound volume and the enrichments wanted (Alex, Clay, yt:FFOZAl7wihE). The AIMS deck build totals 16 credits per account before asking whether it is worth it (yt:KB9o58xbcsg).
 - **Fix with a script, not a re-run.** Claude Code found the root cause in Claygent outputs and corrected the data with a script instead of re-running the agent and burning credits (Taimoor Tariq, LinkedIn).
 - **Model routing.** Frontier models matter at the orchestration level (10–100× gap between best and average); for qualification steps evals saturated, and a simple lookup works on any model (Jeff Barg, yt:qjPcaZf_plo).
   - LeadHaste tested 9 models on 500 labeled rows: Sonnet cost more than 100× for 11 more correct answers; Llama 3.1 8B via OpenRouter was second on accuracy and cheapest (yt:bQhHWyNJclo).
@@ -570,8 +570,8 @@ Everyone puts a human gate before anything external happens:
 58. Which records are off-limits to the automation, such as owned accounts or open opportunities? (Vanta, nl:sig/inside-vantas-ai-in-residence-program)
 59. Before any CRM write: last buyer activity, close dates moved more than twice, days in stage, stages with no exit criteria, and the agent's write permissions (Feyisayo Daisi, nl:ges/the-gtm-engineer-pulse-47)
 
-**E. Volume and budget**
-31. How many inbound leads, which enrichments, and what should happen after they run? That gives a credit estimate per workflow (Alex, Clay, yt:FFOZAl7wihE)
+**E. Volume and budget** (Greenware never asks 32, and measures cost instead of estimating it)
+31. How many inbound leads, which enrichments, and what should happen after they run? The volume and the paid steps drive the cost (Alex, Clay, yt:FFOZAl7wihE)
 32. Hard spend cap per run? (Walker-Dobson capped a run at $10, yt:rAI-grm4ozI; Noor's $16.50 cap)
 33. Sample size, and the stop rule if the sample fails (Kellen Casebeer: zero positives on 3% of the market means stop, yt:dPrI6L0dj4I)
 60. Which credits and provider plans are already paid for and unused? Owned credits come first (nl:bp/introducing-crawford-a-claude-code)
@@ -642,11 +642,11 @@ Positions not already covered above, one line each, paraphrased.
 
 1. **The intake interview is mandatory and runs in plan mode.** Nothing that costs credits runs before the agent has interviewed the GTME, one question at a time, from the §4.4 bank. The output is a written brief. Evidence: Bhatta, Yakubson, Lindahl, the Sumble, Nishil and Gojiberry intakes.
 
-2. **The brief is the source of truth, kept in a file.** `brief.md` holds objective, ICP as filterable logic, exclusions, signals and weights, outputs, destinations, budget, sample size, success criteria and a named owner. To change direction, edit the brief and rebuild; never patch the workflow ad hoc. Evidence: O'Rourke, runtm, Benjamin Reed.
+2. **The brief is the source of truth, kept in a file.** `brief.md` holds objective, ICP as filterable logic, exclusions, signals and weights, outputs, destinations, a cost cap if a person set one, sample size, success criteria and a named owner. To change direction, edit the brief and rebuild; never patch the workflow ad hoc. Evidence: O'Rourke, runtm, Benjamin Reed.
 
 3. **Classify the request before planning.** Workflow vs one-off search vs Function vs Audience segment, and efficiency vs data-quality vs pipeline engagement. Evidence: the live demo failed because "build a workflow" became "run a search" (yt:FFOZAl7wihE); Spychalski's three engagement types.
 
-4. **Diagram first.** The planner emits a node graph (Mermaid) showing trigger, gates, enrichments, agent nodes, deterministic nodes, write-backs and per-node cost. The GTME approves it before any `clay` write. Evidence: Fivos, Frontal's Miro, Lirim's cost diagrams, Cargo graph.
+4. **Diagram first.** The planner emits a node graph (Mermaid) showing trigger, gates, enrichments, agent nodes, deterministic nodes, write-backs and which nodes are paid. The GTME approves it before any `clay` write. Evidence: Fivos, Frontal's Miro, Lirim's cost diagrams, Cargo graph.
 
 5. **Gates go in a fixed order:** suppress → cheap firmographic filters → judgment → expensive enrichment → write. Exclusions (customers, open deals, competitors, partners, DNC, recently contacted, in another sequence) run before any credit is spent. Recheck eligibility right before send or write. Save a hold reason on every suppressed row. Evidence: Maja Voje, Benjamin Reed, Kenny Damian, Vacca.
 
@@ -658,7 +658,7 @@ Positions not already covered above, one line each, paraphrased.
 
 9. **Waterfalls are ordered by cost and set by ICP type.** Cheapest first, the last diminishing-returns providers trimmed, BYOK where the client holds a plan, "reuse saved data from audiences" on. Evidence: Nowoslawski, The Kiln via Voje, Cassata, Berry.
 
-10. **Estimate cost and count before every run, and enforce a hard cap.** Show expected rows and credits/actions per node and in total before any run. Pull counts before pulls. Abort when the cap is hit. Fail loudly on suspiciously low or high counts. Evidence: the $4,200 and $4,000 burns, Revcode "count first," runtm, Noor's caps.
+10. **Count before every run, measure the cost, and enforce a hard cap.** Show the expected rows before any run. Pull counts before pulls. Run one row and read what it cost before running more; never put a predicted figure in a plan. Stop when the cap (`maxCreditsPerPlay`) is hit. Fail loudly on suspiciously low or high counts. Evidence: the $4,200 and $4,000 burns, Revcode "count first," runtm, Noor's caps.
 
 11. **Run a ladder of samples with expected answers.** 3–5 golden records with expected outcomes, then 10–50 rows hand-labeled against the brief, then the segment. Each rung needs explicit approval. Store the golden set with the workflow as its regression test. Evidence: Druelle, O'Rourke, Lindahl's "label 20," Clay's test-before-scale.
 
@@ -704,7 +704,7 @@ Positions not already covered above, one line each, paraphrased.
 
 32. **Alert on missing output, not just errors.** Every scheduled Workflow ships with an expected-output check, such as rows processed or writes made per run; a zero gets the same alert as a failure. Webhook health is checked on a cron. Every write is verified after it is made. Evidence: Slack, Crawford's 22 failed webhook deliveries, the DailyRevOps write gate.
 
-33. **Spend confirmation is tiered and hardcoded.** Below a small threshold, print the estimate and proceed; above it, ask y/n; at higher tiers, make the operator type the amount. The tiers live in code, not in the prompt. Show estimated and measured costs differently, and read actual spend from the ledger after the run. Evidence: Crawford's audit skill and session-hygiene notes (§4.1).
+33. **The spend limit is hardcoded.** It lives in code (`maxCreditsPerPlay`, on what Clay metered), not in the prompt. Practitioners add tiers of confirmation on an estimate; Greenware asks for none. Show estimated and measured costs differently, and read actual spend from the ledger after the run. Evidence: Crawford's audit skill and session-hygiene notes (§4.1).
 
 34. **Autonomy is set per play and earned.** The brief records each system as read-only, draft-only or write-approved, plus whether the job is single-player or multiplayer and high or low stakes. A new play starts draft-only; it gains write or send autonomy only on acceptance and reversal rates, and human review restarts at each scale step. Evidence: the Write Boundary Map, the Jobs Matrix, Genspark, Norton's first 1,000 outputs.
 

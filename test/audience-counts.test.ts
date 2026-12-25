@@ -88,14 +88,14 @@ test("a source cut that matches no records needs the person's ruling before anyt
     expect(() => decideGate(t!.f, ref, { gate: "A", decision: "approved" })).toThrow(/audience cut with no records \(source \[GREENWARE\] Deal cut: 0 records \(plan expected ~40\)\)/);
     expect(readFileSync(clay.log, "utf8")).not.toMatch(/audiences (?:fields )?create/);
     expect(pendingRulings(t!.f, ref).emptyCuts?.map((c) => c.name)).toEqual(["[GREENWARE] Deal cut"]);
-    decideGate(t!.f, ref, { gate: "A", decision: "approved", comment: "Run on the empty cut: the CRM sync lands tonight" });
+    decideGate(t!.f, ref, { gate: "A", decision: "approved", comment: "[GREENWARE] Deal cut: run on the empty cut, the CRM sync lands tonight" });
   } finally {
     restore();
   }
   expect(isGateApproved(t!.f, ref, "A")).toBe(true);
   const rulings = readFileSync(join(playDir(t!.f, ref), "feedback", readdirSync(join(playDir(t!.f, ref), "feedback")).find((x) => x.startsWith("gate-A-rulings"))!), "utf8");
   expect(rulings).toContain("the audience cuts with no records");
-  expect(rulings).toContain("Run on the empty cut");
+  expect(rulings).toContain("run on the empty cut");
 });
 
 test("a source cut with records needs no ruling, and an existing audience Clay can't find stops the approval (13 #10, #20)", async () => {

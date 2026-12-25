@@ -1,11 +1,16 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { actionReach } from "../src/clay/action-reach.ts";
+import { clayx } from "../src/clay/clayx.ts";
+import { addResource } from "../src/clay/resources.ts";
 import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
-import { OWNER_ID } from "../src/clay/twin-records.ts";
+import { OWNER_ID, RECORDS } from "../src/clay/twin-records.ts";
 import { outsideSteps } from "../src/core/golive.ts";
-import { PACKAGE_ROOT } from "../src/core/factory.ts";
+import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
+import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Handing work to a rep on simulated Clay, with the actions Clay really has (ORCHID-773). */
@@ -37,7 +42,7 @@ const tool = (actionKey: string, inputMappingConfig: object) => [{ toolType: "cl
 function draft(settings: Json = {}) {
   const wf = clay("workflows", "create", "--name", "Handoff").id as string;
   if (settings.onNodeFailure) clay("workflows", "update", wf, "--on-node-failure", settings.onNodeFailure);
-  const start = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, company: { type: "string" }, new_owner: { type: "string" }, record: { type: "string" }, told: { type: "string" } }) })).workflowNodeId as string;
+  const start = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify(settings.runMode ? { triggerType: "audience_segment" } : { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, company: { type: "string" }, new_owner: { type: "string" }, record: { type: "string" }, told: { type: "string" } }) })).workflowNodeId as string;
   const node = (spec: object) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify(spec)).nodeId as string;
   return { wf, start, node };
 }
@@ -91,7 +96,7 @@ const rule = (id: string, ...items: object[]) => ({ id, name: id, condition: { t
 const is = (field: string, value: string) => ({ dataPath: [field], operator: "Equal", value });
 const task = (link: string, id: string) => ({ object_type: lit("Task"), "object_fields|OwnerId": ref("{{owner}}"), [`object_fields|${link}`]: ref(`{{${id}}}`), "object_fields|Subject": ref("Lookalike review: {{domain}}") });
 
-function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object } = {}) {
+function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object; runMode?: string } = {}) {
   const d = draft(settings);
   const ids: Record<string, string> = {};
   const made = (name: string, spec: object) => (ids[name] = d.node({ name, ...spec }));
@@ -112,8 +117,15 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
   const who = rules("Who gets it?", { route: pin(account, "$.route") }, [rule("owner", is("route", "owner")), rule("none", is("route", "none"))], from(account));
   const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain };
   const open = find("Find open account task", ACCOUNT_TASK, accountPins, from(who, { ruleId: "owner" }));
-  const fresh = choose("New account task?", { tasks: whole(open) }, from(open));
-  create("Create account task", task("WhatId", "account"), accountPins, from(fresh, { transitionId: "new" }));
+  // The step before a write names where it goes, so a live-run check in between has to be named there instead.
+  const fresh = made("New account task?", { nodeType: "conditional", conditionalMode: "code", code: codeOf("New account task?").replace('"Create account task"', settings.runMode ? '"Run mode"' : '"Create account task"'), inputSchema: inputs({ tasks: whole(open) }), ...from(open) });
+  if (settings.runMode) {
+    // The live-run check of 07-handoffs.md rule 8: the run mode is a constant in a step of its own, and the write is behind it.
+    const mode = made("Run mode", { nodeType: "merge", inputSchema: inputs({ run_mode: { type: "string" } }), mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit(settings.runMode)] } }, ...from(fresh, { transitionId: "new" }) });
+    const check = rules("Live run?", { run_mode: pin(mode, "$.run_mode") }, [rule("live", is("run_mode", "live"))], from(mode));
+    made("Would create the task", { nodeType: "code", code: "def handler(context):\n    return {'account': context.get_input('account'), 'owner': context.get_input('owner')}\n", inputSchema: inputs(accountPins), ...from(check, { isDefaultRoute: true }) });
+    create("Create account task", task("WhatId", "account"), accountPins, from(check, { ruleId: "live" }));
+  } else create("Create account task", task("WhatId", "account"), accountPins, from(fresh, { transitionId: "new" }));
   const leads = find("Find open leads", LEADS, { domain }, from(who, { ruleId: "none" }));
   const lead = code("Pick the lead", { found: whole(leads), domain }, from(leads));
   const known = rules("Lead already?", { route: pin(lead, "$.route") }, [rule("lead", is("route", "lead")), rule("none", is("route", "none"))], from(lead));
@@ -210,6 +222,58 @@ test("the cookbook graph takes each case where the handoff guide says, and holds
   // The page's results block is this run.
   const shown = [0, 2, 3, 4, 6, 8, 9, 10, 13, 11, 15, 16, 22].map((i) => `${String(cases[i]![0].domain).padEnd(22)} → ${cases[i]![1].filter((e) => e !== "Mark as told").join(", ").padEnd(43)} ${cases[i]![2]}`);
   expect(page).toContain(`\`\`\`text\n${shown.join("\n")}\n\`\`\``);
+});
+
+/** A play at the end of Verify on the handoff graph: rows of companies the CRM knows, run through `gw clay` as Verify runs them. */
+async function verified(runMode: string, pathNode: string) {
+  const known = ["kite.example", "thunderbolt.example"].map((domain, i) => ({ id: 201 + i, fields: { ...RECORDS.companies[0]!.fields, org_name: domain, domain } }));
+  RECORDS.companies.push(...known);
+  try {
+    const ref = createPlay(t.f, "acme", "Hand accounts to their reps");
+    const d = routing({ runMode });
+    addResource(t.f, loadClient(t.f, "acme"), { kind: "workflow", id: d.wf, name: "Handoff", createdAt: new Date().toISOString(), stage: "build", play: refString(ref), workspaceId: "ws_demo", mode: "twin" });
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin" as const, stage: "verify" as const };
+    const gw = (...args: string[]): Json => {
+      const r = clayx(args, o);
+      expect({ args, exit: r.exitCode, error: r.stderr }).toMatchObject({ exit: 0 });
+      return r.json as Json;
+    };
+    const graph = gw("workflows", "graph", "get", d.wf);
+    const trigger = graph.summary.triggers.find((x: Json) => x.triggerType === "audience_segment").id as string;
+    const snapshotId = gw("workflows", "snapshots", "list", d.wf).data[0].id as string;
+    const dir = playDir(t.f, ref);
+    const put = (file: string, value: unknown) => writeFileSync(join(dir, file), JSON.stringify(value));
+    put("snapshot.json", signRecord(t.f.root, { play: refString(ref), workflowId: d.wf, snapshotId, takenAt: new Date().toISOString(), estimatedCredits: null, triggerSettings: { [trigger]: { triggerType: "audience_segment" } }, draftNodes: Object.fromEntries(Object.entries(d.ids).map(([name, id]) => [id, { name, hash: "h" }])) }));
+    put("prereqs.json", { triggers: [{ name: "new-members", need: "on-membership", type: "audience_segment", recordOrigin: "record" }], fields: [], audiences: [], records: [], external: [] });
+    const rows = (gw("workflows", "test-data", "add", d.wf, "--trigger", trigger, "--rows", JSON.stringify([101, 201, 202].map((recordId) => ({ recordId })))).data as Json[]).map((r) => r.id as string);
+    // One row first, then the rest, as Verify is told to.
+    const runs = [rows.slice(0, 1), rows.slice(1)].flatMap((some) => {
+      const answer = gw("workflows", "test-data", "run", d.wf, "--trigger", trigger, "--rows", some.join(","));
+      return (answer.runs ? answer.runs.map((r: Json) => ({ rowId: r.rowId, runId: r.workflowRunId })) : answer.data.map((r: Json) => ({ rowId: r.row.id, runId: r.run.id }))) as { rowId: string; runId: string }[];
+    });
+    const done = runs.map(({ runId }) => (gw("workflows", "runs", "get", runId, "--nodes").nodes as Json[]).filter((n) => n.status === "completed").map((n) => n.nodeName as string));
+    const assertion = { statement: "Accounts known to be in Salesforce get as far as the handoff", kind: "deterministic", evidence: "runs steps", tool: "gw clay workflows test-data run", pathNode };
+    put("contract.json", { schema: "greenware.contract/v1", play: refString(ref), assertions: ["A1", "A2", "A3"].map((id) => ({ id, ...assertion })) });
+    put("verification.json", { snapshotId, realRecordsTested: 3, runs, verdicts: [
+      { id: "A1", status: "passed", nodeId: d.ids[pathNode], rowIds: rows, evidence: "runs steps" }, { id: "A2", status: "unverified", evidence: "x" }, { id: "A3", status: "unverified", evidence: "x" },
+    ] });
+    return { done, errors: (await verifyRunEvidence(t.f, loadPlay(t.f, ref))).join("\n") };
+  } finally {
+    RECORDS.companies.splice(-known.length);
+  }
+}
+
+test("Verify can pass the known-accounts assertion at the live-run check, and never at the write behind it", async () => {
+  const atCheck = await verified("test", "Live run?");
+  expect(atCheck.errors).toBe("");
+  // Every row got as far as the check, and none reached the write.
+  for (const names of atCheck.done) expect(names.filter((n) => ["Live run?", "Would create the task", ...ENDS].includes(n)).sort()).toEqual(["Live run?", "Would create the task"]);
+  // What Spec used to ask for: the same runs can't prove the handoff step itself.
+  t.cleanup(); t = tempFactory();
+  expect((await verified("test", "Create account task")).errors).toContain("A1 cites 0 distinct verified real rows");
+  // The check is real: with the constant flipped, the same rows do reach the write.
+  t.cleanup(); t = tempFactory();
+  for (const names of (await verified("live", "Live run?")).done) expect(names).toContain("Create account task");
 });
 
 test("stage agents get the same graph: the page's section is in the knowledge folder, word for word", () => {

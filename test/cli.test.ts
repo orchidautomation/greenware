@@ -312,24 +312,24 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
   const second = JSON.parse(readFileSync(file, "utf8")).runs.find((r: { rowId: string }) => r.rowId === first.rowId);
   expect(second.runId).not.toBe(first.runId);
   expect(gw("approve", ref, "--gate", "B").err).toContain("--accept-unverified");
-  expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot only; no recall claim", "--ack-no-standards").out).toContain("done");
+  expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
 }, 60_000);
 
 test("gw approve --gate B refuses while v1 of the same workflow stays published, and --ack-live records the person's choice", () => {
   const ref = twinPlay();
   gw("answer", ref, "--defaults");
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("is at Gate B");
-  expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot only", "--ack-no-standards").out).toContain("done");
+  expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
   gw("idea", "acme", "change Closed-won lookalikes to the last 30 days", "--id", "p-02");
   gw("answer", "acme/p-02", "--defaults");
   expect(gw("approve", "acme/p-02", "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("--ack-live wf_twin1");
   const show = gw("show", "acme/p-02");
   expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
-  const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot only");
+  const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest");
   expect(refused.code).not.toBe(0);
   expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name)');
   expect(refused.err).toContain("unpublish it in Clay and approve again, or approve with --ack-live wf_twin1");
-  expect(gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot only", "--ack-live", "wf_twin1", "--ack-no-standards").out).toContain("done");
+  expect(gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-live", "wf_twin1", "--ack-no-standards").out).toContain("done");
   expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name): still live; unpublish in Clay');
 }, 120_000);
 
@@ -804,8 +804,9 @@ test("unknown flags and extra arguments are usage errors (exit 2) that change no
   expect(gw("status", "--plain").code).toBe(2);
   expect(gw("board", "--plain").code).toBe(0);
   // A value that starts with -- is still the value.
-  const ok = gw("approve", ref, "--gate", "a", "--waive-gold", "Fixture without holdouts", "--comment", "--skip enrichment", "--no-run");
+  const ok = gw("approve", ref, "--gate", "a", "--waive-gold", "Fixture without holdouts", "--comment", "--skip enrichment", "--as-is", "--no-run");
   expect(ok.code).toBe(0);
+  expect(JSON.parse(readFileSync(join(root, "plays", ref, "approvals", "A.json"), "utf8")).comment).toBe("--skip enrichment");
   expect(gw("logs", ref).out).toContain('approved Gate A: "--skip enrichment"');
   const missing = gw("approve", ref);
   expect(missing.code).toBe(2);

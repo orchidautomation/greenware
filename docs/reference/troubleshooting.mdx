@@ -1246,11 +1246,88 @@ Two environment stops are checked before a stage starts, so they spend no attemp
 
 ### "Gate A has decisions only you can make"
 
-The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), or `requirements.json` can't be read. Approve with your rulings, or reject to replan. "ok" or "yes" is refused; say what you decide, and name any requirement that was blocked and no longer is:
+The planner wrote `needs-ruling.md`, a requirement is blocked (including one where your own answer contradicts a client standard), an audience cut has no records, or a function's or routine's spec has open decisions. Each one needs your ruling before Build starts, and your approval left at least one out, so nothing was approved.
+
+`Still open:` lists them with their recommendations. The command it prints keeps the rulings you typed and takes the recommendation for the rest. Change any answer in it first, and replace each `<your ruling>`: those have no recommendation, or the planner recommends not approving. "ok" or "yes" isn't a ruling; to take every recommendation, say so:
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --comment "1-4 as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "1: no; rest as recommended"
+gw approve acme/lookalikes-01 --gate A --comment "all as recommended"
 ```
+
+If the planner listed its questions without numbers, use the numbers in this message. `--as-is` doesn't get past it. To have the plan changed instead, reject with your words. A `requirements.json` that can't be read can't be approved at all: the message says what is wrong with it, and a rejection has it written again.
+
+### "Nothing was approved: … isn't a plain yes"
+
+Your approval comment says more than yes, and approving starts Build, publishes, saves the segment or runs the search at once. `gw` doesn't guess what you meant, so nothing was approved, started or spent. A mistyped yes, a question and an emoji it doesn't know are refused the same way. The message ends with two commands:
+
+- `gw approve … --as-is` approves exactly what the gate shows, now. Your words are kept on record and change nothing.
+- `gw reject … --comment "…"` sends the play back with your words, so the change is made.
+
+To wait, run neither. A comment that is only a yes ("looks good", "ship it", "go ahead") or no comment goes through without the flag. While decisions are open at Gate A, `--as-is` alone doesn't answer them: start a line with the number or key of each (`1: …`).
+
+`… asks for a wait, which an approval can't keep` is the same refusal for a ruling such as `1: yes, once legal signs`. Approve when legal has signed, or add `--as-is` if Build can go ahead with that ruling now. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+
+### "Nothing was approved: … still needs your decision"
+
+A line of your comment starts with the number or key of an open decision and doesn't decide it, so nothing was approved, started or recorded. The message says which line, and why:
+
+- `… doesn't say what you decide`: it is empty, a question, "tbd", "ask the client", an emoji, or the `<your ruling>` placeholder still in the command.
+- `… is in a script gw can't read`: `gw` checks a ruling's words before Build follows them, and it reads only the Latin alphabet (plus a plain yes such as はい). Write the ruling in that alphabet, in any language.
+- `… says no to the whole play`: "cancel this play" on one question. Reject the gate instead, or stop the play.
+- `… takes a recommendation the planner didn't give` or `… not to approve`: "as recommended" has nothing an approval can follow. Say what you decide.
+- `… runs several numbers together`: in `1. yes 2. no`, the `2.` could belong to the first answer. Put `;` between them.
+- `… reads as a clock time`: `10:00 Monday` starts like a ruling on question 10. For an answer, put a space after the colon (`1: 25`).
+
+Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
+
+### "Nothing was approved: --… could mean a wait, a limit or a no"
+
+The reason you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+
+### "Nothing was approved or sent back: --approve covers the Plan limit line only"
+
+`gw reject … --approve` and `gw reopen … --approve` approve the replan before you see it, so they cover one line: `Plan limit: cap 25 -> 10`. Your comment says something else as well. Run the command it prints for the limit alone, or the one without `--approve`, which sends everything back and lets you review the replan. `--as-is` keeps `--approve` and leaves the other words on record; the replan is still approved only when nothing but the limit changed.
+
+### "Nothing was approved: an audience cut has become empty since you were shown the counts"
+
+`gw` reads each audience's count from Clay when you approve. A source or suppression cut that had records when you were shown the plan matches none now, so running with none is your decision, and your comment was written before you could see it. The message names the cut. If your comment already says what to do, run the same command again: it is now recorded as your ruling, as long as it starts with the cut's name. Otherwise approve with `--comment "<cut name>: <your ruling>"`, reject to replan, or wait until the records are back.
+
+### "… is a person's to decide, so nothing was changed"
+
+`gw approve`, `gw reject`, `gw reopen`, `gw stop` and `gw answer` found `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` in their environment. The engine sets those for a stage's agent only, and an agent can't approve its own plan. If you are a person at your own shell, they are left over from an earlier session: `unset GW_STAGE GW_PLAY GW_STAGE_PROOF`, then run the command again. The board, the popups and the maestro's pane don't have them.
+
+### "Approved as shown. These words are on record and change nothing"
+
+You approved with `--as-is`, or `as is` in the board or the popup. The gate went through as it was shown. No stage is given your words; Gate B quotes what you wrote at Gate A next to what was built. If you meant them as a change, run the two commands it prints (`gw stop`, then `gw reopen`). "Your ruling goes to Build" means the opposite: Build follows it. See [Approve with a condition](/guides/running-plays#approve-with-a-condition).
+
+### "… doesn't say what to change" or "… doesn't say what was read wrong"
+
+"not quite right" gives the next stage nothing to act on, so nothing was recorded and no run was spent. Run the command again and say what is wrong: who it targets, what starts it, where results go, or what it costs.
+
+### "… needs more than an acknowledgement"
+
+A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an emoji. Say what you decide, in any language and as briefly as you like ("US" is enough).
+
+### "… must be real text, so nothing was recorded"
+
+A command `gw` printed was run with its `<…>` placeholder still in it. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment.
+
+### "Q1 stays open" or "Q1 keeps its answer"
+
+The reply wasn't an answer ("idk", "ask the client", "?"), or it was "same as last time" and the client's other plays have no answer to that question, or several different ones. Nothing was recorded. Forward the line `gw` prints to your client, then `gw answer` with what they say, or take the default with `-`.
+
+### "The reading of … is confirmed"
+
+You typed "yes" or "looks right" as a correction with `gw answer <client>/<play> reading`. That confirms the reading, so nothing changed and nothing needs doing. Answer the open questions next.
+
+### "Q1 not applied" or "Q1 not changed"
+
+Your rejection or reopening went through, but this question's answer didn't change. The line says why: the play has no such question, the reply wasn't an answer, you named the question without `Q1: <answer>`, or you sent the play to a stage that doesn't read answers again (`--to plan`, or any Gate B rejection). When a command can still change it, the line prints it.
+
+### "approvals/A.json is empty, cut short or not JSON"
+
+The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the `gw reopen` command it prints and approve again. Other plays aren't affected.
 
 ### "Gate A changed since you reviewed it"
 
@@ -1399,11 +1476,25 @@ Running `gw client research` again never overwrites a `CLAUDE.md` that is alread
 
 ### "is not waiting at Gate A"
 
-`gw approve` and `gw reject` apply only to a play at that gate. To change a gate already passed, use `gw reopen` on a blocked or manual play.
+`gw approve` and `gw reject` apply only to a play at that gate. A refused rejection prints the command that makes your change where the play is now: `gw reopen` once Gate A is passed (stop a running play first), `gw answer` before it, or `gw idea` for a finished play.
+
+### "reopen is for blocked, manual or stopped plays" or "hasn't passed Gate A yet"
+
+The play is running, ready or at a gate, or it hasn't reached the gate you named. Nothing changed. The message ends with the command to run instead: usually `gw stop`, then the same `gw reopen`. See [Reopen a passed gate](/guides/running-plays#reopen-a-passed-gate).
+
+### "This play is finished" or "is already published"
+
+Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
+
+"may already be published" means Publish was sent to Clay and `gw` has no record that it went through. `gw retry <client>/<play>` checks Clay first and never publishes twice. A function whose conversion Clay never confirmed is different: look at it in Clay, then reopen Gate B with what Clay shows, as the message says. Start the new play the message prints: `gw idea <client> "change <client>/<play>: …"`. Unpublish the old workflow in Clay once the new one is ready.
+
+### "That row is gone" or "was answered meanwhile" (the board)
+
+Another terminal, popup or agent answered that question or decided that play while your cursor was on it. Your key did nothing. Press `j` or `k` to pick another row.
 
 ### "--from … would undo an approved gate"
 
-`gw retry --from` can't go back past an approved gate. Reject at the gate, or `gw reopen` it.
+`gw retry --from` can't go back past an approved gate. Run the command the message ends with: `gw reopen` for a stopped, blocked or manual play.
 
 ### Publish failed: "the draft changed after Gate B"
 

@@ -1139,7 +1139,8 @@ describe("fourth review", () => {
     d.row({ status: "completed", data: 200, created: Date.now() + 400_000 });
     killed();
     resolveInterruptedCall(t.f, "acme", "killed", "did-not-happen", { by: "someone" });
-    d.set("wfr_late", { status: "completed", data: 30, created: Date.now() + 400_000 });
+    // By Clay's clock, 400 seconds ahead: made 50 seconds before the call had to be done, and listed only now.
+    d.set("wfr_late", { status: "completed", data: 30, created: Date.now() + 50_000 });
     d.call(1);
     expect(d.spent()).toMatchObject({ total: 230, assumed: 0 });
   });

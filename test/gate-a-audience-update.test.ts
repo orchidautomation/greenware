@@ -110,7 +110,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
     // Gate B compares Clay with the new filter: the old one coming back is drift, and `gw clay` can't restore a client's audience.
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(SAVED)]);
-    const gateB = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin can't run every assertion", ackNoStandards: true });
+    const gateB = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
     expect(gateB).toThrow(/filter of Closed won .* no longer matches the cut Gate A approved.* restores it in Clay/);
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(REVIEWED)]);
     expect(gateB().decision).toBe("approved");

@@ -61,13 +61,21 @@ function recentFeedback(dir: string): string[] {
     .map((x) => x.name);
 }
 
+/** A Markdown heading: one to six `#`, then a space or nothing. "#1 cap at 25" is a person's numbered point, not a heading. */
+const HEADING = /^ {0,3}#{1,6}(?:\s|$)/;
+
 /** A feedback file as one line: its headings and code fences dropped, its lines joined, so an excerpt reads as prose. */
 function flattenFeedback(text: string): string {
   return text
     .split("\n")
-    .filter((line) => line.trim() && !line.trim().startsWith("#") && !line.trim().startsWith("```"))
+    .filter((line) => line.trim() && !HEADING.test(line) && !line.trim().startsWith("```"))
     .join(" ")
     .trim();
+}
+
+/** Text as a Markdown quote on every line, so a pasted transcript can't read as part of the prompt around it. */
+function quoteLines(text: string): string {
+  return text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/).map((line) => `> ${line}`.trimEnd()).join("\n");
 }
 
 function headingsBlock(): string {
@@ -129,7 +137,7 @@ export function renderStagePrompt(
   const body = readFileSync(join(PROMPTS_DIR, def.prompt), "utf8");
   const blueprint = play.blueprint ? join(dirs.blueprints, play.blueprint, "blueprint.md") : "";
   const vars: Record<string, string> = {
-    idea: play.idea,
+    idea: quoteLines(play.idea),
     play: `${play.client}/${play.id}`,
     client: play.client,
     stage: def.title,

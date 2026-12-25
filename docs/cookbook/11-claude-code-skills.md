@@ -64,7 +64,7 @@ Claude: (greenware-gates) acme/inbound-01 at Gate A. The graph: … Suppression 
         persona step. Contract: 6 assertions, 2 scored on the inbound_history holdout. Paid steps: … One
         blocked requirement: routing.roster (recommended: the RevOps weights). Approve with that ruling?
 You:    approve, roster as recommended
-Claude: gw approve acme/inbound-01 --gate A --comment "roster as recommended"   ← Claude Code asks you to confirm
+Claude: gw approve acme/inbound-01 --gate A --comment "routing.roster: as recommended"   ← Claude Code asks you to confirm
 You:    acme/lookalikes-01 passed Gate B last week. Can we reuse it for other clients?
 Claude: (greenware-guide) It used the shipped lookalikes blueprint. gw blueprint show lookalikes lists 2 plays on
         it, no deviations. Here is the draft from gw blueprint promote acme/lookalikes-01: 3 values were

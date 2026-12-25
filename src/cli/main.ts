@@ -9,10 +9,11 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
+import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -20,8 +21,8 @@ import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
-import { acceptAllDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
-import type { FactoryConfig, PlayState, QuestionsFile, StageId } from "../core/schemas.ts";
+import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { shownBack } from "../core/secrets.ts";
 import { herdrCommand, openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -133,8 +134,10 @@ Decide
   gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
         [--no-run | --detach] [--json]
       answer a play's questions
-      "-", "default" or "skip" take the question's default; an answer can be
-      changed while Clarify waits (the old one stays in questions.json);
+      "-", "default", "skip" or "you decide" take the question's default;
+      "idk" or "ask the client" leave it open and print a line to forward;
+      "same as last time" reuses this client's one earlier answer. An answer can
+      be changed while Clarify waits (the old one stays in questions.json);
       --standing: holds for every later play of the client. A dash-leading
       answer goes after --:
       gw answer <ref> Q2 -- "-5 only"
@@ -143,7 +146,7 @@ Decide
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, so the
       deliverable, blueprint and destinations are recomputed
-  gw approve <client>/<play> --gate A|B [--comment "..."]
+  gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is]
         [--allow-table source:t_ID | destination:t_ID]
         [--update-audience <audseg_ID>]...
         [--waive-field-budget <token>] [--waive-field-map <token>]
@@ -153,8 +156,15 @@ Decide
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
+      A --comment passes only when all of it is a plain yes ("looks good",
+      "ship it"), or, at A, rulings on what is open. Anything else approves
+      nothing and prints two commands to choose from
+      --as-is: approve exactly what the gate shows, now; the words in --comment
+      and the reasons go on record and change nothing. A person's to add, never
+      an agent's
       When the planner asked for rulings (needs-ruling.md) or a requirement is
-      blocked, --comment "<your rulings>" is required and goes to Build.
+      blocked, --comment "<your rulings>" is required and goes to Build: one
+      per line (or ; between them), each starting with its number or key
       --update-audience <id> (workflow A): change that saved audience, named by
       the plan, to the reviewed filter as you approve; prints the diff and both
       counts. Without it, a differing saved filter is shown and refused
@@ -165,8 +175,8 @@ Decide
       --expect <hash>: approve only the review gw show printed; refuses, naming
       both hashes and the changed files, if the artifacts moved since
   gw reject <client>/<play> --gate A|B --comment "what to change"
-        [--approve | --to <stage>] [--rows <ids>] [--no-run | --detach]
-        [--json]
+        [--approve [--as-is] | --to <stage>] [--rows <ids>]
+        [--no-run | --detach] [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
@@ -175,7 +185,8 @@ Decide
       verify): test rows Verify must re-run, checked against the draft's test
       dataset; ids typed in the comment are only words. --approve (workflow A)
       takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
-      only, never a prose ruling or a validation retry
+      only, never a prose ruling or a validation retry. Any other line is
+      refused with it, unless --as-is leaves it on record, changing nothing
   gw accept <client>/<play> --comment "..." [--fix all|<ids>]
         [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
@@ -191,12 +202,12 @@ Decide
       Recorded in your name and tied to the snapshot it was made on; Gate B
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
-  gw reopen <client>/<play> --gate A|B --comment "..." [--approve]
-        [--no-run | --detach] [--json]
-      void a passed gate from a stopped play
+  gw reopen <client>/<play> --gate A|B --comment "..."
+        [--approve [--as-is]] [--no-run | --detach] [--json]
+      void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
       (workflow A): your ruling approves an in-scope replan only, never a
-      validation retry
+      validation retry; --as-is as for gw reject
   gw retry <client>/<play> [--from <stage>] [--fresh-budget] [--clear-rows]
         [--detach] [--json]
       re-run a blocked or manual play, or resume one
@@ -504,23 +515,13 @@ function stageArg(v: string | undefined): StageId | undefined {
 }
 
 /**
- * After a rejection: which answers its "Qn: ..." lines changed, and which they didn't (a rejection back to Plan or
- * later never changes answers; an open or unknown question has nothing to replace), so the person knows what binds.
+ * Labelled values as `gw show` and `gw questions` print them. Agents, Clay and clients write most of them, so each is one
+ * clean line (oneLine): a line break in one can't forge a line of gw's own ("Audit: pass"), and an escape code can't
+ * clear the screen. Every other string of theirs goes through oneLine where it is printed.
  */
-function answerChanges(before: QuestionsFile | null, after: QuestionsFile | null, comment: string, stage: string): string[] {
-  const named = [...comment.matchAll(/^\s*(Q\d+)\s*[:=]\s*\S/gim)].map((m) => m[1]!.toUpperCase());
-  if (!named.length) return [];
-  const out: string[] = [];
-  for (const id of new Set(named)) {
-    const was = before?.questions.find((x) => x.id === id);
-    const now = after?.questions.find((x) => x.id === id);
-    if (!was || !now) out.push(`${id}: no such question in this play; the line stays feedback only`);
-    else if (now.answer !== was.answer) out.push(`${id} now: ${now.answer} (was: ${was.answer})`);
-    else if (!["decompose", "research", "spec"].includes(stage)) out.push(`${id}: unchanged; answers change only on a rejection back to Research, Spec or Decompose (--to research). It stays feedback for ${stage}`);
-    else if (was.status === "open") out.push(`${id}: still open; answer it with gw answer`);
-  }
-  return out;
-}
+const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: number) => fields(pairs.map(([k, v]) => [oneLine(k), v && oneLine(v)]), width);
+/** "does: finds lookalikes" as a label and its value. */
+const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const play = loadPlay(f, ref);
@@ -531,11 +532,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   // OUTPUT-STYLE: what it needs first, then labelled fields and sections, then the full reason (dimmed), then next:.
   const width = termWidth();
   const say = io.print;
-  const block = (text: string, indent = "  ") => wrap(text, width, indent).join("\n");
+  /** One field, wrapped: whoever wrote it, it is one clean line. */
+  const block = (text: string, indent = "  ") => wrap(oneLine(text), width, indent).join("\n");
   const run = inspectRun(f, play);
   const next = forReader(nextStep(f, play, run));
   const replan = gateReplan(f, play);
-  say(bold(showHeadline(play, width, replan, run)));
+  say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
@@ -545,7 +547,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const others = othersLine(f, play);
   const stamp = builtByStamp(play);
   say(
-    fields(
+    cleanFields(
       [
         ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
         ["idea", play.idea],
@@ -561,7 +563,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     ),
   );
   const orphaned = unreferencedBuildEvidence(f, ref);
-  if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.join(", ")}`)}`);
+  if (orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.map(oneLine).join(", ")}`)}`);
   const gate = stageDef(play.stage).gate;
   const creditWarning = gate ? gateCreditWarning(f, play, gate) : null;
   if (creditWarning) say(`\n${yellow(block(creditWarning, ""))}`);
@@ -576,8 +578,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   const reading = loadReading(f, ref);
   if (reading) {
-    const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
-    say(`\n${bold("reading:")}\n${fields(pairs, width - 2).replace(/^/gm, "  ")}`);
+    say(`\n${bold("reading:")}\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
   }
   const open = openQuestions(loadQuestions(f, ref));
   if (open.length) say(`\n${yellow(`open questions: ${open.map((q) => q.id).join(", ")}`)}  ${dim(`(gw questions ${refString(ref)})`)}`);
@@ -596,13 +597,13 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       // Approving is refused until it's replanned: don't offer a command that can only fail.
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
-    for (const l of gateReviewLines(f, play, "A")) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "A")) say(block(l.text));
     const pending = pendingRulings(f, ref);
-    if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  ")).join("\n")}`);
+    if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  │ ")).join("\n")}`);
     if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
-    for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`, "  "));
+    for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`));
     const cuts = loadCutCounts(playDir(f, ref));
-    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c), "  ")).join("\n")}`);
+    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c))).join("\n")}`);
   }
   const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
   if (signals.length) {
@@ -624,15 +625,15 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
   // The credit warning already printed above; the rest of the engine's message is here whole.
-  const message = (play.statusMessage ?? "").replace(creditWarning ?? "\u0000", "").replace(/\s*·\s*$/, "").trim();
+  const message = oneLine((play.statusMessage ?? "").replace(creditWarning ?? "\u0000", "")).replace(/\s*·\s*$/, "").trim();
   if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {
     detail.push(`  last attempt: ${stageDef(last.stage).title} #${last.attempt} · ${last.outcome ?? "open"}`);
-    for (const e of last.errors) detail.push(...wrap(`error: ${e}`, width, "    "));
+    for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
-  if (next.reason) detail.push(...wrap(`why this next step: ${next.reason}`, width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(`or: ${forPerson(a.command)}   # ${a.reason}`, width, "  "));
+  if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}   # ${a.reason}`), width, "  "));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "show");
@@ -1348,16 +1349,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
       const reading = loadReading(f, ref);
       if (reading) {
-        const pairs = readingLines(reading).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1).trim()]);
-        io.print(`\nHow the agent read your idea:\n${fields(pairs, width - 2).replace(/^/gm, "  ")}`);
+        io.print(`\nHow the agent read your idea:\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
         io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
       }
       for (const x of q.questions) {
-        const head = `${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`;
+        const head = oneLine(`${x.id} [${x.priority}, ${x.status}${x.answeredBy ? ` by ${x.answeredBy}` : ""}] ${x.question}`);
         io.print("");
         io.print(wrap(head, width - 4, "").map((l, i) => (i === 0 && x.status === "open" ? yellow(l) : i === 0 ? l : `    ${l}`)).join("\n"));
-        io.print(fields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
-        for (const h of x.history ?? []) io.print(dim(wrap(`replaced: ${h.answer} (${h.answeredBy})`, width, "    ").join("\n")));
+        io.print(cleanFields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
+        for (const h of x.history ?? []) io.print(dim(wrap(oneLine(`replaced: ${h.answer} (${h.answeredBy})`), width, "    ").join("\n")));
       }
       io.print("");
       if (open.length) {
@@ -1388,10 +1388,15 @@ async function main(argv: string[], io: Io): Promise<number> {
           acceptAllDefaults(f, ref);
           said = recorded.length ? done(`Took the defaults for ${recorded.join(", ")} on ${name}`) : `No open questions on ${name}.`;
         } else if (p.positional[1]?.toLowerCase() === "reading") {
-          const { correctReading } = await import("../core/gates.ts");
-          correctReading(f, ref, need(p.text() || undefined, "the correction"));
-          said = done(`Recorded your correction of how the agent read ${name}`);
-          then = "Decompose reads the idea again with it.";
+          const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
+          try {
+            correctReading(f, ref, need(p.text() || undefined, "the correction"));
+            said = done(`Recorded your correction of how the agent read ${name}`);
+            then = "Decompose reads the idea again with it.";
+          } catch (e) {
+            if (!(e instanceof ReadingConfirmed)) throw e;
+            said = done(`Reading of ${name} confirmed; nothing changed`);
+          }
         } else {
           const id = need(p.positional[1], "question id (e.g. Q1)").toUpperCase();
           const text = p.text();
@@ -1430,7 +1435,6 @@ async function main(argv: string[], io: Io): Promise<number> {
       const go = runFlags(p);
       const before = loadPlay(f, ref);
       const t0 = nowIso();
-      const asked = cmd === "reject" ? loadQuestions(f, ref) : null;
       if (p.str("gate") === undefined) throw gateMissing(f, before, cmd, rest);
       const gate = gateArg(p.str("gate"));
       if (cmd === "approve" && p.bool("reuse-waive-gold") && p.str("waive-gold") !== undefined) {
@@ -1439,6 +1443,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (cmd === "approve" && p.int("max-fanout") !== undefined) {
         console.error("--max-fanout does nothing now: test runs start with one row and are sized from what it cost. You can drop the flag.");
       }
+      let comment: ApprovalComment | undefined;
+      let answers: AnswerRuling[] | undefined;
       try {
         decideGate(f, ref, {
           gate,
@@ -1447,6 +1453,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
+          asIs: p.bool("as-is"),
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
           waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,
@@ -1459,6 +1466,8 @@ async function main(argv: string[], io: Io): Promise<number> {
           updateAudiences: cmd === "approve" ? p.list("update-audience") : undefined,
           // With --json, console.log is stderr, so stdout stays one JSON object.
           report: (line) => console.log(line),
+          commented: (c) => void (comment = c),
+          answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
         });
@@ -1470,11 +1479,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (cmd === "approve") {
         said = done(`Approved Gate ${gate} for ${name}`);
       } else {
-        const to = p.str("to") ?? (gate === "A" ? "plan" : "build");
-        said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(to as StageId).title} with your comment`);
+        // Answers in the comment can send it to Research, so the play says where it went, not the flag.
+        said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      const changes = asked ? answerChanges(asked, loadQuestions(f, ref), p.str("comment") ?? "", loadPlay(f, ref).stage) : [];
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...changes] });
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1502,13 +1510,14 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { reopenGate } = await import("../core/gates.ts");
       const gate = gateArg(p.str("gate"));
       const comment = need(p.str("comment"), '--comment "<rulings>"');
+      let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, approve: p.bool("approve") });
+        reopenGate(f, ref, { gate, comment, approve: p.bool("approve"), asIs: p.bool("as-is"), answered: (a) => void (answers = a) });
       } catch (e) {
         return refused(f, io, ref, e);
       }
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
-      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
     }
     case "retry": {
       const ref = refArg(need(p.positional[0], "play"), f);
