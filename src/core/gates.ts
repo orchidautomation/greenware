@@ -1633,7 +1633,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // The stage and its status in one write: a kill between two would leave the play at a stage that waits for no one.
     setStatus(f, {
       ...state,
-      ...seen(state, d.gate),
+      ...decidedSince(state),
       stage: back,
       autoApprove,
       goLive: undefined,
@@ -1664,7 +1664,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, ...seen(state, d.gate), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, ...decidedSince(state), stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -1703,24 +1703,32 @@ export function reopenGate(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment).answers.length > 0 }, () => reopenGateLocked(f, ref, d));
 }
 
+/** What is missing, and what it would have proven: a reason given for one check says nothing about another with its id and file. */
+const waivedGaps = (f: Factory, ref: PlayRef): string[] =>
+  readJson(join(playDir(f, ref), "contract.json"), Contract).assertions.flatMap((a) => holdoutGoldGaps(clientDir(f, ref.client), [a]).map((gap) => `${gap} · ${oneLine(a.statement)}`));
+
 /** What a person had already said at Gate A when the play went back to Plan by itself, for the new plan's approval. */
 function keptChoices(f: Factory, state: PlayState, approval: Approval | null): NonNullable<PlayState["replanned"]>["kept"] {
   const acked = new Set(approval?.acknowledgedTodos);
   return {
     ...(approval?.waiveGold ? { waiveGold: approval.waiveGold } : {}),
-    gaps: approval?.waiveGold ? goldGaps(f, state) : [],
+    gaps: approval?.waiveGold ? waivedGaps(f, state) : [],
     todos: personTodos(f, state).filter((x) => acked.has(x.key)).map((x) => ({ key: x.key, what: x.what })),
     tables: approval?.tableConsent?.uses ?? [],
   };
 }
 
-/** The person has now decided on the plan Greenware sent back by itself, so no view explains it again. */
-const seen = (state: PlayState, gate: "A" | "B") => (gate === "A" && state.replanned ? { replanned: { ...state.replanned, unseen: false } } : {});
+/**
+ * A person has decided on the play since Greenware sent it back by itself. No view explains that again, and nothing they
+ * had said before it is kept any longer: they may have just taken it back, and gw can't tell which words do. What they
+ * approved with is in the approval. It stays on record that the play went back by itself, so it doesn't a second time.
+ */
+const decidedSince = (state: PlayState): Pick<PlayState, "replanned"> => (state.replanned ? { replanned: { ...state.replanned, unseen: false, kept: { gaps: [], todos: [], tables: [] } } } : {});
 
 /** The person's own earlier reason for having no gold data, while the new plan lacks nothing more than the old one did. */
 export function keptWaiver(f: Factory, state: PlayState): string | undefined {
   const kept = state.replanned?.kept;
-  return kept?.waiveGold && goldGaps(f, state).every((g) => kept.gaps.includes(g)) ? kept.waiveGold : undefined;
+  return kept?.waiveGold && waivedGaps(f, state).every((g) => kept.gaps.includes(g)) ? kept.waiveGold : undefined;
 }
 /** The to-dos the person had already seen, where the new plan still asks for the same thing. */
 export const keptTodos = (state: PlayState, pending: readonly PersonTodo[]): string[] => pending.filter((x) => state.replanned?.kept.todos.some((k) => k.key === x.key && k.what === x.what)).map((x) => x.key);
@@ -1843,7 +1851,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */
