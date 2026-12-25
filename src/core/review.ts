@@ -30,6 +30,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { leftSinceBuild, nothingHandedOff, nothingReachedARep, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -349,10 +350,22 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([...replannedLines(f, play), target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    // First of all: what leaves every row with nobody is never a footnote.
+    const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text, tone: "bad" }));
+    const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
+    return plainLines([...lead, ...replannedLines(f, play), ...reps, target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];
+  const trusts = trustsListLine(f, play);
+  const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
+  const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
+  return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
+}
+
+/** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
+export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
+  const text = repsChangedLine(f, play);
+  return text ? [{ text, tone: "warn" }] : [];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -361,6 +374,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   const e = creditEstimate(f, play);
   if (e) parts.push(creditsShort(e));
   if (gate === "A") {
+    const lead = nothingHandedOff(f, play);
+    if (lead.length) parts.unshift(`nothing is handed off without: ${lead.map((x) => x.key).join(", ")}`);
     try {
       const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
       if (p) parts.push(`creates ${p.fields.length} field${p.fields.length === 1 ? "" : "s"} and ${p.audiences.length} audience${p.audiences.length === 1 ? "" : "s"}${p.signals.length ? `, then ${p.signals.map((s) => s.key).join(" and ")} paused` : ""}${p.existingTables.length ? `, uses ${p.existingTables.join(" and ")}` : ""}`);
@@ -369,6 +384,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     }
     return plainLine(parts.join(" · "));
   }
+  if (play.deliverable === "workflow" && nothingReachedARep(f, play)) parts.unshift("nothing was handed off in testing");
   const r = gateBReport(f, play);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);
@@ -550,6 +566,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   for (const name of suppressionListDrift(f, ref, snap?.suppressionHashes)) {
     problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with gw reject ${ref.client}/${ref.id} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
   }
+  const left = play?.deliverable === "workflow" ? leftSinceBuild(f, ref, snap?.repsHash) : null;
+  if (left) problems.push(left);
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));
   const tested = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))];

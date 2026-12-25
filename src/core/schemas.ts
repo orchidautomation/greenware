@@ -412,6 +412,10 @@ export const SnapshotRecord = z.object({
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** SHA-256 of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248). */
   suppressionHashes: z.record(z.string(), z.string()).optional(),
+  /** Which version of the client's rep list the draft holds (ORCHID-772); absent when the play hands nothing to a rep. */
+  repsHash: z.string().optional(),
+  /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
+  repsUnchecked: z.literal(true).optional(),
   /**
    * A fingerprint of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or

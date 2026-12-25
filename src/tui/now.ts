@@ -15,7 +15,7 @@ import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
-import { gateReviewLines, plainText } from "../core/review.ts";
+import { gateReviewLines, plainText, repsChangedLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import { activitySentence } from "../herdr/watch.ts";
 import type { DetailLine } from "./model.ts";
@@ -227,6 +227,7 @@ function published(f: Factory, play: PlayState, now: number): DetailLine[] {
     }
   }
   if (existsSync(join(dir, "deliverables", "README.md"))) lines.push({ text: `docs: ${join(dir, "deliverables", "README.md")}`, tone: "dim" });
+  for (const l of repsChangedLines(f, play)) lines.push({ text: "" }, { text: plainText(l.text), tone: l.tone });
   const owed = owedLines(f, play);
   if (owed.length) lines.push({ text: "" }, ...owed.map((l): DetailLine => ({ text: plainText(l.text), tone: l.tone })));
   // After publishing, what the last `gw check` (cached, no Clay call) and the briefs found for this play.

@@ -13,7 +13,7 @@ import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recor
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
-import { gateReviewLines, laterLines } from "../core/review.ts";
+import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -329,6 +329,17 @@ Clients
       you name. It never overrides a column or a tool that writes. A wrong
       declaration could let a test send something real. Without an id, list
       the declared ones; --revoke takes one back
+  gw client reps <id> [--refresh] [--accept --expect <hash>]
+        [--rep "<owner-id> = ..."]... [--json]
+      the client's sales reps: CRM owner ID, name, work email, whether they
+      left and who takes over. Every play that hands work to a rep uses
+      this list, and Gate A asks about an owner who isn't on it. The first
+      run reads who owns the won and open deals, and names where Clay has
+      them (free, read-only); --refresh reads them again. --accept saves the
+      names shown as active, with the --expect printed beside them. --rep
+      adds or corrects one: "005... = Riley Novak, riley@acme.example,
+      active", or "005... = left, Riley Novak takes over". Words that don't
+      say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--not-a-secret] [--json]
       record what a Clay call that never answered did, once you have
@@ -685,6 +696,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (owed.length) say("");
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
   }
+  if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
   // The credit warning already printed above; the rest of the engine's message is here whole.
@@ -2314,6 +2326,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       ? r.changed ? `${green("✓")} ${called} counts as a write again in every play of ${cid}.` : `${called} wasn't declared read-only for ${cid}. Nothing changed.`
       : r.changed ? `${green("✓")} ${called} counts as read-only ${holds}, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.` : `${called} is already declared read-only ${holds}, as it is now.`);
     if (!revoke) note(`You vouch that ${r.vouch}. ${WRONG_DECLARATION[0]!.toUpperCase()}${WRONG_DECLARATION.slice(1)}.${r.play ? " Clay doesn't show everything it does, so the next play asks again." : ""} To take it back: gw client read-only ${cid} ${r.id} --revoke`);
+    return 0;
+  }
+  if (sub === "reps") {
+    const { clientReps, renderReps, repsJson } = await import("./client-reps.ts");
+    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), rep: p.list("rep"), by: process.env.USER ?? "human" });
+    if (io.json) io.emit(repsJson(cid, view));
+    else console.log(renderReps(cid, view));
     return 0;
   }
   if (sub === "resolve-call") {

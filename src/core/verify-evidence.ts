@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
@@ -13,6 +13,7 @@ import { Contract, type PlayState, type SnapshotRecord, Verification } from "./s
 import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
+import { noteHandoffs } from "./play-reps.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck } from "./trigger-plan.ts";
@@ -269,6 +270,10 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   if (!errors.length) {
     const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
     recordRealRows(playDir(f, play), real.size, toldRows(f, play, [...real].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; })));
+  }
+  if (!errors.length && snap.repsHash) {
+    const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"], "the draft's handoff steps");
+    await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode, (args) => answerOf(clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" })));
   }
   return errors;
 }

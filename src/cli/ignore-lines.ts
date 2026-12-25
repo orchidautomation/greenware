@@ -33,6 +33,7 @@ const CLIENT: readonly Sample[] = [
   { path: "clay-login/session.json", pattern: "clients/*/clay-login/", key: true },
   { path: "gold/closed_won.csv", pattern: "clients/*/gold/" },
   { path: "suppression/customers.csv", pattern: "clients/*/suppression/" },
+  { path: "reps/reps.json", pattern: "clients/*/reps/" },
   { path: "ledger.jsonl", pattern: "clients/*/ledger.jsonl" },
   { path: "client.yaml.1.2.tmp", pattern: "*.tmp" },
 ];

@@ -20,14 +20,14 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 | Open lead | give the task to the lead's own owner, on `WhoId` |
 | Open task already | stop: it is handed over |
 | No owner | hold it, never guess |
-| Inactive owner | hold it, naming who left |
+| Inactive owner | give it to whoever the client's rep list says takes over; with nobody named, hold it, giving the owner ID |
 | Failed lookup | fail the run; never read it as "not found" |
 | Failed send | fail the run; write no "sent" marker |
 
 "Hold" means a person is told, with the company, the reason and the records to check. Report held counts by reason, so a person can fix the CRM once instead of row by row.
 
 ## Rules for every handoff
-1. **Look up, don't ask.** An owner's name, email and whether they are active are lookups. Ask only for what no lookup holds: the routing rule for new companies, where held ones go, and whether plays may create records.
+1. **Look up, don't ask.** An owner's ID and whether they are active are lookups. Their name, work email and who takes over for someone who left are on the client's rep list, which Greenware keeps ("Who gets it" below). Ask only for what no lookup holds: the routing rule for new companies, where held ones go, and whether plays may create records.
 2. **A search finds candidates; code decides.** `Website LIKE '%box.com%'` returns only `dropbox.com` when box.com isn't in the CRM.
    - Before: a code step takes off `https://` and `www`, and holds anything but a company's own domain: blank, a sub-domain, a space, an apostrophe, a path, personal email (gmail.com), a shared site (weebly.com).
    - Query: select `Website`, `LIMIT 50`. Fifty rows back means the right one may be cut off: hold.
@@ -42,6 +42,13 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 
 ## Who gets it
 The client's own routing rule comes first (`routing.owner`), then the account's owner. An open lead's owner gets its task. Use the seed deal's owner only when the client says so. No owner: hold. Check that whoever is chosen is active, the rule's rep too.
+
+**The client's rep list decides who receives it.** Send the chosen owner's ID through the one code step `[GREENWARE] reps`, whose code Greenware writes. It gives `rep_id`, `rep_name`, `rep_email`, `took_over_from` and `rep_missing`. For someone who left it gives the person who takes over. It holds a blank owner, an owner nobody identified, and one who left with nobody to take over, or whose replacement left too: it never passes work on twice. So:
+
+- Let an inactive owner through to the step. Only the list knows who takes over.
+- Put a conditional on `rep_missing`, and end the row held with that text.
+- Then look `rep_id` up in the CRM and hold the row unless that rep is active: a person confirmed the list once, and someone may have left since. Build is refused without this when the draft uses Salesforce or HubSpot.
+- Bind the send to the step's `rep_id` or `rep_email`, never to the owner on the record.
 
 ## Salesforce
 There is no "create task" action. Tasks, leads and accounts are all objects.

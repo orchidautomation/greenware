@@ -1,0 +1,459 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { type ClayCallResult, clayxReads } from "../clay/clayx.ts";
+import { writeSignedRecord } from "./artifacts.ts";
+import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
+import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
+import { refuseInStage } from "./questions.ts";
+import { visible } from "./reasons.ts";
+import type { ClientConfig } from "./schemas.ts";
+import { withClientLock } from "./standards.ts";
+import { normalizeSuppressionEmail } from "./suppression.ts";
+
+/**
+ * A client's sales reps (ORCHID-772): one list of who each CRM owner ID is, confirmed once by a person and used by every
+ * play that hands something to a rep.
+ *
+ * `clients/<id>/reps/reps.json` is signed, and written only here, under the client's lock. `reps.py` beside it is the code
+ * step the list becomes in a workflow (REPS_NODE), generated so Build copies it and types no address itself. The step
+ * gives a row its rep, or the reason nobody gets it: a rep who left never comes out of it.
+ *
+ * The folder holds staff contact details. The factory's .gitignore keeps it out of git, a stage sees only its own
+ * client's, and events and decisions name owner IDs, never people.
+ */
+
+/** The one workflow step that turns a record's owner ID into the rep who gets it. */
+export const REPS_NODE = "[GREENWARE] reps";
+export const REPS_DIR = "reps";
+const REPS_FILE = "reps.json";
+export const REPS_CODE = "reps.py";
+/** What the step gives, all text. `rep_missing` is "" when there is a rep, else the reason the row is held. */
+export const REPS_OUTPUTS = { rep_id: "string", rep_name: "string", rep_email: "string", took_over_from: "string", rep_missing: "string" } as const;
+
+const OwnerId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/, "a CRM owner ID is letters, digits, _ or -");
+const Rep = z.object({
+  ownerId: OwnerId,
+  /** Null only for someone who left and whom nobody named. */
+  name: z.string().min(1).nullable(),
+  email: z.string().min(3).nullable(),
+  status: z.enum(["active", "left"]),
+  /** Who gets the accounts of someone who left. */
+  replacedBy: OwnerId.optional(),
+  /** The person who confirmed this entry, and when. */
+  by: z.string().min(1),
+  at: z.string().min(1),
+}).refine((r) => r.status === "left" || (r.name && r.email), { message: "an active rep needs a name and a work email" });
+export type Rep = z.infer<typeof Rep>;
+
+const FoundOwner = z.object({
+  ownerId: OwnerId,
+  won: z.number().int().nonnegative(),
+  open: z.number().int().nonnegative(),
+  /** Who Clay says this is: a proposal until a person confirms it. */
+  name: z.string().min(1).optional(),
+  email: z.string().min(3).optional(),
+  from: z.string().min(1).optional(),
+});
+export type FoundOwner = z.infer<typeof FoundOwner>;
+
+export const RepsRecord = z.object({
+  reps: z.array(Rep),
+  /** What the last read of the client's deals found. Null before one worked. */
+  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean() }).nullable(),
+  /** Every version of reps.py, oldest first, with who gets work in it and at which address, so a draft built on an older one can be judged. */
+  versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, email: z.string().min(3) })) })),
+  mac: z.string().optional(),
+});
+export type RepsRecord = z.infer<typeof RepsRecord>;
+
+const EMPTY: RepsRecord = { reps: [], found: null, versions: [] };
+const dirOf = (f: Factory, clientId: string) => join(clientDir(f, clientId), REPS_DIR);
+
+/** The client's reps. A file that was edited or can't be read stops whoever needs it: it never counts as "no reps". */
+export function loadReps(f: Factory, clientId: string): RepsRecord {
+  const path = join(dirOf(f, clientId), REPS_FILE);
+  if (!existsSync(path)) return EMPTY;
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    const parsed = RepsRecord.safeParse(raw);
+    if (parsed.success && verifyRecord(f.root, raw)) return parsed.data;
+  } catch {
+    /* not JSON: the same answer */
+  }
+  throw new FactoryError(`clients/${clientId}/${REPS_DIR}/${REPS_FILE} was edited by hand or isn't this factory's, so it isn't used. Put back the file as Greenware last wrote it, from a backup. Deleting it instead loses every confirmed rep: each has to be confirmed again (gw client reps ${clientId}), and every play already built has to go back to Build before it can be published`);
+}
+
+/** One ID for one owner: Salesforce writes the same ID with 15 characters or with 18. */
+export const ownerKey = (id: string): string => (/^005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(id) ? id.slice(0, 15) : id);
+const sameOwner = (a: string, b: string) => ownerKey(a) === ownerKey(b);
+export const repOf = (reps: readonly Rep[], ownerId: string): Rep | undefined => reps.find((r) => sameOwner(r.ownerId, ownerId));
+export const repName = (r: Pick<Rep, "name" | "ownerId">): string => r.name ?? `owner ${r.ownerId}`;
+
+/** Who gets a rep's accounts: the rep, the one named to take over, or nobody and why. It never goes past the person named. */
+export function handsTo(reps: readonly Rep[], rep: Rep): { to: Rep } | { held: string } {
+  if (rep.status === "active") return { to: rep };
+  const next = rep.replacedBy ? repOf(reps, rep.replacedBy) : undefined;
+  if (!next) return { held: `${repName(rep)} left and nobody is named to take over` };
+  return next.status === "active" ? { to: next } : { held: `${repName(rep)} left, and so did ${repName(next)}, who was to take over` };
+}
+
+/** The reps who left and whose accounts reach nobody. */
+export const heldReps = (reps: readonly Rep[]): { rep: Rep; why: string }[] => reps.flatMap((rep) => {
+  const h = handsTo(reps, rep);
+  return "held" in h ? [{ rep, why: h.held }] : [];
+});
+
+/** Owners of won or open deals that no entry covers, the busiest first. What Clay calls one counts only when it reads as a name: "Sam Idris (left)" is a question for a person. */
+export const unknownOwners = (r: RepsRecord): FoundOwner[] => (r.found?.owners ?? []).filter((o) => !repOf(r.reps, o.ownerId))
+  .map((o) => (o.name && notAName(o.name) ? { ownerId: o.ownerId, won: o.won, open: o.open } : o));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The workflow step
+
+/** The step's code. An owner who isn't listed, a blank one, and a rep who left with nobody to take over all end held. */
+export function repsCode(reps: readonly Rep[]): string {
+  const rows = [...reps].sort((a, b) => (a.ownerId < b.ownerId ? -1 : 1)).map((rep) => {
+    const h = handsTo(reps, rep);
+    const out = "to" in h ? [h.to.ownerId, h.to.name!, h.to.email!, h.to === rep ? "" : repName(rep), ""] : ["", "", "", "", `held: ${h.held}`];
+    return `    ${JSON.stringify(ownerKey(rep.ownerId))}: (${out.map((x) => JSON.stringify(x)).join(", ")}),`;
+  });
+  return [
+    `# ${REPS_NODE}`,
+    "# Generated by Greenware from the client's rep list. Copy it unchanged: only a person changes who gets what (gw client reps).",
+    "REPS = {",
+    "    # owner ID: rep_id, rep_name, rep_email, took_over_from, why the row is held",
+    ...rows,
+    "}",
+    "",
+    "def _key(value):",
+    "    if isinstance(value, (list, tuple)):",
+    "        value = value[0] if len(value) == 1 else None",
+    "    if isinstance(value, float) and value == int(value):",
+    "        value = int(value)",
+    '    key = "" if value is None else str(value).strip()',
+    '    return key[:15] if key.startswith("005") and key.isalnum() and len(key) == 18 else key',
+    "",
+    "def handler(context):",
+    '    key = _key(context.get_input("owner_id"))',
+    "    if not key:",
+    '        row = ("", "", "", "", "held: this record has no owner")',
+    "    else:",
+    '        row = REPS.get(key) or ("", "", "", "", "held: owner " + key + " isn\'t on the client\'s rep list")',
+    '    return dict(zip(("rep_id", "rep_name", "rep_email", "took_over_from", "rep_missing"), row))',
+    "",
+  ].join("\n");
+}
+
+export const codeHash = (code: string): string => sha256([code.replace(/\r\n/g, "\n").trim()]);
+/** The hash of the code the list makes now, or null before there is a list. */
+export const currentRepsHash = (r: RepsRecord): string | null => r.versions.at(-1)?.hash ?? null;
+
+/** Write the list and its code step together. Only inside the client's lock. */
+function save(f: Factory, clientId: string, next: Omit<RepsRecord, "versions" | "mac">, before: RepsRecord): RepsRecord {
+  const dir = dirOf(f, clientId);
+  const code = repsCode(next.reps);
+  const hash = codeHash(code);
+  const receives = next.reps.filter((r) => next.reps.some((x) => { const h = handsTo(next.reps, x); return "to" in h && h.to === r; })).map((r) => ({ ownerId: r.ownerId, email: r.email! }));
+  const versions = currentRepsHash(before) === hash ? before.versions : [...before.versions, { hash, at: nowIso(), receives }];
+  // Written once, with the folder: a person who decides to commit the list deletes it, and it stays deleted.
+  if (!existsSync(dir)) writeAtomic(join(dir, ".gitignore"), "*\n");
+  const { mac: _, ...record } = writeSignedRecord(f, join(dir, REPS_FILE), "reps.json", { reps: next.reps, found: next.found, versions });
+  writeAtomic(join(dir, REPS_CODE), code);
+  return record;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What a person says about a rep
+
+export interface RepSaid {
+  ownerId: string;
+  name: string | null;
+  email: string | null;
+  status: "active" | "left";
+  /** Whoever takes over, as typed. */
+  next: string | null;
+}
+
+export const REP_FORM = '"Riley Novak, riley@acme.example, active", or for someone who left "left, Riley Novak takes over"';
+const LEFT = /^(?:(?:has|they|they've|she|he)\s+)*left(?:\s+(?:the\s+)?(?:company|team))?$/i;
+const TAKES_OVER = /^(?:(?:replaced|covered)\s+by\s+|now\s+)?(.+?)(?:\s+(?:takes?|taking|took)\s+over)?$/i;
+const NOBODY = /^(?:nobody|no[\s-]?one|none|hold(?:\s+(?:their|the|all))?(?:\s+(?:accounts?|work|rows|deals))?)$/i;
+const clean = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`.]+$/g, "").trim();
+
+/** Words that say someone is gone, or that nobody is sure. In a name they may still be a surname, which quotes settle. */
+const GONE_OR_UNSURE = /(?<![\p{L}\p{M}])(?:left|leav(?:e|es|ing)|gone|quit|resign(?:ed|s|ing)?|retir(?:ed|es|ing)|fired|former(?:ly)?|ex|inactive|disabled|deactivated|departed|terminated|vacant|vacancy|unsure|unknown|unclear|tb[acd]|maybe|perhaps|possibly|probably|ask|check|nobody|none|no|not|until|since|hold|held|longer|anymore|away|sabbatical|secondment|someone|whoever|unassigned|replaced|replacement|temp|temporary|interim)(?![\p{L}\p{M}])/iu;
+const NAME = /^\p{L}(?:[\p{L}\p{M}.'’·・]|[-–](?=\p{L})| (?=\p{L}))*$/u;
+/** Why this can't be a name whatever anybody says of it, or null. */
+const notNameLike = (name: string): string | null => (name.length > 80 ? "is too long for a name" : NAME.test(name) ? null : "holds more than a name (letters, spaces, hyphens and apostrophes)");
+/** Why this isn't taken for the name of someone who works there, or null. */
+const notAName = (name: string): string | null => notNameLike(name) ?? (GONE_OR_UNSURE.test(name) ? `says "${GONE_OR_UNSURE.exec(name)![0]}"` : null);
+
+/** What a person's words say in full: these words, and no others, save it as it reads. */
+export function repWords(s: RepSaid): string {
+  if (s.status === "active") return `${notAName(s.name!) ? `"${s.name}"` : s.name}, ${s.email}, active`;
+  return [s.name, s.email, "left", `${s.next ?? "nobody"} takes over`].filter(Boolean).join(", ");
+}
+const same = (a: string, b: string) => { const flat = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/\.$/, "").toLowerCase(); return flat(a) === flat(b); };
+/** Whether the words already say everything they save, so there is nothing to show back. */
+export const saysInFull = (s: RepSaid, words: string): boolean => same(repWords(s), words);
+/** What would be saved, as it is shown before anything is. */
+export const repReading = (s: RepSaid): string => `${s.ownerId} → ${repWords(s)}`;
+
+/** One rep in a person's words: a name and a work email, or that they left and who takes over. Never guesses at the rest. */
+export function readRep(ownerId: string, text: string): RepSaid {
+  const bad = (why: string): never => { throw new FactoryError(`Owner ${ownerId}: ${why}. Write ${REP_FORM}.`); };
+  if (!OwnerId.safeParse(ownerId).success) throw new FactoryError(`"${visible(ownerId).slice(0, 70)}" isn't a CRM owner ID (letters, digits, _ or -).`);
+  const blank = /<[^<>@]*>/.exec(text);
+  if (blank) bad(`${blank[0]} is a blank to fill in, so nothing was saved`);
+  // "left; Riley" can't reach here from a gate, where a semicolon ends an answer, but "Name <address>" can.
+  const typed = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",");
+  const parts = typed.map(clean).filter(Boolean);
+  const at = parts.findIndex((p) => LEFT.test(p));
+  const who = (at < 0 ? parts : parts.slice(0, at)).filter((p) => !/^active$/i.test(p));
+  const emails = who.filter((p) => p.includes("@"));
+  const names = who.filter((p) => !p.includes("@"));
+  if (emails.length > 1 || names.length > 1) bad("that is more than one name or address");
+  const email = emails[0] ? normalizeSuppressionEmail(emails[0]) : null;
+  if (emails[0] && !email) bad(`"${emails[0]}" isn't an email address`);
+  const name = names[0] ?? null;
+  const odd = name ? notNameLike(name) : null;
+  if (odd) bad(`"${name!.slice(0, 80)}" ${odd}`);
+  if (at < 0) {
+    if (!name || !email) bad(`${name ? "the work email" : email ? "the name" : "the name and work email"} is missing`);
+    const said: RepSaid = { ownerId, name, email, status: "active", next: null };
+    const doubt = notAName(name!);
+    if (doubt && !typed.some((p) => same(p, `"${name}"`))) throw new FactoryError(`Owner ${ownerId}: "${name}" ${doubt}, and that would save them as active, so nothing was saved. If they left, write "left, Riley Novak takes over" or "left, nobody takes over". If it is the full name of someone who works there, put it in quotes: ${repReading(said)}`);
+    return said;
+  }
+  const after = parts.slice(at + 1);
+  if (after.length > 1) bad("one person takes over");
+  const next = after[0] ? TAKES_OVER.exec(after[0])![1]! : null;
+  return { ownerId, name, email, status: "left", next: next && NOBODY.test(next) ? null : next };
+}
+
+/** What every surface shows before it saves words that don't say it in full. */
+export const readsAs = (said: readonly RepSaid[]): string => `${said.length === 1 ? "That reads" : "Those read"} as: ${said.map(repReading).join("; ")}`;
+
+/** The list with what a person said laid over it. Throws, changing nothing, when it can't be used as said. */
+function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: readonly RepSaid[], by: string): Rep[] {
+  const at = nowIso();
+  const out = [...reps];
+  const put = (rep: Rep) => {
+    const i = out.findIndex((r) => sameOwner(r.ownerId, rep.ownerId));
+    if (i < 0) out.push(rep);
+    else out[i] = rep;
+  };
+  for (const s of said) {
+    if (said.filter((x) => sameOwner(x.ownerId, s.ownerId)).length > 1) throw new FactoryError(`Owner ${s.ownerId} is there twice. Say each owner once.`);
+    const was = repOf(out, s.ownerId);
+    const seen = found.find((o) => sameOwner(o.ownerId, s.ownerId));
+    put({ ownerId: was?.ownerId ?? s.ownerId, name: s.name ?? was?.name ?? seen?.name ?? null, email: s.email ?? was?.email ?? seen?.email ?? null, status: s.status, by, at });
+  }
+  for (const s of said) {
+    if (!s.next) continue;
+    const typed = s.next.toLowerCase();
+    const fits = out.filter((r) => sameOwner(r.ownerId, s.next!) || r.email === typed || r.name?.toLowerCase() === typed);
+    const next = fits[0];
+    if (fits.length > 1) throw new FactoryError(`"${s.next}" is the name of ${fits.length} reps on the list. Say who takes over by owner ID or email.`);
+    if (!next) throw new FactoryError(`"${s.next}" isn't on the rep list, so nobody can take over from owner ${s.ownerId} yet. Add them first, with their owner ID, name and work email.`);
+    if (sameOwner(next.ownerId, s.ownerId)) throw new FactoryError(`Owner ${s.ownerId} can't take over from themselves. Name someone else.`);
+    if (next.status === "left") throw new FactoryError(`${repName(next)} left too, so they can't take over from owner ${s.ownerId}. Name someone who is active.`);
+    put({ ...repOf(out, s.ownerId)!, replacedBy: next.ownerId });
+  }
+  return out;
+}
+
+/** What a save changed, for whoever is told about it. */
+export interface RepsSaved {
+  record: RepsRecord;
+  /** The plays that hold the earlier list, and were told that it changed. */
+  told: string[];
+}
+
+/** Save what a person said about these reps, each confirmed by them now, and tell the plays built with the earlier list. */
+export function saveReps(f: Factory, clientId: string, said: readonly RepSaid[], by: string): RepsSaved {
+  refuseInStage("Who a client's reps are");
+  loadClient(f, clientId);
+  const { record, changed } = withClientLock(f, clientId, () => {
+    const before = loadReps(f, clientId);
+    const record = save(f, clientId, { reps: withSaid(before.reps, before.found?.owners ?? [], said, by), found: before.found }, before);
+    return { record, changed: currentRepsHash(record) !== currentRepsHash(before) };
+  });
+  if (!changed) return { record, told: [] };
+  // Loaded here, not at the top: play-reps.ts is built on this module.
+  const { announceReps } = require("./play-reps.ts") as typeof import("./play-reps.ts");
+  return { record, told: announceReps(f, clientId) };
+}
+
+/** Give a client that has no list an empty one, whose step holds every row. Read by a play that routes to reps before anyone is confirmed. */
+export function ensureReps(f: Factory, clientId: string): void {
+  withClientLock(f, clientId, () => {
+    const now = loadReps(f, clientId);
+    if (!now.versions.length) save(f, clientId, { reps: now.reps, found: now.found }, now);
+  });
+}
+
+/** What would be saved, checked without writing: for a gate, which must refuse before it changes anything. */
+export function checkReps(f: Factory, clientId: string, said: readonly RepSaid[]): void {
+  const now = loadReps(f, clientId);
+  withSaid(now.reps, now.found?.owners ?? [], said, "check");
+}
+
+/** The proposals a yes confirms: owners whose name and work email Clay gave. A yes counts only for the hash it was shown with. */
+export const proposedReps = (r: RepsRecord): RepSaid[] =>
+  unknownOwners(r).flatMap((o) => (o.name && o.email ? [{ ownerId: o.ownerId, name: o.name, email: o.email, status: "active" as const, next: null }] : []));
+export const proposalsHash = (r: RepsRecord): string => sha256([canonical(proposedReps(r).map((p) => [p.ownerId, p.name, p.email]))]);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Reading the owners from Clay
+
+/** Deals read for each of won and open. A client with more is told the counts are partial. */
+export const MAX_DEALS = 2_000;
+const PAGE = 100;
+/** Clay users matched to their CRM ID: one read each. */
+const MAX_USERS = 200;
+
+type Raw = Record<string, unknown>;
+const rows = (r: ClayCallResult | undefined): Raw[] | null => {
+  const data = (r?.json as { data?: unknown } | undefined)?.data;
+  return r?.exitCode === 0 && Array.isArray(data) ? data.filter((x): x is Raw => !!x && typeof x === "object") : null;
+};
+const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? visible(String(v)).trim() : "");
+const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
+
+interface DealFields { owner: string; name?: string; email?: string }
+/** The deal field that holds the owner's ID, and those with the owner's name and email if the client has them. A choice between several is a person's. */
+function ownerFields(fields: readonly Raw[]): DealFields | string {
+  const named = fields.flatMap((x) => { const id = text(x.id); return id ? [{ id, says: [words(id), words(text(x.name))] }] : []; });
+  const pick = (re: RegExp) => named.filter((x) => x.says.some((s) => re.test(s)));
+  const ids = pick(/^(?:hubspot |crm |deal |opportunity |opp |sfdc |salesforce )?owner id$/);
+  const owner = ids.length ? ids : pick(/^(?:deal |opportunity )?owner$/);
+  if (!owner.length) return "deals have no field for the owner's ID";
+  if (owner.length > 1) return `more than one deal field could hold the owner's ID (${owner.map((x) => x.id).join(", ")})`;
+  const one = (re: RegExp) => { const x = pick(re); return x.length === 1 ? x[0]!.id : undefined; };
+  return { owner: owner[0]!.id, name: one(/\bowner (?:full )?name$/), email: one(/\bowner email(?: address)?$/) };
+}
+
+/** Read who owns the client's won and open deals, and who they are where Clay can say. Free, read-only calls. */
+async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
+  const problems: string[] = [];
+  const read = (calls: string[][]) => clayxReads(calls, { factory: f, client, stage: "human", mode: f.config.clay });
+  const [fieldsResult] = await read([["audiences", "fields", "list", "--entity-type", "deals", "--include-system"]]);
+  const fields = rows(fieldsResult);
+  const picked = fields ? ownerFields(fields) : "the deal fields couldn't be read";
+  if (typeof picked === "string") return [`Who owns ${client.id}'s deals: ${picked}`];
+
+  const owners = new Map<string, FoundOwner>();
+  let noOwner = 0;
+  let partial = false;
+  for (const [kind, where] of [["won", "is_won = true"], ["open", "is_closed = false"]] as const) {
+    const ids: string[] = [];
+    let cursor = "";
+    do {
+      const [page] = await read([["audiences", "records", "search-ids", "--query", `select from opportunities where ${where}`, "--limit", String(PAGE), ...(cursor ? ["--cursor", cursor] : [])]]);
+      const body = page?.json as { data?: unknown; cursor?: unknown } | undefined;
+      if (page?.exitCode !== 0 || !Array.isArray(body?.data)) return [...problems, `Who owns ${client.id}'s deals: Clay couldn't list the ${kind} deals`];
+      ids.push(...body.data.map(text).filter(Boolean));
+      const next = text(body.cursor);
+      cursor = next !== cursor ? next : "";
+    } while (cursor && ids.length < MAX_DEALS);
+    if (cursor) partial = true;
+    const batches = Array.from({ length: Math.ceil(ids.length / PAGE) }, (_, i) => ids.slice(i * PAGE, (i + 1) * PAGE));
+    for (const answer of batches.length ? await read(batches.map((b) => ["audiences", "records", "get", "--entity-type", "deals", "--ids", b.join(",")])) : []) {
+      const deals = rows(answer);
+      if (!deals) return [...problems, `Who owns ${client.id}'s deals: Clay couldn't read the ${kind} deals`];
+      for (const deal of deals) {
+        const values = (deal.fields ?? {}) as Raw;
+        const id = text(values[picked.owner]);
+        if (!OwnerId.safeParse(id).success) {
+          noOwner++;
+          continue;
+        }
+        const o = owners.get(ownerKey(id)) ?? { ownerId: id, won: 0, open: 0 };
+        o[kind]++;
+        const name = picked.name ? text(values[picked.name]) : "";
+        const email = picked.email ? normalizeSuppressionEmail(text(values[picked.email])) : null;
+        if (name && email) Object.assign(o, { name, email, from: "the deals themselves" });
+        owners.set(ownerKey(id), o);
+      }
+    }
+  }
+  if (partial) problems.push(`${client.id} has more than ${MAX_DEALS} won or open deals: owners were counted on the first ${MAX_DEALS} of each`);
+
+  const known = loadReps(f, client.id).reps;
+  const nameless = () => [...owners.values()].filter((o) => !o.email && !repOf(known, o.ownerId));
+  if (nameless().length) {
+    const [list] = await read([["users", "list"]]);
+    const users = rows(list);
+    if (!users) problems.push("Clay's users couldn't be read, so no name or email is proposed");
+    else {
+      const some = users.filter((u) => text(u.id) && normalizeSuppressionEmail(text(u.email))).slice(0, MAX_USERS);
+      const linked = some.length ? await read(some.map((u) => ["users", "external-ids", text(u.id)])) : [];
+      if (linked.some((r) => r.exitCode !== 0)) problems.push("Clay couldn't say which CRM owner some of its users are");
+      linked.forEach((r, i) => {
+        const found = (r.json as { identities?: { externalId?: unknown }[] } | undefined)?.identities;
+        for (const x of r.exitCode === 0 && Array.isArray(found) ? found : []) {
+          const o = owners.get(ownerKey(text(x?.externalId)));
+          if (o && !o.email) Object.assign(o, { name: text(some[i]!.name) || text(some[i]!.email), email: normalizeSuppressionEmail(text(some[i]!.email))!, from: "Clay's users" });
+        }
+      });
+    }
+  }
+  const sorted = [...owners.values()].sort((a, b) => b.won + b.open - (a.won + a.open) || (a.ownerId < b.ownerId ? -1 : 1));
+  withClientLock(f, client.id, () => {
+    const before = loadReps(f, client.id);
+    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial } }, before);
+  });
+  return problems;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The review sheet's part
+
+/** The answer that settles nothing: what the owner has stays held, and they are asked about again. Never "left", which a yes to everything would put on record for people who still work there. */
+export const HOLD_FOR_NOW = "hold for now";
+
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+export const dealsOf = (o: Pick<FoundOwner, "won" | "open"> | undefined): string => (o ? `${o.won} won and ${plural(o.open, "open deal")}` : "no won or open deals");
+
+/** One entry in a line, as the list and the sheet show it. */
+export function repLine(reps: readonly Rep[], rep: Rep): string {
+  const who = `${repName(rep)}${rep.email ? `, ${rep.email}` : ""}`;
+  if (rep.status === "active") return `${who}, active`;
+  const h = handsTo(reps, rep);
+  return `${who}, left. ${"to" in h ? `${repName(h.to)} takes over` : `Their accounts are held: ${h.held}`}`;
+}
+
+function section(f: Factory, clientId: string): SheetSection | null {
+  const r = loadReps(f, clientId);
+  if (!r.found && !r.reps.length) return null;
+  const counts = (id: string) => dealsOf(r.found?.owners.find((o) => sameOwner(o.ownerId, id)));
+  const noneLeft = heldReps(r.reps);
+  const facts: SheetFact[] = [
+    ...r.reps.map((rep): SheetFact => ({
+      key: rep.ownerId, says: `${rep.ownerId} is ${repLine(r.reps, rep)}`, evidence: `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`, state: "confirmed", asOf: rep.at,
+      ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW } } : {}),
+    })),
+    ...unknownOwners(r).map((o): SheetFact => o.name && o.email
+      ? { key: o.ownerId, says: `${o.ownerId} is ${o.name}, ${o.email}, active`, evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at }
+      : { key: o.ownerId, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `Clay doesn't say who it is; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW } }),
+  ];
+  // Counts and dates move on their own; what a person approves is who each owner is.
+  return { id: "reps", title: "Sales reps", facts, hash: sha256([canonical(facts.map((x) => [x.key, x.says, x.state]))]) };
+}
+
+function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string): void {
+  const r = loadReps(f, clientId);
+  const keys = new Set([...r.reps.map((x) => x.ownerId), ...unknownOwners(r).map((x) => x.ownerId)]);
+  const stray = Object.keys(corrections).filter((k) => !keys.has(k));
+  if (stray.length) throw new FactoryError(`The rep list has no owner ${stray.join(", ")}. It has ${[...keys].join(", ") || "none"}.`);
+  const said = Object.entries(corrections).filter(([, v]) => v.trim().toLowerCase() !== HOLD_FOR_NOW).map(([k, v]) => ({ rep: readRep(k, v), words: v }));
+  const unsaid = said.filter((x) => !saysInFull(x.rep, x.words)).map((x) => x.rep);
+  if (unsaid.length) throw new FactoryError(`Nothing was saved yet. ${readsAs(unsaid)}. To save exactly that, write what follows the arrow.`);
+  saveReps(f, clientId, [...proposedReps(r).filter((p) => !(p.ownerId in corrections)), ...said.map((x) => x.rep)], by);
+}
+
+export const repsPart: ClientPart = { id: "reps", collect, section, accept };

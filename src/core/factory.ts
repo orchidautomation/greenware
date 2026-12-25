@@ -272,6 +272,8 @@ clients/*/clay-login/
 clients/*/gold/
 # Suppression lists (customer domains, do-not-contact emails): client data
 clients/*/suppression/
+# Sales reps' names and work emails (to share them, delete this line and the .gitignore in the folder)
+clients/*/reps/
 # Spend ledgers and run records (large, operational)
 clients/*/ledger.jsonl
 # The engine's signing secret, cache and gw shim

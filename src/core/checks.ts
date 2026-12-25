@@ -1,7 +1,7 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
@@ -15,6 +15,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
+import { repsGraphErrors } from "./play-reps.ts";
 import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
@@ -202,6 +203,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
 
   // ORCHID-425: a workflow's draft must be the graph Gate A approved, or Build records every difference with a reason.
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
+  let repsHash: string | undefined;
+  let repsUnchecked: boolean | undefined;
   let planDiff: { source: "table"; differences: string[] } | undefined;
   /** Assertions whose pathNode is a trigger, checked against the draft's triggers once their types are read. */
   const triggerPaths: Array<{ id: string; pathNode: string; trigger: PathTrigger }> = [];
@@ -266,6 +269,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
         if (supErrors.length) return supErrors;
       }
     }
+    const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt, (args) => answerOf(checkRead(f, play, "build", args)));
+    if (reps.errors.length) return reps.errors;
+    repsHash = reps.hash;
+    repsUnchecked = reps.trustsList;
   }
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
@@ -329,6 +336,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
+      ...(repsHash ? { repsHash } : {}),
+      ...(repsUnchecked ? { repsUnchecked: true as const } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
       takenAt: nowIso(),
