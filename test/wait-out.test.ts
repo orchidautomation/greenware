@@ -364,18 +364,20 @@ describe("Clay's failures", () => {
   test("a play at its credit limit never waits: the refusal isn't temporary, and it blocks", async () => {
     const ref = await atBuild();
     t.f.config.maxCreditsPerPlay = 0;
+    const refusals: string[] = [];
     const runner: Runner = {
       name: "scripted",
       async runStage(ctx) {
         const made = clayx(["workflows", "create", "--name", "draft"], callOptions(ref, "build"));
         const wf = (made.json as { id: string }).id;
-        const r = clayx(["workflows", "test-data", "run", wf, "--rows", "r1"], callOptions(ref, "build"));
-        expect(r.exitCode).toBe(79);
+        const r = clayx(["workflows", "nodes", "test", wf, "n1", "--inputs", "{}"], callOptions(ref, "build"));
+        refusals.push((JSON.parse(r.stderr) as { error: { code: string } }).error.code);
         writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({ blocked: true, kind: "environment", blockedReason: "no credits left" }));
         return { ok: true };
       },
     };
     const play = await advance(t.f, ref, { runner, maxSteps: 1 });
+    expect(refusals).toEqual(["budget_exhausted"]);
     expect(play.status).toBe("blocked");
     expect(play.wait).toBeUndefined();
   });
@@ -533,7 +535,7 @@ describe("an expired Clay login", () => {
         },
       };
       const clock = fakeClock();
-      let play = await runHere(t.f, ref, { runner, clock, keep: true });
+      let play = await runHere(t.f, ref, { runner, clock });
       expect(clock.waits).toEqual([]);
       expect(play).toMatchObject({ stage: "spec", status: "blocked", wait: { kind: "login", source: "clay" } });
       expect(nextStep(t.f, play)).toMatchObject({ action: "login", command: "gw client login acme", needsHuman: true });

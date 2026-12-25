@@ -158,25 +158,28 @@ describe("2. what the person set during a wait holds for the next try", () => {
 
   test("a credit limit lowered during the wait refuses the next test run", async () => {
     const ref = await atBuild();
+    const refusals: string[] = [];
     let agents = 0;
-    const exits: number[] = [];
     const runner: Runner = {
       name: "headless",
       async runStage(ctx) {
+        if (ctx.stage !== "verify") return scripted().runStage(ctx);
         if (++agents === 1) return dropped;
-        const made = clayx(["workflows", "create", "--name", "draft"], { ...callOptions(ref, "build"), factory: ctx.factory });
-        exits.push(clayx(["workflows", "test-data", "run", (made.json as { id: string }).id, "--rows", "r1"], { ...callOptions(ref, "build"), factory: ctx.factory }).exitCode);
-        writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({ blocked: true, kind: "environment", blockedReason: "no credits left" }));
-        return { ok: true };
+        const { workflowId } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string };
+        const o = { ...callOptions(ref, "verify"), factory: ctx.factory };
+        const added = clayx(["workflows", "test-data", "add", workflowId, "--rows", JSON.stringify([{ inputs: {} }])], o);
+        const r = clayx(["workflows", "test-data", "run", workflowId, "--rows", JSON.stringify(added.json).match(/wfts_\w+/)![0]], o);
+        refusals.push((JSON.parse(r.stderr) as { error: { code: string } }).error.code);
+        return { ok: false, error: "stopped here" };
       },
     };
-    const clock = fakeClock(() => appendFileSync(factoryYaml(), "\nmaxCreditsPerPlay: 0\n"));
-    if (/^maxCreditsPerPlay:/m.test(readFileSync(factoryYaml(), "utf8"))) writeFileSync(factoryYaml(), readFileSync(factoryYaml(), "utf8").replace(/^maxCreditsPerPlay:.*\n/m, ""));
-    const play = await runHere(t.f, ref, { ...quiet, runner, clock });
+    const clock = fakeClock(() => {
+      const plain = readFileSync(factoryYaml(), "utf8").replace(/^maxCreditsPerPlay:.*\n/m, "");
+      writeFileSync(factoryYaml(), `${plain}\nmaxCreditsPerPlay: 0\n`);
+    });
+    await runHere(t.f, ref, { ...quiet, runner, clock });
     expect(clock.waits).toEqual([MIN]);
-    expect(exits).toEqual([79]);
-    expect(t.f.config.maxCreditsPerPlay).toBe(0);
-    expect(play.status).toBe("blocked");
+    expect(refusals).toEqual(["budget_exhausted"]);
   });
 
   for (const file of ["factory.yaml", "clients/acme/client.yaml"]) {
@@ -261,7 +264,10 @@ exit 1
   test("while nobody is signed in to Claude, no more agent runs start", async () => {
     t = tempFactory();
     const runner = claude('"api_error_status":401', false);
-    const play = await runHere(t.f, newPlay(), { ...quiet, runner, clock: fakeClock(), keep: true });
+    const ref = newPlay();
+    expect(await runHere(t.f, ref, { ...quiet, runner, clock: fakeClock() })).toMatchObject({ status: "blocked", wait: { kind: "login" } });
+    const play = await runHere(t.f, ref, { ...quiet, runner, clock: fakeClock(), keep: true }); // the process gw leaves behind
+    expect(play.wait).toBeUndefined(); // it gave up
     expect(agentRuns()).toBe(1);
     expect(play.status).toBe("blocked");
   });

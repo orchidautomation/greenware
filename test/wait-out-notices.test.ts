@@ -1,6 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { runHere } from "../src/cli/drive.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { hostName, leasePath } from "../src/core/lease.ts";
@@ -21,6 +21,7 @@ afterEach(() => t?.cleanup());
 function setup() {
   t = tempFactory();
   t.f.config.notices = { desktop: true, slack: false };
+  appendFileSync(join(t.f.root, "factory.yaml"), "\nnotices:\n  desktop: true\n  slack: false\n"); // read again after each wait
   const shown: string[] = [];
   const machine: Machine = { env: {}, platform: "darwin", run: async (argv) => (shown.push(`${argv.at(-1)} | ${argv.at(-3)}`), 0), post: async () => 200, which: () => null, atScreen: () => true };
   return { ref: createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p1" }), shown, machine };
