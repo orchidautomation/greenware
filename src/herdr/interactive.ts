@@ -5,7 +5,7 @@ import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, Fact
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, missingGold, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, recordGatePreview, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, recordGatePreview, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
@@ -14,7 +14,7 @@ import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { holdsSecret } from "../core/secrets.ts";
-import { loadPrereqs, pendingBuildTodos } from "../core/setup.ts";
+import { gateAList, withConsents } from "../core/gate-asks.ts";
 import { createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -352,7 +352,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       header(`Gate ${gate} · ${refString(play)}`, plainText(play.idea));
       if (shown) say(`gate hash ${shown} · the approval is bound to exactly this review`, dim);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
-      const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
+      // What the person is shown here is what approve says yes to, item by item: read once, and the approval is bound to its hash.
+      const list = gate === "A" ? gateAList(f, play) : null;
       // All of it, however long: a question cut off here would be answered unread.
       const questions = () => {
         if (!pending.needsRuling) return;
@@ -449,12 +450,6 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       }
       if (d === "approve") {
         const checksEvidence = play.deliverable === "workflow" || buildsFunction(play.deliverable);
-        const gaps = gate === "A" && checksEvidence ? missingGold(f, play) : [];
-        const waiveGold = gaps.length ? (await r.question(`Provide gold data: ${gaps.join("; ")}. Reason to waive instead (blank = wait) › `))?.trim() : undefined;
-        if (gaps.length && !waiveGold) {
-          leave("No gold data and no reason to waive it. ");
-          continue;
-        }
         const coverage = gate === "B" && checksEvidence ? gateBCoverage(f, play) : null;
         const acceptFailed = coverage?.requiresFailedAcceptance ? (await r.question(`Reason to publish with ${coverage.failedIds.join(", ")} failed (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresFailedAcceptance && !acceptFailed) {
@@ -494,15 +489,6 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           ackNoStandards = true;
         }
         let ackTodos: string[] | undefined;
-        const soon = gate === "A" && play.deliverable === "workflow" ? pendingBuildTodos(f, play) : [];
-        if (soon.length) {
-          for (const x of soon) say(plainText(`Build needs this from you, and stops until it's done: ${x.key}: ${x.what}`));
-          if (word(await r.question("Type seen to approve and do it before Build gets there (blank = wait) › ")) !== "seen") {
-            leave();
-            continue;
-          }
-          ackTodos = soon.map((x) => x.key);
-        }
         const owed = gate === "B" && play.deliverable === "workflow" ? ackableTodos(f, play) : [];
         if (owed.length) {
           for (const x of owed) say(plainText(`Still needs you: ${x.key}: ${x.what}. Until then: ${x.without}. Once it's done: ${x.command}`));
@@ -512,12 +498,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           }
           ackTodos = owed.map((x) => x.key);
         }
-        if (allowTables.length && !isYes(await r.question(`Allow exactly ${allowTables.join(", ")}? Sources allow row reads; destinations are manual imports. [y/N] › `))) {
-          say("Table use was not approved; leaving Gate A open.");
-          continue;
-        }
         const { comment: said, asIs } = approveWith(held, how);
-        const rest = { gate, decision: "approved" as const, asIs, waiveGold, acceptUnverified, acceptFailed, allowTables, ackLive, ackNoStandards, ackTodos };
+        const rest = { gate, decision: "approved" as const, asIs, acceptUnverified, acceptFailed, ackLive, ackNoStandards, ackTodos, ...(list ? withConsents(list.asks) : {}) };
         const open = gate !== "A" ? [] : held ? held.open : openDecisions(f, play).map((x) => x.name);
         if (open.length) {
           // Approving past open rulings needs the person's rulings on record (decideGate refuses otherwise).

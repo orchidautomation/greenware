@@ -5,7 +5,8 @@ import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
 import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, recordGatePreview, WordsRefused } from "../core/gates.ts";
-import { gateSummary } from "../core/review.ts";
+import { askLines, type Consents, type GateAList, gateAList, withConsents } from "../core/gate-asks.ts";
+import { gateSummary, plainText } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
@@ -102,7 +103,7 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords } | { kind: "idea"; client: string };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords } | { kind: "idea"; client: string };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -296,7 +297,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       act((report) => {
         if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
         try {
-          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs, expectedArtifactHash: m.hash, report });
+          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs, ...m.consents, expectedArtifactHash: m.hash, report });
         } catch (e) {
           if (e instanceof WordsRefused) refused = e;
           throw e;
@@ -368,7 +369,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
-      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate), hash: recordGatePreview(f, row.play, gate) });
+      let list: GateAList | null = null;
+      try {
+        list = gate === "A" ? gateAList(f, row.play) : null;
+      } catch (e) {
+        return say(`Gate A can't be approved here: ${(e as Error).message}`);
+      }
+      const summary = [gateSummary(f, row.play, gate), ...(list && (list.asks.length || list.accepts.length || list.waits.length) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: recordGatePreview(f, row.play, gate), consents: list ? withConsents(list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);

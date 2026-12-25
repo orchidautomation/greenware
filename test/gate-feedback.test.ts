@@ -28,19 +28,16 @@ async function gateA(gold = true) {
   return ref;
 }
 
-test("Gate A requests the named holdout before setup; the two waivers are separate signed decisions", async () => {
+test("Gate A shows the holdout it has no data for; a reason given there and one given at Gate B are separate signed decisions", async () => {
   const ref = await gateA(false);
   const dir = playDir(t.f, ref);
   expect(loadPlay(t.f, ref).statusMessage).toContain("gold/closed_won.csv");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "fine" })).toThrow("--waive-gold");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: " " })).toThrow("--waive-gold");
   expect(existsSync(join(dir, "setup.json"))).toBe(false);
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "fix", to: "verify" })).toThrow("--to");
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
-  await popup("approve", "");
-  expect(loadApproval(t.f, ref, "A")).toBeNull();
-  await popup("approve", "Pilot has no holdout labels");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" });
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Pilot has no holdout labels");
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });

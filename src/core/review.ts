@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
+import { askLines, gateAList } from "./gate-asks.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -67,7 +68,7 @@ const plainLines = (lines: ReviewLine[]): ReviewLine[] => lines.map((l) => ({ ..
 /** The longest to-do Gate A shows whole. A condition at its end is what the person has to see, so a longer one says where the rest is. */
 const MAX_TODO = 1000;
 /** Shows a play's to-do texts on one line each. */
-const todoText = (f: Factory, play: PlayRef) => (text: string): string => {
+export const todoText = (f: Factory, play: PlayRef) => (text: string): string => {
   const t = oneLine(text);
   return t.length <= MAX_TODO ? t : `${t.slice(0, MAX_TODO).trimEnd()}… (${t.length - MAX_TODO} more characters: read all of it before you approve, in ${relative(f.root, join(playDir(f, play), "prereqs.json"))} under "external")`;
 };
@@ -110,14 +111,8 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
   lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
-  if (prereqs.existingTables.length) {
-    lines.push({ text: "  uses existing tables; each use needs the person's own OK, named exactly in --allow-table:", tone: "warn" });
-    for (const use of prereqs.existingTables) lines.push({ text: `    ${use}: ${use.startsWith("source:") ? "reads rows from it" : "a CSV the person imports by hand"}`, tone: "warn" });
-  }
-  if (prereqs.fieldBudgetRequest) lines.push({ text: `  asks for a field-budget exception: ${cut(prereqs.fieldBudgetRequest)}`, tone: "warn" });
-  for (const r of prereqs.fieldMapRequest ?? []) lines.push({ text: `  asks for a field-map exception: ${r.field} duplicates fields.${r.concept}: ${cut(r.reason)}`, tone: "warn" });
-  // To-dos only a person can do. A gate_a one is confirmed by approving; Build stops on a build one that isn't done,
-  // and approving needs --ack-todo for each. Later ones are listed so nothing a person owes comes as a surprise.
+  // What needs the person's yes (tables, duplicate fields, to-dos Build needs) is the list's (gate-asks.ts). Later to-dos
+  // are listed here, so nothing a person owes comes as a surprise.
   const whole = todoText(f, play);
   const todos = personTodos(f, play);
   // Signals the engine creates once Gate A is approved: approving is what authorizes the exact create shown, paused.
@@ -163,11 +158,6 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
       lines.push({ text: `  ${x.key}: ${whole(x.what)}. Since then: ${whole(x.why)}`, tone: "warn" });
       lines.push({ text: `    if what you recorded still holds: gw todo done ${play.client}/${play.id} ${x.key}${x.value === null ? "" : ` --value ${quoteArg(x.value)}`}`, tone: "dim" });
     }
-  }
-  const soon = todos.filter((x) => x.neededBy === "build" && !x.done && !x.engine);
-  if (soon.length) {
-    lines.push({ text: "Do these before you approve, or Build will stop (prereqs.json, only you can do them):", tone: "heading" });
-    for (const x of soon) lines.push({ text: `  ${x.key} (Build needs it: approve with --ack-todo ${x.key}): ${whole(x.what)}`, tone: "warn" });
   }
   for (const x of todos.filter((x) => x.done && (x.neededBy === "build" || x.readAsLaunch) && !x.engine)) lines.push({ text: `  done: ${x.key}: ${whole(x.what)}${x.savedLists ? ` (lists saved: ${x.savedLists.join(", ")})` : ""}`, tone: "dim" });
   const moved = todos.filter((x) => x.readAsLaunch && !x.done);
@@ -319,10 +309,16 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
-/** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
-function questionLines(f: Factory, play: PlayState): ReviewLine[] {
+/** What Gate A needs from the person: the one list every view and the refusal share (gate-asks.ts). */
+function listLines(f: Factory, play: PlayState): ReviewLine[] {
+  let lines: ReviewLine[];
+  try {
+    lines = askLines(gateAList(f, play));
+  } catch (e) {
+    return [{ text: `What approving needs from you can't be listed: ${cut((e as Error).message, 200)}`, tone: "bad" }];
+  }
   const own = ownNumbers(openDecisions(f, play));
-  return own ? [{ text: `${own.why}:`, tone: "warn" }, ...own.lines.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
+  return own ? [{ text: `${own.why}.`, tone: "warn" }, ...lines] : lines;
 }
 
 /** What the person chose at Gate A for after go-live, so it isn't forgotten once this version works. */
@@ -337,7 +333,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];

@@ -9,7 +9,7 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -578,8 +578,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   /** One field, wrapped: whoever wrote it, it is one clean line. */
   const block = (text: string, indent = "  ") => wrap(oneLine(text), width, indent).join("\n");
   const run = inspectRun(f, play);
-  const next = forReader(nextStep(f, play, run));
   const replan = gateReplan(f, play);
+  const found = forReader(nextStep(f, play, run));
+  // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
+  const gateAHash = play.stage === "gate_a" ? recordGatePreview(f, ref, "A") : null;
+  const next = !replan && found.gate && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, found.gate.asks, gateAHash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
@@ -641,19 +644,15 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   if (play.stage === "gate_a") {
     say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
-    const hash = recordGatePreview(f, ref, "A");
-    if (hash) {
-      say(dim(`gate A hash ${hash}`));
-      // Approving is refused until it's replanned: don't offer a command that can only fail.
-      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
-    }
-    for (const l of gateReviewLines(f, play, "A")) say(block(l.text));
+    if (gateAHash) say(dim(`gate A hash ${gateAHash}`));
     const pending = pendingRulings(f, ref);
     if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  │ ")).join("\n")}`);
     if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
     for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`));
     const cuts = loadCutCounts(playDir(f, ref));
     if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c))).join("\n")}`);
+    // Last, so the list of what approving needs stands right before the command that answers it.
+    for (const l of gateReviewLines(f, play, "A")) say(block(l.text));
   }
   const signals = play.stage === "gate_a" ? [] : engineSignalLines(f, ref);
   if (signals.length) {

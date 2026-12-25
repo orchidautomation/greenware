@@ -194,6 +194,7 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
       const said = ruled.get(r.key);
       out.push({ id: `requirement.${r.key}`, what: said ? `${r.key}: ${clause(said)}` : `${r.key} stays unanswered, and they approved the plan with it open`, by: a.by });
     }
+    for (const x of a.acceptedByYes ?? []) out.push({ id: `accepted.${x.kind}`, what: `shown at Gate A, and accepted by approving: ${clause(x.what)}`, by: a.by });
     if (a.waiveGold) out.push({ id: "gold-waived", what: `no gold data: ${clause(a.waiveGold)}`, by: a.by });
     // A plain yes approves the plan and rules on nothing.
     if (a.comment?.trim() && !isYes(a.comment)) out.push({ id: "gate-a", what: `their words at Gate A: "${clause(a.comment)}"`, by: a.by });

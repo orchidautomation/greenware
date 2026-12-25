@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
+import { type GateAList, gateAList } from "./gate-asks.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { gateBCoverage, gateBStandards, hasPendingRulings, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -41,6 +42,8 @@ export interface Next {
   /** Files in the play folder to review before deciding. */
   review?: string[];
   alternatives?: Next[];
+  /** At Gate A: everything approving needs from the person, each with the flag or the ruling that answers it, and what approving accepts by itself. An agent shows them all of it and passes on only what they agree to. */
+  gate?: GateAList;
   /** Set when the play waits at a gate its approval would refuse until it's replanned (gateReplan). */
   replan?: true;
 }
@@ -97,6 +100,9 @@ function firstError(play: PlayState): string {
   const last = [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome && a.outcome !== "interrupted" && a.outcome !== "success");
   return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
 }
+
+/** What a plain approval accepts, for the agent to say before the person approves. */
+const acceptsNote = (list: GateAList | null): string => (list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "");
 
 /** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
 function acceptFlags(coverage: ReturnType<typeof gateBCoverage> | null): string {
@@ -242,23 +248,23 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       if (play.deliverable !== "workflow") {
         const fn = buildsFunction(play.deliverable);
-        const gold = fn && gate === "A" && existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
-        const asks = fn && gate === "A" ? openDecisions(f, play).filter((d) => d.asked).map((d) => d.name) : [];
+        const list = fn && gate === "A" ? gateAList(f, play) : null;
+        const asks = (list?.asks ?? []).flatMap((a) => a.decision?.name ?? []);
         const coverage = fn && gate === "B" && existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
         return {
           action: asks.length ? "rule" : "approve_gate",
-          command: `gw approve ${ref} --gate ${gate}${asks.length ? ' --comment "<the user\'s rulings>"' : ""}${gold.length ? ' --waive-gold "<the user\'s reason>"' : ""}${acceptFlags(coverage)}`,
+          command: `gw approve ${ref} --gate ${gate}${asks.length ? ' --comment "<the user\'s rulings>"' : ""}${acceptFlags(coverage)}`,
           needsHuman: true,
-          reason: `${asks.length ? `Gate A needs the user's rulings on its open decisions (${asks.join(", ")}): show them, then pass their words. ` : ""}${msg}` || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : ""}`,
+          reason: `${asks.length ? `Gate A needs the user's rulings on its open decisions (${asks.join(", ")}): show them, then pass their words. ` : ""}${msg}` || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${acceptsNote(list)}`,
           review: gateReviewFiles(f, play, gate),
           alternatives: [reject],
+          ...(list ? { gate: list } : {}),
         };
       }
       if (gate === "A") {
         const pending = pendingRulings(f, play);
-        const gold = existsSync(join(playDir(f, play), "contract.json")) ? missingGold(f, play) : [];
-        const waiver = gold.length ? ' --waive-gold "<the user\'s reason>"' : "";
-        const goldNote = gold.length ? `; supply missing holdouts (${gold.join("; ")}) or explicitly waive them` : "";
+        const list = gateAList(f, play);
+        const accepts = acceptsNote(list);
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
         const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
@@ -269,6 +275,13 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const todos = pendingBuildTodos(f, play);
         const todoFlags = todos.map((_, i) => ` --ack-todo "<to-do ${i + 1}, once the user has seen it>"`).join("");
         const todoNote = todos.length ? `; Build needs ${todos.map((x) => `${x.key} (${cut(x.what, 120)})`).join(", ")}, which only the user can do: show them, and put each in --ack-todo only once they've seen it (Build stops on it until it's done)` : "";
+        // The same for new fields that duplicate the client's, and for a saved audience approving would change.
+        const maps = list.asks.filter((a) => a.kind === "field_map");
+        const changed = list.asks.filter((a) => a.kind === "audience");
+        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}`;
+        const otherNote = [...maps, ...changed].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user approves it`).join("");
+        const flags = `${tableFlags}${todoFlags}${otherFlags}`;
+        const notes = `${accepts}${tableNote}${todoNote}${otherNote}`;
         const review = gateReviewFiles(f, play, "A");
         // Approval re-reads the live counts and refuses a plan that reuses an audience Clay doesn't have, whatever
         // the waivers or rulings: lead with the replan instead of a command that can only be refused.
@@ -300,7 +313,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             needsHuman: true,
             reason: `${s.key} already has a signal in Clay (${now.id ?? now.trigger ?? "no id recorded"}) ${now.state === "unknown" ? "and nothing on file says which config it was made with" : "made for another config"}: show the user both (gw show), and run this only if they keep the old one for this plan. To have the new one created instead, they delete the old one (${replace}) and approve`,
             review,
-            alternatives: [{ action: "approve_gate", command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`, needsHuman: true, reason: "once the old signal is deleted" }, reject],
+            alternatives: [{ action: "approve_gate", command: `gw approve ${ref} --gate A${flags}`, needsHuman: true, reason: "once the old signal is deleted" }, reject],
           };
         }
         const inSpec = pending.needsRuling ? [] : openDecisions(f, play, pending).filter((d) => isNumberName(d.name));
@@ -308,19 +321,21 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           const what = [inSpec.length ? `the spec's open decisions (${inSpec.map((d) => d.name).join(", ")})` : "", pending.needsRuling ? `the planner's questions (${NEEDS_RULING})` : "", pending.blocked.length ? `blocked requirements (${pending.blocked.map((b) => b.key).join(", ")})` : "", pending.unreadable ? "an unreadable requirements.json, which can hide blocked requirements" : "", pending.emptyCuts?.length ? `audience cuts with no records (${pending.emptyCuts.map((c) => c.name).join(", ")})` : ""].filter(Boolean).join(" and ");
           return {
             action: "rule",
-            command: `gw approve ${ref} --gate A${tableFlags}${todoFlags} --comment "<the user's rulings>"${waiver}`,
+            command: `gw approve ${ref} --gate A${flags} --comment "<the user's rulings>"`,
             needsHuman: true,
-            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${goldNote}${tableNote}${todoNote}`,
+            reason: `Gate A needs the user's rulings on ${what}: show them, then pass their words${notes}`,
             review,
+            gate: list,
             alternatives: [{ action: "reject_gate", command: `gw reject ${ref} --gate A --comment "<the user's rulings>"`, needsHuman: true, reason: "replan with the rulings, then review the replan at Gate A" }],
           };
         }
         return {
           action: "approve_gate",
-          command: `gw approve ${ref} --gate A${tableFlags}${todoFlags}${waiver}`,
+          command: `gw approve ${ref} --gate A${flags}`,
           needsHuman: true,
-          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${goldNote}${tableNote}${todoNote}`,
+          reason: `Gate A is the user's decision: show them ${review.join(", ")}, the cost and what approving creates (gw show)${assumedNote}${notes}`,
           review,
+          gate: list,
           alternatives: [reject],
         };
       }

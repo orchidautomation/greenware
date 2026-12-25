@@ -53,6 +53,7 @@ export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
+import { previewAudienceChanges } from "./gate-asks.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -522,6 +523,9 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown): Pla
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} stopped on an engine error: ${reason}. gw logs ${name} has the details; fix the cause, then gw retry ${name}`);
 }
 
+/** Gate A's note when the client has no data to test a holdout on: it holds nothing up, and Gate B asks. */
+const withoutGold = (gold: readonly string[]): string => `no gold data (${gold.join("; ")}): approving goes ahead without it, and Gate B asks for a reason`;
+
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
@@ -544,7 +548,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     if (buildsFunction(play.deliverable)) {
       const routine = play.deliverable === "routine" ? " and routine.json (how the tested function will be registered)" : "";
       const gold = missingGold(f, moved);
-      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")` : ""}${lastReason}`);
+      return setStatus(f, moved, "gate", `Gate A: review the function spec, standards, and test contract${routine} before building the draft${gold.length ? ` · ${withoutGold(gold)}` : ""}${lastReason}`);
     }
     if (play.deliverable === "one_off_search") {
       const dir = playDir(f, moved);
@@ -562,6 +566,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     } catch (e) {
       counts = `live counts unavailable: ${(e as Error).message.slice(0, 120)}`;
     }
+    previewAudienceChanges(f, moved);
     const { needsRuling: ruling, blocked, unreadable, emptyCuts: empty = [] } = pendingRulings(f, moved);
     const reqs = loadRequirements(dir);
     const summary = reqs ? ` · requirements: ${requirementsSummary(reqs)}` : "";
@@ -591,10 +596,10 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       message,
       counts,
       assumed && `${assumed} assumed answer${assumed === 1 ? "" : "s"} to check (gw show ${refString(moved)})`,
-      gold.length && `provide gold data: ${gold.join("; ")} (or --waive-gold "<reason>")`,
+      gold.length && withoutGold(gold),
       warning,
-      request && `field budget waiver requested: ${request}. Approve to check live fields and see the exact waiver command if required.`,
-      prereqs?.fieldMapRequest?.length && `field-map exception requested for ${prereqs.fieldMapRequest.map((r) => r.field).join(", ")}. Approve to see the reasons and the exact --waive-field-map command.`,
+      request && `the plan asks for more new fields than this factory's limit: ${request}. Approving accepts the ones gw show lists`,
+      prereqs?.fieldMapRequest?.length && `field-map exception requested for ${prereqs.fieldMapRequest.map((r) => r.field).join(", ")} (gw show has the reasons and the command that allows it)`,
       signals.length && `approving also creates ${signals.join(", ")} paused, once, before Build (resuming stays yours; gw show has the exact create)`,
       unsettled.length && `${unsettled.join(", ")} already ${unsettled.length === 1 ? "has a signal" : "have signals"} in Clay made for another config: gw show has both and the command that settles it, and approving is refused until then`,
       todos.length && `Build needs ${todos.length === 1 ? "a to-do" : "to-dos"} only you can do: ${todos.map((x) => x.key).join(", ")}; do ${todos.length === 1 ? "it" : "them"} before Build runs, and approve with ${todos.map((x) => `--ack-todo ${x.key}`).join(" ")} once you've seen ${todos.length === 1 ? "it" : "them"} (gw show)`,

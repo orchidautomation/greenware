@@ -21,6 +21,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/: ask the user for the most items one input fans out to and pass it as --max-fanout <N>/, ": pass the most items one input fans out to as --max-fanout <N>"],
   [/: ask the user which saved audience to use instead and reject with their words so Plan replans \(if they restore it in Clay instead/, ": reject it and say which saved audience to use instead, so Plan replans (if you restore it in Clay instead"],
   [/^Gate A needs the user's rulings on (.*?): show them, then pass their words/, "Gate A needs your rulings on $1: read them, then put your rulings in --comment"],
+  [/; approving also accepts, so tell the user first: /, "; approving also accepts: "],
+  [/ only if the user approves it(?=;|$)/g, " only if you approve it"],
   [/^Gate A is the user's decision: show them /, "Gate A is your decision: review "],
   [/, and they stop for the user's ruling/, ", and they stop for your ruling"],
   [/: the user sends it back to Verify for a fresh run/, ": send it back to Verify for a fresh run"],
