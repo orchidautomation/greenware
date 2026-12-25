@@ -5,7 +5,7 @@ import { auditFixLine, type HumanFinding } from "./checks.ts";
 import { adviseOnCredits, withoutCostCaps } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { readJson, sha256 } from "./fsutil.ts";
-import { gateDecisions, quotedAside } from "./gate-decisions.ts";
+import { gateDecisions, quotedAside, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { isGateApproved, loadApproval, PLANNERS_TEXT, ruledAtGateA } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
 import { CHECKED_BY, connectionIn, hasConnection, noteChecks, readProvesIt } from "./owed.ts";
@@ -188,6 +188,7 @@ export function settledItems(f: Factory, play: PlayState): Settled[] {
       const pick = d.follow ? d.pick : null;
       if (said || pick) out.push({ id: `decision.${d.id ?? d.name}`, what: `${clause(d.question)}: ${said ? clause(said) : `${clause(pick!.what)} (the recommendation${a.comment ? ", unless their words in gate-a say otherwise" : ""})`}`, by: a.by });
     }
+    for (const d of settledInClarify(dir, play.deliverable)) out.push({ id: `decision.${d.id}`, what: `${clause(d.question)}: ${clause(d.pick!.what)} (${saidInClarify(d.clarify!)})`, by: a.by });
     const onText = ruled.get(PLANNERS_TEXT);
     if (onText && play.planAsks?.aside) out.push({ id: PLANNERS_TEXT, what: `asked whether the plan settles all the planner wrote itself (quoted below), they said: "${clause(onText)}"`, by: a.by, about: play.planAsks.aside, ...(isYes(onText) ? { onlyYes: true as const } : {}) });
     for (const r of blockedRequirements(dir)) {

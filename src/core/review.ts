@@ -2,7 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { askLines, gateAList } from "./gate-asks.ts";
+import { askLines, gateAList, riskLines } from "./gate-asks.ts";
+import { planRisks } from "./plan-risks.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -314,7 +315,8 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 function listLines(f: Factory, play: PlayState): ReviewLine[] {
   let lines: ReviewLine[];
   try {
-    lines = askLines(gateAList(f, play));
+    // The risks stand at the top of the review.
+    lines = askLines({ ...gateAList(f, play), risks: [] });
   } catch (e) {
     return [{ text: `What approving needs from you can't be listed: ${cut((e as Error).message, 200)}`, tone: "bad" }];
   }
@@ -334,7 +336,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
+    return plainLines([...riskLines(planRisks(playDir(f, play))), target, ...cost, ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play)]);
   }
   const report = gateBReport(f, play);
   return [...plainLines([...owedLines(f, play), ...laterLines(f, play), target, ...cost]), ...gateBLines(report)];

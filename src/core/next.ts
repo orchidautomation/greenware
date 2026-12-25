@@ -102,7 +102,12 @@ function firstError(play: PlayState): string {
 }
 
 /** What a plain approval accepts, for the agent to say before the person approves. */
-const acceptsNote = (list: GateAList | null): string => (list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "");
+const acceptsNote = (list: GateAList | null): string =>
+  [
+    list?.risks.length ? `; tell the user first what the plan itself says: ${list.risks.join("; ")}` : "",
+    list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
+    list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",
+  ].join("");
 
 /** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
 function acceptFlags(coverage: ReturnType<typeof gateBCoverage> | null): string {

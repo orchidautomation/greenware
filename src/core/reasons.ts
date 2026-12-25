@@ -266,6 +266,7 @@ const NOTHING_TO_TEST = new RegExp(
     "no (?:job[ -](?:change|move) |event |signal |deal )?history(?: with this signal)?",
     "no (?:past |previous )?(?:job[ -](?:moves|changes)|outcomes|events) (?:(?:recorded|on record)(?: yet)?|yet)",
     "no backtest(?: is)? possible", "no answer key",
+    "no (?:past )?(?:closed[- ]won|closed[- ]lost|labell?ed|gold|holdout) (?:list|file|export|deals|data) (?:to|on|at) hand",
     "no gold (?:history|data|records) for a\\d+",
     "(?:the )?(?:client|twin) (?:has|holds) no (?:history|outcomes|past deals)(?: with this signal)?",
     `only \\d+ (?:closed[- ]won|closed[- ]lost|past|labell?ed) ${DEALS}(?: so far)?`,

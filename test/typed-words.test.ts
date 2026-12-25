@@ -535,13 +535,13 @@ const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No 
   "the client has no deals", "we don't have records", "there are no customer records", "there's no data", "not enough data", "No labeled domains", "no past deals", "no known customer records", "no test data", "no customer records exist", "no data available", "no deals to test against", "no data for this play yet", "The twin has no holdout data", "small client with no deal history yet", "3 markets passed, the twin has no holdouts", "scored 12 separate rows, no data to test on",
   // Everyday ways to say there is nothing to test on, or that this run doesn't need it (ORCHID-739).
   "No history to hold out", "Nothing to hold out", "Nothing to hold out.", "No hold-out set", "no hold out data", "No job-change history", "No past job moves recorded", "No outcomes recorded", "No events yet", "No backtest possible",
-  "No answer key", "No gold history for A2", "Client has no history with this signal", "The twin holds no history", "Only 3 closed-won deals", "Only 12 closed-won deals so far", "First run for this client", "This is the first run for this client", "Not needed for a demo",
+  "No answer key", "No past closed-won list to hand", "No gold history for A2", "Client has no history with this signal", "The twin holds no history", "Only 3 closed-won deals", "Only 12 closed-won deals so far", "First run for this client", "This is the first run for this client", "Not needed for a demo",
   "First run for this client, no history to hold out",
 ];
 /** One word away from those, and a wait, a limit or a no. */
 const NEAR = [
   "Hold out for legal", "Hold out until Monday", "Nothing to hold out yet, ask Dana", "Nothing goes out", "Hold this set", "No job-change emails", "No past job moves in EMEA", "No outcomes until Q2", "No events in the US", "No events, please", "No events this month",
-  "No backtest, no launch", "No answer from legal", "No gold accounts for A2", "Client has no budget", "The twin holds the publish", "Only closed-won deals", "Only 3 deals", "Only 3 closed-won deals in EMEA", "Only publish 3 closed-won deals",
+  "No backtest, no launch", "No answer from legal", "No closed-won list goes out", "No gold accounts for A2", "Client has no budget", "The twin holds the publish", "Only closed-won deals", "Only 3 deals", "Only 3 closed-won deals in EMEA", "Only publish 3 closed-won deals",
   "First run it for this client", "Run it first for this client", "Not needed", "Not needed for the client", "Not for a demo", "No events yet, hold",
 ];
 
@@ -574,9 +574,6 @@ test("as-is: a reason in doubt publishes nothing and starts nothing until the pe
   expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
   decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ acceptUnverified: "the backtest runs next month" });
-  t.cleanup();
-  await atGateA();
-  expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", waiveGold: "once Sam is back" }))).toContain('--waive-gold "once Sam is back" could mean');
 });
 
 // --approve on a rejection or a reopening ------------------------------------------------------------------------

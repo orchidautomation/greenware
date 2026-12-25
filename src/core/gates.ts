@@ -17,7 +17,8 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { bare, bareId, type DecisionAction, decisionsText, type DecisionOption, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, yesIsPlain } from "./gate-decisions.ts";
+import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
+import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
@@ -118,6 +119,12 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
   if (gate === "A" && planAsks?.aside) {
     files[PLANNER_FILE] = sha256([planAsks.aside]);
     parts.push(`${PLANNER_FILE}\n${planAsks.aside}`);
+  }
+  // So are the Clarify answers its decisions name: Gate A shows them, and one the plan keeps isn't asked again.
+  const basis = gate === "A" ? clarifyBasis(dir, deliverable) : null;
+  if (basis) {
+    files["questions.json"] = sha256([basis]);
+    parts.push(`clarify\n${basis}`);
   }
   // An approval is bound to the Clay mode, the pinned workspace, the client's standards and its machine-checked
   // decisions it was made under. Only `constraint.` decisions enter, so a casual decision never voids a gate.
@@ -428,6 +435,8 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   /** For one the plan holds as data: what else a ruling on it can start with (its id, the requirement it settles), and the options it offers. */
   keys?: string[];
   options?: DecisionOption[];
+  /** What the person said about it in Clarify, and what the plan changes. */
+  earlier?: string;
   /** It is about all the planner wrote itself (`planAsks.aside`): only a plain yes, or words the person lets stand once gw has shown them back, answers it. */
   planners?: true;
 }
@@ -462,6 +471,7 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
       asked: true,
       keys: [...(d.id && d.typed && canName(d.id) ? [d.id] : []), ...(d.settles ? [d.settles.key] : [])],
       options: d.options,
+      ...(d.clarify ? { earlier: earlierAnswer(d)! } : {}),
       ...(d.planners ? { planners: true as const } : {}),
     })),
     ...[...questions, ...inSpec].map((q) => {
@@ -1624,8 +1634,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   const flags: ApprovalFlags = { ...d, waiveGold };
   if (d.decision === "approved" && !d.byRuling) {
-    // A reused waiver was read when it was first given.
-    refuseReasonInDoubt(f, state, d, flags, "--waive-gold", reusedWaiveGold ? undefined : waiveGold);
+    // Not --waive-gold: that approves nothing past a result, and Gate B still asks. It says why data is missing, so it is kept as typed.
     refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
     refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
   }
@@ -2141,6 +2150,11 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
     const empty = emptyCuts(loadCutCounts(playDir(f, ref)));
     if (empty.length) return `${empty.map((c) => c.name).join(", ")} ${empty.length === 1 ? "matches" : "match"} no records, which only you can approve`;
   }
+  // Gate A only shows these, so a plan nobody sees can't rest on them.
+  const risks = answersRulings ? [] : planRisks(playDir(f, ref));
+  if (risks.length) return `the plan names ${risks.length === 1 ? "a risk" : "risks"} you haven't seen: ${risks.join("; ")}`;
+  const settled = answersRulings ? [] : settledInClarify(playDir(f, ref), loadPlay(f, ref).deliverable);
+  if (settled.length) return `the plan says you already settled ${settled.map((d) => `"${d.question}"`).join(", ")} in Clarify, which only you can check`;
   const gaps = missingGold(f, ref);
   if (gaps.length) return `gold data is missing (${gaps.join("; ")}), which only your own approval of that plan goes ahead without`;
   const prereqs = loadPrereqs(playDir(f, ref));

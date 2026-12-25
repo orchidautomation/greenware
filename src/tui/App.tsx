@@ -377,7 +377,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       } catch (e) {
         return say(`Gate A can't be approved here: ${(e as Error).message}`);
       }
-      const summary = [gateSummary(f, row.play, gate), ...(list && (list.asks.length || list.accepts.length || list.waits.length) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
+      const summary = [gateSummary(f, row.play, gate), ...(list && (list.asks.length || list.accepts.length || list.waits.length || list.risks.length || list.settled) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
       return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: recordGatePreview(f, row.play, gate), consents: list ? withConsents(list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });

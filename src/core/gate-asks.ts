@@ -5,12 +5,15 @@ import { loadResources } from "../clay/resources.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts } from "./cuts.ts";
 import { type Factory, loadClient } from "./factory.ts";
+import { type GateDecision, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { planFieldBudget } from "./field-budget.ts";
 import { decisionLine, fieldMapToken, gateHash, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
 import { verifyRecord } from "./integrity.ts";
 import { holdsEveryRow, openTodos, rawPrereqs } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { planRisks } from "./plan-risks.ts";
 import { type PlayRef, playDir } from "./play.ts";
+import { changeCommand } from "./questions.ts";
 import { oneLine } from "./reasons.ts";
 import { todoText } from "./review.ts";
 import type { AcceptedByYes, PlayState } from "./schemas.ts";
@@ -37,12 +40,16 @@ export interface GateAsk {
 }
 
 export interface GateAList {
+  /** What the plan itself says could leave the person with nothing: Build stopping, nothing sent, nothing found. */
+  risks: string[];
   /** To-dos that hold every row until the person does them. Shown first; approving doesn't wait for them. */
   waits: { key: string; text: string }[];
   /** What the approval must answer, one by one. */
   asks: GateAsk[];
   /** What approving accepts with no flag and no words. */
   accepts: AcceptedByYes[];
+  /** What the plan says they decided in Clarify, so it isn't asked: each with their answer, and how to change them. */
+  settled: { lines: string[]; change: string } | null;
 }
 
 // Nothing the person says yes to is cut short: a condition at its end is what they have to see.
@@ -62,7 +69,9 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
   ];
 }
 
-const decisionAsk = (d: OpenDecision): GateAsk => ({ kind: "decision", decision: { name: d.name, recommended: d.follow }, text: decisionLine(d) });
+const decisionAsk = (d: OpenDecision): GateAsk => ({ kind: "decision", decision: { name: d.name, recommended: d.follow }, text: `${decisionLine(d)}${d.earlier ? `. ${d.earlier}` : ""}` });
+
+const settledLine = (d: GateDecision) => `${d.question} ${saidInClarify(d.clarify!).replace(/^y/, "Y")}. The plan: ${stop(d.pick!.what)}`;
 
 const RUNS_ON_NONE = { source: "the workflow runs on nobody until it has some", suppression: "it excludes nobody" } as Record<string, string>;
 const emptyMeans = (c: CutCount) => RUNS_ON_NONE[c.role] ?? "it holds nobody";
@@ -100,18 +109,24 @@ export function gateAList(f: Factory, play: PlayState): GateAList {
     const holds = x.done || x.engine || named.has(x.key) ? null : holdsEveryRow(planned.get(x.key) ?? x);
     return holds ? [{ key: x.key, text: `${x.key}: ${stop(whole(x.what))}. Until then: ${stop(whole(holds))}` }] : [];
   });
-  return { waits, asks, accepts: acceptedByYes(f, play) };
+  const kept = settledInClarify(playDir(f, play), play.deliverable);
+  const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true }) } : null;
+  return { risks: planRisks(playDir(f, play)), waits, asks, accepts: acceptedByYes(f, play), settled };
 }
 
 export interface AskLine { text: string; tone?: "heading" | "warn" | "dim" }
 
+/** The plan's own risks, for the top of the review. */
+export const riskLines = (risks: readonly string[]): AskLine[] => (risks.length ? [{ text: "Before you approve, the plan itself says:", tone: "heading" }, ...risks.map((x): AskLine => ({ text: `  ${x}`, tone: "warn" }))] : []);
+
 /** The list as every view shows it. */
-export function askLines({ waits, asks, accepts }: GateAList): AskLine[] {
-  const lines: AskLine[] = [];
+export function askLines({ risks, waits, asks, accepts, settled }: GateAList): AskLine[] {
+  const lines: AskLine[] = riskLines(risks);
   const n = asks.length;
   if (waits.length) lines.push({ text: `Nothing gets through this play until you do ${waits.length === 1 ? "this" : "these"}. You can approve first:`, tone: "heading" }, ...waits.map((x): AskLine => ({ text: `  ${x.text}`, tone: "warn" })));
   lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : "Gate A needs nothing from you but your approval.", tone: "heading" });
   for (const a of asks) lines.push({ text: `  ${a.text}`, tone: a.kind === "decision" ? undefined : "warn" });
+  if (settled) lines.push({ text: "Not asked, because the plan keeps your answer from Clarify:", tone: "heading" }, ...settled.lines.map((x): AskLine => ({ text: `  ${x}` })), { text: `  ${settled.change}`, tone: "dim" });
   if (accepts.length) lines.push({ text: "Approving also accepts:", tone: "heading" }, ...accepts.map((x): AskLine => ({ text: `  ${x.what}` })));
   return lines;
 }
