@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { handoffAnswer } from "../src/clay/twin-crm.ts";
+import { handoffAnswer, simulatedObjects } from "../src/clay/twin-crm.ts";
 import { enterWorld } from "../src/clay/twin-records.ts";
 import { hostOf, siteOf } from "../src/clay/twin-world/hosts.ts";
 import { realisticWorld } from "../src/clay/twin-world/index.ts";
@@ -11,7 +11,9 @@ import { answerKey, type Idea, IDEAS, keyText } from "../src/clay/twin-world/key
 import { KEY_PATH, loadKey, parseRecords, score, scorePlay } from "../src/clay/twin-world/score.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { collectClayFacts } from "../src/core/onboard.ts";
-import { playDir } from "../src/core/play.ts";
+import { createPlay, playDir } from "../src/core/play.ts";
+import { gateReviewLines } from "../src/core/review.ts";
+import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 import { fallbackPlays, matchedPlays, plays, seededPlays } from "./twin-world-plays.ts";
 
@@ -189,6 +191,69 @@ test("the customer audiences disagree, and only the one the key calls right agre
   expect(byName("New Logos - Last 90 Days").length).toBeGreaterThan(newLogos.length * 2);
   for (const name of ["Untitled audience", "Target Accounts 2026"]) expect(byName(name)).toHaveLength(total("companies"));
   for (const a of key.audiences) expect([a.name, clay("audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", a.id).json.count]).toEqual([a.name, a.count]);
+});
+
+test("the CRM answers what a Salesforce query may ask: record types, order, date literals and related fields", () => {
+  const leave = enterWorld(realisticWorld());
+  try {
+    const run = (soql_query: string) => handoffAnswer("salesforce-lookup-via-soql", { soql_query })!;
+    const ids = (query: string) => {
+      const a = run(query);
+      expect([query, a.error]).toEqual([query, undefined]);
+      return ((a.result as { records: { Id: string }[] } | null)?.records ?? []).map((x) => x.Id);
+    };
+    const deals = realisticWorld().deals(0).map((d) => d.fields);
+    const oppId = (d: { id: number }) => `006SIM${String(d.id).padStart(9, "0")}AAA`;
+    const idsOf = (keep: (d: (typeof deals)[number]) => boolean) => realisticWorld().deals(0).filter((d) => keep(d.fields)).map(oppId);
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const same = (query: string, want: string[]) => {
+      expect([query, want.length > 0]).toEqual([query, true]);
+      expect([query, ids(query).sort()]).toEqual([query, want.sort()]);
+    };
+    // Every deal has the record type its opportunity_type names, renewals a type still in use.
+    for (const [name, type] of [["New_Business", "New Business"], ["Expansion", "Expansion"], ["Renewal", "Renewal"]] as const) {
+      same(`SELECT Id FROM Opportunity WHERE RecordType.DeveloperName = '${name}' AND RecordType.IsActive = true`, idsOf((d) => d.opportunity_type === type));
+    }
+    same("SELECT Id FROM Opportunity WHERE IsWon = true AND CloseDate = LAST_N_DAYS:45 AND RecordType.Name = 'New Business'", idsOf((d) => d.is_won === true && d.opportunity_type === "New Business" && String(d.close_date) >= day(45) && String(d.close_date) <= day(0)));
+    same("SELECT Id FROM Opportunity WHERE CreatedDate = LAST_N_DAYS:60", idsOf((d) => String(d.created_date) >= day(60) && String(d.created_date) <= day(0)));
+    const latest = run("SELECT Id, CloseDate FROM Opportunity WHERE IsWon = true ORDER BY CloseDate DESC, Id LIMIT 20").result as { records: { CloseDate: string }[] };
+    expect(latest.records.map((x) => x.CloseDate)).toEqual(deals.filter((d) => d.is_won).map((d) => String(d.close_date)).sort().reverse().slice(0, 20));
+    // Accounts of the rep who left, and the deals and contacts on them.
+    const companies = realisticWorld().records.companies.map((c) => c.fields);
+    const gone = key.reps.find((x) => !x.active)!.id;
+    const left = companies.filter((c) => c.audf_crm_id && c.audf_owner === gone).map((c) => String(c.audf_crm_id));
+    same("SELECT Id FROM Account WHERE Owner.IsActive = false AND OwnerId != null", left);
+    expect(ids("SELECT Id FROM Contact WHERE Account.Owner.IsActive = false AND Account.OwnerId != null").length).toBeGreaterThan(100);
+    const [one, two] = left as [string, string];
+    same(`SELECT Id FROM Account WHERE Owner.IsActive = false AND OwnerId != null AND Id NOT IN ('${one}', '${two}')`, left.slice(2));
+    // No workspace works out a subquery: the step says that, and that real Clay may.
+    expect(run("SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE IsWon = true)").error).toMatch(/^Simulated Clay does not model a subquery in NOT IN in a SOQL query\. That says nothing about real Clay/);
+  } finally {
+    leave();
+  }
+});
+
+test("the planner and Gate A are told what the client's own workspace can answer, not the small one's", () => {
+  const fields = (objects: string) => new Set(objects.split("; ").flatMap((x) => /\((.*)\)/.exec(x)![1]!.split(", ").map((field) => `${x.split(" ")[0]}.${field}`)));
+  const small = fields(simulatedObjects());
+  const leave = enterWorld(realisticWorld());
+  const own = fields(simulatedObjects());
+  leave();
+  // Whatever the small CRM can be asked, this one can too.
+  expect([...small].filter((x) => !own.has(x))).toEqual([]);
+  expect([...own].filter((x) => !small.has(x)).sort()).toEqual(["Opportunity.Type", "User.Title"]);
+
+  const ref = createPlay(t.f, "acme", "lookalikes off closed-won");
+  writeFileSync(join(playDir(t.f, ref), "plan.md"), "## Primitives\n1. Tool (clay_action): Find won deals, `salesforce-lookup-via-soql`; one query; outputs: `$`\n   - `SELECT Id FROM Opportunity WHERE Type = 'Renewal'`\n\n## Graph\n");
+  const told = () => [/Opportunity \([^)]*\bType\b/.test(renderStagePrompt(t.f, ref, "plan", [])), gateReviewLines(t.f, ref, "A").some((l) => l.text.startsWith("Simulated Clay can't answer the field Type on Opportunity"))];
+  expect(told()).toEqual([true, false]);
+  process.env.GW_TWIN_WORKSPACE = "seeded";
+  expect(told()).toEqual([false, true]);
+  // Once saved, a workspace stays what it began as, whatever the variable says later.
+  process.env.GW_TWIN_WORKSPACE = "realistic";
+  expect(clay("audiences", "fields", "create", "--entity-type", "companies", "--name", "Mine", "--data-type", "text").code).toBe(0);
+  delete process.env.GW_TWIN_WORKSPACE;
+  expect(told()).toEqual([true, false]);
 });
 
 test("the CRM holds the same accounts and reps, and says who left", () => {

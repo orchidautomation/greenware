@@ -1,5 +1,9 @@
+import { longId, RECORD_TYPES } from "../twin-record-types.ts";
 import type { TwinWorld } from "../twin-records.ts";
 import { type Generated, REPS } from "./generate.ts";
+
+/** This client still sells renewals, beside the type it no longer uses. */
+const TYPES = [...RECORD_TYPES, { Id: longId("0125g000000QkY8"), Name: "Renewal", DeveloperName: "Renewal", SobjectType: "Opportunity", IsActive: true }];
 
 /**
  * The realistic workspace in the simulated CRM, in the tables twin-crm.ts reads: the same accounts, contacts, deals and
@@ -22,7 +26,9 @@ export function crmOf(g: Generated, on: (ago: number) => string): NonNullable<Tw
     Lead: once(() => g.people.filter((p) => p.source === "Demo Request").map((p) => ({ Id: id("00Q", p.id), ...person(p), Company: account.get(p.domain)?.name ?? null, Website: p.domain && `https://www.${p.domain}`, Status: "Open", IsConverted: false, OwnerId: null }))),
     Opportunity: once(() => g.deals.map((d) => ({
       Id: id("006", d.id), Name: d.name, AccountId: d.company?.crmId ?? null, OwnerId: d.owner?.id ?? null, StageName: d.stage, Type: d.type, IsClosed: d.isClosed, IsWon: d.isWon, Amount: d.amount, CloseDate: on(d.closed),
+      RecordTypeId: TYPES.find((t) => t.Name === d.type)!.Id, CreatedDate: `${on(d.created)}T15:00:00.000+0000`,
     }))),
+    RecordType: () => TYPES.map((t) => ({ ...t })),
     Task: once(() => g.deals.filter((d) => !d.isClosed && d.company?.crmId).slice(0, 12).map((d, i) => ({ Id: id("00T", i + 1), Subject: `Follow up: ${d.name}`, Status: "Not Started", Priority: "Normal", IsClosed: false, WhatId: d.company!.crmId, WhoId: null, OwnerId: d.owner?.id ?? null }))),
   };
 }

@@ -26,6 +26,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
+import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -304,7 +305,7 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 function queryLines(f: Factory, play: PlayState): { answered: ReviewLine[]; rest: ReviewLine[] } {
   if (play.deliverable !== "workflow") return { answered: [], rest: [] };
   const reads = salesforceReads(readLedger(f, play.client).calls, refString(play), f.config.clay);
-  const { answered, ...rest } = planQueryNotes(playDir(f, play), f.config.clay, reads);
+  const { answered, ...rest } = inClientsWorkspace(f, play.client, () => planQueryNotes(playDir(f, play), f.config.clay, reads));
   const lines = (texts: string[]) => texts.map((text) => ({ text, tone: "warn" as const }));
   return { answered: lines(answered ? [answered] : []), rest: lines(Object.values(rest)) };
 }

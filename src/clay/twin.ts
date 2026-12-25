@@ -18,7 +18,7 @@ import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type Fie
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
-import { REALISTIC, savedWorkspace, startingState, worldOf, worldRead } from "./twin-world/index.ts";
+import { DEFAULT_WORKSPACE, REALISTIC, startingState, statePath, wantedWorkspace, worldOf, worldRead } from "./twin-world/index.ts";
 
 /**
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
@@ -249,7 +249,7 @@ export interface TwinResult {
   stderr: string;
 }
 
-const DEFAULT_WS = { id: "ws_demo", name: "Demo Workspace (twin)" } as const;
+const DEFAULT_WS = { id: DEFAULT_WORKSPACE, name: "Demo Workspace (twin)" } as const;
 interface TwinWorkspace { id: string; name: string }
 /** The workspace the current call's login resolves to; `ok` stamps it on every response. */
 let activeWorkspace: TwinWorkspace = { ...DEFAULT_WS };
@@ -604,11 +604,8 @@ export class ClayTwin {
     return registry[key ?? "default"]!;
   }
 
-  /** One state file per workspace, so a resource created under one login never exists for another. */
   private statePath(): string {
-    return activeWorkspace.id === DEFAULT_WS.id
-      ? join(this.root, ".greenware", "twin", "state.json")
-      : join(this.root, ".greenware", "twin", `state.${activeWorkspace.id}.json`);
+    return statePath(this.root, activeWorkspace.id);
   }
 
   /** A new twin state starts empty unless GW_TWIN_WORKSPACE is seeded or realistic; a saved state keeps the workspace it began with. */
@@ -619,7 +616,7 @@ export class ClayTwin {
   }
   /** Which workspace this login's calls answer from, without reading the rest of its state. */
   private workspaceKind(): State["workspace"] {
-    const wanted = existsSync(this.statePath()) ? savedWorkspace(this.statePath()) : process.env.GW_TWIN_WORKSPACE;
+    const wanted = wantedWorkspace(this.statePath());
     return (["seeded", REALISTIC] as const).find((w) => w === wanted) ?? "empty";
   }
   private save(s: State) {

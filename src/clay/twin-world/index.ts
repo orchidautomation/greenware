@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
-import type { Deal, TwinWorld } from "../twin-records.ts";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Factory, loadClient } from "../../core/factory.ts";
+import { type Deal, enterWorld, type TwinWorld } from "../twin-records.ts";
 import { AUDIENCES, DEAL_FIELDS, FIELDS } from "./audiences.ts";
 import { crmOf } from "./crm.ts";
 import { type Company, generated, type Person, STATED } from "./generate.ts";
@@ -63,6 +65,24 @@ export function savedWorkspace(path: string): string {
     return String((JSON.parse(text) as { workspace?: unknown }).workspace);
   } catch {
     return /"workspace"\s*:\s*"(\w+)"/.exec(text)?.[1] ?? "";
+  }
+}
+
+export const DEFAULT_WORKSPACE = "ws_demo";
+/** One state file per workspace, so a resource created under one login never exists for another. */
+export const statePath = (root: string, workspaceId: string) =>
+  join(root, ".greenware", "twin", workspaceId === DEFAULT_WORKSPACE ? "state.json" : `state.${workspaceId}.json`);
+/** Which workspace a state file's calls answer from; one not saved yet starts as GW_TWIN_WORKSPACE says. */
+export const wantedWorkspace = (path: string | null) => (path && existsSync(path) ? savedWorkspace(path) : process.env.GW_TWIN_WORKSPACE);
+
+/** Reads what simulated Clay holds for this client outside a call: what the planner and Gate A are told it can answer. */
+export function inClientsWorkspace<T>(f: Factory, client: string, read: () => T): T {
+  const id = f.config.clay === "twin" ? loadClient(f, client).clayWorkspaceId : null;
+  const leave = enterWorld(f.config.clay === "twin" ? worldOf(wantedWorkspace(id && statePath(f.root, id)) ?? "") : undefined);
+  try {
+    return read();
+  } finally {
+    leave();
   }
 }
 
