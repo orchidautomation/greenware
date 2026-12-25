@@ -71,7 +71,7 @@ export function consentAsks(f: Factory, play: PlayState): GateAsk[] {
 
 const decisionAsk = (d: OpenDecision): GateAsk => ({ kind: "decision", decision: { name: d.name, recommended: d.follow }, text: `${decisionLine(d)}${d.earlier ? `. ${d.earlier}` : ""}` });
 
-const settledLine = (d: GateDecision) => `${d.question} ${saidInClarify(d.clarify!).replace(/^y/, "Y")}. The plan: ${stop(d.pick!.what)}`;
+const settledLine = (d: GateDecision) => `${/[.?!"]$/.test(d.question) ? d.question : `${d.question}.`} ${saidInClarify(d.clarify!).replace(/^y/, "Y")}. The plan: ${stop(d.pick!.what)}`;
 
 const RUNS_ON_NONE = { source: "the workflow runs on nobody until it has some", suppression: "it excludes nobody" } as Record<string, string>;
 const emptyMeans = (c: CutCount) => RUNS_ON_NONE[c.role] ?? "it holds nobody";

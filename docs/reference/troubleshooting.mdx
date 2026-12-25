@@ -877,9 +877,12 @@ Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a reco
 
 - `option … has action "approve", but its name reads as a no or a wait`: an option called `not-yet` or `on-hold` can't be one that starts Build.
 - `yes is …, which isn't one of its options`: `yes` names the option a plain yes to the question means.
+- `says it comes from Q3, which the person didn't answer in Clarify`, `clarify.answer is …, which isn't one of its options`, or `recommends …, and the person answered …`: the planner says you settled this in Clarify, and your answers don't bear that out. It either asks you as new, or says what changed.
 - `options … differ only in case or punctuation`, or the same about two decisions: nobody could say which one they meant.
 - `contract.json: a workflow's decisions go in prereqs.json`: a workflow's questions are asked from `prereqs.json` only, so the ones in `contract.json` would never reach you.
 - `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
+
+`prereqs.json: risks[0]: …` is about the plan's list of what could stop Build or leave you with nothing. Each needs `effect` (`build_stops`, `nothing_sent` or `nothing_found`), `what` and `youCan`. If Gate A says `The plan names a risk that can't be read`, read `## Risks` in `plan.md` before you approve.
 
 A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. Text under a heading such as `## Decisions` or `## Rulings` that only states what was settled is fine. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
 
@@ -1471,7 +1474,7 @@ Run the `gw approve` command it prints with your decision in place of `<your rul
 
 ### "Nothing was approved: --… could mean a wait, a limit or a no"
 
-The reason you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+The reason you gave with `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
 
 ### "Nothing was approved or sent back: --approve covers the Plan limit line only"
 

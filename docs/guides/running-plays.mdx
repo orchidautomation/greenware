@@ -274,6 +274,34 @@ If that is right, this says yes to it: gw approve acme/crm --gate A --ack-todo c
 To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
 ```
 
+What you settled in Clarify isn't asked again. When the plan keeps your answer, or a default you took, the list shows it as settled, with your words beside the plan's. Check that the two say the same:
+
+```txt
+  Not asked, because the plan keeps your answer from Clarify:
+    Where should AEs receive the companies? You answered Q2 in Clarify: "A Slack DM to the assigned
+      AE, with no new CRM records.". The plan: A Slack DM to the AE, with no new CRM records
+    To change it: gw reject acme/lookalikes-01 --gate A --to research --comment "Q2: <your answer>"
+```
+
+When the plan departs from your answer, Gate A does ask, and shows what you said and what changed since:
+
+```txt
+  Gate A needs your yes to this:
+    1. Where should AEs receive the companies? (recommended: A CRM task for the AE). Earlier you
+      answered Q2 in Clarify: "A Slack DM to the assigned AE, with no new CRM records.". What
+      changed: Slack isn't connected in this workspace, and the CRM is
+```
+
+When the plan itself says Build may stop, or that nothing may be sent or found, the review starts with it, in the planner's words:
+
+```txt
+  Before you approve, the plan itself says:
+    Build may stop: The first lookup might fail in this workspace. Build tests Find won deals first
+      and stops if it fails. What you can do: Run Find won deals once in Clay before you approve
+```
+
+A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
+
 The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
 
 ### What only you can supply
@@ -692,7 +720,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
 ✓ Approved Gate A for acme/lookalikes-01
 ```
 
-**Reasons** (`--waive-gold`, `--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean.
+**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word: Gate A goes ahead without gold data either way, and Gate B asks again.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 
@@ -831,7 +859,7 @@ What is open is decided from the audience counts Clay gives at that moment. When
 
 Your answers to Clarify's questions bind the play. Research carries each one into `requirements.json` (the requirement lists the question ids it resolves) and the spec cites each one under Assumptions; a requirement that resolves your answer from precedent, the workspace or CLAUDE.md fails Research. When your answer contradicts a client standard, a decision or CLAUDE.md, the requirement is blocked with the conflict named, so Gate A asks you to rule: neither your answer nor the standard wins silently. A conflict may cite a ruling you gave at a gate instead of a Clarify answer: put `feedback/<file>.md`, `ruling:<id>` or `snapshot:<id>` in the requirement's `evidence`, and the citation must name an existing feedback file or an id recorded in `feedback/`. Plan can't move a blocked requirement off blocked, a `requirements.json` that can't be read counts as a ruling only you can make, and a requirement that left blocked needs a ruling of yours that names its key.
 
-Plan is bound by your answers too. `plan.md` must cite each question you answered (`Q1`) where it applies your answer, or Plan fails. When the plan doesn't follow an answer, it says so under `## Deviations from your answers` and asks for your ruling as one of its decisions, so Gate A stops for you; a plan never overrides your answer on its own. `gw show` sets each of your answers beside the spec and plan lines that cite it, and marks a deviation:
+Plan is bound by your answers too. `plan.md` must cite each question you answered (`Q1`) where it applies your answer, or Plan fails. When the plan doesn't follow an answer, it says so under `## Deviations from your answers` and asks for your ruling as one of its decisions, with your answer and what changed, so Gate A stops for you; a plan never overrides your answer on its own. `gw show` sets each of your answers beside the spec and plan lines that cite it, and marks a deviation:
 
 ```txt
 Your answers, and how spec.md and plan.md say they apply them:
