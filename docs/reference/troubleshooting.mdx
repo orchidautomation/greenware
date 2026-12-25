@@ -661,9 +661,11 @@ The draft's step "Create AE task" writes or sends outside Clay (salesforce-creat
 
 A test of this draft would really create the task. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. Only a value the draft fixes holds a step off, on every play. A play built by an older `gw` whose gate reads `run_mode` from the row meets this error the next time Build runs, and the retry fixes it. On a play that listens to a signal the check also covers writes to Audiences.
 
+A step that `may write or send: Greenware can't prove it only reads` is held to the same rule: a call to a web address, a Use AI step with tools or an MCP connection, or an action Clay's catalog doesn't list. Greenware counts what it can't tell as leaving Clay.
+
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
-The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
+The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), with what Clay showed of each, and Greenware signs it. An edited one declares nothing, so those count as writes again wherever Clay doesn't show what they do. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each one again.
 
 ### Document fails: "must say the workflow was …"
 

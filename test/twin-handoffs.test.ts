@@ -393,7 +393,7 @@ function behindLiveCheck(graph: Json, start: string, mode: string): Json {
 test("a test of the graph may not run its five writes unless a live-run check holds them; its lookups never count as writes (ORCHID-739)", () => {
   const d = routing();
   const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
-  const facts = { switches: [], readOnly: new Set<string>(), client: "acme", read: () => undefined };
+  const facts = { switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined };
   const names = (g: Json) => draftWrites(g, null, facts).map((w) => [w.name, w.kind]).sort();
   const outside = OUTSIDE.map((n) => [n, "sends"]);
   expect(names(graph)).toEqual([...outside, ["Mark as told", "saves"]].sort());

@@ -2,10 +2,10 @@ import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { WRITE_WORDS } from "../clay/action-reach.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
-import { type DoorSwitch, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
+import { type DoorSwitch, inputKey, isCallTo, literal, nodeFacts, nodeReach, outsideSteps } from "./golive.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { readOnlyCommand, readOnlyIds } from "./read-only-functions.ts";
+import { covers, loadReadOnly, readOnlyCommand, type ReadOnlyFunction, whatClayShows } from "./read-only-functions.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 
 /**
@@ -40,10 +40,12 @@ export type ReadJson = (args: string[]) => unknown;
  * person may declare read-only; `unsure` is any other step Greenware can't judge; `unread` is the draft itself.
  */
 export type WriteKind = "sends" | "saves" | "changes" | "unproven" | "unsure" | "unread";
-/** What a step is known to do, whatever else can't be read. */
-export const KNOWN: ReadonlySet<WriteKind> = new Set(["sends", "saves", "changes"]);
+/** What a step is known to do. Only for telling a table's writing column from one a person may settle. */
+const KNOWN: ReadonlySet<WriteKind> = new Set(["sends", "saves", "changes"]);
 /** What is known to stay inside Clay. Any other finding may leave it. */
 export const STAYS_IN_CLAY: ReadonlySet<WriteKind> = new Set(["saves", "changes"]);
+/** Whether what a step may do could leave Clay. What Greenware can't tell counts. The one policy for made events, typed rows and every test. */
+export const leavesClay = (w: Pick<WriteStep, "kind">): boolean => !STAYS_IN_CLAY.has(w.kind);
 
 export interface WriteStep {
   name: string;
@@ -57,9 +59,11 @@ export interface WriteStep {
 /** What a draft is read with. */
 export interface DraftFacts {
   switches: readonly DoorSwitch[];
-  /** Table functions and Claygents a person says only read, by bare id. Used only where Clay doesn't show what they do. */
-  readOnly: ReadonlySet<string>;
+  /** Table functions and Claygents a person says only read, each as it was then. Used only where Clay doesn't show what they do. */
+  readOnly: readonly ReadOnlyFunction[];
   client: string;
+  /** The play's own id: a declaration of something Clay doesn't show in full holds for one play. */
+  play: string;
   read: ReadJson;
 }
 /** The facts for one judgment. Each answer from Clay is read once and kept, so make new facts to judge again. */
@@ -70,7 +74,7 @@ export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFact
     if (!answers.has(key)) answers.set(key, read(args));
     return answers.get(key);
   };
-  return { switches: declaredWriteSwitches(playDir(f, play)), readOnly: readOnlyIds(f, play.client), client: play.client, read: once };
+  return { switches: declaredWriteSwitches(playDir(f, play)), readOnly: loadReadOnly(f, play.client).functions, client: play.client, play: play.id, read: once };
 }
 
 /** The value the caller of a function fixes on one of its inputs; undefined when it fixes none. */
@@ -117,8 +121,8 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   const { nodeType, tools = [] } = nodeFacts(body);
   const name = str(body.name).trim() || idOf(body) || "a step with no name";
   if (!nodeType) return [{ name, why: "is of a type Greenware doesn't know", kind: "unsure" }];
-  // Every call it makes is a function a declared switch holds in dry run.
-  if (tools.length && tools.every((x) => FUNCTION.test(x)) && !outsideSteps([body], [], facts.switches).length) return [];
+  // Every call it makes is a function a declared switch holds in dry run, in every place the step holds its input.
+  if (tools.length && tools.every((x) => FUNCTION.test(x)) && !outsideSteps([body], [], facts.switches).length && switchedOff(body, tools, facts.switches)) return [];
   const found: Finding[] = tools.flatMap((tool): Finding[] => {
     const fn = FUNCTION.exec(tool);
     if (fn) return functionWrites((fn[1] ?? fn[2])!, facts, inputs, seen);
@@ -135,9 +139,19 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
   return [...new Map(found.map((x) => [`${x.kind}\n${x.declare ?? ""}`, { name, ...x }])).values()];
 }
 
-/** Clay didn't show it in full, so it counts as a write unless a person declared it. */
-const unproven = (what: string, id: string, facts: DraftFacts): Finding[] =>
-  facts.readOnly.has(id) ? [] : [{ why: `${what}, so it counts as a write. If it only reads, say so once with ${readOnlyCommand(facts.client, id)}`, kind: "unproven", declare: id }];
+/** Whether every place the step holds a declared switch's input holds it at its dry-run value. */
+const switchedOff = (body: Raw, tools: readonly string[], switches: readonly DoorSwitch[]): boolean =>
+  switches.filter((w) => tools.some((tool) => isCallTo(tool, w.function))).every((w) => Object.entries(w.writesWhen).every(([input, on]) => {
+    const { mapped, pins, elsewhere } = placesOf(body, (k) => inputKey(k) === inputKey(input));
+    return !elsewhere && !pins.length && mapped.every((m) => literal(m) === !on);
+  }));
+
+/** Clay didn't show it in full, so it counts as a write unless a person declared it as it is now. */
+function unproven(what: string, id: string, facts: DraftFacts): Finding[] {
+  const shown = whatClayShows(id, facts.read);
+  if (covers(facts.readOnly, id, shown, facts.play)) return [];
+  return [{ why: `${what}, so it counts as a write. If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, kind: "unproven", declare: id }];
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Inside a function or an agent
@@ -155,7 +169,7 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   const graph = facts.read(["workflows", "graph", "get", id, "--mode", "full"]);
   if (!isRecord(graph) || !isRecord(graph.summary) || graph.summary.workflowId !== id) return unread;
   // What the caller fixes on the function's inputs is what its own routes see.
-  return reached(graph, null, facts, inputs, [...seen, id]).map(({ name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name}", which ${w.why}` }));
+  return reached(graph, null, facts, inputs, [...seen, id]).map(({ name, ...w }) => ({ ...w, why: w.kind === "unread" ? `calls the function ${id}, whose steps can't be read in full, so it counts as a write` : `calls a function that runs "${name.replaceAll('"', "'")}", which ${w.why}` }));
 }
 
 /**
@@ -172,7 +186,7 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
     if (c.type === "basic" || c.type === "source") continue;
     const settings = isRecord(c.settings) ? c.settings : {};
     const key = str(settings.actionKey);
-    const column = `"${(str(c.name).trim() || str(c.id)).replace(/\s+/g, " ").slice(0, 80)}"`;
+    const column = `"${(str(c.name).trim() || str(c.id)).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 80)}"`;
     // A column that calls another function shows no steps of its own.
     const does = c.type === "action" && key && !/subroutine/i.test(key) ? actionWrites(`clay_action:${str(settings.actionPackageId)}/${key.replaceAll("?", "%3F")}`, "tool", undefined) : { why: "", kind: "unsure" as const };
     // An HTTP column may only read: how a column keeps its method isn't documented, so nothing here says which.
@@ -189,14 +203,23 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
  * write. An agent with no Claygent has its whole configuration on the step.
  */
 export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
-  const id = str(body.agentClaygentId);
+  // Clay may keep them on the step or under nodeConfig, so every field is read wherever it is.
+  const fields = everyField(body).filter(([, v]) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
+  // Tools kept anywhere but on the step itself were judged only when they are actions.
+  if (fields.some(([k, v]) => k === "tools" && v !== body.tools)) return [{ why: "is an agent that keeps tools where Greenware can't judge them, so it counts as a write", kind: "unproven" }];
+  const ids = [...new Set(fields.flatMap(([k, v]) => (k === "agentClaygentId" ? [str(v)] : [])))];
+  if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
+  const id = ids[0];
   if (!id) {
-    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !Object.entries(body).some(([k, v]) => /claygent|mcp/i.test(k) && v !== null && v !== "" && v !== undefined);
+    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent|mcp/i.test(k));
     // Its own tools were judged as a step's are.
     return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
   }
-  return claygentWrites(id, facts, Object.entries(body).flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) && v !== null && v !== undefined ? [String(v)] : [])));
+  return claygentWrites(id, facts, fields.flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) ? [String(v)] : [])));
 }
+
+/** Every field anywhere inside a value, with what it holds. */
+const everyField = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.flatMap(everyField) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [[k, x] as [string, unknown], ...everyField(x)]) : []);
 
 /** What a saved Claygent may do. `pins` are the versions the step names, none when it names none. */
 export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = []): Finding[] {
@@ -214,26 +237,44 @@ export function claygentWrites(id: string, facts: DraftFacts, pins: readonly str
 
 interface Route { from: string; to: string; rule?: string; isDefault: boolean }
 
-/** Every connection, with its route; null when one has an end that can't be read. A pair a node lists itself isn't taken again from the summary, which may leave the route out. */
+/**
+ * Every connection, with its route; null when one has an end that can't be read. A pair a node lists itself is taken
+ * again from another list only for what that list adds: a route the node doesn't show, or one connection more. The
+ * summary may leave a route's name out, or label it with something that names no route of that conditional: as many of
+ * those as the node shows are the same ones.
+ */
 function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
   if (!Array.isArray(summary)) return null;
   let complete = true;
+  const rules = new Map(nodes.map((n) => [idOf(n), isRecord(n.rulesConditionalConfig) ? list(n.rulesConditionalConfig.rules) : []]));
   const route = (e: unknown, from: string | null, to: string | null): Route[] => {
     if (!from || !to || !isRecord(e)) {
       complete = false;
       return [];
     }
-    const rule = e.ruleId ?? e.routeId ?? (e.routingCriteria === "default" ? undefined : e.routingCriteria);
-    return [{ from, to, ...(typeof rule === "string" ? { rule } : {}), isDefault: e.isDefaultRoute === true || e.routingCriteria === "default" }];
+    // Clay's reference says only that the summary's label is a text: it may be the rule's id or its name.
+    const label = str(e.routingCriteria);
+    const rule = e.ruleId ?? e.routeId ?? (label ? rules.get(from)?.find((r) => r.id === label || r.name === label)?.id : undefined);
+    return [{ from, to, ...(typeof rule === "string" ? { rule } : {}), isDefault: e.isDefaultRoute === true || /^default$/i.test(label) }];
   };
   const edges = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
   const own = nodes.flatMap((n) => edges(n.incomingEdges).flatMap((e) => route(e, edgeSource(e), idOf(n))));
-  const listed = new Set(own.map((e) => `${e.from}\n${e.to}`));
-  const others = [
-    ...nodes.flatMap((n) => edges(n.outgoingEdges).flatMap((e) => route(e, idOf(n), edgeTarget(e)))),
-    ...summary.flatMap((e) => route(e, edgeSource(e), edgeTarget(e))),
-  ];
-  return complete ? [...own, ...others.filter((e) => !listed.has(`${e.from}\n${e.to}`))] : null;
+  const added = (others: Route[]): Route[] => {
+    const left = [...own];
+    /** Takes the node's own connection this one is, and says whether there was one. */
+    const known = (is: (o: Route) => boolean): boolean => {
+      const at = left.findIndex(is);
+      if (at >= 0) left.splice(at, 1);
+      return at >= 0;
+    };
+    const pair = (o: Route, e: Route) => o.from === e.from && o.to === e.to;
+    const named = (e: Route) => e.rule !== undefined || e.isDefault;
+    const news = others.filter((e) => named(e) && !known((o) => pair(o, e) && o.rule === e.rule && o.isDefault === e.isDefault));
+    return [...news, ...others.filter((e) => !named(e) && !known((o) => pair(o, e)))];
+  };
+  const outgoing = nodes.flatMap((n) => edges(n.outgoingEdges).flatMap((e) => route(e, idOf(n), edgeTarget(e))));
+  const summarised = summary.flatMap((e) => route(e, edgeSource(e), edgeTarget(e)));
+  return complete ? [...own, ...added(outgoing), ...added(summarised)] : null;
 }
 
 const idOf = (n: Raw) => str(n.id) || str(n.nodeId);
@@ -244,83 +285,128 @@ interface Draft { byId: ReadonlyMap<string, Raw>; triggers: ReadonlySet<string>;
 /** A code step's output: this text, or nothing when the step fails. So it can be told from another value, never relied on. */
 class AtMost { constructor(readonly text: string) {} }
 
-/** Ways code can set a field without spelling its name next to a value: a spread, a merge, a key that is computed. */
-const LOOSE_KEYS = [
-  /\*\*|\.\.\.|\|=?|\\[xuN]/,
-  /\b(?:update|setdefault|fromkeys|assign|fromEntries|zip|loads?|parse|exec|eval|setattr|globals|locals)\b|\bdict\s*\(/,
-  /\bfor\b[^\n]*\bin\b[^\n}]*\}/,
-  /[{,]\s*(?:\[|[A-Za-z_][\w.]*\s*:)/,
-  /\[\s*[A-Za-z_][^\]'"]*\]\s*=(?!=)/,
-  /['"]\s*[+%]?\s*f?['"]\w*['"]\s*[:\]]/,
-];
-
-/** Whether code starts with one object written out in full, with nothing after it that could swap it for another value. */
-function objectAlone(code: string): boolean {
-  if (code[0] !== "{") return false;
-  let depth = 0;
-  for (const m of code.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[{}]/g)) {
-    depth += m[0] === "{" ? 1 : m[0] === "}" ? -1 : 0;
-    if (!depth) return /^[ \t]*(?:[\n#;}]|$)/.test(code.slice(m.index + m[0].length));
-  }
-  return false;
-}
-
 /**
- * The one text a code step ever gives a field, or undefined. Its name appears only beside that text, nothing else could
- * set it, and everything the step returns is an object spelled out in the code, never one a row brought.
+ * The one text a code step gives a field, or undefined. Only one shape proves it: the step's whole body is a single
+ * `return` of an object written out with quoted keys, and the field is there once with a plain quoted text. Whatever
+ * else code does, a row may reach the field through it, so it isn't fixed.
  */
 function onlyText(code: string, field: string): AtMost | undefined {
-  if (LOOSE_KEYS.some((x) => x.test(code))) return undefined;
-  const named = code.split(new RegExp(`\\b${field}\\b`)).length - 1;
-  const set = [...code.matchAll(new RegExp(`(['"])${field}\\1\\s*(?::|\\]\\s*=(?!=))\\s*(['"])([^'"\\\\\\n{}]*)\\2\\s*(?=[,}\\n#;]|$)`, "g"))].map((m) => m[3]!);
-  if (!named || set.length !== named || new Set(set).size !== 1) return undefined;
-  const main = code.slice(Math.max(0, code.search(/\bdef\s+main\b/)));
-  const spelledOut = (value: string): boolean => {
-    if (value.startsWith("{")) return objectAlone(value);
-    const name = /^([A-Za-z_]\w*)\s*(?:[\n#;}]|$)/.exec(value)?.[1];
-    const given = name ? [...code.matchAll(new RegExp(`(?<![\\w.\\]])${name}\\s*=(?!=)\\s*`, "g"))] : [];
-    return given.length > 0 && given.every((m) => objectAlone(code.slice(m.index + m[0].length)));
+  // An escape, a triple quote or a template could write a key or a text another way than it reads.
+  if (/\\|"""|'''|`/.test(code)) return undefined;
+  const text = code.replace(/^[ \t]*#[^\n]*$/gm, "");
+  const open = /^\s*(?:def[ \t]+main[ \t]*\([^()]*\)[ \t]*:\s*)?return[ \t]*\{/.exec(text)?.[0].length;
+  if (!open) return undefined;
+  const values: string[] = [];
+  let at = open;
+  const skip = () => { while (/\s/.test(text[at] ?? "")) at++; };
+  /** The end of the quoted text that starts here, or -1. */
+  const quoted = (from: number): number => {
+    const end = text.indexOf(text[from]!, from + 1);
+    return end < 0 || text.slice(from, end).includes("\n") ? -1 : end;
   };
-  const returned = [...main.matchAll(/\breturn\b[ \t]*/g)].map((m) => main.slice(m.index + m[0].length));
-  return returned.length && returned.every(spelledOut) ? new AtMost(set[0]!) : undefined;
+  for (;;) {
+    skip();
+    if (text[at] === "}") break;
+    if (text[at] !== '"' && text[at] !== "'") return undefined;
+    const end = quoted(at);
+    if (end < 0) return undefined;
+    const key = text.slice(at + 1, end);
+    at = end + 1;
+    skip();
+    if (text[at++] !== ":") return undefined;
+    const from = at;
+    const inside: string[] = [];
+    for (; inside.length || (text[at] !== "," && text[at] !== "}"); at++) {
+      const c = text[at];
+      if (c === undefined || c === "#") return undefined;
+      if (c === '"' || c === "'") {
+        at = quoted(at);
+        if (at < 0) return undefined;
+      } else if ("([{".includes(c)) inside.push(c);
+      else if (")]}".includes(c) && inside.pop() !== { ")": "(", "]": "[", "}": "{" }[c]) return undefined;
+    }
+    if (key === field) values.push(text.slice(from, at).trim());
+    if (text[at] === ",") at++;
+  }
+  const only = values.length === 1 && /^\s*(?:#[^\n]*)?\s*$/.test(text.slice(at + 1)) ? /^(["'])([^"']*)\1$/.exec(values[0]!)?.[2] : undefined;
+  return only === undefined ? undefined : new AtMost(only);
 }
 
-/** The fixed value a step's input holds in the draft, or undefined when nothing known settles it. */
+/** A text Clay fills in when the step runs. */
+const isTemplate = (v: unknown) => typeof v === "string" && /\{\{|\$\{|\{%/.test(v);
+
+/**
+ * Every place a step holds an input, wherever Clay keeps it: on the step, under `nodeConfig` or on a tool entry.
+ * `elsewhere` is a key of that name Greenware doesn't know the meaning of.
+ */
+function placesOf(body: Raw, is: (key: string) => boolean): { mapped: unknown[]; merged: unknown[]; pins: Raw[]; elsewhere: boolean } {
+  const out = { mapped: [] as unknown[], merged: [] as unknown[], pins: [] as Raw[], elsewhere: false };
+  const walk = (v: unknown, under: string): void => {
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, under));
+    if (!isRecord(v)) return;
+    for (const [key, x] of Object.entries(v)) {
+      if (under === "inputMappingConfig" || under === "mergeInputMappingConfig") {
+        if (is(key)) out[under === "inputMappingConfig" ? "mapped" : "merged"].push(x);
+      } else if (under === "properties") {
+        if (is(key) && isRecord(x) && (x.sourceNodeId !== undefined || x.sourcePath !== undefined)) out.pins.push(x);
+      } else {
+        if (is(key)) out.elsewhere = true;
+        walk(x, key);
+      }
+    }
+  };
+  walk(body, "");
+  return out;
+}
+
+/** One value held in several places: theirs when they all agree on one that is known, else undefined. */
+function agreed(values: unknown[]): unknown {
+  const [first, ...rest] = values;
+  const same = (v: unknown) => (first instanceof AtMost ? v instanceof AtMost && v.text === first.text : v === first);
+  return first !== undefined && rest.every(same) ? first : undefined;
+}
+
+/** The fixed value a step's input holds in the draft, or undefined when nothing known settles it, or two places differ. */
 function fixedInput(node: Raw, input: string, draft: Draft, depth = 0): unknown {
   if (depth > MAX_DEPTH) return undefined;
   /** A mapping's value: its own, or the one the input it names is pinned to. */
   const settle = (at: Raw, mapping: unknown): unknown => {
     if (!isRecord(mapping)) return undefined;
-    if (mapping.type === "static") return mapping.value;
+    if (mapping.type === "static") return isTemplate(mapping.value) ? undefined : mapping.value;
     const ref = mapping.type === "reference" ? /^\{\{\s*([A-Za-z_]\w*)\s*\}\}$/.exec(str(mapping.expression))?.[1] : undefined;
     if (!ref) return undefined;
     // Clay may pin the name on the mapping itself, which then decides.
     const bound = isRecord(mapping.sourceBindings) ? mapping.sourceBindings[ref] : undefined;
-    return fixedInput({ inputSchema: bound === undefined ? at.inputSchema : { properties: { [ref]: bound } } }, ref, draft, depth + 1);
+    return bound === undefined ? agreed(placesOf(at, (k) => k === ref).pins.map(pinned)) : isRecord(bound) ? pinned(bound) : undefined;
   };
-  const pinned = (): unknown => {
-    const props = isRecord(node.inputSchema) && isRecord(node.inputSchema.properties) ? node.inputSchema.properties : {};
-    const pin = isRecord(props[input]) ? props[input] : {};
+  const pinned = (pin: Raw): unknown => {
     const from = str(pin.sourceNodeId);
     const path = /^\$\.([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)$/.exec(str(pin.sourcePath))?.[1];
     if (!path) return undefined;
     if (draft.triggers.has(from)) return draft.given(path);
     const source = draft.byId.get(from);
     if (!source || path.includes(".")) return undefined;
-    if (source.nodeType === "code") return onlyText(str(source.code), path);
-    if (source.nodeType !== "merge") return undefined;
-    const set = isRecord(source.mergeInputMappingConfig) ? source.mergeInputMappingConfig[path] : undefined;
-    if (!isRecord(set) || !Array.isArray(set.candidates)) return settle(source, set);
-    // A merge takes its first value that isn't empty; one nobody can tell leaves the rest open.
-    for (const c of set.candidates) {
-      const value = settle(source, c);
-      if (value === undefined || value instanceof AtMost) return undefined;
-      if (value !== null && value !== "") return value;
+    if (source.nodeType === "code") {
+      const codes = everyField(source).filter(([k]) => k === "code");
+      return codes.every(([, v]) => v === source.code) ? onlyText(str(source.code), path) : undefined;
     }
-    return undefined;
+    if (source.nodeType !== "merge") return undefined;
+    depth += 1;
+    if (depth > MAX_DEPTH) return undefined;
+    const { mapped, merged } = placesOf(source, (k) => k === path);
+    return mapped.length ? undefined : agreed(merged.map((set) => {
+      if (!isRecord(set) || !Array.isArray(set.candidates)) return settle(source, set);
+      // A merge takes its first value that isn't empty; one nobody can tell leaves the rest open.
+      for (const c of set.candidates) {
+        const value = settle(source, c);
+        if (value === undefined || value instanceof AtMost) return undefined;
+        if (value !== null && value !== "") return value;
+      }
+      return undefined;
+    }));
   };
-  const own = isRecord(node.inputMappingConfig) ? node.inputMappingConfig[input] : undefined;
-  return own !== undefined ? settle(node, own) : pinned();
+  const { mapped, pins, elsewhere } = placesOf(node, (k) => k === input);
+  return elsewhere ? undefined : agreed([...mapped.map((m) => settle(node, m)), ...pins.map(pinned)]);
 }
 
 type Held = string | number | boolean;
@@ -344,7 +430,7 @@ function settled(condition: unknown, value: (input: string) => unknown): boolean
     if (condition.combinationMode === "Or") return items.includes(true) ? true : items.every((x) => x === false) ? false : null;
     return null;
   }
-  if (condition.type !== "BinOp" || !Array.isArray(condition.dataPath) || condition.dataPath.length !== 1) return null;
+  if (condition.type !== "BinOp" || !Array.isArray(condition.dataPath) || condition.dataPath.length !== 1 || isTemplate(condition.value)) return null;
   const held = value(String(condition.dataPath[0]));
   // A code step that only ever says "live" can't make a rule for "off" true. It can fail, so it makes none true either.
   if (held instanceof AtMost) return condition.operator === "Equal" && ["string", "number"].includes(typeof condition.value) && String(condition.value).trim() !== "" && !alike(held.text, condition.value as Held) ? false : null;

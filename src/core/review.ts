@@ -137,8 +137,15 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const open = openDeclarations(f, play);
   if (open.length) {
     const one = open.length === 1;
-    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so, once for every play of ${play.client}. Clay doesn't show everything ${one ? "it does" : "they do"}, so Greenware counts ${one ? "it as a write and won't test a made event through it" : "them as writes and won't test a made event through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
-    for (const x of open) lines.push(...(x.name === x.id ? [] : [{ text: `  ${x.name}:` }]), { text: `  ${readOnlyCommand(play.client, x.id)}`, tone: "warn" as const });
+    lines.push({ text: `If ${one ? "this only reads" : "one of these only reads"}, say so. Clay doesn't show everything ${one ? "it does" : "they do"}, so Greenware counts ${one ? "it as a write and won't test a made event or row through it" : "them as writes and won't test a made event or row through them"}. Nothing waits for this. Say it only of one that changes nothing and sends nothing: ${WRONG_DECLARATION}.`, tone: "heading" });
+    for (const x of open) {
+      // Until Clay was asked, it isn't known whether one play is all it can hold for.
+      const every = x.shown?.whole === true;
+      lines.push(
+        { text: `  ${x.name === x.id ? "" : `${x.name}: `}you'd vouch that ${x.shown?.vouch ?? "nothing in it sends or changes anything, as it is set up now"}. It holds ${every ? `for every play of ${play.client}, until it changes in Clay` : "for this play, until Clay shows a change"}:` },
+        { text: `  ${readOnlyCommand(play.client, x.id, every ? undefined : play.id)}`, tone: "warn" as const },
+      );
+    }
   }
   return lines;
 }

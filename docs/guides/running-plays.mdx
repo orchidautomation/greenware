@@ -345,14 +345,16 @@ These events are made, not observed. They can pass an assertion, but they never 
 | The draft Greenware reads | The events |
 |---|---|
 | Every step only reads, or each write is held off by a value the draft fixes | Made from real records |
-| A step it can't judge, or one that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
-| A step known to write or send outside Clay, one that would add a record to Audiences, or a function or an agent Clay doesn't show in full, with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
+| A step that only updates a record that exists | Made up: a record and an event with the shape of real ones and invented values. `verification.md` and Gate B name the step |
+| A step that writes or sends outside Clay, one that would add a record to Audiences, or anything Greenware can't tell that about (an action or a connection it doesn't know, any call to a web address, a function or an agent Clay doesn't show in full), with nothing holding it off | None. The play still goes on; what only an event can show is `unverified`, and Gate B prints the step and what to do |
 
-A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it.
+A write is held off when its route can't be taken in the tested draft: a rule on `run_mode` = `live` with `run_mode` fixed at `test` in a merge step, a kill switch fixed at `off`, a rule whose own value is `off` while the draft can only ever give it `live`, or a [declared write switch](/reference/cli#gw-client-standard) at its dry-run value. A `run_mode` read from the row or from a workflow input holds nothing off, on any play, because the row decides it. Neither does one that a code step works out: only a step whose whole code is one `return` of an object written out, with the value typed in, counts as fixed. Nor does a value with `{{…}}` in it, or one that Clay holds in two places that differ.
 
 That goes for a run of the whole draft. A test of one step takes no route and may bring its own inputs, so nothing in the draft holds a write off there: a step that writes is never tested alone on something invented.
 
-You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
+A row an agent types is held to the same rule on every play, because what it says may never have happened.
+
+You shouldn't meet the last row often, because Build is held to it first. When a step that writes or sends outside Clay, or one Greenware can't tell that about, can be reached in a test, on any play, Build fails its check, is told the step and the exact gate to add, and tries again:
 
 ```txt
 The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a
@@ -365,15 +367,15 @@ A made-up event names nobody. When a plan's test case holds a CRM id, a phone nu
 
 **Greenware looks inside functions and agents.** It reads a workflow function's published steps, a table function's columns and a saved Claygent's tools in Clay. A column that writes or sends counts as a write. So does an agent's tool, unless it searches the web or reads documents.
 
-**What Clay doesn't show counts as a write until you say it only reads.** Reading a table's columns needs a Clay Enterprise plan, some columns don't say what they do, and Clay shows only the current version of a Claygent. When a signal play reaches Gate A, Greenware asks Clay first and lists only what it couldn't settle:
+**What Clay doesn't show counts as a write until you say it only reads.** Reading a table's columns needs a Clay Enterprise plan, some columns don't say what they do, and Clay shows only the current version of a Claygent. When a play that is tested on made events or made rows reaches Gate A, Greenware asks Clay first and lists only what it couldn't settle:
 
 ```txt
-If this only reads, say so, once for every play of acme. Clay doesn't show everything it does, so Greenware counts it as a write and won't test a made event through it. Nothing waits for this. Say it only of one that changes nothing and sends nothing: a wrong declaration could let a test send something real.
-  Suppression check:
-  gw client read-only acme t_suppress
+If this only reads, say so. Clay doesn't show everything it does, so Greenware counts it as a write and won't test a made event or row through it. Nothing waits for this. Say it only of one that changes nothing and sends nothing: a wrong declaration could let a test send something real.
+  Suppression check: you'd vouch that nothing in it sends or changes anything, as it is set up now. Clay shows Greenware none of its columns. It holds for this play, until Clay shows a change:
+  gw client read-only acme t_suppress --play job-change
 ```
 
-Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. Take it back with `--revoke` if it starts to write.
+Say so before or after Gate A, or at Gate B, where the same command is printed with the one that runs Verify again. Check first that nothing in it writes, sends or calls a web address. Your word is used only where Clay doesn't show the answer: a column or a tool that Clay shows to write still counts as a write. You vouch for it as it is now: when Clay shows another column, setting, version, tool or prompt, your word no longer counts and you're asked again. Where Clay doesn't show all of that, it holds for the one play. Take it back with `--revoke`.
 
 An audience with no records gives nothing to start from. Greenware then makes the events up, and the line reads `tested on 3 events Greenware made up from the plan's sample shape`.
 

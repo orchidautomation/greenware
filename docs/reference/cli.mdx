@@ -456,28 +456,30 @@ The decisions in force.
 ### gw client read-only
 
 ```bash
-gw client read-only <id> [<function-or-agent-id>] [--note "<text>"] [--revoke] [--json]
+gw client read-only <id> [<function-or-agent-id>] [--play <play>] [--note "<text>"] [--revoke] [--json]
 ```
 
-Says that a table function (`t_…`) or a saved Claygent (`c_…`) only reads, once for every play of the client. Greenware reads a table function's columns and a Claygent's tools in Clay. Where Clay doesn't show them in full, it counts the function or the agent as a write, and [a made signal event isn't tested through it](/guides/running-plays#real-events-for-a-signal-trigger). Gate A lists the ones a signal play needs, each with this command.
+Says that a table function (`t_…`) or a saved Claygent (`c_…`) only reads, as it is now. Greenware reads a table function's columns and a Claygent's tools in Clay. Where Clay doesn't show them in full, it counts the function or the agent as a write, and [neither a made signal event nor a row an agent typed is tested through it](/guides/running-plays#real-events-for-a-signal-trigger). Gate A lists the ones a play needs, each with what you'd vouch for and this command.
 
 A declaration is used only where Clay doesn't show the answer. It never overrides a column or a tool that Clay shows to write.
+
+You vouch for the function or the agent as it is that day, so Greenware keeps a fingerprint of what Clay showed: a table's columns with their settings, or a Claygent's version, tools and prompt. When any of those changes, such as a column's method from GET to POST or one more column, your answer no longer counts and you're asked again. When Clay doesn't show all of it, a change could go unseen. The answer then holds only for the play you name with `--play`, and the next play asks again. The command Gate A prints has `--play` when it's needed; without it such an answer is refused.
 
 <Warning>
 A wrong declaration could let a test send something real. Before you declare one, check in Clay that nothing in it writes, sends or calls a web address.
 </Warning>
 
-The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes an answer back. Without an id it lists them.
+The answer goes into `clients/<id>/read-only-functions.json`, signed, with your OS user and the date. `--revoke` takes back every answer about one. Without an id it lists them.
 
 It refuses a workflow function (`wf_…`), whose steps Greenware reads itself, a table function that isn't in the client's function catalog, and any call from inside a play stage: a person answers, never an agent.
 
 ```text
-$ gw client read-only acme t_suppress --note "looks up our partner list"
-✓ Suppression check (t_suppress) counts as read-only in every play of acme, wherever Clay doesn't show what it does. A column or a tool that Clay shows to write still counts as a write.
-Greenware takes your word for this: a wrong declaration could let a test send something real. If it changes and starts to write: gw client read-only acme t_suppress --revoke
+$ gw client read-only acme t_suppress --play job-change --note "looks up our partner list"
+✓ Suppression check (t_suppress) counts as read-only in acme/job-change, until Clay shows a change to it. A column or a tool that Clay shows to write still counts as a write.
+You vouch that nothing in it sends or changes anything, as it is set up now. Clay shows Greenware none of its columns. A wrong declaration could let a test send something real. Clay doesn't show everything it does, so the next play asks again. To take it back: gw client read-only acme t_suppress --revoke
 ```
 
-`--json`: `{command, client, id, readOnly, changed}`, or `{command, client, functions}` for the list.
+`--json`: `{command, client, id, readOnly, changed, play, vouched}` (`play` is null when it holds for every play), or `{command, client, functions}` for the list.
 
 ### gw client resolve-call
 

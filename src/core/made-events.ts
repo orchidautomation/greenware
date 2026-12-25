@@ -516,8 +516,10 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
   writeAtomic(file, `${rest}\n${block("Not yet seen on a real event", body)}\n`);
 }
 
+/** The command that declares what stood in the way. A step's or a column's own name stands in quotes and is never read as one. */
+const declareCommand = (why: string) => /gw client read-only [\w-]+ [\w-]+(?: --play [\w-]+)?/.exec(why.replace(/"[^"]*"/g, '""'))?.[0];
 /** How to have Greenware test what it couldn't, for the person at Gate B. */
-export const testableCommand = (ref: string, why = "") => /gw client read-only \S+ \S+/.test(why) ? `only if it changes nothing: ${/gw client read-only \S+ [\w-]+/.exec(why)![0]} && gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+export const testableCommand = (ref: string, why = "") => declareCommand(why) ? `only if it changes nothing: ${declareCommand(why)} && gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {
@@ -535,7 +537,7 @@ export function madeEventsPrompt(f: Factory, play: PlayState): string {
   for (const [id, e] of made) by.set(e.branch, [...(by.get(e.branch) ?? []), id]);
   const what = rec.source === "records" ? "events Greenware made from real records" : "events Greenware made up from the plan's sample shape";
   return `\n\n## Signal events Greenware made\n\nThe draft listens to a signal, so Greenware added its test rows. They are ${what}: nobody observed them.${rec.why ? ` (${rec.why}.)` : ""}\n\n${[...by].map(([b, ids]) => `- ${b}: ${ids.join(", ")}`).join("\n")}\n
-- Run them, at least one from each line. Greenware read the draft first: every step known to write or send is held off, so the whole path may run. \`test-data list\` shows them as \`manual\`.
+- Run them, at least one from each line. Greenware read the draft first. Every step on their way that sends, writes outside Clay or saves a new record is held off, and so is every one it couldn't rule that out for, so the whole path may run.${rec.source === "sample" ? " A step that updates an Audiences record may still run: these events name no real one." : ""} \`test-data list\` shows them as \`manual\`.
 - Unlike other made-up rows, they can support a \`passed\` verdict, with the usual number of distinct rows. They are not real records: leave them out of \`realRecordsTested\`.
 - The events are not true. clayx refuses a run or a step test that could send one, or save it to a real record: when it does, mark what it would show \`unverified\` with the reason it gives, and go on.
 - Write "${what}", never "real events". Don't copy a name or an email from a row into any file.
