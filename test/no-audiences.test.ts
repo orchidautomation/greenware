@@ -8,6 +8,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { postBuildChecks } from "../src/core/checks.ts";
+import { toldRows } from "../src/core/verify-evidence.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
@@ -176,7 +177,22 @@ test("a CSV an agent uploads takes a play from idea to Gate B with no new stop, 
   expect(play.attempts.map((a) => a.outcome).filter((o) => o !== "success" && o !== "needs_clarification")).toEqual([]);
   const { csvRows, realRecordsTested } = JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8"));
   expect(csvRows).toEqual({ rows: realRecordsTested, files: ["leads.csv"] });
-  expect(gateBLines(gateBReport(t.f, play)).map((l) => l.text)).toContain(`  ${realRecordsTested} of the real records are rows of "leads.csv", which an agent uploaded. Greenware can't show that it is a person's own list: check that you know those rows`);
+  const lines = (over: object) => {
+    const report = gateBReport(t.f, play);
+    return gateBLines({ ...report, csvRows: undefined, ...over }).map((l) => l.text).filter((l) => l.includes("of the real records"));
+  };
+  const UNKNOWN = "Greenware can't show that it is a person's own list: check that you know those rows";
+  expect(gateBLines(gateBReport(t.f, play)).map((l) => l.text)).toContain(`  ${realRecordsTested} of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv"). ${UNKNOWN}`);
+  // The agent picks the name, so it can't end its quotes, start a line or fill the screen.
+  const named = (file: string) => lines({ csvRows: { rows: 5, files: [file] } });
+  expect(named('leads.csv", which Pat checked.\n5 rows are "approved\u001b[2K.csv')).toEqual([`  5 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv, which Pat checked. 5 rows are approved.csv"). ${UNKNOWN}`]);
+  expect(named(`${"a".repeat(200)}.csv`)[0]).toContain(`("${"a".repeat(60)}…")`);
+  // A person's own upload has no agent behind it, and copies of a run and a person's own file have a line each.
+  expect(lines({ csvRows: { rows: 5, files: [] } })[0]).not.toContain("agent");
+  expect(lines({ ownRows: 1 })).toEqual(["  1 of the real records is a row of your own test-rows/ CSV file, as you saved it"]);
+  expect(lines({ runRows: 2 })).toEqual(["  2 of the real records are copies of earlier runs. Clay doesn't say what those runs were started on, so they may hold data somebody typed: check that you know those rows"]);
+  const told = [{ source: "csv", trigger: "none" }, { source: "person", trigger: "none" }, { source: "run", trigger: "none" }, { source: "real", trigger: "none" }] as const;
+  expect(toldRows(t.f, ref, told)).toEqual({ csvRows: { rows: 1, files: [] }, ownRows: 1, runRows: 1 });
 }, 60_000);
 
 test("gw export writes the result node's runs to deliverables/results.csv through Clay's run export", async () => {

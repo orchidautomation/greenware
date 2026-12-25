@@ -22,18 +22,37 @@ const fieldIds = new Map(wanted.map((f) => {
   if (!id) throw new Error(`No signed setup id for companies:${f.name}`);
   return [f.name, id] as const;
 }));
+const ref = (expression: string) => ({ type: "reference", expression });
+const lit = (value: unknown) => ({ type: "static", value });
+const tool = (actionKey: string, inputMappingConfig: Record<string, unknown>) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
+const WRITE = "Write to Audiences: ";
+const ledgerWrite = (outcome: string) => {
+  const values = new Map([
+    [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(`${play.id}:${outcome}`)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
+    ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
+  ]);
+  return tool("upsert-audiences-record", {
+    entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
+    "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
+    ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
+  });
+};
 const state = JSON.parse(readFileSync("state.json", "utf8"));
 if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json"))) {
   const { workflowId, nodes } = JSON.parse(readFileSync("build.json", "utf8"));
   const description = state.goLive === "applying" ? "Go-live read-back fixture" : `Revised after ${state.gateFeedback.at}`;
   gw("workflows", "nodes", "update", workflowId, nodes[0].id, "--input", JSON.stringify({ description }));
   gw("workflows", "nodes", "get", workflowId, nodes[0].id);
+  // A draft Clay won't publish, such as one an older Greenware built: its Audiences writes get the mapping Clay takes now.
+  if (!JSON.parse(gwClayCall(["workflows", "graph", "validate", workflowId]).stdout || "{}").valid) {
+    for (const n of nodes.filter((x: { name: string }) => x.name.startsWith(WRITE))) {
+      gw("workflows", "nodes", "update", workflowId, n.id, "--input", JSON.stringify({ tools: ledgerWrite(n.name.slice(WRITE.length)) }));
+      gw("workflows", "nodes", "get", workflowId, n.id);
+    }
+  }
   process.exit(0);
 }
 const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);
-const ref = (expression: string) => ({ type: "reference", expression });
-const lit = (value: unknown) => ({ type: "static", value });
-const tool = (actionKey: string, inputMappingConfig: Record<string, unknown>) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
 // Read each action's real inputs first, as the build prompt requires.
 for (const key of ["find-similar-companies", "find-people", "upsert-audiences-record"]) gw("workflows", "actions", "schema", "pkg_clay", key);
 gw("functions", "get", "function:t_suppress");
@@ -71,16 +90,8 @@ for (const [key, outcome, edge] of [
       ] } }] }, incomingEdges: [edge],
     });
     terminals.push({ id: guard, name, nodeType: "conditional" });
-    const values = new Map([
-      [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(status)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
-      ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
-    ]);
-    const write = "Write to Audiences: " + outcome;
-    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: tool("upsert-audiences-record", {
-      entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
-      "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
-      ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
-    }), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
+    const write = WRITE + outcome;
+    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: ledgerWrite(outcome), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
     terminals.push({ id, name: write, nodeType: "tool" });
     outputEdges = [{ sourceNode: guard, isDefaultRoute: true }, { sourceNode: id }];
   }

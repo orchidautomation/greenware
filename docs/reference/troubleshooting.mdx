@@ -176,7 +176,17 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 `gw` rejects an unknown command before it loads the factory and suggests the closest one (`gw stauts` → "Did you mean `gw status`?"). An unknown flag exits `2` the same way (`--commnet` → "did you mean `--comment`?"), so a typo never runs a command with the flag silently dropped. Flags that pick between two sources are refused together for the same reason: `gw client gold` takes `--audience` or `--csv`, not both. `gw help <command>` prints that command's usage.
 
-`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+`next:` is the same command, corrected; gw never runs it for you. It covers a word another tool uses (`gw list` → `gw status`, `gw new` → `gw idea`, `gw new client acme` → `gw client add acme`, `gw delete` → `gw retire`), a play typed as two words (`gw answer acme la-01 Q1 "…"`), a missing `--gate`, and a dash or quote that a chat app turned into a long dash or curly quotes (`—gate A`, `--gate “A”`).
+
+### "No gw command removes a client"
+
+You asked `gw` to delete a client. Taking one out of the factory is for a person to do, not an agent: its folders hold the client's plays, history and Clay login.
+
+1. Run `gw status acme`. Stop what still runs with `gw stop <client>/<play> --comment "<why>"`.
+2. Move `clients/acme` and `plays/acme` out of the factory, both of them, to a place you keep. `clients/acme/.clay` is the login and isn't in git.
+3. Run `gw doctor`.
+
+Its workflows in Clay stay as they are. Turn them off in Clay if they should stop.
 
 ### "Everything after the # would be lost, so nothing was done"
 
@@ -278,19 +288,20 @@ A stage agent, or a shell with `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set, ra
 
 `gw idea <client> --from <client>/<play>` was given a play that isn't waiting for that: it already ran, or it was stopped. Nothing was started. When it was stopped, the line says why: `Moved to globex/lookalikes-01` names the play that has its words. To start the same words for another client anyway, paste them into `gw idea <client> -`.
 
-### "The move of … was cut short; only finishing it goes on"
+### "The move of … was cut short"
 
 `gw idea <client> --from <client>/<play>` was stopped partway. The other client's play may be there already, but it can't run until the move is finished, so nothing runs twice. Starting, retrying or moving either play is refused and changes nothing:
 
 ```text
 $ gw run acme/lookalikes-01
-gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short; only finishing it goes on.
+gw: The move of acme/lookalikes-01 to globex/lookalikes-01 was cut short, and neither play can start until it is finished.
 next: gw idea globex --from acme/lookalikes-01
+  or, to drop the idea: gw stop acme/lookalikes-01 --comment "<why>"
 ```
 
-Run that command to finish the move. To drop the idea instead, run `gw stop acme/lookalikes-01 --comment "<why>"`: it stops both plays.
+The first command finishes the move. The second stops both plays.
 
-"The move of … was dropped, so … can't start" means the first play was retired, or its client removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
+"… no longer waits for it, so … can't start" means the first play was retired, started or moved somewhere else, or its client was removed, before the move was finished. The command in `next:` stops the play it left behind. To use those words after all, paste them into `gw idea <client> -`.
 
 ### `gw doctor` says git would commit files that hold client data or logins
 
@@ -744,10 +755,12 @@ A test runs every step for real, and this one held something nobody observed. Ju
 - an event Greenware made, on a play that listens to a signal
 - a row that Greenware can't show to be real, on any trigger of any play. It goes by who added the row, from its own receipts, and not by the origin Clay shows for it:
   - a row an agent added counts as typed, whatever its label says. A record an agent named by its id alone (`{"recordId":101}`) is real, because Clay reads the record itself
-  - a row of a CSV file, because an agent uploads the file and could have written it
+  - a row of a CSV file, because an agent uploads the file and could have written it. A row that is word for word in your own `test-rows/<trigger>.csv` is yours, while that file is as you saved it
   - a row copied from a run, because Clay doesn't say which data that run held
 - a writing step tested alone with typed inputs, whichever run the call also names
 - a writing step tested alone on a finished run (`--source-run`) that holds such a row, typed inputs, or another run that held either. A run whose row was deleted from the draft's test data counts too. A run Greenware has no record of counts too, such as one started in Clay. This also goes for a test Clay held, whoever approves it
+- a test Clay held whose own receipt Greenware can't find: Clay's request needn't show what was typed, so the test counts as typed. Start it again and approve the request that one gets
+- an agent's test that Clay held, when you approve it: Clay's request needn't show you which rows it holds. A run you started yourself with `gw test-data … run` is your call
 
 ```txt
 The step "Save the new employer" writes to Audiences, and nothing that holds it off in the draft holds in a test of one step. The run it reuses (wfr_12) holds a row that an agent typed, so the test could save or send something that never happened
@@ -775,7 +788,7 @@ The play doesn't stop. Verify reports what the test would have shown as `unverif
 row 1 says where it comes from ({"origin":"csv"}), and only Clay or a person can say that a row is real; nothing was added
 ```
 
-A stage's agent tried to add test rows that say they are real. An agent's own rows carry no `origin`, or `ai` or `manual`. Greenware also refuses rows it can't check (standard input, a file that isn't a JSON list of objects, `--rows` given twice) and a row with both a `recordId` and `inputs`, which could say something else about a real record. The agent can fix the call and try again, so you have nothing to do. Real rows come from `workflows test-data seed`, from a record's id, or from you (`gw test-data <client>/<play> add`).
+A stage's agent tried to add test rows that say they are real. An agent's own rows carry no `origin`, or `ai` or `manual`. Greenware also refuses rows it can't read (standard input, a file that is missing or isn't a JSON list, `--rows` given twice) a `recordId` too large to compare exactly, and a row with both a `recordId` and `inputs`, which could say something else about a real record. The agent can fix the call and try again, so you have nothing to do. Real rows come from `workflows test-data seed`, from a record's id, or from you (`gw test-data <client>/<play> add`).
 
 ### Build fails: "nothing holds it off in a test"
 
@@ -787,7 +800,41 @@ A test of this draft would really create the task. Build gets its normal retry w
 
 The message can also name a gate that is there and proves nothing, because its value comes from the row or from a code step that does more than hold fixed values. It then prints the step to add. Build does that alone and records the added step in `build.json` `planDeltas`, so Gate B shows it.
 
-`Build can't settle this one` means `golive.md` has no edit that would turn the step on after Gate B, and only Plan writes that file. Run the `gw reopen … --gate A` command it prints; approving the new plan starts Build again.
+`only Plan writes golive.md, so Build can't settle this` means the approved plan has no edit that would turn the step on after Gate B. The play then [goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on).
+
+### Build goes back to Plan: "the plan didn't say how the workflow is switched on"
+
+```txt
+This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with 0.20.1) didn't say. Plan wrote it again; your earlier answers are kept.
+```
+
+No Build can finish on such a plan, and an older `gw` could approve one. So the play goes back to Plan once by itself and waits at Gate A again. Nothing was published, and nothing goes on until you approve. Your answers, and what you had said at Gate A (no gold data, a to-do you had seen, a table you allowed), are kept where the new plan still asks the same, and Gate A lists them:
+
+```txt
+Kept from your earlier approval: no gold data (your reason: The client has no closed-won history yet)
+```
+
+Read the plan and approve it: `gw approve <client>/<play> --gate A`. After an upgrade, `gw run <client>/<play>` (or `gw retry` when Build had stopped) is all it takes to get there.
+
+If the new plan doesn't say it either, the play stops at Build, and the message, `gw show`, `gw inbox` and the board all name the same command:
+
+```txt
+Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: gw reopen acme/lookalikes-01 --gate A --comment "add the go-live edit that opens 'Live run?'"
+```
+
+`gw retry` can't help there, so it is refused with that same command: Build would stop on the same plan again.
+
+### Verify goes back to Build: "Clay refuses the draft"
+
+```txt
+Back to Build: 1 verify finding to fix
+```
+
+Before Verify starts, Greenware asks Clay whether the draft is valid. A draft an older `gw` built can name an input that Clay no longer takes, and then no test run of it would say anything. The play goes to Build with Clay's reason, as with any other finding, and you have nothing to do. The reason is in the newest `feedback/verify-….md` of the play folder.
+
+### Verify says rows were left by an older Greenware
+
+An older `gw` kept when an agent added test rows, and not which ones, so a real row made in the same moment can't be told from a typed one. As Verify starts, Greenware compares Clay's times with its own, and that settles most of them. For a CSV trigger, Clay then draws fresh rows in place of the others. A row that stays in doubt is never saved by a test and never counts as real, and what needed it reaches Gate B as `unverified`. The play goes on either way. To have it tested, add rows you know with `gw test-data <client>/<play> add`.
 
 A step Greenware can't judge (a lookup at a web address, a Use AI step with tools, an action Clay's catalog doesn't list) never causes this. It needs no gate when it only looks something up. No test runs through it, and Gate B lists it [with the steps no test proves](/guides/running-plays#steps-no-test-proves).
 
@@ -1377,16 +1424,26 @@ next: gw run acme/good --detach   # starts it in the background
 next: gw doctor   # 1 damaged play: which file, and how to put it back
 ```
 
-One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
 
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
+- A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
+- The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
 - For a renamed client folder, rename it back: the folder's name is the client's id.
-- Not worth saving: move the play's folder out of `plays/`.
+- Not worth saving: move the play's folder out of `plays/`. For a whole client, see ["No gw command removes a client"](#no-gw-command-removes-a-client).
 
-A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way.
+A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way, and the full-screen board names damaged plays in a red line above the list. `gw run` with no play named starts the others and says which one it left:
+
+```txt
+acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse error: Unexpected EOF). To see how to put it back: gw doctor
+```
+
+If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
+
+`gw idea --id` with a damaged play's name is refused ("… already holds a play, and its state.json is missing"), so its idea isn't replaced.
 
 ### A play says `interrupted` or "stopped partway"
 
@@ -1399,6 +1456,10 @@ Plan stopped on an engine error: …/contract.json doesn't match its schema (ass
 ```
 
 Greenware itself hit an error while running a stage or moving the play to the next one: a file a gate reads that doesn't match its schema, an answer from Clay it didn't expect, or a bug. The play stops `blocked` at the stage it had reached, with the first line of the error; `gw logs <client>/<play>` has the whole error and its stack (a `note` event). Fix what the line names (for a bad file, the stage that wrote it usually needs a re-run: `gw retry <client>/<play> --from <stage>`), then `gw retry <client>/<play>`. If the cause isn't yours to fix, report the `gw logs` entry.
+
+### `gw inbox` says a play "was interrupted, and nothing is running it"
+
+Its run was stopped (Ctrl-C, a closed terminal, a killed process) and the play is `ready`, so it goes on only when something runs it. Run the command under the line: `gw run <client>/<play> --detach`, or with Herdr `gw herdr open <client>/<play>`. The stage that was cut short runs again; finished stages don't. A play that is `ready` because you approved with `--no-run`, or that hasn't started yet, is waiting its turn and isn't listed.
 
 ### A play says `ready · Interrupted: …` and `gw retry` refused it
 
@@ -1579,7 +1640,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`. Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea".
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. The same goes for `Q1: <your answer>` in a comment. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag in curly quotes inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`. Without the outer quotes the shell splits it, and `gw` can't tell it from a blank.
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -1749,6 +1810,20 @@ That is the expected line for a play that creates a signal, not an error: see [G
 ### `gw inbox` says "not checked yet" or "couldn't check"
 
 `gw inbox` never calls Clay; it reads what the last `gw check` found. "not checked yet" means no check has run for that client: run `gw check --all` (or schedule it). "couldn't check" means a read failed (the client's Clay login expired, a rate limit, the workflow is gone): the item stays in the inbox rather than counting as fine. `gw client login <client>` if the login expired, then `gw check <client>` again.
+
+### "The notice about … did not reach Slack" (or the desktop)
+
+`gw inbox --notify` couldn't deliver a [notice](/guides/running-plays#notices-when-a-play-needs-you). The play is as it was, and `gw inbox` lists it. The line says why:
+
+- `GW_SLACK_WEBHOOK_URL isn't an https address`: copy the whole address from Slack again.
+- `Slack answered 403` or `404`: the webhook was revoked or its channel is gone. Make a new one.
+- `Slack could not be reached` or `no answer in 5 seconds`: the network, or Slack itself.
+- `osascript exited 1` or `notify-send exited 1`: the system refused it. On a Mac, allow notifications for Script Editor in System Settings. On Linux, no notification service is running; `notices.desktop: false` in `factory.yaml` turns desktop notices off.
+- `nothing was sent: .greenware/notices could not be written`: that play's folder in there is read-only, or something else is in its place. Every play it happened to is named, and the others got their notices.
+
+The same notice isn't sent again: the next reminder (4 or 24 hours into the wait) tries again. `gw run` says nothing when its notice fails. A play whose record couldn't be written is tried again on every run. Every failure is one line in `.greenware/notices/failed.jsonl`.
+
+No notice and no error? The machine has no desktop that `gw` can see (cron on Linux never has one), the factory is `runner: scripted`, or the play already had its notice.
 
 ### `gw brief` says a brief is stale
 

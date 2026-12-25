@@ -1054,11 +1054,19 @@ export class ClayTwin {
     const held = requestId ? config.requests[requestId] : undefined;
     if (requestId && held) {
       if (key === "approvals get") {
-        // A held node test carries its source run and, for Clay CLI 1.32's --from-here, a downstream marker. The marker's
-        // key is the twin's own (live's is unrecorded); clayx accepts only the keys a single-node test carries.
-        const input = { workflowId: held.workflowId, input: held.action === "workflows.nodes.test" ? { nodeId: positionals(held.args, 3)[1], ...(flag(held.args, "source-run") ? { sourceRunId: flag(held.args, "source-run") } : {}), ...(held.args.some((a) => a === "--from-here" || a.startsWith("--from-here=")) ? { fromHere: true } : {}) }
-          : held.action === "workflows.test-data.run" ? { triggerId: flag(held.args, "trigger"), rowIds: flag(held.args, "rows")?.split(",").filter(Boolean) ?? [] }
-          : {} };
+        // Which parts of a held test live Clay shows isn't recorded, so a rule's `shows` picks (twin-faults.ts). The
+        // --from-here marker's key is the twin's own; clayx accepts only the keys a single-node test carries.
+        const least = held.shows === "least";
+        const typed = held.shows === "all" ? flag(held.args, "inputs") ?? flag(held.args, "input") : undefined;
+        const shown = held.action === "workflows.nodes.test" ? {
+            nodeId: positionals(held.args, 3)[1],
+            ...(!least && flag(held.args, "source-run") ? { sourceRunId: flag(held.args, "source-run") } : {}),
+            ...(!least && held.args.some((a) => a === "--from-here" || a.startsWith("--from-here=")) ? { fromHere: true } : {}),
+            ...(typed !== undefined ? { inputs: readInput(typed, held.cwd) } : {}),
+          }
+          : held.action === "workflows.test-data.run" ? { triggerId: flag(held.args, "trigger"), ...(least ? {} : { rowIds: flag(held.args, "rows")?.split(",").filter(Boolean) ?? [] }) }
+          : {};
+        const input = { workflowId: held.workflowId, input: shown };
         return ok({ id: requestId, action: held.action, input, decision: held.decision, result: held.result ?? null });
       }
       if (key === "approvals approve") {
@@ -1088,7 +1096,7 @@ export class ClayTwin {
     const error = (exitCode: number, code: string, message: string, details?: object): TwinResult => ({ exitCode, stdout: "", stderr: JSON.stringify({ error: { code, message, ...(details ? { details } : {}) } }) + "\n" });
     if (rule.kind === "approval_required") {
       const id = "aar_twinfault" + ++config.seq;
-      config.requests[id] = { args, cwd, action: path.join("."), workflowId: positionals(args, path.length)[0], decision: null };
+      config.requests[id] = { args, cwd, action: path.join("."), workflowId: positionals(args, path.length)[0], ...(rule.shows ? { shows: rule.shows } : {}), decision: null };
       saveTwinConfig(this.root, config);
       return error(1, "approval_required", "Approval required for this action.", { actionApprovalRequestId: id });
     }
@@ -1512,7 +1520,7 @@ export class ClayTwin {
       case "workflows get": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ id: w.id, name: w.name, type: w.type, publishedSnapshotId: w.publishedSnapshotId, budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
+        return ok({ id: w.id, name: w.name, createdAt: w.createdAt, type: w.type, publishedSnapshotId: w.publishedSnapshotId, budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
       }
       case "workflows update": {
         const budget = flag(args, "budget-id");

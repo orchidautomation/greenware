@@ -16,6 +16,7 @@ import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from ".
 export { ensureShim } from "./factory.ts";
 import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
+import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
@@ -50,10 +51,10 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, replanByItself } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
@@ -65,6 +66,9 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, openPlanErrors, PLANNER_FILE, PLANNER_WROTE, putAside, rawPrereqs, renderDecisions, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
+import { plannedUnder } from "./gate-replan.ts";
+import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
+import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
@@ -73,7 +77,7 @@ import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
 import { draftFacts } from "./draft-reach.ts";
-import { listensToSignal, loadMadeEvents, neverLiveErrors, ungatedWrites } from "./made-guard.ts";
+import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungatedWrites } from "./made-guard.ts";
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
@@ -92,6 +96,7 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
     GW_STAGE: play.stage,
     GW_STAGE_PROOF: attempt?.runId ? signRecord(f.root, { play: refString(play), stage: play.stage, runId: attempt.runId, attempt: attempt.attempt }).mac : "",
     PATH: `${bin}:${process.env.PATH ?? ""}`,
+    [SLACK_ENV]: "", // whoever has it can post there: no agent gets it
     ...clayBinEnv(),
   };
 }
@@ -468,6 +473,8 @@ export function interruptCurrentRun(f: Factory, ref: PlayRef, reason: string): P
   if (!lease) return null;
   try {
     const play = loadPlay(f, ref);
+    // Between two stages: nothing to close, but without a word it would look like a play waiting its turn.
+    if (play.status === "ready") return setStatus(f, play, "ready", `Interrupted: ${reason}; gw run resumes`);
     if (play.status !== "running") return play;
     const open = openAttempt(play);
     if (open?.runId && open.runId !== lease.info.runId) return play;
@@ -521,7 +528,8 @@ function moveOn(f: Factory, play: PlayState): PlayState {
   const moved = savePlay(f, { ...play, stage: next });
   const def = stageDef(next);
   if (def.gate === "A") {
-    const lastWaiver = loadApproval(f, moved, "A")?.waiveGold;
+    const keptReason = keptWaiver(f, moved);
+    const lastWaiver = keptReason ? undefined : loadApproval(f, moved, "A")?.waiveGold;
     const lastReason = lastWaiver ? ` · last reason: ${lastWaiver}` : "";
     if (play.deliverable === "segment") {
       const dir = playDir(f, moved);
@@ -562,7 +570,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
       : ruling
         ? `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject${summary}`
         : `Gate A: review spec, contract and plan, then approve or reject${summary}`;
-    const gold = missingGold(f, moved);
+    const gold = keptReason ? [] : missingGold(f, moved);
     const warning = gateCreditWarning(f, moved, "A");
     const prereqs = loadPrereqs(dir);
     const request = prereqs?.fieldBudgetRequest;
@@ -576,6 +584,7 @@ function moveOn(f: Factory, play: PlayState): PlayState {
     checkDeclarations(f, moved);
     const declare = openDeclarations(f, moved);
     const notes = [
+      moved.replanned?.unseen && moved.replanned.why,
       message,
       counts,
       assumed && `${assumed} assumed answer${assumed === 1 ? "" : "s"} to check (gw show ${refString(moved)})`,
@@ -1083,6 +1092,12 @@ function holdOldGoLive(f: Factory, play: PlayState): PlayState | null {
 }
 
 /** What the engine knows about this play that a stage needs beside its prompt: owed settings, test rows, settled rulings. */
+/** What a play that went back to Plan by itself needs of every plan after it. */
+function replannedPrompt(play: PlayState): string {
+  if (!play.replanned) return "";
+  return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and no Build could finish on it: golive.md didn't say how what it holds off in tests is switched on after Gate B. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. Write golive.md so that its edits open each of these, and make plan.md agree with it. What Build's check said:\n\n${play.replanned.errors.map((e) => `- ${e.split(". A person runs: ")[0]}`).join("\n")}\n`;
+}
+
 function stageAddendum(f: Factory, play: PlayState): string {
   const dir = playDir(f, play);
   if (play.stage === "verify" || play.stage === "audit") {
@@ -1100,7 +1115,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
       owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "",
     ].join("");
   }
-  if (play.stage === "plan") return asidePrompt(play.planAsks?.aside);
+  if (play.stage === "plan") return asidePrompt(play.planAsks?.aside) + replannedPrompt(play);
   if (play.stage !== "build" || play.deliverable !== "workflow") return "";
   const settings = playSettings(f, play);
   const parts: string[] = [];
@@ -1240,6 +1255,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
 
   const recheck = takeRecheck(f, play);
+  if (play.stage === "verify" && play.deliverable === "workflow" && !recheck) {
+    // Retrying Verify can't mend a draft Clay refuses, so it goes to Build before an attempt is spent.
+    const refused = draftErrorsBeforeVerify(f, play);
+    if (refused.length) return loopToBuild(f, play, "verify", refused);
+  }
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
   const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
@@ -1295,6 +1315,15 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", problem);
     }
   }
+  let oldRows = "";
+  if (play.stage === "verify" && !recheck) {
+    try {
+      oldRows = oldRowsPrompt(settleOldRows(f, play));
+    } catch (e) {
+      // The rows stay in doubt, which only ever counts against them.
+      appendEvent(f, ref, "note", { oldTestRows: { error: (e as Error).message } }, play.stage);
+    }
+  }
   if (play.stage === "plan" && !recheck) {
     // What an attempt that never finished, or an older gw, left in needs-ruling.md is settled before the agent sees it.
     // An older gw told the planner to delete the file, which it can't.
@@ -1303,7 +1332,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play);
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + oldRows;
   const promptHash = sha256([prompt]);
   {
     const cur = ownedPlay(f, ref, run, key);
@@ -1387,6 +1416,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);
+  notePersonRows(f, ref, personRows);
   // Settings files a killed run left behind may hold the user's API key: clear them before this stage writes its own
   // (this play's lease is held, so its own files are kept; any play with a live lease keeps its files).
   if (!recheck) sweepHarnessFiles(f);
@@ -1414,6 +1444,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows)];
+  closePersonRows(f, ref);
   let plannerWrote = false;
   if (play.stage === "plan" && result.ok) {
     const told = Boolean(play.planAsks?.aside);
@@ -1522,6 +1553,16 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   if (errors.length) {
     play = finishAttempt(f, ref, run, key, "flawed", errors, result.sessionId);
+    // No Build can pass this one, so neither a retry nor another command than the one named here gets anywhere.
+    const newPlan = play.stage === "build" ? newPlanCommand(refString(ref), errors) : null;
+    if (newPlan) {
+      const older = plannedUnder(f, play, "plan");
+      const said = older.plannedUnder || older.olderUnknown
+        ? `This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with ${older.plannedUnder ?? "an older one"}) didn't say.`
+        : "The approved plan didn't say how the workflow is switched on after Gate B.";
+      return replanByItself(f, ref, `${said} Plan wrote it again; your earlier answers are kept.`, errors) ??
+        setStatus(f, loadPlay(f, ref), "manual", `Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: ${newPlan}`);
+    }
     if (play.stage === "clarify") restoreFollowUpRound(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
@@ -1590,6 +1631,9 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
       `${name} stopped at ${stageDef(play.stage).title} for a ruling (${waiting.map((x) => x.id).join(", ")}), and a plain retry would re-run it and drop the stop with no ruling on record. Rule on it: gw accept ${name} --comment "<ruling>" to accept as they are, or gw accept ${name} --fix all --comment "<ruling>" to have Build fix them; gw reopen ${name} --gate A revises the contract. To re-run on purpose: gw retry ${name} --from ${play.stage}.`,
     );
   }
+  // Build would stop on the same plan again, and what it reports then may hide the one command that gets on.
+  const newPlan = play.status === "manual" && play.replanned && (from ?? play.stage) === "build" ? newPlanCommand(refString(play), play.attempts.at(-1)?.errors ?? []) : null;
+  if (newPlan) throw new FactoryError(`Build can't finish on this plan, so retrying it changes nothing: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: ${newPlan}`);
   // Rows a person required with `--rows` stay required across retries; `--clear-rows` drops them (one was deleted, or the person changed their mind).
   if (opts.clearRows) {
     if (!play.gateFeedback?.rowIds.length) throw new FactoryError(`${refString(play)} has no required test rows to clear.`);

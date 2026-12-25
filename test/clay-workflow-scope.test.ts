@@ -291,6 +291,8 @@ test("a person can approve only their draft's pending test-data operation and th
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_foreign", confirmed: false }).stderr).toContain("not this play's draft");
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_delete", confirmed: false }).stderr).toContain("not test-data run");
   expect(manageTestData(t.f, play, { operation: "delete", approvalId: "aar_delete", confirmed: false }).stderr).toContain("person_confirmation_required");
+  // The person started this one, and Clay held it.
+  appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: "2026-11-27T00:00:00Z", play: `acme/${play.id}`, stage: "human", mode: "live", args: ["workflows", "test-data", "run", wf, "--rows=wfts_1"], class: "spend", exitCode: 1, denied: null, started: [], heldRequest: "aar_own" })}\n`);
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_own", confirmed: false }).exitCode).toBe(0);
   const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   expect(ledger.find((entry) => entry.args?.[1] === "approve" && entry.args?.[2] === "aar_own")?.testRuns)

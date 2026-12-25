@@ -718,7 +718,7 @@ test("Herdr stage launch keeps <factory>/.greenware/bin ahead of ~/.local/bin af
   expect(parts[0]).toBe(bin);
   expect(parts.indexOf(bin)).toBeLessThan(parts.indexOf(localBin));
   expect(parts.filter((p) => p === bin)).toHaveLength(1);
-  expect(shimExportCommand(t.f)).toBe(`export PATH='${bin}':"$PATH"`);
+  expect(shimExportCommand(t.f)).toBe(`export GW_SLACK_WEBHOOK_URL=; export PATH='${bin}':"$PATH"`);
 
   const decompose = join(SCRIPTED_DIR, "lookalikes", "decompose");
   process.env.FAKE_HERDR_CWD = playDir(t.f, play);

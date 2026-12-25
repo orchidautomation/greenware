@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
-import { appendJsonl, FactoryError } from "./fsutil.ts";
+import { appendJsonl, FactoryError, readFile } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import { parseRef, playDir } from "./play.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
@@ -21,7 +22,7 @@ import { parseRef, playDir } from "./play.ts";
  * - A `metered` line (ORCHID-740): a run's status and what Clay says it cost. src/core/meter.ts reads these.
  */
 
-/** The data a held test runs on, as Clay's request says: test rows, another run's data, or typed inputs. */
+/** The data a held test runs on, as Greenware's own receipt of the held call says (src/clay/held.ts): test rows, another run's data, or typed inputs. Without that receipt it counts as typed. */
 export interface HeldData { rows?: string[]; sourceRun?: string; typed?: true }
 
 /** A step a test could run that sends or writes outside Clay, or may: as the draft was when the test started (ORCHID-739). */
@@ -57,6 +58,8 @@ export interface LedgerCall {
   operation?: string;
   testRuns?: { triggerId?: string; rowId: string; runId: string }[];
   heldTestId?: string;
+  /** The approval request Clay held this call on. The line's own `args` then say what an approval would run (src/clay/held.ts). */
+  heldRequest?: string;
   /** Test rows a person added as signal events (`gw test-data add --signal-event`), on their `stage: "human"` line. */
   signalRows?: string[];
   /** Test rows a person added that aren't signal events (`gw test-data add`): theirs, so never counted as an agent's (ORCHID-739). */
@@ -65,7 +68,9 @@ export interface LedgerCall {
   agentRows?: string[];
   /** The rows of this agent's add were read and none said where it comes from. An older gw's receipt has no such mark. */
   rowsChecked?: true;
-  /** Of a `test-data add`: when its started line was written. Read from that line, never written here. */
+  /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
+  clayRows?: string[];
+  /** Of a call that changes test rows, or creates the workflow: when its started line was written. Read from that line, never written here. */
   began?: string;
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
@@ -73,7 +78,7 @@ export interface LedgerCall {
   changedRows?: boolean;
   /** On a call that starts runs: the run ids Clay named, [] when nothing started, null when Clay didn't say. */
   started?: string[] | null;
-  /** On the approval of a held test: what the request said it runs on. Absent from an older gw. */
+  /** On the approval of a held test: what it runs on. Absent from an older gw. */
   held?: HeldData;
   /** On a test: the steps it could run that may leave Clay, as the draft was then. Absent when the draft couldn't be read, and from an older gw. */
   leaves?: LeavingStep[];
@@ -156,7 +161,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
-  for (const line of existsSync(path) ? readFileSync(path, "utf8").split("\n") : []) {
+  for (const line of existsSync(path) ? readFile(path).split("\n") : []) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {
@@ -177,7 +182,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    const began = Array.isArray(e.args) && e.args[1] === "test-data" && e.args[2] === "add" && e.callId ? started.get(e.callId)?.ts : undefined;
+    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
     calls.push((began ? { ...e, began } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
@@ -205,8 +210,9 @@ export function resolveInterruptedCall(
   clientId: string,
   callId: string,
   outcome: ResolutionOutcome,
-  o: { by: string; note?: string; now?: number },
+  o: { by: string; note?: string; now?: number; vouched?: Vouched },
 ): ResolvedCall {
+  refuseSecrets(o.note, "--note", o.vouched);
   const now = o.now ?? Date.now();
   const ledger = readLedger(f, clientId, now);
   const done = ledger.resolved.find((c) => c.callId === callId);

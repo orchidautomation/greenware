@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
 import { printable } from "../core/printable.ts";
-import { ProposedStandards } from "../core/standards.ts";
+import { ProposedStandards, shownRule } from "../core/standards.ts";
 import { dim, nextCommand, table, yellow } from "./format.ts";
 
 /**
@@ -25,7 +25,7 @@ export function proposedStandardsLines(f: Factory, client: string, inForce: numb
   return [
     inForce ? `${count} for ${client} ${n === 1 ? "waits" : "wait"} for your yes:` : `${client} has no standards in force yet. ${count} ${n === 1 ? "waits" : "wait"} for your yes:`,
     "",
-    ...table(["PROPOSED", "RULE"], proposed.map((s) => [printable(s.key), printable(s.rule)])).split("\n"),
+    ...table(["PROPOSED", "RULE"], proposed.map((s) => [printable(s.key), shownRule(printable(s.rule))])).split("\n"),
     "",
     dim(`Full rules: ${file}`),
     nextCommand(`gw client standards ${client} --accept`, "every play follows them from then on"),
