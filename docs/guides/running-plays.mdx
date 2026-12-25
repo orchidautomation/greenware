@@ -879,8 +879,9 @@ Unpublish the old workflow in Clay, then approve. If you deliberately keep both 
 | `blocked`: "needs you to sign in" | Run the command it names (`gw client login <client>` or `claude auth login`), as the user that runs `gw` (for cron, the cron user). The play [goes on by itself](#when-a-login-expires) |
 | `blocked`: "stopped waiting: …" | It [waited](#when-a-play-waits-by-itself) as long as it may. When the service works again, `gw retry` |
 | `blocked`: "was cut off 2 times" | Its run [died twice](#when-the-run-itself-died) in one stage. Read `gw logs <client>/<play>`, then `gw retry` |
+| `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
 | `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
-| `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it |
+| `interrupted · <stage> stopped partway` | The process running it died (a closed terminal, a reboot, a killed job): the next `gw run`, the open board or `gw retry` goes on with it. After 24 hours, only `gw retry` does |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
 | `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
@@ -895,26 +896,30 @@ $ gw show acme/lookalikes-01
 acme/lookalikes-01 is ready to run Decompose
 …
 detail:
-  Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 try
-  so far), and stops for you after 4 h of waiting (1 min so far)
+  Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 of
+  4 agent runs used), and stops for you after 4 h of waiting (1 min so far)
 …
 next: gw wait acme/lookalikes-01   # still running
 ```
 
 | What failed | How long it waits | When it stops for you |
 | --- | --- | --- |
-| The network, or a server error from Clay or Claude | 1, 2, 5, 10 and 20 minutes, then every 30 | After 4 hours of waiting in one stage |
-| Clay or Claude limits requests | The same, or longer when the service says how long | After 4 hours of waiting in one stage |
-| Another test call of the same play holds the spending lock | The same | After 4 hours of waiting in one stage |
-| Your Claude usage limit is reached | Until a minute after it resets | When it's reached 6 times without the stage finishing, or resets more than 8 days away |
+| The network, or a server error from Clay or Claude | 1 minute after the first agent run, 15 after the second, 90 after the third | After 4 agent runs, or 4 hours of waiting in one stage |
+| Clay or Claude limits requests | The same, or longer when the service says how long | The same |
+| Another test call of the same play holds the spending lock | The same | The same |
+| Your Claude usage limit is reached | Until a minute after it resets | After 4 agent runs, or when it resets more than 8 days away |
+
+An agent run costs, so an outage uses up as few as possible. Before Greenware starts the agent again, it looks whether the service is back: it asks Clay who it is, opens a connection to Claude, or asks Claude Code whether you are signed in. None of these uses credits or a model. While the answer is no, no agent starts, and it looks again after 2, 5, 10 and 20 minutes, then every 30, for up to 4 hours. Greenware's own steps cost no agent run either (its checks after an agent has finished, and Publish), so they are tried again after 1, 2, 5, 10 and 20 minutes, then every 30, also for up to 4 hours. Behind a proxy, or with Claude through Bedrock or Vertex, it can't look at the connection first and starts the agent.
+
+When the wait ends, Greenware reads `factory.yaml` and the client's settings again, so a credit limit you lowered meanwhile holds. If it can't read them, the play stops and names the file. Plays that waited for the same usage limit go on one at a time, 2 minutes apart.
 
 A wait never goes past a gate or the play's credit limit. Greenware also never sends a Clay change again when it doesn't know whether the first one arrived: it reads Clay first, or stops and names the call.
 
-A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
+A stage starts over from the draft and the files as they are. If its agent had already paid for test runs, it starts over by itself only once, because it may pay for them again. If a test run got no clear answer, it doesn't start over at all: the play stops and names the call. A one-off search that already returned a page is never run again: its records are paid for, so the play stops and keeps the partial results.
 
 Greenware decides from exit codes and error fields, never from what an agent wrote. A bad or missing file is never treated as temporary: the stage gets its one retry, then the play stops for you.
 
-While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.
+While a play waits, nothing holds it. `gw run <client>/<play>` or `gw retry <client>/<play>` tries at once, and `gw stop` takes it off the board. To go back to an earlier stage or start with a fresh budget, stop the play first: during a wait, `gw retry` with `--from`, `--fresh-budget` or `--clear-rows` changes nothing and prints the two commands. A background process sits the wait out, so you can close the terminal; in Herdr, the play's tab does it. If the computer sleeps or restarts, the open board or the next `gw run` starts the stage once the wait is over.
 
 ### When the run itself died
 
@@ -922,6 +927,12 @@ After a reboot, a crash or a killed job, a play still says `running` with nothin
 
 ```txt
 Build was cut off 2 times without finishing, so it isn't started again by itself: …. gw logs acme/lookalikes-01 has what it was doing; then gw retry acme/lookalikes-01
+```
+
+A run that died more than 24 hours ago isn't started by itself, because nobody expects it any more. `gw run` and `gw show` name it, with the command to go on:
+
+```txt
+acme/lookalikes-01: Build stopped partway at 14:05 on 3 Dec: the gw process that ran it is gone. That is more than 24 hours ago, so it isn't started again by itself. To go on: gw retry acme/lookalikes-01
 ```
 
 A run that is alive is never taken over. Nor is one on another computer that has shown a sign of life in the last few minutes.
@@ -940,7 +951,7 @@ Build needs you to sign in: the Clay login is missing or has expired. Run gw cli
 ✓ acme/lookalikes-01 goes on with Build · gw wait acme/lookalikes-01
 ```
 
-For Claude, run `claude auth login`. The play tries again on the schedule above, for up to 4 hours; `gw retry` tries at once.
+For Claude, run `claude auth login`. Greenware looks for the login on the schedule above, for up to 4 hours, and the play goes on once it's there; `gw retry` tries at once.
 
 ### Accept what Verify or Audit stopped on
 

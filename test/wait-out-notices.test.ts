@@ -44,7 +44,7 @@ test("a play that waits out a failure is in no inbox and sends nothing; when the
     expect(shown).toEqual([]);
   });
   const play = await runHere(t.f, ref, { runner: fails({ kind: "network", source: "model" }), clock: c, say: () => {} });
-  expect(c.waits).toBeGreaterThan(8);
+  expect(c.waits).toBe(3);
   expect(play.status).toBe("blocked");
   await Promise.all([tellAboutWait(t.f, ref, { machine }), notifyWaiting(t.f, { machine })]);
   await notifyWaiting(t.f, { machine });
@@ -60,7 +60,7 @@ test("a Claude login is asked for once, however often gw tries again by itself, 
   expect(shown).toEqual(["acme/p1 needs you | Decompose: sign in to Claude again, then the play goes on by itself. Run: claude auth login"]);
   const c = clock(async () => void (await notifyWaiting(t.f, { machine })));
   const play = await runHere(t.f, ref, { runner, clock: c, keep: true, say: () => {} });
-  expect(c.waits).toBeGreaterThan(8);
+  expect(c.waits).toBe(3);
   expect(shown).toHaveLength(1);
   // It gave up: that is a new stop, said once.
   expect(play.wait).toBeUndefined();

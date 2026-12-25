@@ -1224,7 +1224,7 @@ If that play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](
 ### A play says "Waiting until" and a time
 
 ```txt
-Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 try so far), and stops for you after 4 h of waiting (1 min so far)
+Waiting until 16:02: no answer from Claude (network). Decompose then starts again by itself (1 of 4 agent runs used), and stops for you after 4 h of waiting (1 min so far)
 ```
 
 Nothing is wrong with the play. The network, Clay or Claude failed in a way that passes with time, and the stage starts again at the time shown. You don't need to do anything; `gw run <client>/<play>` tries at once. [When a play waits by itself](/guides/running-plays#when-a-play-waits-by-itself) lists the failures and how long each is waited for.
@@ -1233,7 +1233,17 @@ If `gw show` says "Nothing sits this wait out now", the process that waited is g
 
 ### "stopped waiting: …"
 
-The play waited as long as it may (4 hours in one stage, or 6 usage limits in a row) and the same kind of failure was still there. The message gives the reason and the error itself. Check the network, or Clay's or Claude's status page, then `gw retry <client>/<play>`: it starts the count again.
+The play waited as long as it may (4 hours in one stage) or started the stage's agent as often as it may (4 times: "ran 4 times without finishing"), and the same kind of failure was still there. The message gives the reason and the error itself. Check the network, or Clay's or Claude's status page, then `gw retry <client>/<play>`: it starts the count again.
+
+When the message names `factory.yaml` or a `client.yaml`, that file couldn't be read when the wait ended. Nothing was started, because the file may hold a limit you changed. Fix it (`gw doctor` says what is wrong), then `gw retry <client>/<play>`.
+
+### "is waiting to try again by itself, so nothing was changed"
+
+```txt
+acme/lookalikes-01 is waiting to try again by itself, so nothing was changed. Stop it first: gw stop acme/lookalikes-01 --comment "retrying it myself" && gw retry acme/lookalikes-01 --fresh-budget
+```
+
+`gw retry` with `--from`, `--fresh-budget` or `--clear-rows` was run while the play [waits by itself](/guides/running-plays#when-a-play-waits-by-itself). Run the two commands it prints. Without a flag, `gw retry <client>/<play>` tries at once.
 
 ### "needs you to sign in"
 
@@ -1246,11 +1256,19 @@ The Clay or Claude login is missing or has expired. Run the command in the messa
 
 The process that ran the stage died, Greenware started the stage again once, and that run died too. It doesn't try a third time, because something ends it each time: a job's time limit, too little memory, a computer that restarts. `gw logs <client>/<play>` shows what the stage was doing. Fix the cause, then `gw retry <client>/<play>`.
 
+### "is more than 24 hours ago, so it isn't started again by itself"
+
+The process that ran the stage died more than a day ago. The open board and `gw run` leave such a play alone. `gw retry <client>/<play>` goes on with it, or `gw stop <client>/<play> --comment "<why>"` takes it off the board.
+
+### "Clay holds the publish for approval"
+
+Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then `gw retry <client>/<play>`: Greenware reads the workflow first, and doesn't publish it again when it's live.
+
 ### "may or may not have reached Clay"
 
 A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`.
 
-Creates that Greenware can find again by name, test runs and Publish don't stop here: Greenware reads Clay before it sends them again.
+Test runs are paid for, so one without a clear answer stops here too: look for it in the workflow's runs in Clay. Creates that Greenware can find again by name, and publishing a workflow, don't stop here: Greenware reads Clay before it sends them again.
 
 ### The board says "Can't read …" or "Not opened"
 
@@ -1264,7 +1282,7 @@ A file went bad while the board was open. The board goes on showing every play's
 
 ### A play says `interrupted` or "stopped partway"
 
-The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage; `gw retry <client>/<play>` does it now. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
+The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). The board says `interrupted · <stage> stopped partway` and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage and within 24 hours; `gw retry <client>/<play>` does it now. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
 ### A play is `blocked` with "stopped on an engine error"
 
