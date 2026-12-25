@@ -1,15 +1,15 @@
 /** The commands a refusal prints keep the flags typed with the refused one: a line that drops `--no-run` runs, and spends, what the person held back (ORCHID-747). */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type CommandSpec, parseArgs, SPECS } from "../src/cli/args.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
-import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
-import type { TypedFlag } from "../src/core/typed-flags.ts";
+import { canVouch, type TypedFlag } from "../src/core/typed-flags.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -119,6 +119,38 @@ test("a printed approval that holds back the run leaves the play ready for Build
   expect([pasted.code, where(ref)]).toEqual([0, "build ready"]);
 });
 
+test("--not-a-secret never covers words still to write: a key put in the blank is refused, not saved", async () => {
+  const ref = await atGateA();
+  writeFileSync(join(playDir(t.f, ref), "needs-ruling.md"), "1. Who owns the logins?\n2. Which AE field?\n");
+  const words = "1: password: rotated weekly by IT, so Dana owns them";
+  const said = refusal(`gw approve ${REF} --gate A --comment "${words}" --no-run --not-a-secret`);
+  const line = /To approve, [^:]*: (gw approve .*?)\. To send|To approve, [^:]*: (gw approve .*?)\. Change any/.exec(said)!.slice(1).find(Boolean)!;
+  expect(flagsOf(line)).toEqual(sorted([["gate", "A"], ["comment", `${words}; 2: <your ruling>`], ["no-run"]]));
+  const key = "Zk4417otterQ9";
+  const pasted = paste(line.replace("<your ruling>", `api_key: ${key}`));
+  expect([pasted.code, where(ref)]).toEqual([1, "gate_a gate"]);
+  const kept = readdirSync(t.f.root, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && readFileSync(join(e.parentPath, e.name), "utf8").includes(key));
+  expect(kept.map((e) => e.name)).toEqual([]);
+  // With every word there to read, the person's say goes along.
+  const whole = `${words}; 2: owner; Dana's list is right`;
+  const full = refusal(`gw approve ${REF} --gate A --comment "${whole}" --no-run --not-a-secret`);
+  expect(flagsOf(between(full, /To approve exactly [^:]*: /, ". To send it back"))).toEqual(sorted([["gate", "A"], ["comment", whole], ["no-run"], ["not-a-secret"], ["as-is"]]));
+
+  // No --gate: the words of a rejection are still to write, those of an approval aren't.
+  const gateless = (line: string) => paste(line).err.split("next: ")[1]!.split("\n")[0]!;
+  expect(flagsOf(gateless(`gw reject ${REF} --no-run --not-a-secret`))).toEqual(sorted([["gate", "A"], ["no-run"], ["comment", "<what to change>"]]));
+  expect(flagsOf(gateless(`gw reject ${REF} --comment "only US" --not-a-secret`))).toEqual(sorted([["gate", "A"], ["comment", "only US"], ["not-a-secret"]]));
+});
+
+test("every blank gw prints after a flag, or as a ruling or an answer, is one nobody has vouched for", () => {
+  const src = join(import.meta.dir, "..", "src");
+  const blanks = new Set(["core", "cli"].flatMap((dir) => readdirSync(join(src, dir)).filter((n) => n.endsWith(".ts")).flatMap((n) =>
+    [...readFileSync(join(src, dir, n), "utf8").matchAll(/--[a-z][a-z-]*[ =](?:"[^"`\n]*<[^"`\n]*"|"(?:…|\.{3})"|<[^>`\n]+>)|: <your [^>]+>/g)].map(([x]) => x))));
+  for (const known of ['--comment "<what is wrong>"', '--comment "<rulings>"', '--comment "<why>"', '--waive-gold "<reason>"', ": <your ruling>", ": <your answer>"]) expect([...blanks]).toContain(known);
+  expect([...blanks].filter((x) => canVouch(x))).toEqual([]);
+  expect([canVouch(undefined), canVouch(' --gate A --comment "Dana owns them… for now, if under < 10 accounts"')]).toEqual([false, true]);
+});
+
 test("a rejection or reopening gw prints in place of the refused one keeps its flags, and vouches for no word still to write", async () => {
   const ref = await atGateA();
   const seen: Record<string, Set<string>> = { reject: new Set(), reopen: new Set() };
@@ -148,6 +180,12 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const drifted = refusal(`gw approve ${REF} --gate B --accept-unverified "The twin has no holdout data" --ack-no-standards --no-run`);
   expect(flagsOf(/`(gw reopen .*?)`/.exec(drifted)![1]!)).toEqual([["gate", "A"], ["no-run"]]);
   inClay("audiences", "update", cut!, "--filter", JSON.stringify(saved));
+  // So does the rejection a finding with no ruling asks for, whose reason is still to write.
+  const now = loadPlay(t.f, ref);
+  savePlay(t.f, { ...now, unruled: [{ stage: "verify", finding: "F1", findingText: "One row has no owner", snapshotId: null }] });
+  const unruled = refusal(`gw approve ${REF} --gate B --no-run --not-a-secret`);
+  expect(flagsOf(/for your ruling on it: (gw reject .*)/.exec(unruled)![1]!)).toEqual(sorted([["gate", "B"], ["to", "verify"], ["no-run"], ["comment", "<why>"]]));
+  savePlay(t.f, { ...loadPlay(t.f, ref), unruled: undefined });
   vague("reject", "B", "--rows row_1,row_2 --no-run");
 
   // Not at that gate: the command that does work, words and flags kept.

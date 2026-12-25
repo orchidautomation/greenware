@@ -13,10 +13,18 @@ export function flagWords(flags: readonly TypedFlag[]): string {
 }
 
 /**
- * What another command keeps of the flags typed with this one: how it goes on, and, where it repeats the person's words
- * (`sameWords`), that those hold no secret. Words they still have to write were read by nobody.
+ * Whether `--not-a-secret` may go along with a printed command's words: only when every one of them is there to read. A
+ * `<…>` or an ellipsis gw left to fill in, or no words at all where the command needs some, was read by nobody.
  */
-export function goOnWords(typed: readonly TypedFlag[] | undefined, sameWords: boolean): string {
-  const kept: readonly string[] = sameWords ? ["not-a-secret", ...GO_ON] : GO_ON;
-  return flagWords((typed ?? []).filter(([name]) => kept.includes(name)));
+export const canVouch = (words: string | undefined): boolean => words !== undefined && !/<[^<>]+>|"\s*(?:…|\.{3})\s*"/.test(words);
+
+/** The typed flags a printed command keeps, given its words. */
+export function keptFlags(typed: readonly TypedFlag[] | undefined, words: string | undefined): TypedFlag[] {
+  return (typed ?? []).filter(([name]) => name !== "not-a-secret" || canVouch(words));
+}
+
+/** What another command keeps of the flags typed with this one: how it goes on, and that its `words` hold no secret. */
+export function goOnWords(typed: readonly TypedFlag[] | undefined, words?: string): string {
+  const carried: readonly string[] = ["not-a-secret", ...GO_ON];
+  return flagWords(keptFlags(typed, words).filter(([name]) => carried.includes(name)));
 }

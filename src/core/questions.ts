@@ -140,7 +140,7 @@ function readAnswer(f: Factory, ref: PlayRef, q: Question, typed: string): { ans
  */
 export function changeCommand(play: PlayState, words = "<what to change>", opts: { answers?: boolean; running?: boolean; typed?: readonly TypedFlag[] } = {}): string {
   const ref = refString(play);
-  const kept = goOnWords(opts.typed, !/<[^>]+>/.test(words));
+  const kept = goOnWords(opts.typed, words);
   const comment = `--comment ${quoteArg(oneLine(words))}`;
   if (play.status === "done") return `This play is finished; to change it, start a new one: gw idea ${play.client}${kept} ${quoteArg(`change ${ref}: ${oneLine(words)}`)}`;
   const order = pipelineFor(play.deliverable).map((s) => s.id);
