@@ -2190,12 +2190,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const named = p.str("play");
     const play = named === undefined ? undefined : loadPlay(f, parseRef(named.includes("/") ? named : `${cid}/${named}`));
     if (play && play.client !== cid) throw new UsageError(`${named} isn't a play of ${cid}`);
-    const { clayx } = await import("../clay/clayx.ts");
-    const read = (args: string[]): unknown => {
-      const answer = clayx(args, { factory: f, client: loadClient(f, cid), stage: "human", ...(play ? { play } : {}), mode: f.config.clay });
-      return answer.exitCode === 0 ? answer.json : undefined;
-    };
-    const r = declareReadOnly(f, cid, given, { read, note: p.str("note"), revoke, ...(play ? { play: play.id } : {}) });
+    const { readToDeclare } = await import("../core/declarations.ts");
+    const r = declareReadOnly(f, cid, given, { read: readToDeclare(f, cid, given, play), note: p.str("note"), revoke, ...(play ? { play: play.id } : {}) });
     if (io.json) {
       io.emit({ command: "client read-only", client: cid, id: r.id, readOnly: !revoke, changed: r.changed, ...(revoke ? {} : { play: r.play ?? null, vouched: r.vouch }) });
       return 0;

@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../clay/clayx.ts";
+import { clayx, standingNo } from "../clay/clayx.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { claygentWrites, draftFacts, tableWrites } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { appendEvent, playDir, type PlayRef, readEvents } from "./play.ts";
-import { covers, loadReadOnly, namesOf, type Shown, whatClayShows } from "./read-only-functions.ts";
+import { covers, loadReadOnly, namesOf, noAnswer, type Shown, whatClayShows } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
 import { rawPrereqs } from "./open-settings.ts";
 import { loadPrereqs } from "./setup.ts";
@@ -41,6 +41,17 @@ function reused(f: Factory, play: PlayRef): string[] {
   const reuse = plan.split(/^## /m).find((x) => x.startsWith("Function reuse")) ?? "";
   return [...new Set([...ids(reuse.split("\n").filter((x) => !/\bnot used\b/i.test(x)).join("\n"), "t"), ...plan.split("\n").filter((x) => /claygent/i.test(x)).flatMap((x) => ids(x, "c"))])];
 }
+
+/**
+ * Reads Clay for a person's declaration. Undefined only when Clay itself says that it doesn't show this. Any other
+ * failure refuses the declaration: what a moment's outage hides isn't what the person vouches for.
+ */
+export const readToDeclare = (f: Factory, client: string, id: string, play?: PlayState) => (args: string[]): unknown => {
+  const r = clayx(args, { factory: f, client: loadClient(f, client), stage: "human", ...(play ? { play } : {}), mode: f.config.clay });
+  if (r.exitCode === 0) return r.json;
+  if (standingNo(r)) return undefined;
+  throw noAnswer(id);
+};
 
 /** Ask Clay what each does, and keep the ones it doesn't show in full. Called when a play reaches Gate A. */
 export function checkDeclarations(f: Factory, play: PlayState): void {

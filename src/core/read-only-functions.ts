@@ -140,6 +140,9 @@ export const WRONG_DECLARATION = "a wrong declaration could let a test send some
 /** The command that declares one. */
 export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${id}${play ? ` --play ${play}` : ""}`;
 
+/** Why nothing is declared while Clay can't be read: there is nothing to vouch for. */
+export const noAnswer = (id: string) => new FactoryError(`Clay gave no answer about ${id}, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login`);
+
 export interface Declared { id: string; name?: string; changed: boolean; /** The one play it holds for. */ play?: string; vouch?: string }
 
 /**
@@ -165,7 +168,7 @@ export function declareReadOnly(f: Factory, clientId: string, given: string, o: 
   }
   if (catalog && name === undefined) throw new FactoryError(`${id} isn't in ${clientId}'s function catalog. If it is new in Clay: gw client functions ${clientId}`);
   const shown = whatClayShows(id, o.read);
-  if (shown.unread) throw new FactoryError(`Clay gave no answer about ${id}, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login`);
+  if (shown.unread) throw noAnswer(id);
   if (!shown.whole && !o.play) throw new FactoryError(`Clay doesn't show everything ${id} does, so a change to it could go unseen and your word holds for one play. Say which: ${readOnlyCommand(clientId, id, "<play>")}`);
   const play = shown.whole ? undefined : o.play;
   const said = { id, ...(name ? { name } : {}), ...(play ? { play } : {}), vouch: shown.vouch };

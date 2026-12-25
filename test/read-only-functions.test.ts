@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkDeclarations, openDeclarations } from "../src/core/declarations.ts";
+import { checkDeclarations, openDeclarations, readToDeclare } from "../src/core/declarations.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { covers, declareReadOnly, loadReadOnly, whatClayShows } from "../src/core/read-only-functions.ts";
 import { clayx } from "../src/clay/clayx.ts";
@@ -145,6 +145,20 @@ describe("Gate A asks only about what Clay doesn't show", () => {
   });
 
   // The champion-change play as Plan left it: one table function, and an agent Build makes.
+  test("a moment's outage of one read refuses the declaration; Clay's own no to it doesn't", () => {
+    t = tempFactory();
+    catalog();
+    const answer = (code: string, exit: number) => clay([`"tables columns") echo '{"error":{"code":"${code}","message":"no"}}' >&2; exit ${exit};;`, `"functions get") echo '{"id":"t_suppress","name":"Suppression check"}';;`]);
+    const declare = () => declareReadOnly(t.f, "acme", "t_suppress", { play: "one", read: readToDeclare(t.f, "acme", "t_suppress") });
+    for (const [code, exit] of [["network_error", 5], ["rate_limited", 4], ["auth_expired", 3], ["internal_error", 1]] as const) {
+      answer(code, exit);
+      expect(declare).toThrow("Clay gave no answer about t_suppress");
+    }
+    expect(ids()).toEqual([]);
+    answer("plan_upgrade_required", 1);
+    expect(declare()).toMatchObject({ play: "one", changed: true });
+  });
+
   test("the champion play needs one declaration at most, and none when Clay shows the table's columns", () => {
     t = tempFactory();
     const champion = (id: string) => {
