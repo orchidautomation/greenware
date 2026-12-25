@@ -891,7 +891,7 @@ What else is refused, and why:
 - **An agent** whose Claygent has an MCP server, an integration or a function, has account context, or uses a version Clay doesn't show. Searching the web and reading documents are fine.
 - **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
 - **A write to Audiences**, while something live in the workspace may start from Audiences ([below](#a-write-to-audiences)).
-- **A web address** (an HTTP step), even with the method fixed at `GET`: Greenware can't prove that the address only reads. A lookup like that needs no live-run check: leave it as it is, and Gate B lists it, with its method and address, as not proven by a test. Any other method needs the check. So does a `GET` that something else in the step can change: another method on the step itself or in its `nodeConfig`, or a header or parameter such as `X-HTTP-Method-Override`.
+- **A web address** (an HTTP step), even with the method fixed at `GET`: Greenware can't prove that the address only reads. A lookup like that needs no live-run check: leave it as it is, and Gate B lists it, with its method and address, as not proven by a test. Any other method needs the check. So does a step whose method isn't fixed (none at all, or one the row brings), and a `GET` beside a header or parameter such as `X-HTTP-Method-Override`. When a fixed `GET` may still turn into something else (a method named in a text Greenware can't read as settings, headers or a query taken from the row), Greenware says that it can't tell for sure. It asks for no check then, but no test runs through it.
 - **A step that sends or writes outside Clay, tested on its own,** with or without `--from-here`. A test of one step skips the live-run check before it, and `--inputs` and `--source-run` bring other values than the draft's. Test the steps before it, or run the whole draft.
 - **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
 
@@ -941,16 +941,26 @@ A command that ended without a clear answer may still reach Clay: it timed out, 
 
 An edit that lands later than those 30 seconds, while the next test starts, is only seen if it lands before that test's last read of the draft.
 
-### Gate B: Clay shows something Gate B didn't list before
+### Gate B: nothing was approved, because Clay shows something other than the review
 
-Approving Gate B reads the draft, its functions and its Claygents once more. A step may now act outside Clay, and the list you could have seen at Gate B didn't have it, or had it as one Greenware couldn't judge:
+Approving Gate B reads the draft, its functions and its Claygents once more, and compares them with the review you read (`… than the review you read`, with `--expect`, the popup or the board) or the last one somebody opened (`… than the review last shown`, without a hash):
 
 ```txt
-Gate B: Clay shows something Gate B didn't list before. Look at it, then approve again if that is what you want live:
-  "Suppression check": calls the table function t_suppress, whose column "Post it" writes or sends outside Clay (slack-send-message). …
+Gate B: nothing was approved, because Clay shows something other than the review you read:
+- "Suppression check" wasn't there: calls the table function t_suppress, whose column "Post it" writes or sends outside Clay (slack-send-message). …
+The review now:
+…
+If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 57d674e0…
 ```
 
-Nothing was approved. Somebody changed that function or agent in Clay, or something live now starts from Audiences. Find out who did it and why. If you want it live, run the same `gw approve` again: it stops only for what you haven't been shown. If not, change it back in Clay, or send the play back with `gw reject <client>/<play> --gate B --to build --comment "…"`.
+Each `-` line is one difference. Somebody changed that step, function or agent in Clay, or something live now starts from Audiences. Find out who did it and why. If you want it live, run the command it prints: it approves the review you just read. If not, change it back in Clay, or send the play back with `gw reject <client>/<play> --gate B --to build --comment "…"`.
+
+- **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
+- **`nobody has been shown these steps yet`**: an older `gw` brought the play here, or the record of the reviews is gone. Read the list and approve with the command it prints.
+
+### "Greenware asked Clay twice and got no answer about …"
+
+A read failed when the review was made, and failed again right after. The line names what couldn't be read: a function, an agent, which triggers are live, or the draft itself. Open the review again in a minute. If Clay stays silent, look at that part in Clay yourself. You can still approve that review with its hash, and then you approve without knowing what that part does. When the draft itself can't be read at all, the check that it is still the one Build recorded refuses the approval first; that one has no way round.
 
 ### `file_unreadable` (exit 77)
 

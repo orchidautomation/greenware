@@ -1,10 +1,9 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { noteDraftSteps } from "../src/core/gate-steps.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, openGateReview } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -72,6 +71,11 @@ const stepLines = (ref: Play) => {
   const from = all.findIndex((l) => /^(?:Changed since it was tested|Not proven by a test)/.test(l));
   return from < 0 ? [] : all.slice(from, all.findIndex((l) => l.startsWith("Verification")));
 };
+/** The same lines once a person opens the review, which reads the draft in Clay again. */
+const opened = (ref: Play) => {
+  expect(openGateReview(t.f, ref, "B").hash).toMatch(/^[0-9a-f]{64}$/);
+  return stepLines(ref);
+};
 const approve = (ref: Play) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
 /** Publishes and documents an approved play, and gives ops.md. */
 const documented = async (ref: Play) => {
@@ -105,6 +109,8 @@ test("a function that posts to Slack from right after Verify: Gate B and ops.md 
   const ref = await gateB({ before: { audit: () => addColumn("Post it", "slack-send-message") } });
   const step = `${SLACK}. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the function behind it (t_suppress) has changed since`;
   expect(stepLines(ref)).toEqual([CHANGED, heading(3), `  "Suppression check": ${step}. Once live, it acts on real people`, ...SAVES]);
+  // Nobody has opened the review, and it holds news: approving stops once to show it.
+  expect(() => approve(ref)).toThrow("nobody has been shown these steps yet");
   approve(ref);
   const ops = await documented(ref);
   expect(ops).toContain('## First live check\n\n**Changed since it was tested:** "Suppression check" now sends or writes outside Clay. Look at it in Clay before anything else.\n\nGreenware\'s tests don\'t prove these 3 steps');
@@ -116,11 +122,12 @@ test("a function that starts to post while the play waits at Gate B: approving s
   const ref = await gateB();
   expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
   addColumn("Post it", "slack-send-message");
-  expect(() => approve(ref)).toThrow(`Gate B: Clay shows something Gate B didn't list before. Look at it, then approve again if that is what you want live:\n  "Suppression check": ${SLACK}. ${BEGAN}`);
+  expect(() => approve(ref)).toThrow(`Gate B: nothing was approved, because Clay shows something other than the review last shown:\n- "Suppression check" wasn't there: ${SLACK}. ${BEGAN}`);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(stepLines(ref)[0]).toBe(CHANGED);
-  // It is taken out again, so nothing new is left to show, and it comes back once the gate is behind us.
+  // It is taken out again, which is one more review to read, and it comes back once the gate is behind us.
   suppress.columns = [...asShipped];
+  expect(opened(ref)).toEqual([heading(2), ...SAVES]);
   approve(ref);
   addColumn("Post it", "slack-send-message");
   expect(await documented(ref)).toContain(`- "Suppression check": ${SLACK}. ${BEGAN}`);
@@ -146,8 +153,7 @@ test("a save to Audiences a test ran as it is now needs no look; once it changes
   const ref = await gateB({ build: (add) => void (id = add("Save it", SAVE("{{domain}}"))) });
   expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
   clay("workflows", "nodes", "update", snapshotOf(t.f, loadPlay(t.f, ref))!.workflowId, id, "--input", JSON.stringify(SAVE("www.{{domain}}")));
-  noteDraftSteps(t.f, loadPlay(t.f, ref));
-  expect(stepLines(ref)).toContain(`  "Save it": writes to Audiences. Tests ran it for ${tested(ref)} test rows, but the step itself has changed since. Once live, it writes to real records in Audiences`);
+  expect(opened(ref)).toContain(`  "Save it": writes to Audiences. Tests ran it for ${tested(ref)} test rows, but the step itself has changed since. Once live, it writes to real records in Audiences`);
 });
 
 test("something live that starts from Audiences after the tests: every save there is listed with it, and approving stops once to show it", async () => {
@@ -158,7 +164,8 @@ test("something live that starts from Audiences after the tests: every save ther
   clay("workflows", "nodes", "create", other, "--input", JSON.stringify({ name: "Greet", nodeType: "code", code: "def handler(context):\n    return {}\n", incomingEdges: [{ sourceNode: from }] }));
   clay("workflows", "publish", other);
   const why = `writes to Audiences, and the live workflow ${other} starts from Audiences (audience_segment trigger)`;
-  expect(() => approve(ref)).toThrow(`\n  "Save it": ${why}. Tests ran it for ${tested(ref)} test rows. Once live, it writes to real records in Audiences`);
+  expect(() => approve(ref)).toThrow(`\n- "Save it": now ${why}. Before: writes to Audiences\n`);
+  expect(stepLines(ref)).toContain(`  "Save it": ${why}. Tests ran it for ${tested(ref)} test rows. Once live, it writes to real records in Audiences`);
   expect(stepLines(ref)).toHaveLength(4);
   approve(ref);
   // The play's own trigger is live by now too, and isn't what this is about.
@@ -176,14 +183,11 @@ test("a play an older gw brought to Gate B: a harmless function it couldn't judg
       delete at.judged;
     }
   });
-  each(join(playDir(t.f, ref), "events.jsonl"), (e) => {
-    if (e.data?.draftSteps) e.data.draftSteps = { key: "3:old", unjudged: [old], gated: [], off: [], before: [], maybe: [], live: [], unknownRuns: 0 };
-  });
-  expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
+  // It kept no reading of the draft either.
+  rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"));
+  expect(opened(ref)).toEqual([heading(2), ...SAVES]);
   addColumn("Post it", "slack-send-message");
-  const now = () => stepLines(ref).find((l) => l.startsWith('  "Suppression check"'));
-  noteDraftSteps(t.f, loadPlay(t.f, ref));
-  expect(now()).toBe(`  "Suppression check": ${SLACK}. Already ran in tests, for ${tested(ref)} test rows: if it sends or changes anything, that has already happened. As it was then, it calls a function whose columns Greenware doesn't read. Once live, it acts on real people`);
+  expect(opened(ref).find((l) => l.startsWith('  "Suppression check"'))).toBe(`  "Suppression check": ${SLACK}. Already ran in tests, for ${tested(ref)} test rows: if it sends or changes anything, that has already happened. As it was then, it calls a function whose columns Greenware doesn't read. Once live, it acts on real people`);
 });
 
 test("an agent that first shows up in Build, and that Clay doesn't show: Gate A can't ask, nothing stops, and Gate B says why and how", async () => {

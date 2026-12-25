@@ -9,7 +9,8 @@ const GET = { method: lit("GET"), url: lit("https://api.example.com/v1/companies
 const http = (inputs: object = GET, step: object = {}, tool: object = {}) => ({ id: "h", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "http-api-v2", inputMappingConfig: inputs, ...tool }], incomingEdges: [{ sourceNodeId: "tn" }], ...step });
 const draft = (node: object) => ({ summary: { workflowId: "wf_1", triggers: [{ id: "trg_1", nodeId: "tn", triggerType: "manual" }], edges: [] }, nodes: [node] });
 const facts = { switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined };
-const reads = (node: object) => httpCall(node, "http-api-v2").reads;
+const does = (node: object) => httpCall(node, "http-api-v2").does;
+const reads = (node: object) => does(node) === "reads";
 
 test("a step reads only when every place that holds its method fixes GET", () => {
   expect(reads(http())).toBe(true);
@@ -40,18 +41,45 @@ test("a step reads only when every place that holds its method fixes GET", () =>
 test("a header or a parameter that turns GET into another method counts as one", () => {
   const over = [
     { headers: lit({ "X-HTTP-Method-Override": "DELETE" }) }, { headers: lit([{ name: "x-method-override", value: "PUT" }]) }, { headers: { type: "static", value: '{"X-HTTP-Method":"POST"}' } }, { "headers|X-HTTP-Method-Override": lit("POST") },
-    { url: lit("https://api.example.com/v1/companies?_method=delete") }, { queryParams: lit({ _method: "PATCH" }) },
+    { url: lit("https://api.example.com/v1/companies?_method=delete") }, { url: lit("https://api.example.com/v1/companies?%5Fmethod=delete") }, { queryParams: lit({ _method: "PATCH" }) },
   ];
   for (const more of over) {
     expect([more, reads(http({ ...GET, ...more }))]).toEqual([more, false]);
     expect(draftWrites(draft(http({ ...GET, ...more })), null, facts)).toEqual([expect.objectContaining({ kind: "sends", why: expect.stringContaining("a header or a parameter can turn its method into another") })]);
   }
-  expect(reads(http({ ...GET, headers: lit({ Accept: "application/json", "X-Payment-Method": "card" }) }))).toBe(true);
+  expect(reads(http({ ...GET, headers: lit({ Accept: "application/json", "X-Api-Version": "2" }) }))).toBe(true);
+});
+
+test("no method found is never a GET, and what the step holds under another action's name counts", () => {
+  expect(httpCall({ nodeType: "tool" }, "http-api-v2")).toMatchObject({ does: "sends", shown: "no method given: an address the draft doesn't show" });
+  // Refused before this list existed too: the entry sits inside something that names another action.
+  const inside = { id: "h", nodeType: "tool", nodeConfig: { actionKey: "enrich-company", then: { actionKey: "http-api-v2", inputMappingConfig: { method: lit("POST"), url: GET.url } } } };
+  expect([does(inside), does(http(GET, { nodeConfig: { actionKey: "enrich-company", method: "POST" } }))]).toEqual(["sends", "sends"]);
+});
+
+test("a method said in another shape is found, and a shape Greenware doesn't fully know is never shown as a plain GET", () => {
+  const sends: object[] = [
+    { ...GET, "request|method": lit("POST") }, { ...GET, "options.method": lit("DELETE") }, { ...GET, options: lit('{"method":"POST"}') }, { ...GET, request: lit([{ name: "method", value: "PUT" }]) },
+  ];
+  for (const inputs of sends) expect([inputs, does(http(inputs))]).toEqual([inputs, "sends"]);
+  const unclear: object[] = [
+    { ...GET, method: { ...lit("GET"), expression: "{{method}}" } }, { ...GET, headers: { type: "reference", expression: "{{headers}}" } }, { ...GET, headers: lit({ Authorization: "{{token}}" }) },
+    { ...GET, url: { type: "reference", expression: "https://api.example.com/v1?{{query}}" } }, { ...GET, url: { type: "reference", expression: "{{url}}" } }, { ...GET, options: lit("{method: POST}") }, { ...GET, "headers|X-Payment-Method": lit("card") },
+  ];
+  for (const inputs of unclear) {
+    expect([inputs, does(http(inputs))]).toEqual([inputs, "unclear"]);
+    const [w, ...more] = draftWrites(draft(http(inputs)), null, facts);
+    expect([w!.kind, w!.why.includes("(GET"), more]).toEqual(["unsure", false, []]);
+    expect(w!.why).toContain("a method Greenware can't tell for sure:");
+    // A lookup whose key comes from the row stays Build's to leave without a gate.
+    expect(ungatedWrites(draft(http(inputs)), facts, false)).toEqual([]);
+  }
+  expect(reads(http({ ...GET, url: { type: "reference", expression: "https://api.example.com/v1/{{domain}}" } }))).toBe(true);
 });
 
 test("Gate B shows the method and the address of each call, so a webhook doesn't look like a lookup", () => {
   const why = (node: object) => liveSteps(draft(node), facts, [])!.map((x) => [x.why, x.writes ?? false]);
-  expect(why(http())).toEqual([["calls a web address (GET https://api.example.com/v1/companies), and Greenware can't prove that it only reads", false]]);
+  expect(why(http())).toEqual([["calls a web address (GET https://api.example.com/v1/…), and Greenware can't prove that it only reads", false]]);
   // GET all the same: a webhook a GET sets off isn't Build's error, and the address says what it is.
   expect(why(http({ method: lit("GET"), url: lit("https://hooks.zapier.com/hooks/catch/123456/abcdef/?x=1") }))[0]![0]).toContain("(GET https://hooks.zapier.com/…)");
   expect(why(http({ method: lit("POST"), url: lit("https://hooks.slack.com/services/T0/B0/xyz") }))).toEqual([["can send to a web address (POST https://hooks.slack.com/…): its method isn't fixed at GET everywhere the step holds one", true]]);
@@ -59,18 +87,24 @@ test("Gate B shows the method and the address of each call, so a webhook doesn't
   const two = http();
   two.tools.push({ ...two.tools[0]!, actionKey: "http-api-jwt", inputMappingConfig: { method: lit("POST"), url: lit("https://crm.example.com/tasks") } });
   const [both] = why(two);
-  expect(both![0]).toMatch(/^can send to a web address \(POST https:\/\/crm\.example\.com\/tasks\).*, and calls a web address \(GET https:\/\/api\.example\.com\/v1\/companies\)/);
+  expect(both![0]).toMatch(/^can send to a web address \(POST https:\/\/crm\.example\.com\/tasks\).*, and calls a web address \(GET https:\/\/api\.example\.com\/v1\/…\)/);
   expect(draftWrites(draft(two), null, facts).every(leavesClay)).toBe(true);
 });
 
 test("an address never shows what could be a secret", () => {
+  const HIDDEN = "an address Greenware can't show safely";
   const cases: [unknown, string | null][] = [
-    ["https://user:pa55@api.example.com/v1/list", "https://api.example.com/v1/list"],
-    ["https://api.example.com/list?api_key=abc123", "https://api.example.com/list?…"],
-    ["https://api.example.com/sk_live_4242424242/list", "https://api.example.com/…/list"],
-    ["https://api.example.com/v2/token-abc/list", "https://api.example.com/v2/…/list"],
-    ["https://example.com/webhook/a/b/c", "https://example.com/webhook/…"],
+    ["https://user:pa55@api.example.com/v1/list", "https://api.example.com/v1/…"],
+    ["https://api.example.com/list?api_key=abc123", "https://api.example.com/list/…"],
+    ["https://api.example.com/list", "https://api.example.com/list"],
+    ["https://api.example.com/sk_live_4242424242/list", "https://api.example.com/…"],
+    ["https://api.example.com/key/summer/list", "https://api.example.com/…"],
+    ["https://api.example.com/v1/token/summer", "https://api.example.com/v1/…"],
+    ["https://example.com/webhook/a/b/c", "https://example.com/…"],
+    ["https://hooks.example.com/a", "https://hooks.example.com/…"],
     ["https://a1b2c3d4e5f6a7.m.pipedream.net/", "https://….m.pipedream.net"],
+    // Where the login ends is a guess.
+    ["https://user:p/ss@host", HIDDEN], ["https://user:p?ss@host/x", HIDDEN], ["https://user:p#ss@host", HIDDEN], ["https://user%40host/x", HIDDEN], ["https://us er:pw@host/x", HIDDEN], ["api.example.com/v1", HIDDEN],
     ["https://{{host}}/x", "an address set while it runs"],
     ["https://api.example.com/{{domain}}", "https://api.example.com/…"],
     [{ type: "reference", expression: "{{url}}" }, "an address set while it runs"],

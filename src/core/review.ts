@@ -320,7 +320,8 @@ function questionLines(f: Factory, play: PlayState): ReviewLine[] {
   return own ? [{ text: `${own.why}:`, tone: "warn" }, ...own.lines.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
-export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+/** `steps` is the list a review was just opened with (openGateReview); without it a pane shows the last one read. */
+export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): ReviewLine[] {
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -328,12 +329,12 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     const noHoldouts = holdoutsCoveredByDecision(f, play);
     return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
-  const report = gateBReport(f, play);
+  const report = gateBReport(f, play, steps);
   return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
-export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): string {
+export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?: DraftSteps): string {
   const parts: string[] = [`${f.config.clay} Clay`, loadClient(f, play.client).clayWorkspaceId ?? "no workspace"];
   const e = creditEstimate(f, play);
   if (e) parts.push(creditsShort(e));
@@ -346,7 +347,7 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     }
     return plainLine(parts.join(" · "));
   }
-  const r = gateBReport(f, play);
+  const r = gateBReport(f, play, steps);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);
   const open = r.assertions.filter((a) => a.status !== "passed").map((a) => a.id);
@@ -354,6 +355,10 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
   if (r.audit) parts.push(`audit: ${r.audit.verdict === "pass" ? "pass" : "changes requested"}`);
   const oneWay = r.goLive?.doors.filter((d) => d.door === "one-way").length ?? 0;
   if (oneWay) parts.push(`${oneWay} one-way go-live edit${oneWay === 1 ? "" : "s"} (can't be taken back)`);
+  const listed = r.draftSteps;
+  // Read from Clay a moment ago, so what is new since the pane was drawn is said here, next to the word to type.
+  if (listed?.steps.length) parts.push(`${listed.steps.length} step${listed.steps.length === 1 ? "" : "s"} not proven by a test${listed.steps.some((s) => s.began || s.moved || s.changed) ? ", CHANGED since tested" : ""} (see the Review tab)`);
+  if (listed?.missing?.length) parts.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
   if (r.mismatches.length || r.problems.length) parts.push(`${r.mismatches.length + r.problems.length} record problem${r.mismatches.length + r.problems.length === 1 ? "" : "s"} (see the Review tab)`);
   return plainLine(parts.join(" · "));
 }
@@ -470,7 +475,7 @@ function findMismatches(dir: string, verification: Verification, audit: AuditRec
   return out;
 }
 
-export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
+export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftSteps): GateBReport {
   const dir = playDir(f, ref);
   const problems: string[] = [];
   const verification = readOptional(dir, "verification.json", (raw) => Verification.parse(raw));
@@ -533,7 +538,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
-    ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: draftSteps(f, play) } : {}),
+    ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: steps ?? draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],

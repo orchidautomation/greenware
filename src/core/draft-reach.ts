@@ -4,7 +4,7 @@ import { SIGNAL_EVENT_TRIGGER, TRIGGER_TYPES } from "../clay/triggers.ts";
 import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
 import { nodeFingerprint } from "./graph-diff.ts";
-import { httpCall } from "./http-step.ts";
+import { columnCall, httpCall } from "./http-step.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
@@ -123,9 +123,9 @@ function actionWrites(tool: string, nodeType: string, body: unknown): Finding | 
   if (nodeReach(nodeType === "agent" ? "tool" : nodeType, [tool]).inside) return null;
   if (/(?:^|-)http(?:-|$)/.test(action)) {
     if (body === undefined) return { why: "calls a web address, and Greenware can't prove that it only reads", kind: "unsure" };
-    const call = httpCall(body, action);
-    return call.reads ? { why: `calls a web address (${call.shown}), and Greenware can't prove that it only reads`, kind: "unsure" }
-      : { why: `can send to a web address (${call.shown}): ${call.overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends" };
+    const { does, overridden, shown } = httpCall(body, action);
+    if (does === "sends") return { why: `can send to a web address (${shown}): ${overridden ? "a header or a parameter can turn its method into another" : "its method isn't fixed at GET everywhere the step holds one"}`, kind: "sends" };
+    return { why: `calls a web address (${shown}), and Greenware ${does === "reads" ? "can't prove that it only reads" : "can't tell what its settings make of the call"}`, kind: "unsure" };
   }
   return WRITE_WORDS.test(action) || LABELLED.has(id) ? { why: `writes or sends outside Clay (${action})`, kind: "sends" } : { why: "may write or send: Greenware can't prove it only reads", kind: "unsure" };
 }
@@ -246,6 +246,7 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
   const columns = rows && isRecord(answer) && !str(answer.cursor) && answer.hasMore !== true && answer.truncated !== true ? rows : null;
   const known: Finding[] = [];
   let unclear: string | undefined;
+  const calls: string[] = [];
   for (const c of rows ?? []) {
     if (c.type === "source") continue;
     const settings = isRecord(c.settings) ? c.settings : {};
@@ -261,12 +262,16 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
       // One that calls another function shows no steps of its own.
       const does = tool && !/subroutine/i.test(tool) && !FUNCTION.test(tool) ? actionWrites(tool, "tool", undefined) : { why: "", kind: "unsure" as const };
       // An HTTP action may only read: how a column keeps its method isn't documented, so nothing here says which.
-      if (does && KNOWN.has(does.kind) && !/^clay_action:[^/]*\/(?:.*-)?http(?:-|$)/.test(tool)) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
+      const http = /^clay_action:[^/]*\/(?:.*-)?http(?:-|$)/.test(tool);
+      if (does && http) calls.push(`${column} (${columnCall(settings)})`);
+      if (does && KNOWN.has(does.kind) && !http) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
       else if (does) unclear ??= column;
     }
   }
   if (!known.length && !columns) return unproven(`calls the table function ${id}`, ", whose columns Greenware couldn't read in Clay", id, facts);
-  return known.length ? known : unclear ? unproven(`calls the table function ${id}`, `, and Clay doesn't show what its column ${unclear} does`, id, facts) : [];
+  // Every address is told, also beside a column that is known to send.
+  if (known.length && calls.length) known[0]!.why += `, and which calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}`;
+  return known.length ? known : unclear ? unproven(`calls the table function ${id}`, `, and Clay doesn't show what its column ${unclear} does${calls.length ? `. It calls ${calls.length === 1 ? "a web address" : "web addresses"} in ${calls.join(" and ")}` : ""}`, id, facts) : [];
 }
 
 /**
@@ -413,15 +418,15 @@ export function inATest(writes: readonly WriteStep[], facts: DraftFacts): WriteS
 }
 
 /** What a write to Audiences can start now (startsFromAudiences); `failed` when a read didn't answer. `own` is a workflow whose own triggers don't count: the play that writes. */
-export function audiencesStart(ask: ReadJson, own?: string): { why: string; failed?: true } | null {
-  let failed = false;
+export function audiencesStart(ask: ReadJson, own?: string): { why: string; failed?: true; unread: string[] } | null {
+  const unread = new Set<string>();
   const why = startsFromAudiences((args) => {
     const answer = ask(args);
-    failed ||= answer === undefined;
+    if (answer === undefined) unread.add(args.join(" "));
     const others = (x: unknown) => !isRecord(x) || !isRecord(x.reactionSettings) || x.reactionSettings.workflowId !== own;
     return own && args[1] === "triggers" && isRecord(answer) && Array.isArray(answer.data) ? { ...answer, data: answer.data.filter(others) } : answer;
   });
-  return why ? { why, ...(failed ? { failed: true as const } : {}) } : null;
+  return why ? { why, ...(unread.size ? { failed: true as const } : {}), unread: [...unread].sort() } : null;
 }
 
 interface Route { from: string; to: string; rule?: string; isDefault: boolean }
@@ -684,6 +689,8 @@ export interface StepNow {
   step: string;
   /** What Clay shows of each function and Claygent it calls, however deep, by the read that shows it. */
   behind: Record<string, string>;
+  /** The reads behind it that Clay gave no answer to. */
+  unread: string[];
   /** What it may write when nothing holds it off. */
   writes: WriteStep[];
 }
@@ -693,14 +700,16 @@ export function stepsNow(graph: unknown, facts: DraftFacts): StepNow[] {
   if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return [];
   return (graph.nodes as Raw[]).filter((n) => n.nodeType !== "trigger" && idOf(n)).map((n) => {
     const behind: Record<string, string> = {};
+    const unread = new Set<string>();
     const read: ReadJson = (args) => {
       const answer = facts.read(args);
+      if (answer === undefined) unread.add(args.join(" "));
       const shown = contentOf(args, answer);
       if (shown !== undefined) behind[args.join(" ")] = shown;
       return answer;
     };
     const writes = writesOf(n, { ...facts, read, switches: [] }, NOTHING_FIXED, []);
-    return { id: idOf(n), name: nameOf(n), step: nodeFingerprint(n).slice(0, 16), behind, writes };
+    return { id: idOf(n), name: nameOf(n), step: nodeFingerprint(n).slice(0, 16), behind, unread: [...unread].sort(), writes };
   });
 }
 

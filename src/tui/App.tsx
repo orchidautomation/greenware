@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, decideGate, joinWords, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
+import { approvalWords, decideGate, joinWords, openGateReview, setAside, WordsRefused } from "../core/gates.ts";
 import { gateSummary } from "../core/review.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
@@ -367,7 +367,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
-      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate), hash: recordGatePreview(f, row.play, gate) });
+      // This reads the steps from Clay and keeps the list the hash covers, which the Review tab then shows.
+      const { hash, steps } = openGateReview(f, row.play, gate);
+      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate, steps), hash });
     }
     if (k === "x" && gate && row.play.status === "gate") return setMode({ kind: "reject", ref: row.ref, gate });
     if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);

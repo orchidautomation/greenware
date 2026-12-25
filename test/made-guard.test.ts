@@ -3,14 +3,14 @@
  * again before Clay runs one, and a write it can't rule out keeps real people out of the test.
  */
 import { afterEach, describe, expect, mock, setDefaultTimeout, spyOn, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin, outsideCallsPath } from "../src/clay/twin.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, openGateReview } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
 import { type DraftSteps, draftStepLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
 import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
@@ -569,30 +569,26 @@ describe("on simulated Clay", () => {
     // Clay's record of each run lists the gated one as skipped, so nobody says that it ran.
     expect(shown()).toContain(`  "${NAME}" (${ids[2]}): ${WHY}. ${RUNS_LIVE}`);
 
-    // Brought here by a gw that kept no such list: it is read when the gate is shown, once.
-    const events = join(playDir(t.f, play), "events.jsonl");
-    const notes = () => readFileSync(events, "utf8").split("\n").filter((l) => l.includes('"draftSteps"')).length;
-    writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
-    expect(notes()).toBe(0);
-    expect(shown()).toContain(said(`${tested.size} test rows`));
-    shown();
-    expect(notes()).toBe(1);
+    // Brought here by a gw that kept no such list: it is read when a person opens the review.
+    const forget = () => rmSync(join(playDir(t.f, play), ".greenware", "gate-review.json"));
+    const opened = () => (openGateReview(t.f, play, "B"), shown());
+    forget();
+    expect(shown().join("\n")).toContain("Greenware hasn't read this draft's steps for Gate B yet");
+    expect(opened()).toContain(said(`${tested.size} test rows`));
 
-    // One of them is tested on its own while the play waits: the list is read again.
+    // One of them is tested on its own while the play waits: the next review counts it.
     const wf = snapshotOf(t.f, b)!.workflowId;
     const run = twin(["workflows", "runs", "list", wf]).data[0].runId;
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, ids[0]!, "--source-run", run]).exitCode).toBe(0);
-    expect(shown()).toContain(said(`${tested.size} test rows and 1 test without a row`));
-    expect(notes()).toBe(2);
+    expect(opened()).toContain(said(`${tested.size} test rows and 1 test without a row`));
 
     // What ran stays said when it is no longer in the draft: a step that sends, and one Greenware couldn't judge.
     const task = twin(["workflows", "nodes", "create", wf, "--input", CRM(ids[0]!)]).nodeId;
     expect(verifyCall(play, ["workflows", "nodes", "test", wf, task, "--source-run", run]).exitCode).toBe(0);
     for (const id of [task, ids[1]!]) twin(["workflows", "nodes", "delete", wf, id]);
-    const forget = () => writeFileSync(events, readFileSync(events, "utf8").split("\n").filter((l) => !l.includes('"draftSteps"')).join("\n"));
     forget();
     const gone = "It isn't in the draft any more";
-    const listed = shown();
+    const listed = opened();
     const TASK_RAN = `  "Create AE task": Already ran in tests, for 1 test without a row: whatever it sent has already gone out. As it was then, it creates a rep task. ${gone}`;
     expect(listed).toContain(TASK_RAN);
     // It is known to send, so it comes before the ones Greenware can't judge.
@@ -605,7 +601,7 @@ describe("on simulated Clay", () => {
     expect(lost.leaves).toEqual([{ id: task, name: "Create AE task", why: "creates a rep task", sends: true }]);
     writeFileSync(state, readFileSync(state, "utf8").replaceAll(lost.started![0]!, "wfr_gone"));
     forget();
-    expect(shown()).toEqual(expect.arrayContaining([
+    expect(opened()).toEqual(expect.arrayContaining([
       `  "Create AE task": May have run in a test Greenware can't see. As it was then, it creates a rep task. ${gone}`,
       "  Greenware can't see all of 1 test run (not finished, or Clay didn't show it), so these steps may have run there too",
     ]));

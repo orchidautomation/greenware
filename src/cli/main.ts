@@ -9,7 +9,7 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, isGateApproved, openGateReview, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -166,7 +166,8 @@ Decide
       --max-fanout <N>: does nothing, and says so; old commands still work.
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
-      both hashes and the changed files, if the artifacts moved since
+      what changed, if the files moved since or (B) Clay shows other steps.
+      Without it, B counts the last review somebody opened
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--no-run | --detach] [--json]
@@ -606,7 +607,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   }
   if (play.stage === "gate_a") {
     say(`\n${bold("gate A")} ${dim(`approved: ${isGateApproved(f, ref, "A")}`)}`);
-    const hash = recordGatePreview(f, ref, "A");
+    const { hash } = openGateReview(f, ref, "A");
     if (hash) {
       say(dim(`gate A hash ${hash}`));
       // Approving is refused until it's replanned: don't offer a command that can only fail.
@@ -630,12 +631,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
-    const hash = recordGatePreview(f, ref, "B");
+    const { hash, steps } = openGateReview(f, ref, "B");
     if (hash) {
       say(dim(`gate B hash ${hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
     }
-    for (const l of gateReviewLines(f, play, "B")) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", steps)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     const owed = owedLines(f, play);
     if (owed.length) say("");
