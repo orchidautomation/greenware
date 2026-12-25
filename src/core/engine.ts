@@ -72,7 +72,7 @@ import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
+import { confirmGuide, needsSignalEvents, reportHash, verifyRows, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
 import { checkDeclarations, openDeclarations } from "./declarations.ts";
@@ -81,6 +81,7 @@ import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungat
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
+import { confirmedLines, noteConfirmed } from "./confirmed.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
@@ -663,7 +664,9 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  // The first thing a person reads: what was confirmed on real records, and if nothing was, why not (ORCHID-782).
+  const confirmed = confirmedLines(f, play);
+  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -672,7 +675,7 @@ const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (rai
  * Send the play back to Build with a fix list, or stop for a human once every build loop is spent (maxBuildLoops
  * counts fix rounds). A stop still writes the list, which `gw retry --from build` hands to Build, and takes no loop.
  */
-function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[], ruling?: string): PlayState {
+function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixes: string[], ruling?: string, firstStep = false): PlayState {
   const spent = noBuildLoopLeft(f, play);
   const loops = spent ? play.buildLoops : play.buildLoops + 1;
   const dir = playDir(f, play);
@@ -684,7 +687,7 @@ function loopToBuild(f: Factory, play: PlayState, from: "verify" | "audit", fixe
   writeAtomic(join(dir, "feedback", `${from}-${at}.md`), `# ${from === "verify" ? "Verify" : "Audit"} findings (${heading})\n\nFix every item in the draft workflow, read each node back, then stop.${ruled}\n\n${fixes.map((x) => `- ${x}`).join("\n")}\n`);
   if (spent) return setStatus(f, play, "manual", `${loops} build loops without passing ${from}: ${fixes[0] ?? ""}`);
   // Build must change the draft for the findings it was sent back for: a loop that changes nothing fails, so a ruling is never shown as fixed without a change.
-  const checkpoint = { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true } };
+  const checkpoint = { gateFeedback: { at: nowIso(), rowIds: play.verifiedReportHash ? [] : play.gateFeedback?.rowIds ?? [], buildPending: true, loop: true, ...(firstStep ? { firstStep } : {}) } };
   const back = savePlay(f, { ...play, buildLoops: loops, stage: "build", ...checkpoint });
   return setStatus(f, back, "ready", `Back to Build: ${fixes.length} ${from} finding${fixes.length === 1 ? "" : "s"} to fix`);
 }
@@ -718,6 +721,25 @@ function openFindings(f: Factory, play: PlayState, raised: HumanFinding[]): Huma
   const under = underRuling(f, play);
   appendEvent(f, play, "note", { settled: { stage: play.stage, findings: covered.map((x) => ({ id: x.id, ruling: under.get(x.id)!.ruling.id })) } }, play.stage);
   return raised.filter((x) => !covered.includes(x));
+}
+
+/**
+ * The first step failed on every real record Verify ran, so nothing was tested and Build has something to answer
+ * (ORCHID-782). Null once this plan's Build has been sent it, or with no build loop left: the play goes on, and Gate B's
+ * first lines say so.
+ */
+function firstStepFinding(f: Factory, play: PlayState): { finding: string; note: string; plan: string } | null {
+  if (play.deliverable !== "workflow" || noBuildLoopLeft(f, play)) return null;
+  const dir = playDir(f, play);
+  const { stopped } = readJson(join(dir, "verification.json"), Verification);
+  if (!stopped?.first) return null;
+  const plan = sha256([readFileSync(join(dir, "plan.md"), "utf8")]);
+  if (play.firstStepSent === plan) return null;
+  return {
+    plan,
+    finding: `"${stopped.step}", the first step, failed on ${stopped.of === 1 ? "the only real record" : `every one of the ${stopped.of} real records`} Verify ran${stopped.error ? `: ${stopped.error}` : ""}. Nothing after it was tested`,
+    note: `If the step is wrong, fix it. If it is right for the client's own systems${f.config.clay === "twin" ? " and only simulated Clay can't run it" : ""}, change nothing for it: set "retestOnly" in build.json to the reason, in words a person at Gate B can read. Never bend a correct query or call so that a test gets past it. This is sent once: if the step still fails, Gate B says that nothing was tested on real records, with this error and your reason.`,
+  };
 }
 
 /** Stage-specific consequences of a valid stage result. */
@@ -757,11 +779,14 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
     play = ruled.play;
     const verdicts = readJson(join(dir, "verification.json"), Verification).verdicts;
-    const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
+    const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => ["passed", "step_tested"].includes(verdicts.find((x) => x.id === id)?.status ?? ""));
     const open = openFindings(f, play, ruled.open);
     if (open.length) return stopForRuling(f, play, open, confirm);
     const fixable = openFixable(f, play);
-    if (fixable.length) return loopToBuild(f, play, "verify", fixable);
+    // With or without other findings, Build hears of a first step no real record got past, once for each plan.
+    const firstStep = firstStepFinding(f, play);
+    if (firstStep) play = savePlay(f, { ...play, firstStepSent: firstStep.plan });
+    if (fixable.length || firstStep) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...fixable], firstStep?.note, Boolean(firstStep) && !fixable.length);
     play = confirm(play);
   }
   if (play.stage === "audit") {
@@ -1104,12 +1129,14 @@ function stageAddendum(f: Factory, play: PlayState): string {
     // A signal trigger's rows are the events the engine already added (made-events.ts); the agent adds the others.
     const signals = play.stage === "verify" && needsSignalEvents(f, play) ? (loadPrereqs(dir)?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name) : [];
     const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(testRowsFor(f, play).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
-    return rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
+    return (play.stage === "verify" ? confirmGuide(f, play) : "") + rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
   }
   if (play.stage === "document") {
     const tested = testedOnMade(f, play);
     const owed = owedTodos(f, play);
+    const confirmed = confirmedLines(f, play, { published: true });
     return [
+      confirmed.length ? `\n\n## What was confirmed\n\n${confirmed.map((l) => `- ${l}`).join("\n")}\n\nGreenware puts these lines at the top of deliverables/README.md itself. Don't write that section, and never say more than it does: a step test ran one step alone on made-up inputs, so it is never a test on real records.\n` : "",
       tested ? `\n\n## What this was tested on\n\nThis workflow was ${tested}.${tested.startsWith("not") ? "" : " Those events were made, not observed."} Put these words in deliverables/README.md exactly: "${tested}". Never call them real events.\n` : "",
       keptSignalsPrompt(f, play),
       owed.length ? `\n\n## Still open, for a person\n\n${owed.map((x) => `- \`${x.key}\`: ${x.what}. Until then: ${x.without}.`).join("\n")}\n\nGreenware adds these to the end of README.md itself, with their commands. Don't write that section, and never write that one of them is done.\n` : "",
@@ -1165,7 +1192,7 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
   const list = files.map((x) => `- trigger \`${x.trigger}\`: \`${x.file}\`, ${x.rows} row${x.rows === 1 ? "" : "s"}${x.from === "person" ? ` the person supplied (from \`${x.csv}\`)` : ""}`).join("\n");
   return `\n\n## Test rows\n\n${list}\n\n${stage === "build"
     ? "Greenware wrote these; ask nobody for a test file. They show the inputs the trigger must accept and where each row should end."
-    : "Load each file with `gw clay workflows test-data add <wf> --trigger <id> --rows <file>` and run its rows. Each label says where the row should end. Rows Greenware wrote are invented: they show what the draft does, and a verdict only they support is `unverified`, never `passed`."}\n`;
+    : "Load each file with `gw clay workflows test-data add <wf> --trigger <id> --rows <file>` and run its rows. Each label says where the row should end. Rows Greenware wrote are invented: run them last, after every real row has finished. They show what the draft does, and a verdict only they support is `unverified`, never `passed`."}\n`;
 }
 
 /**
@@ -1575,7 +1602,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
 
   // The role briefs record what they were written from, so a later change to an input shows them stale (ORCHID-279).
-  if (play.stage === "document") stampBriefs(f, play);
+  if (play.stage === "document") {
+    noteConfirmed(f, play);
+    stampBriefs(f, play);
+  }
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";

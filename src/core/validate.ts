@@ -58,7 +58,7 @@ function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: 
 /** A Fix list with nothing under it says there is nothing to fix, which verification.json confirms: no verdict failed. */
 function nothingToFix(dir: string): boolean {
   const verdicts = readOptionalJson(join(dir, "verification.json"))?.verdicts;
-  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
+  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "step_tested", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
 }
 
 function readOptionalJson(path: string): Record<string, unknown> | null {
@@ -795,7 +795,7 @@ function checkPlannedContract(dir: string, errors: string[]): void {
     }
     const id = typeof ids[Number(m[1])] === "string" ? (ids[Number(m[1])] as string) : `assertion ${Number(m[1]) + 1}`;
     errors.push(
-      `${e} (${id}). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
+      `${e} (${id}). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
     );
   }
 }

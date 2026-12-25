@@ -338,7 +338,7 @@ async function runTrial(t: {
         const mine = ran.filter((a) => a.stage === stage);
         const costs = results.filter((e) => e.stage === stage).map((e) => (e.data as { costUsd?: unknown }).costUsd).filter((c): c is number => typeof c === "number");
         const verification = stage === "verify" ? Verification.safeParse(readJsonOrNull(join(playDir(measuredF, ref), "verification.json"))) : undefined;
-        const count = (status: "passed" | "failed" | "unverified") => (verification?.success ? verification.data.verdicts.filter((v) => v.status === status).length : 0);
+        const count = (status: "passed" | "step_tested" | "failed" | "unverified") => (verification?.success ? verification.data.verdicts.filter((v) => v.status === status).length : 0);
         const plan = stage === "plan" ? planEstimate(measuredF, ref) : null;
         const built = stage === "build" ? creditEstimate(measuredF, ref) : null;
         return {
@@ -349,7 +349,7 @@ async function runTrial(t: {
           costUsd: costs.length ? round(costs.reduce((a, b) => a + b, 0), 6) : null,
           wallMs: mine.reduce((ms, a) => ms + Math.max(0, Date.parse(a.endedAt ?? a.startedAt) - Date.parse(a.startedAt)), 0),
           buildLoops: stage === "build" ? play.buildLoops - mark.buildLoops : null,
-          verdicts: verification?.success ? { passed: count("passed"), failed: count("failed"), unverified: count("unverified") } : null,
+          verdicts: verification?.success ? { passed: count("passed"), stepTested: count("step_tested"), failed: count("failed"), unverified: count("unverified") } : null,
           creditsPerRun: plan ? plan.perRun : built && built.source !== "plan" ? built.total : null,
           creditsPerMonth: plan ? plan.perMonth : null,
         };
@@ -414,7 +414,7 @@ function stageRows(settings: Factory, measured: StageId[], trials: BenchTrial[])
       costUsd: costs.length ? round(costs.reduce((a, b) => a + b, 0), 6) : null,
       wallMs: mine.reduce((n, s) => n + s.wallMs, 0),
       buildLoops: stage === "build" ? { total: loops.reduce((a, b) => a + b, 0), mean: mean(loops) } : null,
-      verdicts: stage === "verify" && verdicts.length ? { passed: sum(verdicts, "passed"), failed: sum(verdicts, "failed"), unverified: sum(verdicts, "unverified") } : null,
+      verdicts: stage === "verify" && verdicts.length ? { passed: sum(verdicts, "passed"), stepTested: sum(verdicts, "stepTested"), failed: sum(verdicts, "failed"), unverified: sum(verdicts, "unverified") } : null,
       credits:
         stage === "plan" || stage === "build"
           ? { meanPerRun: mean(mine.map((s) => s.creditsPerRun).filter((c): c is number => c !== null)), meanPerMonth: mean(mine.map((s) => s.creditsPerMonth).filter((c): c is number => c !== null)) }

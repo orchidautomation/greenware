@@ -28,6 +28,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/^if they have one: /, "if you have one: "],
   [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
   [/^first tell the user what still needs them, because /, "first, what still needs you, because "],
+  [/Gate B is the user's decision \((.*?)\): tell them first, word for word: "(.*?)" Then show them the engine's verdicts/, "$2 Gate B is your decision ($1): review the engine's verdicts"],
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
   [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
   [/^only if the user says to publish without /, "only to publish without "],

@@ -126,8 +126,9 @@ The pattern is the same each time: find a question the play's own output can't a
 Gate A won't approve a plan whose holdout file is missing (`gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`) unless you waive it with a reason: `--waive-gold "<reason>"`. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
 
 ```text
-acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin25
-  · 1 assertion unverified
+acme/lookalikes-01 is at Gate B: 1 of 4 checks was confirmed on real records, 2 by reading the
+workflow, 1 not confirmed.
+  · approve publishing wf_twin1 at snapshot snap_twin25
   · holdout A2 waived at Gate A
   · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
 ```

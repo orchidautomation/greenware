@@ -56,9 +56,9 @@ function contractChecklist(f: Factory, play: PlayState): DetailLine[] {
   if (!existsSync(p)) return [];
   try {
     const c = Contract.parse(JSON.parse(readFileSync(p, "utf8")));
-    const mark = { pending: "·", claimed: "·", passed: "✓", failed: "✗", unverified: "?" } as const;
-    const tone = { pending: "dim", claimed: "dim", passed: "good", failed: "bad", unverified: "warn" } as const;
-    const done = c.assertions.filter((a) => a.status === "passed" || a.status === "failed" || a.status === "unverified").length;
+    const mark = { pending: "·", claimed: "·", passed: "✓", step_tested: "◇", failed: "✗", unverified: "?" } as const;
+    const tone = { pending: "dim", claimed: "dim", passed: "good", step_tested: "warn", failed: "bad", unverified: "warn" } as const;
+    const done = c.assertions.filter((a) => a.status !== "pending" && a.status !== "claimed").length;
     return [
       { text: `Checks ${done} of ${c.assertions.length} decided`, tone: "heading" },
       ...c.assertions.map((a): DetailLine => ({ text: `${mark[a.status]} ${a.id} ${a.statement}`, tone: tone[a.status] })),

@@ -659,10 +659,42 @@ verification.json: A1 passes without rows, but Verify ran no successful `workflo
 On a play whose triggers cannot supply real rows on their own (dataset-less triggers or manual routines), Verify may pass an assertion without test rows only when the assertion's contract `tool` is a node test, a code test, or (for `deterministic` assertions) a graph check, **and** the Clay ledger records a successful matching call on this draft after the latest snapshot or gate feedback:
 
 - Graph check (`deterministic` only): `gw clay workflows graph get <wf> --mode full` or `gw clay workflows nodes get <wf> <nodeId>`.
-- Node test: `gw clay workflows nodes test <wf> <nodeId> …`.
-- Code test: `gw clay workflows code test …`.
+- Node test: `gw clay workflows nodes test <wf> <nodeId> …`. It is recorded as `step_tested`, never as a pass on real records.
+- Code test: `gw clay workflows code test …`. Recorded as `step_tested` too.
+
+In every other play, a graph check still passes on the graph alone, and a node test can confirm a `deterministic` assertion about how a code or conditional step decides ([step tests](/guides/running-plays#what-each-check-was-confirmed-by)).
 
 Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise). When the contract names the plan's trigger, leave `nodeId` out: rows count when they came in through that trigger.
+
+### Verify fails: "can't rest on a step test"
+
+```txt
+verification.json: A3 can't rest on a step test: it says who is included or left out, which only a real record shows. Pass it on 3 real rows, or mark it unverified
+```
+
+A step test runs one step alone, on made-up inputs. It counts only for a `deterministic` assertion whose contract `tool` is `gw clay workflows nodes test` and whose `pathNode` is a code or conditional step, and never for a claim about who is included or left out, or where something is written or sent. Verify retries once with this error. You have nothing to do unless it lands in `manual`: then run `gw retry <client>/<play>`. To have such a check confirmed, Verify needs real records that get through that step.
+
+### Gate B: "Nothing was confirmed on real records"
+
+```txt
+Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
+It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right for Salesforce; simulated Clay can't read it.
+```
+
+The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. You decide:
+
+- **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment "<what you fixed>"`. When the step itself is wrong, use `--to build`.
+- **Publish anyway.** `gw approve <client>/<play> --gate B --accept-unverified "<your reason>"`. Your reason stays on record, and `deliverables/README.md` opens with the same line.
+
+A play that reached Gate B under an older Greenware shows the line too, worked out from its files. It can't name the step that stopped the records, because older versions didn't record it, so it quotes what Verify wrote.
+
+### "Back to Build": the first step failed on every real record
+
+```txt
+"Find recent wins", the first step, failed on every one of the 3 real records Verify ran: SOQL query can't be read near ":45 LIMIT 200". Nothing after it was tested
+```
+
+A record whose run stops at the first step wasn't tested, so Greenware doesn't count it. It sends Build this error once for each plan. Build fixes the step, or, when the step is right and only the test can't run it, says why in `build.json` `retestOnly`. If the step still fails, the play goes on, and Gate B says so with Build's reason. The step doesn't have to be the first box in the graph: steps that only hand on fixed values (a merge step, the play's settings) don't count.
 
 ### Plan fails on golden records: "can't hold record test samples"
 
@@ -680,7 +712,7 @@ If it still fails, the play stops in `manual`: reject the plan with one of those
 ### A stage fails: "written by this stage: fix it, every reader parses it with this schema"
 
 ```txt
-contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending. Gate A asks the person for its records or a waiver itself (written by this stage: fix it, every reader parses it with this schema)
+contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified". An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending. Gate A asks the person for its records or a waiver itself (written by this stage: fix it, every reader parses it with this schema)
 ```
 
 At the end of every stage, Greenware parses each shared artifact the stage created or changed (`breakdown.json`, `questions.json`, `requirements.json`, `contract.json`, `prereqs.json`, `build.json`, `verification.json`, `audit.json`) with the schema its readers use, whichever stage owns the file. A file that doesn't parse makes the attempt `flawed`: the stage retries once with this error, and the retry is judged on that file even if it leaves it untouched. If the retry fails too, the play stops in `manual`. The message names the file, the field and, where one is known, the fix. The `waived` status above is the common one: a waiver is a Gate A decision (`gw approve <play> --gate A --waive-gold "<reason>"`), never a value in `contract.json`.
@@ -899,7 +931,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 ### Plan fails: "contract.json: assertions.N.status: Invalid option"
 
 ```txt
-contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
+contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
 The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold "<reason>"`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
@@ -1553,7 +1585,7 @@ A play planned by an older gw can be stopped by this at Gate A or later, because
 
 ### Build stops with "No Clay changes since the last rejection"
 
-After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
+After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. The same holds when Greenware itself sent Build [a first step that failed on every real record](#back-to-build-the-first-step-failed-on-every-real-record): Build changes the step, or says why it is right in `build.json` `retestOnly`. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
 
 ### Verify fails with "Gate feedback requires a fresh test run on row …"
 
@@ -1780,6 +1812,10 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 ### "Gate B: A2 is a holdout that was waived at Gate A and didn't pass"
 
 Any holdout that did not verify (whether waived at Gate A or left unverified by thin gold) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
+
+### "Gate B: nothing was confirmed on a record: A1, A3 are confirmed only by step tests on made-up inputs"
+
+Every check that was confirmed was confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified "<reason>"`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes and asked for no reason.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 

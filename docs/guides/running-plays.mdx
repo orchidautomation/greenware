@@ -353,7 +353,8 @@ The events are for the people the signal watches now. When its audience, that au
 These events are made, not observed. They can pass an assertion, but they never count as real records, and Gate B and the play's `README.md` say so in the same words:
 
 ```txt
-  Verification (verification.json): 4 passed · 0 failed · 1 unverified · 0 real records tested
+  Verification (verification.json): 0 of 5 checks confirmed on real records, 4 on events Greenware
+  made, 1 not confirmed · 0 real records tested
   tested on 3 events Greenware made from real records. They show what the workflow does with such an
   event; nobody observed one. They aren't counted as real records.
 ```
@@ -472,7 +473,8 @@ The second command is for a play already at Gate B: it runs Verify again.
 Gate B then names the rows that came from you:
 
 ```txt
-  Verification (verification.json): 4 passed · 0 failed · 1 unverified · 3 real records tested
+  Verification (verification.json): 4 of 5 checks confirmed on real records, 1 not confirmed · 3 real
+  records tested
   3 tested rows are signal events a person added (Clay lists them as manual): wfts_twin26,
   wfts_twin27, wfts_twin28
 ```
@@ -823,7 +825,7 @@ gw reject acme/lookalikes-01 --gate A --comment "Plan limit: cap 25 -> 10" --app
 ## Build, Verify, Audit
 
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, compares the draft with the graph Gate A approved (plan.md's `## Graph` table), fails on an unrecorded structural difference or a contract `pathNode` the draft lacks, and records the exact snapshot under review (`snapshot.json`). A difference Build means to keep goes in `build.json` `planDeltas` with a reason, and Gate B shows it beside the graph.
-- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, tests one row first, then as many as the measured cost says fit under the play's one credit limit (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, failed or unverified.
+- **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, tests one row first, then as many as the measured cost says fit under the play's one credit limit (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, step-tested, failed or unverified ([what each check was confirmed by](#what-each-check-was-confirmed-by)). Real records run first, and the rows Greenware invents run last. When the first step fails on every real record, none of them counts as tested, and Build is sent the error once.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
 A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, the play goes to Gate B. The draft Verify and Audit saw keeps its test values: if the plan has a `golive.md`, Build builds every value it names with the tested value, and the engine fails a Build that already holds a go-live value. Go-live edits are Publish's to apply, after you approve Gate B. A function behind a client write switch (see [Functions that write to a system of record](/guides/onboarding#functions-that-write-to-a-system-of-record)) is tested in dry run only; turning its writes on is one of those `golive.md` edits, and its first bounded live run, a few named records after Publish, is yours.
@@ -833,9 +835,41 @@ A stage reads the newest five files in `feedback/` (by modification time), and a
 ## Gate B
 
 ```txt
-acme/lookalikes-01  Gate B · gate · Gate B: approve publishing wf_twin1 at snapshot snap_twin17 · 1 assertion unverified
-next: Review plays/acme/lookalikes-01/verification.md, then: gw approve acme/lookalikes-01 --gate B --ack-no-standards
+acme/lookalikes-01 is at Gate B: 1 of 4 checks was confirmed on real records, 2 by reading the workflow,
+1 not confirmed.
+  · approve publishing wf_twin1 at snapshot snap_twin27
+  · holdout A2 waived at Gate A
+  · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
 ```
+
+### What each check was confirmed by
+
+Gate B's first line says how many of the contract's checks were confirmed on real records. The same line opens `gw show`, the board's Now and Review tabs, what the maestro tells you, and the finished `README.md`. Everything else is counted apart, out of the same total:
+
+| Words | What it means |
+| --- | --- |
+| on real records | enough of the client's real records went through the step the check names |
+| on real records but resting on something simulated Clay assumed | the same, but simulated Clay had to assume something on the way, such as how a blank ID is treated. The assumption is printed under the check |
+| on events Greenware made | the check passed on a [signal event](#real-events-for-a-signal-trigger) Greenware made |
+| by step tests on made-up inputs | one code or conditional step was tested alone. It shows how that step decides, never that a record gets there |
+| by reading the workflow | the draft itself shows it, like the order of two steps |
+| not confirmed, failed | nothing showed it, or it didn't hold |
+
+When nothing was confirmed on real records, that is the first thing you read, then what stopped it and what publishing turns on:
+
+```txt
+Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
+Of the 10 checks: 4 by step tests on made-up inputs, 2 by reading the workflow, 4 not confirmed.
+It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query
+can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right
+for Salesforce; simulated Clay can't read it.
+Publishing turns on its trigger (audience_scheduled on closed-won-45d (seg_1), every 1 week) and changes node
+"Live run?" rulesConditionalConfig.rules.0.condition.items.0.value: "off" → "live".
+```
+
+A play whose only confirmations are step tests needs `--accept-unverified "<reason>"`, like one with too many unverified checks. What to do next is in [troubleshooting](/reference/troubleshooting#gate-b-nothing-was-confirmed-on-real-records).
+
+### Review and approve
 
 `gw show acme/lookalikes-01` prints each assertion's verdict, evidence and rows from the engine's records (`verification.json`, `contract.json`), the audit from `audit.json`, the planned-vs-built graph diff Build recorded (a heading saying whether the draft builds the approved graph, then each difference it kept with its reason), the measured data and action credits per run, what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), what runs you started yourself cost, on a line of their own because the limit leaves them out (`not counted: 600 credits in 1 other run of this workflow that no test call of the play started`), and any line where `verification.md` or `audit.md` says something else. Read those first, then the agents' write-ups in `verification.md` and `audit.md`. The board's `a` key opens the same review and asks you to type `approve`; one key never approves. Then approve publishing that exact snapshot:
 
@@ -1089,8 +1123,9 @@ Build fixed F1, and Verify and Audit ran again. The second Audit raised nothing,
 ```
 $ gw accept acme/lookalikes-01 --comment "Data credits only is fine here; the sender is Sam"
 ✓ Recorded your ruling on acme/lookalikes-01: accepted F2, F3 as they are
-acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin32
-  · 1 assertion unverified
+acme/lookalikes-01 is at Gate B: 1 of 4 checks was confirmed on real records, 2 by reading the workflow,
+1 not confirmed.
+  · approve publishing wf_twin1 at snapshot snap_twin32
   · holdout A2 waived at Gate A
   · --accept-unverified "<reason>" required
   · 2 findings accepted by a person
@@ -1224,7 +1259,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
 | Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
-| Gate B | the verdicts, the unverified count, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
+| Gate B | how many checks were confirmed on real records and what the others rest on, the verdicts, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |
 | Stopped by a person (`gw stop`) | who stopped it and why, and the play that's running when there is one; `next: gw retry <ref>`. Every other tab of a stopped play starts with the same lines, so a stopped play under the cursor never makes a busy board look idle | red |
 | Done | what was published (workflow and snapshot), where the docs are, and anything the last `gw check` found (broken, off, drift, spend, quiet) or stale briefs, each with its command | green |

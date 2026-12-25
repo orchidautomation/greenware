@@ -1,6 +1,7 @@
 import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
+import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
@@ -409,7 +410,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
-    const play = loadPlay(f, ref);
+    const play = playNow(f, loadPlay(f, ref));
     const open = openQuestions(loadQuestions(f, play)).length;
     tellMaestro(play, open);
     const priced = creditEstimate(f, play);
