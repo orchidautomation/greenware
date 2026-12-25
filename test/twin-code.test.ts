@@ -109,6 +109,31 @@ test("each call starts fresh, one that kills the interpreter fails alone, and no
   expect(mine.filter((f) => folders().includes(f))).toEqual([]);
 });
 
+/** Stops this test's own interpreter for 1.5 seconds while it runs, as a machine with too much to do would. */
+const STALL = `kids() { for p in $(pgrep -P "$1"); do echo "$p"; kids "$p"; done; }
+for i in $(seq 400); do for p in $(kids "$1"); do case "$(cat /proc/$p/comm 2>/dev/null)" in python3*) sleep 0.2; kill -STOP "$p"; sleep 1.5; kill -CONT "$p"; exit;; esac; done; done`;
+
+test.if(process.platform === "linux")("a call is limited by the time it runs or sleeps, not by how long a busy machine kept it waiting", () => {
+  t = tempFactory();
+  const run = (budget: { spent: number; wall?: number }, ...lines: string[]) => runHandlers({ root: t.f.root, budget, calls: [{ inputs: {} }], code: body(...lines) })[0]!;
+  const helper = Bun.spawn(["bash", "-c", STALL, "stall", String(process.pid)], { stdout: "ignore", stderr: "ignore" });
+  const budget: { spent: number; wall?: number } = { spent: 0 };
+  try {
+    const waited = run(budget, "import time", "start = time.process_time()", "while time.process_time() - start < 0.6: pass", "return {}");
+    expect(waited).toMatchObject({ ok: true });
+    expect(waited.ms).toBeGreaterThan(1500);
+  } finally {
+    helper.kill();
+  }
+  // Nor does the wait use up what one call may spend on code.
+  expect(budget.spent).toBeLessThan(1000);
+  expect(budget.wall).toBeGreaterThan(1500);
+  expect(run({ spent: 0 }, "import time", "time.sleep(1.3)", "return {}")).toMatchObject({ ok: false, error: "TimeoutError: the code ran longer than 1 second" });
+  expect(run({ spent: 0 }, "import time", "time.sleep(0.2)", "return {}")).toMatchObject({ ok: true });
+  expect(() => run({ spent: 15_000 }, "return {}")).toThrow("more than 15 seconds of code in one call");
+  expect(() => run({ spent: 0, wall: 40_000 }, "return {}")).toThrow("more than 40 seconds of waiting for code in one call");
+});
+
 /** Makes the factory live on disk, as a real client's is. */
 function goLive() {
   const path = join(t.f.root, "factory.yaml");
