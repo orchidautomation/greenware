@@ -1,11 +1,12 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
-import { appendJsonl, FactoryError } from "./fsutil.ts";
+import { appendJsonl, FactoryError, readFile } from "./fsutil.ts";
 import { hostName, pidAlive, sameProcess } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import { parseRef, playDir } from "./play.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
  * The client's Clay ledger (clients/<id>/ledger.jsonl). clayx writes the call lines; only `gw client resolve-call`
@@ -117,7 +118,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
-  for (const line of existsSync(path) ? readFileSync(path, "utf8").split("\n") : []) {
+  for (const line of existsSync(path) ? readFile(path).split("\n") : []) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {
@@ -165,8 +166,9 @@ export function resolveInterruptedCall(
   clientId: string,
   callId: string,
   outcome: ResolutionOutcome,
-  o: { by: string; note?: string; now?: number },
+  o: { by: string; note?: string; now?: number; vouched?: Vouched },
 ): ResolvedCall {
+  refuseSecrets(o.note, "--note", o.vouched);
   const now = o.now ?? Date.now();
   const ledger = readLedger(f, clientId, now);
   const done = ledger.resolved.find((c) => c.callId === callId);

@@ -2,8 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
-import { inspectRun, type RunInspection } from "../core/lease.ts";
+import { inspectRun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
+import type { PlayDamage } from "../core/gate-replan.ts";
+import { inOnePass, isHeld } from "../core/hold.ts";
+import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
@@ -39,6 +42,8 @@ export interface BoardModel {
   creditsEstimatedPerRun: number;
   /** A fan-out play with nothing measured is in the sum: its estimate is a per-item floor, so the total is "at least". */
   creditsAtLeast: boolean;
+  /** Plays a file keeps gw from showing. They have no row: the board names them, and gw doctor says what to do. */
+  damaged: PlayDamage[];
 }
 
 function waitingSince(f: Factory, play: PlayState, dead: boolean): string | null {
@@ -67,12 +72,13 @@ export function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRo
 }
 
 /** The board's totals over its rows. */
-export function boardModel(rows: BoardRow[], questions: number): BoardModel {
+export function boardModel(rows: BoardRow[], questions: number, damaged: PlayDamage[] = []): BoardModel {
   const by = (...statuses: string[]) => rows.filter((r) => !r.dead && statuses.includes(r.play.status)).length;
   const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
   const sum = (of: (c: NonNullable<BoardRow["credits"]>) => number) => Math.round(rows.reduce((n, r) => n + (r.credits ? of(r.credits) : 0), 0) * 10) / 10;
   return {
     rows,
+    damaged,
     counts: { running: by("running", "ready"), questions, gates: by("gate"), stopped: by("manual", "blocked", "stopped") + rows.filter((r) => r.dead).length, done: by("done") },
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
     creditsSpent: sum((c) => c.spent),
@@ -86,8 +92,10 @@ export function boardModel(rows: BoardRow[], questions: number): BoardModel {
  * `gw status` orders them: what needs a person first.
  */
 export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
-  const rows = boardOrder(listPlays(f, client), f).map((play) => boardRow(f, play, now));
-  return boardModel(rows, rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0));
+  const damaged = damagedPlays(f, client);
+  const bad = new Set(damaged.map((d) => d.ref));
+  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f).map((play) => boardRow(f, play, now));
+  return boardModel(rows, rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0), damaged);
 }
 
 /**
@@ -313,9 +321,12 @@ export const PRIORITY_WORDS: Record<Question["priority"], string> = {
 };
 
 export function inboxItems(f: Factory, client?: string): InboxItem[] {
-  return listPlays(f, client)
-    .filter((p) => p.status === "waiting_human")
-    .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question })));
+  // The board asks every second, so each play is read once, not once for every held one. A held play has no questions yet.
+  return inOnePass(f, () =>
+    listPlays(f, client)
+      .filter((p) => p.status === "waiting_human" && !isHeld(p) && !playDamage(f, p))
+      .flatMap((p) => openQuestions(loadQuestions(f, p)).map((question) => ({ ref: refString(p), play: p, question }))),
+  );
 }
 
 export function gateItems(f: Factory): BoardRow[] {

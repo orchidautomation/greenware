@@ -10,6 +10,7 @@ import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededEr
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
+import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, loadReading, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { FactoryError } from "../core/fsutil.ts";
@@ -441,6 +442,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
           driverError = e instanceof Error ? e : new Error(String(e));
           appendEvent(f, ref, "note", { driver: "stopped", error: driverError.message.slice(0, 2000), stack: driverError.stack?.slice(0, 4000) ?? null });
         })
+        .then(() => tellAboutWait(f, ref))
         .finally(() => {
           advancing = null;
           again = true;

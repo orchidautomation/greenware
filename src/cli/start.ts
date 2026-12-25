@@ -243,7 +243,12 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       for (const s of proposed) log(`   · ${s}`);
       log(dim("  (confirm) marks an inference; change any later with gw client standard."));
       if (await yes("  Accept them?")) {
-        acceptProposedStandards(f, cid);
+        try {
+          acceptProposedStandards(f, cid);
+        } catch (e) {
+          log(failed((e as Error).message.split("\nnext: ")[0]!));
+          return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
+        }
         log(done("Standards accepted"));
       } else return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
     }

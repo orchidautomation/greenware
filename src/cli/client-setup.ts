@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { functionsProposalBase } from "../core/functions.ts";
 import { sha256 } from "../core/fsutil.ts";
-import { ProposedStandards } from "../core/standards.ts";
+import { ProposedStandards, shownRule } from "../core/standards.ts";
 import { resolveFieldProposal } from "../core/fields.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { contextProposalBase, loginWorkspaces, onboardClient, pinWorkspace, recordContextBaseline, type SignedInWorkspace, workspaceMismatch, workspaceRefusal } from "../core/onboard.ts";
@@ -247,7 +247,7 @@ export function proposedStandards(f: Factory, id: string): string[] {
   const p = join(clientDir(f, id), "standards.proposed.json");
   if (!existsSync(p)) return [];
   try {
-    return ProposedStandards.parse(JSON.parse(readFileSync(p, "utf8"))).standards.map((s) => `${s.key}: ${s.rule}`);
+    return ProposedStandards.parse(JSON.parse(readFileSync(p, "utf8"))).standards.map((s) => `${s.key}: ${shownRule(s.rule)}`);
   } catch {
     return [];
   }

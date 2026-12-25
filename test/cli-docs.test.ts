@@ -283,5 +283,7 @@ test("every troubleshooting anchor the error docs map names is a real heading", 
   expect(docsFor(`Everything after the # would be lost, so nothing was done: "x".`, "usage")).toBe(`${DOCS_BASE}#everything-after-the--would-be-lost-so-nothing-was-done`);
   expect(anchors.has("everything-after-the--would-be-lost-so-nothing-was-done")).toBe(true);
   expect(anchors.has("a-mistyped-command-or-flag")).toBe(true);
+  expect(docsFor("No gw command removes a client. Taking one out …", "usage")).toBe(`${DOCS_BASE}#no-gw-command-removes-a-client`);
+  expect(anchors.has("no-gw-command-removes-a-client")).toBe(true);
   expect(docsFor("something with no entry")).toBe(DOCS_BASE);
 });

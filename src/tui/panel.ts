@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
-import { damageFrom } from "../core/gate-replan.ts";
+import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { gateHash } from "../core/gates.ts";
 import { type InboxItem as StoppedItem, playItems } from "../core/inbox.ts";
 import { activeAck, loadAcks } from "../core/inbox-acks.ts";
@@ -48,6 +48,12 @@ function unreadableFile(f: Factory, ref: PlayRef): string | undefined {
 function cantRead(f: Factory, ref: PlayRef, e: unknown): string {
   const { file, problem } = damageFrom(f, ref, e);
   return `Can't read ${file ?? unreadableFile(f, ref) ?? `a file of ${refString(ref)} (${problem})`}. next: gw doctor`;
+}
+
+/** "Can't read plays/acme/p-02/plan.md. ", for the damaged plays (no row on the board) whose file can be named, or "". */
+export function damagedFiles(f: Factory, damaged: PlayDamage[]): string {
+  const files = damaged.slice(0, 3).flatMap((d) => d.file ?? unreadableFile(f, d) ?? []);
+  return files.length ? `Can't read ${files.join(", ")}. ` : "";
 }
 
 /** Which version of a play's review is on disk (its gate's hash), or why it can't be shown. One of the two is "". */
@@ -98,7 +104,7 @@ export function readBoard(f: Factory, client: string | undefined, was: BoardMode
         return { ref: refString(play), play, dead, cells: stageCells(play, dead), waitingMin: old?.play.status === play.status ? old.waitingMin : null, credits: old?.credits ?? null };
       }
     });
-    return { model: boardModel(rows, readInbox(f, client).length), unread: unread || `Can't read everything: ${(e as Error).message.split("\n")[0]}. next: gw doctor` };
+    return { model: boardModel(rows, readInbox(f, client).length, was.damaged), unread: unread || `Can't read everything: ${(e as Error).message.split("\n")[0]}. next: gw doctor` };
   }
 }
 
