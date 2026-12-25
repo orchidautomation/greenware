@@ -430,6 +430,24 @@ test("SOQL answers what a routing play needs, reads names in any case, and refus
     [`SELECT Id, Owner.Name FROM Opportunity WHERE IsWon = true AND Amount = 48000`, 1],
     ["SELECT Id FROM Lead WHERE Company LIKE 'Fernwood%' AND IsConverted = false AND Email = null", 1],
   ];
+  // One level of IN (SELECT …), by the reference's own rules: every won deal here is on Northwind or Globex.
+  const won = "(SELECT AccountId FROM Opportunity WHERE IsWon = true)";
+  const held = (where: string) => query(`SELECT Id, Name FROM Account WHERE Name IN ('Northwind', 'Globex', 'Harbor Goods') AND ${where}`).result?.records.map((r: Json) => r.Name) ?? [];
+  const customers = query("SELECT Account.Name FROM Opportunity WHERE IsWon = true").result.records.map((r: Json) => r.Account.Name) as string[];
+  const three = ["Northwind", "Globex", "Harbor Goods"];
+  expect([held(`Id IN ${won}`), held(`Id NOT IN ${won}`)]).toEqual([three.filter((x) => customers.includes(x)), three.filter((x) => !customers.includes(x))]);
+  expect(held(`Id NOT IN ${won}`)).toContain("Harbor Goods");
+  expect([held(`Id IN (SELECT AccountId FROM Opportunity WHERE Amount < 0)`), held(`Id NOT IN (SELECT AccountId FROM Opportunity WHERE Amount < 0)`)]).toEqual([[], three]);
+  expect(query("SELECT Id FROM Task WHERE WhoId IN (SELECT Id FROM Lead WHERE Company = 'Tidewater')").result.totalSize).toBe(1);
+  // A blank on either side: what the reference doesn't settle is said, and only where a record turns on it.
+  const noa = "SELECT Id FROM Contact WHERE Email = 'noa@solo.example' AND AccountId";
+  expect(query(`${noa} IN ${won}`)).toMatchObject({ status: "completed", result: null });
+  const kept = query(`${noa} NOT IN ${won}`);
+  expect([kept.result.totalSize, kept.output.simulatorAssumption]).toEqual([1, expect.stringContaining("ASSUMED: AccountId NOT IN (SELECT …) keeps a record with no AccountId")]);
+  expect(query(`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Contact)`).output.simulatorAssumption).toContain("ASSUMED: a blank AccountId on Contact leaves nothing out of Id NOT IN (SELECT …)");
+  expect(query(`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Contact WHERE AccountId != null)`).output.simulatorAssumption).not.toContain("ASSUMED: ");
+  // A date literal inside says what it assumed too.
+  expect(query("SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE CloseDate = LAST_N_DAYS:3)").output.simulatorAssumption).toContain("LAST_N_DAYS is worked out in UTC");
   for (const [soql, count] of good) {
     const got = query(soql);
     expect([soql, got.error, got.result?.totalSize]).toEqual([soql, "", count]);
@@ -442,10 +460,30 @@ test("SOQL answers what a routing play needs, reads names in any case, and refus
     ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "INVALID_FIELD: Status holds text"],
     ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "does not model OwnerId = '', an ID that is empty"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
     ["SELECT Id FROM User WHERE IsActive = 'true'", "IsActive holds true or false, and the query compares it with the text 'true'"],
+    // What a subquery asks for that isn't held here is named, and what Salesforce refuses in one is refused.
+    ["SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Case)", 'does not model the Salesforce object "Case"'], ["SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE Tier__c = 'A')", "does not model the field Tier__c on Opportunity"],
+    ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Opportunity GROUP BY AccountId)", "does not model GROUP BY"], ["SELECT Id, (SELECT Id FROM Contacts) FROM Account", "does not model a subquery in SELECT"], ["SELECT Id FROM Account WHERE NOT Id IN (SELECT AccountId FROM Contact)", "to write as NOT IN (SELECT …)"],
+    ["SELECT Id FROM Lead WHERE Id NOT IN (SELECT WhoId FROM Task)", "MALFORMED_QUERY: a subquery in WHERE can't read Task"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Email LIKE '%%')", "matches every record"],
+    // A query that isn't one, or has something around it.
+    [" ", "MALFORMED_QUERY: the query is empty"], ['"SELECT Id FROM Account"', 'MALFORMED_QUERY: the query starts with "\\"SELECT Id FROM Account\\"", where SELECT belongs'], ["FIND {Acme} IN ALL FIELDS RETURNING Account(Id)", 'MALFORMED_QUERY: the query starts with "FIND {Acme}'],
+    ...["'SELECT Id FROM Account'", "```sql\nSELECT Id FROM Account\n```", "(SELECT Id FROM Account)", "-- all\nSELECT Id FROM Account", "FROM Account", ";", "UPDATE Account SET Name = 'x'"].map((q) => [q, "where SELECT belongs"] as const),
     // Names every JavaScript object has are no Salesforce name.
     ["SELECT constructor.name FROM Account", "does not model constructor.name"], ["SELECT __proto__.Id FROM Account", "does not model __proto__.Id"], ["SELECT Id, __proto__ FROM Account", "does not model the field __proto__"],
     ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "\"constructor\" is not in quotes"],
   ] as const) expect([soql, query(soql)]).toEqual([soql, expect.objectContaining({ status: "failed", error: expect.stringContaining(why) })]);
+});
+
+test("an object bound where an action takes one value fails the step, and says which input", () => {
+  const record = { Email: "ada@northwind.example" };
+  const odd = { toString: 1 };
+  for (const [key, values, input] of [
+    ["salesforce-lookup-via-soql", { soql_query: record }, "soql_query"], ["salesforce-lookup-via-soql", { soql_query: odd }, "soql_query"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": odd }, "dynamicFields|Email"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": [record] }, "dynamicFields|Email"],
+    ["create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": odd }, "object_fields|OwnerId"], ["update-object", { object_type: "Task", recordId: odd, "object_fields|Subject": "Call" }, "recordId"],
+    ["hubspot-find-owner", { email: odd }, "email"], ["hubspot-lookup-object", { objectTypeId: "0-2", "fields|domain": odd }, "fields|domain"], ["hubspot-create-object", { objectTypeId: "0-27", "fields|hs_task_subject": "Call", "fields|hubspot_owner_id": odd }, "fields|hubspot_owner_id"],
+    ["slack-lookup-user-by-email", { email: odd }, "email"], ["slack-send-message-to-dm", { recipientType: "email", recipient: odd, summary: "hi" }, "recipient"], ["slack-send-message-to-dm", { recipientType: "email", recipient: "riley.novak@demo.example", summary: odd }, "summary"],
+  ] as const) expect([key, input, one(key, values)]).toEqual([key, input, expect.objectContaining({ status: "failed", error: expect.stringContaining(`${input} is given `) })]);
+  // A written field that isn't an ID may hold anything.
+  expect(one("create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": OWNER_ID, "object_fields|Description": record }).status).toBe("completed");
 });
 
 test("a write that would go wrong in the real tool fails here, by name", () => {

@@ -226,8 +226,29 @@ test("the CRM answers what a Salesforce query may ask: record types, order, date
     expect(ids("SELECT Id FROM Contact WHERE Account.Owner.IsActive = false AND Account.OwnerId != null").length).toBeGreaterThan(100);
     const [one, two] = left as [string, string];
     same(`SELECT Id FROM Account WHERE Owner.IsActive = false AND OwnerId != null AND Id NOT IN ('${one}', '${two}')`, left.slice(2));
-    // No workspace works out a subquery: the step says that, and that real Clay may.
-    expect(run("SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE IsWon = true)").error).toMatch(/^Simulated Clay does not model a subquery in NOT IN in a SOQL query\. That says nothing about real Clay/);
+    // Leaving out customers in one query. Some won deals are on no account, and that leaves nothing out.
+    const crm = realisticWorld().crm!;
+    const [accounts, opportunities, contacts] = [crm.Account!(), crm.Opportunity!(), crm.Contact!()];
+    const customers = new Set(opportunities.filter((o) => o.IsWon).map((o) => o.AccountId));
+    const [all, sure] = ["", "AccountId != null AND "].map((x) => `(SELECT AccountId FROM Opportunity WHERE ${x}IsWon = true)`) as [string, string];
+    expect(customers.has(null)).toBe(true);
+    for (const inside of [all, sure]) {
+      same(`SELECT Id FROM Account WHERE Id IN ${inside}`, accounts.filter((a) => customers.has(a.Id!)).map((a) => String(a.Id)));
+      same(`SELECT Id FROM Account WHERE Id NOT IN ${inside}`, accounts.filter((a) => !customers.has(a.Id!)).map((a) => String(a.Id)));
+    }
+    const note = (query: string) => run(query).assumed ?? "";
+    expect(note(`SELECT Id FROM Account WHERE Id NOT IN ${all}`)).toContain("a blank AccountId on Opportunity leaves nothing out");
+    for (const query of [`SELECT Id FROM Account WHERE Id NOT IN ${sure}`, `SELECT Id FROM Account WHERE Id IN ${all}`]) expect([query, note(query)]).toEqual([query, expect.not.stringContaining("ASSUMED: ")]);
+    const open = new Set(opportunities.filter((o) => !o.IsClosed).map((o) => o.AccountId));
+    same(`SELECT Id FROM Contact WHERE AccountId NOT IN ${sure} AND AccountId IN (SELECT AccountId FROM Opportunity WHERE IsClosed = false)`, contacts.filter((c) => !customers.has(c.AccountId!) && open.has(c.AccountId!)).map((c) => String(c.Id)));
+    // Each account is looked up once, so sorting every contact by one is quick.
+    const began = performance.now();
+    const names = new Map(accounts.map((a) => [a.Id, String(a.Name).toUpperCase()]));
+    const sorted = (run("SELECT Id, AccountId, Account.Name FROM Contact ORDER BY Account.Name").result as { records: { AccountId: string }[] }).records.map((c) => names.get(c.AccountId)!);
+    expect(performance.now() - began).toBeLessThan(1_000);
+    expect([sorted.length, sorted]).toEqual([contacts.length, [...sorted].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))]);
+    // Letter case doesn't matter in an ID of 18 characters, which every one here is.
+    expect(Object.values(crm).flatMap((rows) => rows()).filter((r) => String(r.Id).length !== 18)).toEqual([]);
   } finally {
     leave();
   }

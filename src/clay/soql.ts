@@ -128,7 +128,8 @@ const CLOSING: Record<string, RegExp> = { '"': /"/, "\u201C": /[\u201D"]/, "\u20
 export function parseSoql(query: string, { plan = false } = {}): SoqlQuery {
   const r = new Reader(query, plan);
   // select
-  if (query.length > 100_000) r.errors.push(syntax("the query is longer than the 100,000 characters Salesforce takes"));
+  if (!query.trim()) r.errors.push(syntax("the query is empty", "check for the value it is built from before the lookup"));
+  else if (query.length > 100_000) r.errors.push(syntax("the query is longer than the 100,000 characters Salesforce takes"));
   else r.read();
   return r.root;
 }
@@ -174,8 +175,10 @@ class Reader {
       this.select(this.root);
       if (this.left) this.unexpected();
     } catch (e) {
-      if (!(e instanceof TooDeep)) throw e;
-      this.unsure(`brackets nested more than ${DEEPEST} deep`);
+      if (e instanceof TooDeep) this.unsure(`brackets nested more than ${DEEPEST} deep`);
+      else if (!(e instanceof Resync)) throw e;
+      // Only a missing SELECT gets here, and what else was wrong comes of reading it as SOQL.
+      else if (!this.plan) this.errors.splice(0, Infinity, syntax(`the query starts with ${near(this.query.trimStart(), 0)}, where SELECT belongs`, "send the query alone, with nothing around it: SELECT Id FROM Account"));
     }
   }
 
@@ -676,7 +679,7 @@ class Reader {
       joint ||= next;
       this.at++;
     }
-    if (joint === "OR" && !mixed && parts.some((x) => "test" in x && x.test.subquery)) this.errors.push(syntax("a subquery can't be used with OR", "run two queries")); // select_comparisonoperators
+    if (joint === "OR" && !mixed && parts.some((x) => soqlTests(x).some((t) => t.subquery))) this.errors.push(syntax("a subquery can't be used with OR", "run two queries")); // select_comparisonoperators
     return parts.length === 1 ? parts[0]! : joint === "OR" ? { any: parts } : { all: parts };
   }
   private term(q: SoqlQuery, local: (path: string[]) => string[]): SoqlCondition {
@@ -775,7 +778,7 @@ class Reader {
     }
     if (list.endsWith("CLUDES")) q.beyond.push(list);
     if (this.is("SELECT")) {
-      q.beyond.push(`a subquery in ${list}`);
+      if (list.endsWith("CLUDES")) q.beyond.push(`a subquery in ${list}`);
       const subquery = this.dive(() => this.select(this.blank(), "semi-join"));
       this.expect(")");
       return done(list, [], subquery);
@@ -981,6 +984,10 @@ function findings(q: SoqlQuery): Findings {
   }
   const must = new Set(required(q.where));
   for (const t of soqlTests(q.where)) checkTest(q, t, check(t.field), must.has(t), say, out.doubts);
+  const inner = soqlTests(q.where).filter((t) => t.subquery);
+  if (inner.length > 2) say("MALFORMED_QUERY", "a query takes at most two IN (SELECT …) or NOT IN (SELECT …)", "look one of them up in a step of its own");
+  // Its page rules NOT out here, and also says what it does: turns IN into NOT IN, and the reverse.
+  if (inner.some((t) => !soqlWanted(q.where).includes(t))) out.doubts.push("NOT before IN (SELECT …), which Salesforce's page says to write as NOT IN (SELECT …)");
   for (const t of soqlTests(q.where)) {
     if (!t.subquery) continue;
     const inside = findings(t.subquery);
@@ -993,6 +1000,17 @@ function findings(q: SoqlQuery): Findings {
 /** select_conditionexpression, select_orderby: no filter and no sort on long text, which these standard fields are. */
 const isLongText = (f: SoqlField) => f.type === "unfiltered" && f.path.at(-1) === "Description";
 
+/** select_comparisonoperators: the objects a subquery in WHERE can't read, tag objects such as AccountTag included. */
+const NOT_INSIDE = /^(?:ActivityHistory|Attachments?|Event|Note|OpenActivity|Task|[A-Za-z]+Tag)$/i;
+/** The object an ID field holds the ID of, when it is known to be only one. */
+function pointsTo(object: string, path: string[]): string | undefined {
+  const f = resolveField(object, path);
+  if (f.path.length > 1) return undefined;
+  if (upper(f.path[0]) === "ID") return publishedObject(object) ?? object;
+  const to = f.on && publishedField(f.on, f.path[0]!)?.to;
+  return to === "Name" ? undefined : to;
+}
+
 function checkTest(q: SoqlQuery, t: SoqlTest, f: SoqlField, must: boolean, say: (code: SoqlCode, message: string, fix?: string) => void, doubts: string[]): void {
   const name = t.field.join(".");
   if (t.subquery) {
@@ -1000,7 +1018,15 @@ function checkTest(q: SoqlQuery, t: SoqlTest, f: SoqlField, must: boolean, say: 
     const s = t.subquery;
     if (t.field.length > 1) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) goes through a related record`, `${t.field.at(-2)}Id ${t.op} (SELECT …)`);
     if (s.fields.length > 1 || (s.fields[0]?.length ?? 0) > 1) say("MALFORMED_QUERY", "a subquery selects one ID field of its own object", "SELECT AccountId FROM Contact");
-    if (s.orderBy.length || s.limit !== undefined || s.offset !== undefined) say("MALFORMED_QUERY", "a subquery in WHERE takes no ORDER BY, LIMIT or OFFSET", "leave it out");
+    const isId = (type: FieldType | null) => !type || type === "id" || type === "ref";
+    const [column] = s.fields;
+    if (!isId(f.type)) say("MALFORMED_QUERY", `${name} ${t.op} (SELECT …) compares a field that holds no ID`, `Id ${t.op} (SELECT AccountId FROM Contact)`);
+    if (column?.length === 1 && s.object && !isId(resolveField(s.object, column).type)) say("MALFORMED_QUERY", `a subquery selects an ID field, and ${column[0]} on ${s.object} holds none`, "SELECT AccountId FROM Contact");
+    const [holds, gives] = [pointsTo(q.object, t.field), s.object && column ? pointsTo(s.object, column) : undefined];
+    if (holds && gives && upper(holds) !== upper(gives)) say("MALFORMED_QUERY", `${name} holds the ID of one ${holds}, and the subquery's ${column![0]} the ID of one ${gives}`, "compare two fields that point to the same object");
+    if (NOT_INSIDE.test(s.object)) say("MALFORMED_QUERY", `a subquery in WHERE can't read ${s.object}`, `look the ${s.object} records up in a step of their own`);
+    if (soqlTests(s.where).some((x) => x.subquery)) say("MALFORMED_QUERY", "a subquery in WHERE can't hold another one", "look the inner one up in a step of its own");
+    if (s.orderBy.length || s.limit !== undefined || s.offset !== undefined || s.beyond.some((x) => /^(?:ORDER BY .*|COUNT\(\)|FOR UPDATE)$/.test(x))) say("MALFORMED_QUERY", "a subquery in WHERE takes no ORDER BY, LIMIT, OFFSET, COUNT() or FOR UPDATE", "leave it out");
     if (s.object && upper(s.object) === upper(q.object)) say("MALFORMED_QUERY", "a subquery can't read the object the query itself reads", "filter through the relationship: Parent.Name = 'Acme'");
     return;
   }

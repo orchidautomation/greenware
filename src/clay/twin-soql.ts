@@ -1,5 +1,5 @@
 import { publishedField } from "./soql-fields.ts";
-import { ANY_ONE, ANY_TEXT, resolveField, soqlDoubts, soqlRange, type SoqlCondition, type SoqlQuery, soqlTests, type SoqlValue } from "./soql.ts";
+import { ANY_ONE, ANY_TEXT, resolveField, soqlDoubts, soqlRange, type SoqlCondition, type SoqlQuery, soqlTests, type SoqlValue, withSubqueries } from "./soql.ts";
 import { withCase } from "./twin-record-types.ts";
 
 /**
@@ -60,12 +60,13 @@ export function soqlGaps(q: SoqlQuery, tables: Tables): string[] {
     if (v.kind === "range" && !soqlRange(v.name, v.n)) out.push(`${v.name}${v.n === undefined ? "" : `:${v.n}`} (${/FISCAL/.test(v.name) ? "it depends on the client's fiscal year" : "Salesforce's own pages disagree on where it starts"})`);
     if (v.kind === "currency") out.push(`the amount ${v.text}`);
   }
+  for (const t of tests) if (t.subquery) out.push(...soqlGaps(t.subquery, tables));
   return [...new Set(out.filter(Boolean))];
 }
 
 /** What the answer rests on that a client's Salesforce may do otherwise, or "" when nothing does. */
 export function soqlAssumed(q: SoqlQuery): string {
-  const named = soqlTests(q.where).flatMap((t) => t.values.flatMap((v) => (v.kind === "range" ? [v.name] : [])));
+  const named = withSubqueries(q).flatMap((one) => soqlTests(one.where)).flatMap((t) => t.values.flatMap((v) => (v.kind === "range" ? [v.name] : [])));
   return named.length ? `ASSUMED: ${[...new Set(named)].join(" and ")} ${named.length > 1 ? "are" : "is"} worked out in UTC${named.some((x) => /WEEK/.test(x)) ? ", with weeks that start on Sunday" : ""}. Salesforce uses the time zone and locale of the connected user` : "";
 }
 
@@ -122,8 +123,19 @@ function holds(op: string, got: Value, v: SoqlValue, type: string | null): boole
   return op === "=" ? a === b : op === "<" ? a < b : op === "<=" ? a <= b : op === ">" ? a > b : a >= b;
 }
 
-/** The rows a query without gaps returns, with a related record's fields under its name, as Salesforce nests them. */
-export function answerSoql(q: SoqlQuery, tables: Tables): Record<string, unknown>[] {
+type ById = (object: string, id: Value) => Row | undefined;
+/** Each table's rows by Id, read once. Every Id in the tables has 18 characters, so its letter case doesn't matter. */
+function rowsById(tables: Tables): ById {
+  const all = new Map<string, Map<string, Row>>();
+  return (object, id) => {
+    let rows = all.get(object);
+    if (!rows) all.set(object, (rows = new Map(tables[object]!().map((r) => [lower(r.Id), r]))));
+    return rows.get(lower(id));
+  };
+}
+
+/** The rows of a query's object that its WHERE keeps, and how to read a field of one. */
+function matching(q: SoqlQuery, tables: Tables, byId: ById, assumed: Set<string>) {
   const object = named(tables, q.object)!;
   /** The related record a path leads to, and the object it is. */
   const follow = (row: Row, path: string[]): Row | null => {
@@ -134,7 +146,7 @@ export function answerSoql(q: SoqlQuery, tables: Tables): Record<string, unknown
       const by: Value = at?.[link.name] ?? null;
       at = null;
       for (const t of targets(tables, link.to!)) {
-        const hit: Row | undefined = tables[t]!().find((r) => sameId(r.Id, by));
+        const hit: Row | undefined = byId(t, by);
         if (hit) [at, on] = [hit, t];
       }
       if (!at) return null;
@@ -166,13 +178,35 @@ export function answerSoql(q: SoqlQuery, tables: Tables): Record<string, unknown
       return (row) => each.some((x) => x(row));
     }
     const { type, get } = column(c.test.field);
-    const { op, values } = c.test;
+    const { op, values, subquery } = c.test;
+    if (subquery) {
+      const name = c.test.field.join(".");
+      const inside = matching(subquery, tables, byId, assumed);
+      const [path] = subquery.fields as [string[]];
+      const found = inside.rows.map(inside.column(path).get);
+      const ids = new Set(found.filter((v) => v !== null).map(lower));
+      if (op === "IN") return (row) => ids.has(lower(get(row))); // A blank matches nothing: none is in `ids`.
+      // The reference doesn't say what a blank does on either side of NOT IN (SELECT …).
+      if (ids.size < new Set(found.map(lower)).size) assumed.add(`ASSUMED: a blank ${path.join(".")} on ${subquery.object} leaves nothing out of ${name} NOT IN (SELECT …). Salesforce's reference doesn't say, so add ${path.join(".")} != null inside the brackets`);
+      return (row) => {
+        if (get(row) === null) assumed.add(`ASSUMED: ${name} NOT IN (SELECT …) keeps a record with no ${name}. Salesforce's reference doesn't say, so add ${name} != null to leave those out, or look them up in a step of their own`);
+        return !ids.has(lower(get(row)));
+      };
+    }
     if (op === "IN" || op === "NOT IN") return (row) => values.some((v) => holds("=", get(row), v, type)) === (op === "IN");
     return (row) => holds(op, get(row), values[0]!, type);
   };
-  const keep = q.where ? passes(q.where) : () => true;
+  return { rows: tables[object]!().filter(q.where ? passes(q.where) : () => true), column, follow };
+}
+
+/**
+ * The rows a query without gaps returns, with a related record's fields under its name, as Salesforce nests them.
+ * `assumed` is given what the answer rests on and the reference doesn't settle, once a record turns on it.
+ */
+export function answerSoql(q: SoqlQuery, tables: Tables, assumed = new Set<string>()): Record<string, unknown>[] {
+  const { rows: kept, column, follow } = matching(q, tables, rowsById(tables), assumed);
   const sorts = q.orderBy.map((o) => ({ ...o, ...column(o.field) }));
-  const rows = tables[object]!().filter(keep).sort((a, b) => {
+  const rows = kept.sort((a, b) => {
     for (const s of sorts) {
       const [x, y] = [s.get(a), s.get(b)];
       if (x === y) continue;

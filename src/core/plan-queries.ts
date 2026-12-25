@@ -316,7 +316,7 @@ export const simulatedQueryGuide = (): string => `
 
 This factory runs on simulated Clay, whose Salesforce answers only part of what the real one does. Nothing below makes a query wrong, but Build can't test one that goes past it and stops there. Choose a form it answers when one does the job; otherwise keep the right query and say under \`## Risks\` that simulated Clay can't test it.
 
-- It answers SELECT with plain and related fields, WHERE with =, !=, <, >, LIKE, IN, NOT IN, AND, OR, NOT and brackets, dates and date literals, ORDER BY, LIMIT and OFFSET. It does not answer COUNT() or any other function, GROUP BY, a subquery, TYPEOF, a fiscal date literal, LAST_N_YEARS, or ORDER BY on a picklist: sort, count and group in a code step.
+- It answers SELECT with plain and related fields, WHERE with =, !=, <, >, LIKE, IN, NOT IN, AND, OR, NOT and brackets, dates and date literals, ORDER BY, LIMIT and OFFSET. It answers up to two of Id IN (SELECT AccountId FROM …) and Id NOT IN (SELECT AccountId FROM …), which is how one query leaves out customers: add AccountId != null inside the brackets. It does not answer COUNT() or any other function, GROUP BY, a subquery in SELECT, TYPEOF, a fiscal date literal, LAST_N_YEARS, or ORDER BY on a picklist: sort, count and group in a code step.
 - It holds these objects and fields: ${simulatedObjects()}. Owner, Account and RecordType can be followed.
 - Its records are made up. What a lookup returns here never confirms a field, a stage or a record type of the client's own Salesforce.
 `;
@@ -429,6 +429,8 @@ const LONGEST = 500;
 const LEAVES_OUT = /\b(?:(?:leav|left|keep|kept|rul|screen|filter|weed|hold|held|carv|tak|cut)\w*\b[^.?]{0,120}\b(?:out|off|back|away|aside)|exclu\w*|ignor\w*|skip\w*|avoid\w*|omit\w*|drop\w*|remov\w*|suppress\w*|disregard\w*|block\w*|reject\w*|disqualif\w*|stop\w*|not|no|nor|never|none|without|except\w*|unless|but|rather|instead|besides|(?:other|apart|aside) (?:than|from)|outside|wrong|old|former|retire\w*|deprecated|unused|cannot|formerly|previously|(?<!\b(?:is|are|was|be) )used to (?:be|mean|mark|count)|\w+n't)\b/i;
 /** The stage a deal was lost at is no value to look for either, unless the play wants those deals: nothing here can tell. */
 const LOST = /\blos(?:t|e|es|ing|s)\b/i;
+/** A question that mentions Clay may be about Clay's own fields and values. */
+const CLAY = /\bclay\b/i;
 const OTHER_CRM = /hubspot|dynamics|activecampaign|marketo|pipedrive|zoho|attio/i;
 const straight = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
 /** Whether a text gives this value and says nothing that isn't plain. `others` are values of the same query, which it may give too. */
@@ -508,7 +510,7 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
       const gave = (value: string, field: string[], others?: string[]) => !leavesOut && !lost && (settles(answer, value, field, others) || saysYes(question, answer, value, field));
       out.push({
         value: (c) => gave(c.value, c.beside, c.others) && (RECORD_ID.test(c.value) || (asksAbout(question, c) && (oneObject(c) || objectsIn(answer.replace(whole(c.value), ""), c.on).every((o) => o === c.on)))),
-        name: (name) => gave(name, [name]),
+        name: (name) => !CLAY.test(question) && gave(name, [name]),
         differs: (c) => {
           if (!asksAbout(question, c) || (lost && !leavesOut)) return undefined;
           const said = straight(answer.slice(0, LONGEST));
@@ -529,7 +531,7 @@ function confirmations(dir: string, reads: SalesforceReads): Known[] {
 
 /** Whether a question is about this field of this object: by Salesforce's name for it, or in plain words about Salesforce ("Which Salesforce stage means won?"). */
 function asksAbout(question: string, c: Asked): boolean {
-  if (/\bclay\b/i.test(question)) return false;
+  if (CLAY.test(question)) return false;
   const named = objectsIn(question, c.on);
   if (!oneObject(c) && !(named.length ? aboutObject(question, c) : c.alone)) return false;
   if (c.beside.some((w) => /[a-z][A-Z]|_/.test(w) && mentions(question, w))) return true;
