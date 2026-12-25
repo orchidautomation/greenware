@@ -1542,7 +1542,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   if (classified.unknown) {
     if (classified.misplacedFlag !== undefined) {
       const flag = classified.misplacedFlag.slice(0, 40);
-      return deny(EXIT_DENIED, "unknminecommand", `\`clay ${command} ${flag}\` is not a Clay command: flags go after the full command, as in \`clay ${command} <subcommand> ${flag} …\``, {
+      return deny(EXIT_DENIED, "unknown_command", `\`clay ${command} ${flag}\` is not a Clay command: flags go after the full command, as in \`clay ${command} <subcommand> ${flag} …\``, {
         retryable: true,
         permittedStages: [],
         suggestions: [],
@@ -1557,7 +1557,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     const suggestions = suggestCommands(args);
     const subs = isKnownCommand(classified.path) ? subcommandsOf(classified.path) : [];
     const mean = suggestions.length ? ` Did you mean ${suggestions.map((c) => `\`clay ${c}\``).join(" or ")}?` : "";
-    return deny(EXIT_DENIED, "unknminecommand", `\`${typed}\` is not a Clay command.${mean}`, {
+    return deny(EXIT_DENIED, "unknown_command", `\`${typed}\` is not a Clay command.${mean}`, {
       retryable: true,
       permittedStages: [],
       suggestions: suggestions.map((c) => `clay ${c}`),

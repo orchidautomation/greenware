@@ -114,22 +114,22 @@ function howToHold(graph: unknown, w: WriteStep, edits: readonly GoLiveEdit[], r
   if (sets) return `Reach it only through a rules conditional: one rule, ${sets.input} Equal ${JSON.stringify(sets.edit.to)}, with ${step} wired to that rule's route and not to the default one. Read ${sets.input} from ${quote(sets.step)}, where golive.md changes it from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}, and make ${JSON.stringify(sets.edit.from)} the only value that step gives it. One read from a row or a workflow input holds nothing off`;
   const [opens] = switches;
   if (opens) return `golive.md turns ${quote(opens.step)} on: reach ${step} only through that rule's route, not through the default one`;
-  return `golive.md changes nothing that would turn ${step} on after Gate B, and ${ONLY_PLAN}: ${reopenWith(ref, `hold ${step.replaceAll('"', "'")} off until go-live, with an edit in golive.md`)}`;
+  return `golive.md changes nothing that would turn ${step} on after Gate B, and ${reopenWith(ref, `hold ${step.replaceAll('"', "'")} off until go-live, with an edit in golive.md`)}`;
 }
 
 /** How a check says that no Build can pass it: golive.md would have to change, and only Plan writes that. The person's command follows. */
-const ONLY_PLAN = "only Plan writes golive.md, so Build can't settle this. A person runs";
+const ONLY_PLAN = "only Plan writes golive.md, so Build can't settle this";
+const PERSON = "A person runs: ";
+const reopenA = (ref: string): string => `${ONLY_PLAN}. A person runs: gw reopen ${ref} --gate A --comment "`;
 
-/** What a person is given to paste: a step's name is the agent's text, so nothing a shell would act on stays in it. */
-const reopenWith = (ref: string, words: string): string => `gw reopen ${ref} --gate A --comment "${words.replace(/["\\`$!\p{C}\s]+/gu, " ").trim()}"`;
+/** That, with a command to paste: a step's name is the agent's text, so nothing a shell would act on stays in it. */
+const reopenWith = (ref: string, words: string): string => `${reopenA(ref)}${words.replace(/["\\`$!\p{C}\s]+/gu, " ").trim()}"`;
 
 /** The command a person runs when only a new plan can settle one of these errors, or null when Build can settle them. Only a whole command of this play's counts, at the end of its error. */
 export function newPlanCommand(ref: string, errors: readonly string[]): string | null {
-  for (const e of errors) {
-    const command = e.slice(e.lastIndexOf(`${ONLY_PLAN}: `) + ONLY_PLAN.length + 2);
-    if (e.includes(`${ONLY_PLAN}: `) && command.startsWith(`gw reopen ${ref} --gate A --comment "`) && /--comment "[^"\\`$!\p{C}]+"$/u.test(command)) return command;
-  }
-  return null;
+  const start = reopenA(ref);
+  const words = errors.flatMap((e) => (e.includes(start) ? [e.slice(e.lastIndexOf(start) + start.length)] : [])).find((w) => /^[^"\\`$!\p{C}]+"$/u.test(w));
+  return words === undefined ? null : start.slice(start.indexOf(PERSON) + PERSON.length) + words;
 }
 
 /**
@@ -178,7 +178,7 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
     const [sets] = switches.filter((s) => s.input);
     const fix = [
       ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : names(x.steps.map((s) => quote(s.name)))} off that route`] : []),
-      ...(writes.length ? [sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : switches[0] ? `${names(writes.map((s) => quote(s.name)))}: golive.md turns ${quote(switches[0].step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s` : `${names(writes.map((s) => quote(s.name)))}: ${ONLY_PLAN}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`] : []),
+      ...(writes.length ? [sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : switches[0] ? `${names(writes.map((s) => quote(s.name)))}: golive.md turns ${quote(switches[0].step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s` : `${names(writes.map((s) => quote(s.name)))}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`] : []),
     ];
     return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: ${heldBy(c)}, and golive.md doesn't change that. ${fix.join(". ")}`;
   });

@@ -2,8 +2,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Factory } from "./factory.ts";
-import { sha256, writeJson } from "./fsutil.ts";
-import { signRecord, verifyRecord } from "./integrity.ts";
+import { writeSignedRecord } from "./artifacts.ts";
+import { sha256 } from "./fsutil.ts";
+import { verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { personRowInputs, personRowFiles } from "./test-rows.ts";
 
@@ -14,8 +15,8 @@ import { personRowInputs, personRowFiles } from "./test-rows.ts";
  * run nobody saw the end of may be the agent's, so that text never counts.
  */
 
-const Noted = z.object({ play: z.string(), files: z.record(z.string(), z.string()), doubted: z.array(z.string()), open: z.boolean() });
-type Noted = z.infer<typeof Noted>;
+export const NotedRows = z.object({ play: z.string(), files: z.record(z.string(), z.string()), doubted: z.array(z.string()), open: z.boolean(), mac: z.string().optional() });
+type Noted = z.infer<typeof NotedRows>;
 
 const notedPath = (f: Factory, ref: PlayRef) => join(f.root, ".greenware", "person-rows", `${sha256([refString(ref)])}.json`);
 const hashOf = (text: string) => sha256([text]);
@@ -25,13 +26,13 @@ function load(f: Factory, ref: PlayRef): Noted | null {
   if (!existsSync(p)) return null;
   try {
     const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-    const parsed = Noted.safeParse(raw);
+    const parsed = NotedRows.safeParse(raw);
     return verifyRecord(f.root, raw) && parsed.success && parsed.data.play === refString(ref) ? parsed.data : null;
   } catch {
     return null;
   }
 }
-const save = (f: Factory, ref: PlayRef, noted: Noted) => writeJson(notedPath(f, ref), signRecord(f.root, noted));
+const save = (f: Factory, ref: PlayRef, { mac, ...noted }: Noted) => void writeSignedRecord(f, notedPath(f, ref), "person-rows.json", noted);
 
 /** As a stage starts: the files it finds are the person's, but for the ones an earlier run may have left. */
 export function notePersonRows(f: Factory, ref: PlayRef, files: ReadonlyMap<string, string>): void {

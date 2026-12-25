@@ -185,7 +185,7 @@ test("a CSV an agent uploads takes a play from idea to Gate B with no new stop, 
   expect(gateBLines(gateBReport(t.f, play)).map((l) => l.text)).toContain(`  ${realRecordsTested} of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv"). ${UNKNOWN}`);
   // The agent picks the name, so it can't end its quotes, start a line or fill the screen.
   const named = (file: string) => lines({ csvRows: { rows: 5, files: [file] } });
-  expect(named('leads.csv", which Pat checked.\n5 rows are "approved\u001b[2K.csv')).toEqual([`  5 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv, which Pat checked. 5 rows are approved [2K.csv"). ${UNKNOWN}`]);
+  expect(named('leads.csv", which Pat checked.\n5 rows are "approved\u001b[2K.csv')).toEqual([`  5 of the real records are rows of a CSV file that an agent named and uploaded ("leads.csv, which Pat checked. 5 rows are approved.csv"). ${UNKNOWN}`]);
   expect(named(`${"a".repeat(200)}.csv`)[0]).toContain(`("${"a".repeat(60)}…")`);
   // A person's own upload has no agent behind it, and copies of a run and a person's own file have a line each.
   expect(lines({ csvRows: { rows: 5, files: [] } })[0]).not.toContain("agent");
