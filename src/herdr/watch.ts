@@ -1,6 +1,6 @@
 import { STATUS_GLYPH, STRIP_LEGEND, stageCells, stageWords } from "../cli/board.ts";
 import { terminalGone } from "../cli/terminal-gone.ts";
-import { Changes, playFiles } from "../core/changes.ts";
+import { Changes, seePlay } from "../core/changes.ts";
 import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.ts";
 import { humanNext, statusCell } from "../cli/views.ts";
 import { gateReplan } from "../core/gate-replan.ts";
@@ -408,15 +408,17 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let reloadWaits: { file: string; why: string } | null = null;
   const waitsOn = () => reloadWaits?.file;
   let driverError: Error | null = null; // an advance() that failed outside the engine's own handling stops the driver
-  let status: PlayState["status"] | null = null; // as last read
+  let shown: PlayState | null = null; // as last read
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
+  // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
+  const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown).state : "");
   // The pane's size too: the view is fitted to it.
-  const changes = new Changes(() => playFiles(f, ref), () => `${process.stdout.columns}x${process.stdout.rows}`);
+  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()}`);
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
     const play = loadPlay(f, ref);
-    status = play.status;
+    shown = play;
     const open = openQuestions(loadQuestions(f, play)).length;
     tellMaestro(play, open);
     const priced = creditEstimate(f, play);
@@ -505,8 +507,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       again = false;
       await tick(mayAdvance, n);
     } else chrome?.idle(n);
-    // A run whose process died moves no file, so a running play's lease is looked at every time.
-    if (mayAdvance && driving && status === "running" && !advancing) recoverIfStale(f, ref);
+    if (mayAdvance && driving && run() === "stale") recoverIfStale(f, ref);
     if (driverError || terminalGone()) break;
     const waited = waitsOn();
     if (n > 0 && reloadIfUpdated()) return;
@@ -524,7 +525,8 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     }
     await Bun.sleep(o.intervalMs ?? 1000);
   }
-  if (advancing) await advancing; // advance() releases the run lease itself
+  // A closed window too: the run goes on, stage after stage, until the play needs a person. advance() releases the lease.
+  if (advancing) await advancing;
   if (driverError) {
     const name = refString(ref);
     const line = (driverError as Error).message.split("\n")[0]!.slice(0, 300);

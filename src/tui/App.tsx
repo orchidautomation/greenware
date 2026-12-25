@@ -13,11 +13,12 @@ import { holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
-import { boardFiles, Changes } from "../core/changes.ts";
+import { Changes, seeBoard } from "../core/changes.ts";
+import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines } from "./now.ts";
+import { clientLines, detailLines, reviewNow } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
-import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, detailLines, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
+import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
@@ -169,12 +170,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
-  const changes = new Changes(() => boardFiles(f, props.client, inPanel()), () => (inPanel() ? shownRef() : ""));
+  // The client panel names runs whose process died, which moves no file.
+  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play).state : "")).join();
+  const changes = new Changes((see) => seeBoard(see, f, props.client, inPanel()), () => (view() === "client" ? runs() : inPanel() ? shownRef() : ""));
   const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
-  const inbox = createMemo((was: InboxItem[] | undefined) => (tick(), keepItems(was, inboxItems(f, props.client))));
+  const inbox = createMemo((was: InboxItem[] | undefined) => {
+    tick();
+    try {
+      return keepItems(was, inboxItems(f, props.client));
+    } catch {
+      return was ?? []; // refresh() names the file: loadBoard reads the same ones. A throw here would freeze the panel.
+    }
+  });
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -208,6 +218,31 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const say = (msg: string) => {
     setFlash(msg);
     setTimeout(() => setFlash(""), 4000);
+  };
+  /**
+   * Before the approve prompt opens: read everything again, and put the play's review on screen as it is on disk. False,
+   * with the reason, when that can't be done. Another play's unreadable file is said and doesn't stop this one.
+   */
+  const readAgain = (): boolean => {
+    let unread = "";
+    try {
+      refresh();
+    } catch (e) {
+      unread = `✗ Not everything could be read: ${(e as Error).message.split("\n")[0]}`;
+      setTick((n) => n + 1); // the panel, which refresh() didn't reach
+    }
+    if (unread) say(unread);
+    if (shown()?.status !== "gate") return true;
+    if (view() === "client") setView("board");
+    setTab("Review");
+    const play = shown();
+    try {
+      if (!play || JSON.stringify([loadPlay(f, play), reviewNow(f, play, detailWidth())]) !== JSON.stringify([play, detailKept()])) throw new Error(`${shownRef()} changed and the board can't show it`);
+      return true;
+    } catch (e) {
+      say(`✗ Not opened: ${(e as Error).message.split("\n")[0]}`);
+      return false;
+    }
   };
   /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
   const act = (fn: (report: (line: string) => void) => void, ok: string) => {
@@ -374,7 +409,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return;
     }
     // What a person is about to approve is read now, not when a file was last seen to move.
-    if (k === "a") refresh();
+    if (k === "a" && !readAgain()) return;
     const row = view() === "gates" ? gates()[plays.index()] : current();
     if (!row) return ["a", "x", "r"].includes(k) && (view() === "gates" ? gates() : rows()).length ? say(GONE) : undefined;
     const gate = gateOf(row.play);

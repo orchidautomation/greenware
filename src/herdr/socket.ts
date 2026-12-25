@@ -1,5 +1,8 @@
 import { connect } from "node:net";
 
+/** The longest answer read, in characters: a pane's or a window title's is a few hundred. */
+const MAX_ANSWER = 1_000_000;
+
 /** One newline-delimited JSON request over Herdr's API socket (for methods without a CLI form). */
 export function socketRequest(socketPath: string, method: string, params: Record<string, unknown>, timeoutMs = 5000): Promise<unknown> {
   return new Promise((resolvePromise, reject) => {
@@ -14,6 +17,11 @@ export function socketRequest(socketPath: string, method: string, params: Record
     sock.on("data", (d) => {
       buf += d.toString();
       const i = buf.indexOf("\n");
+      if (i > MAX_ANSWER || (i < 0 && buf.length > MAX_ANSWER)) {
+        clearTimeout(timer);
+        sock.destroy();
+        return reject(new Error(`herdr socket ${method}: the answer is too long`));
+      }
       if (i < 0) return;
       clearTimeout(timer);
       sock.end();
@@ -34,8 +42,9 @@ export function socketRequest(socketPath: string, method: string, params: Record
 
 /** Whether a pane has the focus, asked over the socket: a viewer asks every few seconds, too often to start `herdr` for. */
 export async function paneFocused(socketPath: string, paneId: string): Promise<boolean> {
-  const r = (await socketRequest(socketPath, "pane.get", { pane_id: paneId })) as { pane?: { focused?: unknown } } | undefined;
-  if (typeof r?.pane?.focused !== "boolean") throw new Error("herdr socket pane.get: no focused in the answer");
+  const r = (await socketRequest(socketPath, "pane.get", { pane_id: paneId })) as { pane?: { pane_id?: unknown; focused?: unknown } } | undefined;
+  if (r?.pane?.pane_id !== paneId) throw new Error("herdr socket pane.get: the answer is about another pane");
+  if (typeof r.pane.focused !== "boolean") throw new Error("herdr socket pane.get: no focused in the answer");
   return r.pane.focused;
 }
 

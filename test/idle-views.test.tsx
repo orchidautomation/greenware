@@ -7,9 +7,11 @@ import * as fs from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
-import { boardFiles, Changes, playFiles } from "../src/core/changes.ts";
+import { Changes, type See, seeBoard, seePlay, seePlays } from "../src/core/changes.ts";
+import { acquireLease } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
+import { paneFocused } from "../src/herdr/socket.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { App } from "../src/tui/App.tsx";
 import { keepItems, keepModel } from "../src/tui/keep.ts";
@@ -106,8 +108,8 @@ test("a viewer in Herdr asks which pane has the focus over the socket, and start
   expect(asked.filter((x) => x.method === "client.window_title.set")).toHaveLength(1);
 });
 
-async function board(refreshMs: number) {
-  setup = await testRender(() => <App factory={t.f} refreshMs={refreshMs} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 });
+async function board(refreshMs: number, client?: string) {
+  setup = await testRender(() => <App factory={t.f} client={client} refreshMs={refreshMs} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 });
   await setup.renderOnce();
   await Bun.sleep(refreshMs * 4); // its first look
   await setup.renderOnce();
@@ -147,6 +149,172 @@ test("a on the board reads the play again before it asks for the word, so the re
   expect(s.captureCharFrame()).toContain("Stopped elsewhere");
 });
 
+/** The play marked running by another process, which `die` ends. */
+function runElsewhere() {
+  const proc = Bun.spawn(["sleep", "60"]);
+  const lease = acquireLease(t.f, P, "run-1");
+  if (!("info" in lease)) throw new Error("expected the lease");
+  fs.writeFileSync(join(t.f.root, ".greenware", "locks", "acme--p-01.lock"), `${JSON.stringify({ ...lease.info, pid: proc.pid, pidStart: undefined })}\n`);
+  savePlay(t.f, { ...loadPlay(t.f, P), status: "running" });
+  return async () => {
+    proc.kill("SIGKILL");
+    await proc.exited;
+  };
+}
+
+test("a window that only watches says when the process running the play died, though no file moved", async () => {
+  t = await factoryAtGateA();
+  const die = runElsewhere();
+  const screens = await watch(25, { 10: () => void die() });
+  await die();
+  expect(screens).toHaveLength(2);
+  expect(screens[0]).not.toContain("gw retry");
+  expect(screens[1]).toContain("gw retry");
+});
+
+test("so does the board's client panel", async () => {
+  t = await factoryAtGateA();
+  const die = runElsewhere();
+  try {
+    const s = await board(20, "acme");
+    expect(s.captureCharFrame()).not.toContain("stopped partway");
+    await die();
+    await Bun.sleep(200);
+    await s.renderOnce();
+    expect(s.captureCharFrame()).toContain("stopped partway");
+  } finally {
+    await die();
+  }
+});
+
+/** The board on p-01 at Gate A, looked at once; `change` happens on disk, then the person presses a. A folder in a file's place can't be read, by root either. */
+async function pressA(change: () => void, before: () => void = () => {}): Promise<string> {
+  t = await factoryAtGateA();
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
+  before();
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+  await s.renderOnce();
+  for (let i = 0; i < 5; i++) s.mockInput.pressKey("l"); // to the Review tab, so what it showed before is there to go stale
+  await Bun.sleep(50);
+  await s.renderOnce();
+  expect(s.captureCharFrame()).toContain("what you are approving");
+  change();
+  s.mockInput.pressKey("a");
+  await Bun.sleep(100);
+  for (let i = 0; i < 3; i++) await s.renderOnce();
+  return s.captureCharFrame();
+}
+const file = (id: string, name: string) => join(playDir(t.f, { client: "acme", id }), name);
+const unreadable = (path: string) => (fs.rmSync(path, { force: true }), fs.mkdirSync(path));
+const newPlan = () => fs.writeFileSync(file("p-01", "plan.md"), fs.readFileSync(file("p-01", "plan.md"), "utf8").replace(/^Estimate: \d+/m, "Estimate: 777"));
+
+test("a says so when another play has an unreadable file, and still opens on this play's review as it is on disk", async () => {
+  const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), newPlan()));
+  expect(frame).toContain("Not everything could be read");
+  expect(frame).toContain("Type approve to confirm");
+  expect(frame).toContain("cost: ~777/run");
+});
+
+test("the same when the unreadable file is another play's questions, which the board reads before the panel", async () => {
+  const frame = await pressA(
+    () => (unreadable(file("p-02", "questions.json")), newPlan()),
+    () => void savePlay(t.f, { ...loadPlay(t.f, { client: "acme", id: "p-02" }), stage: "clarify", status: "waiting_human" }),
+  );
+  expect(frame).toContain("Not everything could be read");
+  expect(frame).toContain("Type approve to confirm");
+  expect(frame).toContain("cost: ~777/run");
+});
+
+test("a opens nothing, and says so, when this play changed and the board can't show it", async () => {
+  const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" })));
+  expect(frame).toContain("Not opened: acme/p-01 changed");
+  expect(frame).not.toContain("Type approve to confirm");
+});
+
+test("a file of this play that can't be read never leads to an approval; once it reads again, a shows it as it is now", async () => {
+  const frame = await pressA(() => unreadable(file("p-01", "plan.md")));
+  expect(frame).toContain("Not opened: ");
+  expect(frame).not.toContain("Type approve to confirm");
+  const s = setup!;
+  const plan = fs.readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
+  fs.rmdirSync(file("p-01", "plan.md"));
+  fs.writeFileSync(file("p-01", "plan.md"), plan.replace(/^Estimate: \d+/m, "Estimate: 888"));
+  s.mockInput.pressKey("a");
+  await Bun.sleep(100);
+  for (let i = 0; i < 3; i++) await s.renderOnce();
+  expect(s.captureCharFrame()).toContain("Type approve to confirm");
+  expect(s.captureCharFrame()).toContain("cost: ~888/run");
+});
+
+test("a on the client panel goes to the play's review first; a client file that can't be read is named there", async () => {
+  t = await factoryAtGateA();
+  const s = await board(20, "acme");
+  expect(s.captureCharFrame()).toContain("Onboarding");
+  const yaml = join(t.f.root, "clients", "acme", "client.yaml");
+  const was = fs.readFileSync(yaml);
+  unreadable(yaml);
+  await Bun.sleep(200);
+  await s.renderOnce();
+  expect(s.captureCharFrame()).toContain("Can't be read: ");
+  fs.rmdirSync(yaml);
+  fs.writeFileSync(yaml, was);
+  s.mockInput.pressKey("a");
+  await Bun.sleep(100);
+  for (let i = 0; i < 3; i++) await s.renderOnce();
+  expect(s.captureCharFrame()).toContain("what you are approving");
+  expect(s.captureCharFrame()).toContain("Type approve to confirm");
+});
+
+test("an unreadable contract at the gate: typing approve decides nothing", async () => {
+  await pressA(() => unreadable(file("p-01", "contract.json")));
+  await setup!.mockInput.typeText("approve");
+  setup!.mockInput.pressEnter();
+  await Bun.sleep(100);
+  expect(loadPlay(t.f, P)).toMatchObject({ stage: "gate_a", status: "gate" });
+});
+
+test("a play created while the plays are being listed is found by the next look", async () => {
+  t = await factoryAtGateA();
+  await Bun.sleep(20); // the folder's time is well past
+  let made = false;
+  const c = new Changes((see) =>
+    seePlays((path) => {
+      see(path);
+      if (made || !path.endsWith("p-01")) return;
+      made = true; // the folder is listed already
+      createPlay(t.f, "acme", "another play", { id: "p-09" });
+    }, t.f),
+  );
+  expect([c.due(), made, c.due(), c.due()]).toEqual([true, true, true, false]);
+});
+
+test("a Herdr socket that answers about another pane, or without end, is no answer: the viewer asks the CLI", async () => {
+  t = await factoryAtGateA();
+  const log = join(t.f.root, "herdr-calls.log");
+  fs.writeFileSync(log, "");
+  process.env.FAKE_HERDR_LOG = log;
+  process.env.FAKE_HERDR_SCRIPT = "{}";
+  let answer = `${JSON.stringify({ id: "x", result: { type: "pane_info", pane: { pane_id: "w1:p2", focused: true } } })}\n`;
+  const sock = join(t.f.root, "herdr.sock");
+  const server = createServer((c) => {
+    c.on("error", () => {});
+    c.on("data", () => c.write(answer));
+  });
+  await new Promise<void>((r) => server.listen(sock, r));
+  process.env.HERDR_SOCKET_PATH = sock;
+  try {
+    await expect(paneFocused(sock, "w1:p1")).rejects.toThrow("about another pane");
+    expect(await paneFocused(sock, "w1:p2")).toBe(true);
+    await watch(4, {}, { herdr: new Herdr({ bin: join(import.meta.dir, "fake-herdr.ts") }), paneId: "w1:p1" });
+    expect(fs.readFileSync(log, "utf8")).toContain('["pane","get","w1:p1"]');
+    answer = "x".repeat(3_000_000);
+    await expect(paneFocused(sock, "w1:p1")).rejects.toThrow("too long");
+  } finally {
+    delete process.env.HERDR_SOCKET_PATH;
+    server.close();
+  }
+});
+
 test("a play window whose terminal closed exits, even when the hangup signal is ignored", async () => {
   t = await factoryAtGateA();
   const main = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -169,7 +337,7 @@ test("a play window whose terminal closed exits, even when the hangup signal is 
 
 test("everything is read again after the slow poll's time, or when the clock was set back", () => {
   let key = "a";
-  const c = new Changes(() => [], () => key, 1000);
+  const c = new Changes(() => {}, () => key, 1000);
   expect([c.due(5000), c.due(5999), c.due(6000), c.due(6500)]).toEqual([true, false, true, false]);
   key = "b";
   expect([c.due(6600), c.due(6700), c.due(100)]).toEqual([true, false, true]);
@@ -178,19 +346,19 @@ test("everything is read again after the slow poll's time, or when the clock was
 test("a file edited to the same size, replaced, added or removed is seen; the board sees any play's record and a new play", async () => {
   t = await factoryAtGateA();
   const dir = playDir(t.f, P);
-  const seen = (list: () => string[], change: () => void) => {
+  const seen = (list: (see: See) => void, change: () => void) => {
     const c = new Changes(list);
     expect([c.due(), c.due()]).toEqual([true, false]);
     change();
     return c.due() && !c.due();
   };
-  const play = () => playFiles(t.f, P);
+  const play = (see: See) => seePlay(see, t.f, P);
   const plan = join(dir, "plan.md");
   expect(seen(play, () => fs.writeFileSync(plan, fs.readFileSync(plan, "utf8").replace("a", "b")))).toBe(true);
   expect(seen(play, () => fs.writeFileSync(join(dir, ".greenware", "asking.json"), "{}"))).toBe(true);
   expect(seen(play, () => fs.rmSync(join(dir, ".greenware", "asking.json")))).toBe(true);
   expect(seen(play, () => fs.writeFileSync(join(t.f.root, "clients", "acme", "standards.md"), "x"))).toBe(true);
-  const rows = () => boardFiles(t.f, undefined, null);
+  const rows = (see: See) => seeBoard(see, t.f, undefined, null);
   expect(seen(rows, () => appendEvent(t.f, P, "note", {}))).toBe(true);
   expect(seen(rows, () => void createPlay(t.f, "acme", "another play", { id: "p-09" }))).toBe(true);
   expect(seen(rows, () => fs.rmSync(playDir(t.f, { client: "acme", id: "p-09" }), { recursive: true }))).toBe(true);

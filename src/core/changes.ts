@@ -15,6 +15,9 @@ export const FULL_READ_MS = 60_000;
 /** Numbers kept per path: a replaced file has a new inode, an edited one a new time or size. */
 const PER_PATH = 4;
 
+/** Names a path to look at, and looks at it there and then. */
+export type See = (path: string) => void;
+
 export class Changes {
   private paths: string[] = [];
   private seen = new Float64Array(0);
@@ -23,10 +26,11 @@ export class Changes {
 
   /**
    * `list` names the files and folders to look at. It is asked again only when one of them moved, so it names the folders
-   * whose files it lists: a file added or removed moves its folder's time. `keyOf` is anything else that calls for a read.
+   * whose files it lists: a file added or removed moves its folder's time. It names a folder before it lists it, so a
+   * file added in between is found by the next look. `keyOf` is anything else that calls for a read.
    */
   constructor(
-    private readonly list: () => string[],
+    private readonly list: (see: See) => void,
     private readonly keyOf: () => string = () => "",
     private readonly fullReadMs = FULL_READ_MS,
   ) {}
@@ -45,9 +49,15 @@ export class Changes {
     if (this.key === key && !slow && !this.moved()) return false;
     this.key = key;
     this.readAt = now;
-    this.paths = this.list();
-    this.seen = new Float64Array(this.paths.length * PER_PATH);
-    this.moved();
+    const paths: string[] = [];
+    const seen: number[] = [];
+    this.list((path) => {
+      const s = statOf(path);
+      paths.push(path);
+      seen.push(s?.ino ?? -1, s?.size ?? -1, s?.mtimeMs ?? -1, s?.ctimeMs ?? -1);
+    });
+    this.paths = paths;
+    this.seen = Float64Array.from(seen);
     return true;
   }
 
@@ -89,23 +99,35 @@ function entries(dir: string): Dirent[] {
 }
 
 /** A folder and everything in it. */
-function tree(dir: string, skip: (name: string) => boolean): string[] {
-  return [dir, ...entries(dir).flatMap((e) => (skip(e.name) ? [] : e.isDirectory() ? tree(join(dir, e.name), skip) : [join(dir, e.name)]))];
+function seeTree(see: See, dir: string, skip: (name: string) => boolean): void {
+  see(dir);
+  for (const e of entries(dir)) {
+    if (skip(e.name)) continue;
+    if (e.isDirectory()) seeTree(see, join(dir, e.name), skip);
+    else see(join(dir, e.name));
+  }
 }
 
 /** A client's own files, but not its Clay login (a dot folder). */
-const clientFiles = (f: Factory, client: string): string[] => tree(clientDir(f, client), (name) => name.startsWith("."));
+const seeClient = (see: See, f: Factory, client: string): void => seeTree(see, clientDir(f, client), (name) => name.startsWith("."));
 
 /** The engine's records outside the play folders that a view shows. They are replaced whole, which moves the folder's time. */
 const RECORDS = ["check", "signal-creates", "function-publish", "golive", "search-runs", "segment-saves"];
-const recordFolders = (f: Factory, client: string): string[] => RECORDS.map((name) => join(f.root, ".greenware", name)).flatMap((dir) => [dir, join(dir, client)]);
+function seeRecords(see: See, f: Factory, client: string): void {
+  for (const name of RECORDS) {
+    see(join(f.root, ".greenware", name));
+    see(join(f.root, ".greenware", name, client));
+  }
+}
 
 /**
  * All that one play's window shows: every file of the play and of its client. Not the copies a stage starts from
  * (`.greenware/context`), most of the files there are: writing them comes with a stage's start in the play's own log.
  */
-export function playFiles(f: Factory, ref: PlayRef): string[] {
-  return [...tree(playDir(f, ref), (name) => name === "context"), ...clientFiles(f, ref.client), ...recordFolders(f, ref.client)];
+export function seePlay(see: See, f: Factory, ref: PlayRef): void {
+  seeTree(see, playDir(f, ref), (name) => name === "context");
+  seeClient(see, f, ref.client);
+  seeRecords(see, f, ref.client);
 }
 
 /**
@@ -115,18 +137,26 @@ export function playFiles(f: Factory, ref: PlayRef): string[] {
 const ROW_FILES = ["", "events.jsonl"];
 
 /** Each play's `files`, for every play or one client's, and the folders that say which plays there are. */
-export function playsFiles(f: Factory, client?: string, files: readonly string[] = ROW_FILES): string[] {
+export function seePlays(see: See, f: Factory, client?: string, files: readonly string[] = ROW_FILES): void {
   const root = join(f.root, "plays");
-  const clients = client === undefined ? entries(root).map((e) => e.name) : [client];
-  return [root, ...clients.flatMap((c) => [join(root, c), ...entries(join(root, c)).flatMap((e) => files.map((file) => join(root, c, e.name, file)))])];
+  see(root);
+  for (const c of client === undefined ? entries(root).map((e) => e.name) : [client]) {
+    see(join(root, c));
+    for (const e of entries(join(root, c))) for (const file of files) see(join(root, c, e.name, file));
+  }
 }
 
 /**
  * What the board shows: its rows (what a play spent is in its client's ledger), all of the play in the detail panel, and
  * with `client` that client's panel.
  */
-export function boardFiles(f: Factory, client: string | undefined, shown: PlayRef | null): string[] {
-  const clients = client === undefined ? entries(join(f.root, "clients")).map((e) => e.name) : [client];
-  const panel = shown ? playFiles(f, shown) : client === undefined ? [] : [...clientFiles(f, client), ...recordFolders(f, client)];
-  return [...playsFiles(f, client), ...clients.map((c) => join(clientDir(f, c), "ledger.jsonl")), ...panel];
+export function seeBoard(see: See, f: Factory, client: string | undefined, shown: PlayRef | null): void {
+  seePlays(see, f, client);
+  if (client === undefined) see(join(f.root, "clients"));
+  for (const c of client === undefined ? entries(join(f.root, "clients")).map((e) => e.name) : [client]) see(join(clientDir(f, c), "ledger.jsonl"));
+  if (shown) seePlay(see, f, shown);
+  else if (client !== undefined) {
+    seeClient(see, f, client);
+    seeRecords(see, f, client);
+  }
 }

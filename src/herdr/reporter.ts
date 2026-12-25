@@ -6,7 +6,7 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { Changes, playsFiles } from "../core/changes.ts";
+import { Changes, seePlays } from "../core/changes.ts";
 import { listPlays } from "../core/play.ts";
 import { askingNow, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -91,7 +91,7 @@ export class ChromeReporter {
 
     this.title = chrome.windowTitle;
     this.workspace = play.herdr.workspaceId ? { id: play.herdr.workspaceId, client: play.client } : null;
-    this.siblings ??= new Changes(() => playsFiles(this.f, play.client, ["state.json"]));
+    this.siblings ??= new Changes((see) => seePlays(see, this.f, play.client, ["state.json"]));
     this.idle(n, changed);
   }
 
