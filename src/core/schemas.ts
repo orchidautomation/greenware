@@ -78,6 +78,8 @@ export const StageAttempt = z.object({
   engine: z.string().optional(),
   /** Signed execution identity: engine, prompt hash, model/effort, Clay version, mode and workspace (ORCHID-424). */
   stamp: AttemptStamp.optional(),
+  /** The finished example this attempt was given, by blueprint, whose folder it came from and its files' hash (src/core/golden-examples.ts). */
+  example: z.object({ blueprint: z.string(), from: z.enum(["factory", "shipped"]), hash: z.string() }).optional(),
   /** The `gw` process that ran the attempt. Its start time and boot tell it apart from whatever holds the pid now. */
   owner: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().optional() }).optional(),
   /** The stage agent's process (its own process group), so a recovery can kill it. */

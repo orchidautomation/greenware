@@ -6,6 +6,7 @@ import { snapshotBlueprints } from "./blueprints.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
+import { EXAMPLE_DIR, offerExample, type OfferedExample } from "./golden-examples.ts";
 import { playDir } from "./play.ts";
 import { readWorkspaceFacts, workspaceRulesMarkdown } from "./workspace.ts";
 import type { PlayState } from "./schemas.ts";
@@ -16,6 +17,8 @@ export interface StageContextDirs {
   knowledge: string;
   claySkills: string;
   blueprints: string;
+  /** This stage's files of the finished play it follows, or null (golden-examples.ts). */
+  example: OfferedExample | null;
 }
 
 /** Client files a stage may never read: holdouts (Verify only), Clay credentials, the spend ledger. */
@@ -53,7 +56,7 @@ function realOrSelf(p: string): string {
 export function prepareStageContext(f: Factory, play: PlayState, opts: { includeGold?: boolean; officialSkills?: string } = {}): StageContextDirs {
   const root = join(playDir(f, play), ".greenware", "context");
   const knowledge = join(root, "knowledge");
-  const dirs = { root, client: join(root, "client"), knowledge, claySkills: join(knowledge, CLAY_SKILLS_PATH), blueprints: join(root, "blueprints") };
+  const dirs: StageContextDirs = { root, client: join(root, "client"), knowledge, claySkills: join(knowledge, CLAY_SKILLS_PATH), blueprints: join(root, "blueprints"), example: null };
   rmSync(root, { recursive: true, force: true });
   mkdirSync(dirs.client, { recursive: true });
   const src = clientDir(f, play.client);
@@ -78,5 +81,6 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
   });
   // The package's blueprints plus the factory's own (factory wins on an id); blueprints/index.json records which.
   snapshotBlueprints(f.root, dirs.blueprints);
+  dirs.example = offerExample(f, play, join(root, EXAMPLE_DIR));
   return dirs;
 }

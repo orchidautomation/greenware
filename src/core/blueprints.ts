@@ -114,7 +114,8 @@ export function undeclaredFiles(dir: string): string[] {
   const declared = new Set(blueprintFiles(dir));
   return (readdirSync(dir, { recursive: true }) as string[])
     .map((p) => p.replaceAll("\\", "/"))
-    .filter((p) => !declared.has(p) && statSync(join(dir, p), { throwIfNoEntry: false })?.isFile())
+    // Its golden example has its own rules on who gets it (golden-examples.ts).
+    .filter((p) => !declared.has(p) && !p.startsWith("example/") && statSync(join(dir, p), { throwIfNoEntry: false })?.isFile())
     .sort();
 }
 

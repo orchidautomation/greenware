@@ -55,6 +55,7 @@ import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, d
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
+import { exampleCopyErrors, examplePrompt, goldenExample } from "./golden-examples.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, replanByItself } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -1211,7 +1212,7 @@ function draftErrors(f: Factory, play: PlayState): string[] {
   });
   const edits = goLiveEdits(f, play);
   const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
+  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned), ...exampleCopyErrors(f, play, goldenExample(f, play), [{ name: "The draft in Clay", text: JSON.stringify(graph.json) }])];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
@@ -1354,7 +1355,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   await ensureWorkspaceFacts(f, play.client);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + oldRows;
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + examplePrompt(dirs.example, play.stage) + stageAddendum(f, play) + repsPrompt(f, play) + oldRows;
   const promptHash = sha256([prompt]);
   {
     const cur = ownedPlay(f, ref, run, key);
@@ -1362,7 +1363,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (idx >= 0) {
       const attempts = [...cur.attempts];
       const entry = attempts[idx]!;
-      attempts[idx] = { ...entry, stamp: { ...(entry.stamp ?? attemptStamp), promptHash } };
+      const used = dirs.example;
+      attempts[idx] = { ...entry, stamp: { ...(entry.stamp ?? attemptStamp), promptHash }, ...(used ? { example: { blueprint: used.blueprint, from: used.from, hash: used.hash } } : {}) };
       play = savePlay(f, { ...cur, attempts });
     }
   }
@@ -1544,6 +1546,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
+    // What the stage took from its example as if it were true here (ORCHID-735), beside whatever else is wrong.
+    if (!recheck) errors = [...errors, ...exampleCopyErrors(f, play, dirs.example)];
     // Beside whatever else is wrong, so one more attempt can settle all of it.
     if (wroteItself) errors = [...errors, plannerWrote(play.deliverable)];
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);

@@ -22,6 +22,7 @@ import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold,
 import { nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { exampleLine } from "../core/golden-examples.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
@@ -618,6 +619,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
         ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
         ["idea", play.idea],
         ["blueprint", play.blueprint ?? "(none yet)"],
+        ...(exampleLine(play) ? [["example", exampleLine(play)!] as [string, string]] : []),
         ...(stamp ? [["identity", formatStamp(stamp, play.attempts.some((a) => a.stage === "build" && a.outcome === "success" && a.stamp === stamp) ? "built by" : "ran on")] as [string, string]] : []),
         ["credits", `${estimate} · ${spent.total} of ${f.config.maxCreditsPerPlay} spent in tests (hard cap)${spent.assumed ? `, ${spent.assumed} of them assumed for ${spent.runs} run${spent.runs === 1 ? "" : "s"} whose cost Clay hasn't shown` : ""} · build loops ${play.buildLoops}/${f.config.maxBuildLoops}`],
         ...(others ? [["not counted", others] as [string, string]] : []),
