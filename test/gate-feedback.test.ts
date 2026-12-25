@@ -87,7 +87,8 @@ test("a Verify rejection captures dataset row IDs and refuses stale runs and mis
   const old = JSON.parse(readFileSync(file, "utf8"));
   const wf = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8")).workflowId;
   const opts = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin" as const, stage: "verify" as const };
-  expect(clayx(["workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ inputs: { domain: "extra.example" } }])], opts).exitCode).toBe(0); // the audience holds 3 records and Verify ran them all
+  // The audience holds 3 records and Verify ran them all. A person adds the fourth: a row an agent typed never runs through a draft that could save it.
+  expect(manageTestData(t.f, ref, { operation: "add", rows: JSON.stringify([{ inputs: { domain: "extra.example" } }]), confirmed: false }).exitCode).toBe(0);
   const rows = (clayx(["workflows", "test-data", "list", wf], opts).json as { data: { id: string }[] }).data.map((r) => r.id);
   const required = rows.at(-1)!;
   expect(old.runs.some((r: { rowId: string }) => r.rowId === required)).toBe(false);
