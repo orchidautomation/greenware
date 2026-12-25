@@ -260,14 +260,18 @@ describe("after a Herdr restart", () => {
     play = loadPlay(t.f, ref);
   });
 
-  test.if(linux)("one somebody typed in, one gw has no record of, and one without gw's title all stay, and the play says so", async () => {
+  // Each shell is unused but for the one thing named, which alone keeps it open.
+  test.if(linux).each(["typed in", "no record", "no title"])("an old pane stays when gw can't be sure it's its own and unused: %s", async (why) => {
     const s = await shell();
-    typedIn(s.pid);
+    if (why === "typed in") typedIn(s.pid);
     const play = ensurePlayTab(t.f, herdr(), ref);
-    writeMaestroRecord(t.f, ref, { pane: "w1:p90", introDue: false, told: null });
-    script(restored(s.pid, "w1:p90"));
+    if (why !== "no record") writeMaestroRecord(t.f, ref, { pane: "w1:p90", introDue: false, told: null });
+    const after = restored(s.pid, "w1:p90");
+    if (why === "no title") after.restored["w1:p90"] = { tab: play.herdr.tabId!, label: "my notes" };
+    script(after);
     await ensureMaestro(t.f, herdr(), play, play.herdr.viewerPaneId!, { oldPaneWaitMs: 1 });
     expect(of("pane", "close")).toEqual([]);
+    if (why === "no title") return expect(notes().filter((n) => n.maestro)).toEqual([]); // the person's own pane: nothing to say
     expect(notes().find((n) => n.maestro === "left an old pane")!.panes).toEqual(["w1:p90"]);
     expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 })).toContain("Left an old maestro pane open");
   });
@@ -504,5 +508,8 @@ describe("the play's view", () => {
     const args = (c: string) => Bun.spawnSync(["sh", "-c", `gw() { printf '%s\\n' "$@"; }\n${c}`]).stdout.toString();
     expect(args(lines.join("\n"))).toBe(args(command));
     expect(commandLines("gw show acme/p-01", 80)).toEqual(["gw show acme/p-01"]);
+    // And the play's view breaks its own so.
+    set({ stage: "research", status: "running" });
+    expect(view(20)).toContain("    gw retry \\\n      acme/p-01");
   });
 });

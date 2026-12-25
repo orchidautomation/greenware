@@ -83,7 +83,7 @@ describe("what the chrome says about a play", () => {
   });
 
   test("a stage agent that needs the person (trust prompt) reads 'needs you', whatever the status", () => {
-    expect(playChrome(play({ status: "running", attention: "trust the factory folder" }), { open: 0 })).toMatchObject({ state: "needs you", tone: "needs" });
+    expect(playChrome(play({ status: "running", attention: "trust the factory folder" }), { open: 0 })).toMatchObject({ state: "needs you", tone: "needs", boardTitle: expect.stringMatching(/[^u] · needs you$/) });
   });
 
   test("a client's workspace token counts plays waiting on the person, leaving out retired ones", () => {

@@ -35,7 +35,7 @@ export interface PlayChrome {
   stage: string;
   /** The board (viewer) pane's title: "acme/la-01 · Gate A · needs you". */
   boardTitle: string;
-  /** The maestro pane's title: "maestro · asking Q3 of 8". */
+  /** The maestro pane's title: "maestro · asking Q3 · 2 open". */
   maestroTitle: string;
   /** The terminal window's title while this play is focused. */
   windowTitle: string;
@@ -88,7 +88,7 @@ export function playChrome(play: PlayState, q: QuestionCounts): PlayChrome {
   const ref = refString(play);
   const { state, tone } = chromeState(play, q);
   const stage = stageDef(play.stage).title;
-  const suffix = tone === "needs" ? " · needs you" : tone === "working" ? " · working" : "";
+  const suffix = tone === "needs" && state !== "needs you" ? " · needs you" : tone === "working" ? " · working" : "";
   return {
     ref,
     displayName: `${play.client} · ${play.id}`,
