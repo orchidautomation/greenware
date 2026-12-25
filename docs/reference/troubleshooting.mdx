@@ -659,11 +659,11 @@ The play doesn't stop. Verify reports what the test would have shown as `unverif
 The draft's step "Create AE task" writes or sends outside Clay (salesforce-create-task), and nothing holds it off in a test. Reach it only through a rules conditional: one rule, run_mode Equal "live", with "Create AE task" wired to that rule's route and not to the default one. Set run_mode to the fixed value "test" in a merge step before it, and let golive.md change that to live
 ```
 
-A test of this draft would really create the task. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. On a play that listens to a signal the check also covers writes to Audiences, and only a value the draft fixes counts; on other plays a gate that reads `run_mode` from the row is enough.
+A test of this draft would really create the task. The same goes for a step Greenware can't judge, such as an HTTP call. Build gets its normal retry with this error, so there is usually nothing to do. If it fails twice the play is `manual`: `gw retry <client>/<play>` starts Build again. On a play that listens to a signal the check also covers writes to Audiences. On every play only a value the draft fixes counts, never a `run_mode` read from the row.
 
 ### "read-only-functions.json was edited by hand or isn't this factory's"
 
-The file lists the table functions a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), and Greenware signs it. An edited one declares nothing, so those functions count as writes again. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each function again.
+The file lists the table functions and Claygents a person declared with [`gw client read-only`](/reference/cli#gw-client-read-only), and Greenware signs it. An edited one declares nothing, so those functions count as writes again. Restore `clients/<id>/read-only-functions.json` from git, or delete it and declare each function again.
 
 ### Document fails: "must say the workflow was …"
 
@@ -850,8 +850,8 @@ The measured credits are above a cap you set for the client or the play (`cost:1
 A test runs every step for real, so before each one Greenware reads the draft and works out which steps the test would run. It refuses the test when one of them can send a message, enroll a contact or write to a system outside Clay, or when it can't prove that a step stays inside Clay:
 
 ```txt
-this test would run "Tell the AE" (wfn_…): calls send-message-to-channel-botname, which can reach outside Clay.
-Greenware never runs a step from a test unless it is proven to stay inside Clay
+this test would run the step "Tell the AE" (wfn_…), which writes or sends outside Clay
+(send-message-to-channel-botname). Greenware never runs a step from a test unless it is proven to stay inside Clay
 ```
 
 Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
@@ -860,10 +860,13 @@ To test the whole draft in one run, every such step has to sit behind a rules ro
 
 What else is refused, and why:
 
-- **An agent** whose Claygent has an MCP server or an integration, has account context, or can't be read. Searching the web and reading documents are fine.
+- **An agent** whose Claygent has an MCP server, an integration or a function, has account context, or uses a version Clay doesn't show. Searching the web and reading documents are fine.
 - **A function** with a step that writes, or one Greenware couldn't read. It reads a table function's columns and a workflow function's published steps.
-- **A one-step test of a function with a write switch.** `--inputs` and `--source-run` can replace the switch, so test it in a run of the whole draft.
+- **A web address** (an HTTP step), even with the method fixed at `GET`: Greenware can't prove that the address only reads.
+- **A one-step test, with or without `--from-here`,** of anything the draft holds off. `--inputs` and `--source-run` bring other values than the draft's, so test it in a run of the whole draft.
 - **`actions test`, `runs rerun`, `routines runs start` and `triggers csv run`**, which don't run this play's draft.
+
+When Clay doesn't show what a table function or a Claygent does, the message ends with a command such as `gw client read-only acme t_suppress`. If you know it only reads, run it once: it holds for every play of the client.
 
 ### `test_unverifiable` (exit 77)
 

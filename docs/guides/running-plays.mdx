@@ -354,10 +354,10 @@ golive.md change that to live
 
 A made-up event names nobody. When a plan's test case holds a CRM id, a phone number or a real company's name, Greenware swaps it for an invented one of the same kind.
 
-**A table function counts as a write until you say it only reads.** Clay doesn't show what a table function's columns do. Gate A lists the ones a signal play uses, as a suggestion:
+**A table function counts as a write until Clay shows, or you say, that it only reads.** Greenware reads the function's columns before a test. A column that calls another function or a web address doesn't show what it does. Gate A lists the table functions a plan uses that nobody has declared, as a suggestion:
 
 ```txt
-  Clay doesn't show what this table function does, so Greenware counts it as a write and won't test a made event
+  When Clay doesn't show all that this table function does, Greenware counts it as a write and won't run a test
   through it. If one only reads, say so once, for every play of acme:
     Suppression check:
     gw client read-only acme t_suppress
