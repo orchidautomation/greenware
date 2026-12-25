@@ -2022,7 +2022,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank. Behind a question's or decision's id a merge tag alone is taken for a blank as well: for an email schedule with a line such as `D1: <First name>`, add words after the tag (`D1: <First name>, then the offer`).
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -2463,6 +2463,14 @@ Publish had put `golive.md`'s values into the draft, and `gw reopen` puts the te
 ### "That row is gone" or "was answered meanwhile" (the board)
 
 Another terminal, popup or agent answered that question or decided that play while your cursor was on it. Your key did nothing. Press `j` or `k` to pick another row.
+
+### "Q1 was answered meanwhile" or "Q1's default changed while this popup was open" (the inbox popup)
+
+Somebody else, or an agent, answered or changed that question while the popup waited for you. Nothing you typed was recorded, and the popup shows your words so you can use them again. Open the inbox again to see the question as it is now, or run `gw questions <client>/<play>`.
+
+### "signed in to another Clay workspace while this question was open"
+
+`gw client login` asked which workspace is the client's, or whether to pin one, and the client's Clay login moved to another workspace before you answered. Nothing was pinned. Run `gw client login <client>` again and choose from the list it shows now.
 
 ### "--from … would undo an approved gate"
 

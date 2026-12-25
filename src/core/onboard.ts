@@ -172,13 +172,15 @@ export function loginWorkspaces(f: Factory, clientId: string): { active: SignedI
 /**
  * One client = one Clay login = one workspace. Pin the workspace the login resolves to when the client has
  * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace). The
- * workspace's name is kept in client.yaml so status and the ownership check can show it.
+ * workspace's name is kept in client.yaml so status and the ownership check can show it. `only`: the workspace a
+ * person chose, so one signed in to since is never pinned instead.
  */
-export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
+export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean; only?: string } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
   const client = loadClient(f, clientId);
   const { active, all } = loginWorkspaces(f, clientId);
   const id = active.id;
   const name = active.name ?? undefined;
+  if (opts.only && opts.only !== id) throw new FactoryError(signedInElsewhere(clientId));
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
     throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
@@ -194,6 +196,9 @@ export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: b
     : client;
   return { client: pinned, workspace: { id, name } };
 }
+
+export const signedInElsewhere = (clientId: string): string =>
+  `${clientId} signed in to another Clay workspace while this question was open, so nothing was pinned. Run gw client login ${clientId} again.`;
 
 /**
  * Why a play can't use this workspace yet, and the one command that fixes it. Only a person at a terminal
