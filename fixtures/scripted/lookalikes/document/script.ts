@@ -36,3 +36,14 @@ if (existsSync("audience-live.json")) {
     writeFileSync(readme, readFileSync(readme, "utf8").replace(/\n## Cost/, `\n${lines.join("\n\n")}\n\n## Cost`));
   }
 }
+
+// Events Greenware made for a signal are never called real: the README says so in the engine's words.
+if (existsSync("made-events.json")) {
+  const { source, events } = JSON.parse(readFileSync("made-events.json", "utf8")) as { source: string; events: Array<{ rowId: string }> };
+  const runs = JSON.parse(readFileSync("verification.json", "utf8")).runs as Array<{ rowId: string }>;
+  const n = new Set(runs.map((r) => r.rowId).filter((id) => events.some((e) => e.rowId === id))).size;
+  if (n) {
+    const readme = "deliverables/README.md";
+    writeFileSync(readme, `${readFileSync(readme, "utf8")}\nThis workflow was tested on ${n} event${n === 1 ? "" : "s"} Greenware made ${source === "records" ? "from real records" : "up from the plan's sample shape"}.\n`);
+  }
+}

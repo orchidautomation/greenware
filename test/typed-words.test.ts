@@ -6,13 +6,13 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { askedIn, openInSpec } from "../src/core/open-decisions.ts";
-import { changesWho, classifyReply, isBareAcknowledgement, isYes, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
+import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
@@ -63,7 +63,8 @@ function refusal(fn: () => unknown): string {
   }
   expect(message).not.toBe("");
   expect(onDisk()).toBe(before);
-  return message;
+  // The hash each printed approval is bound to; gate-answers.test.tsx runs one after the plan changed.
+  return message.replace(/ --expect [0-9a-f]{64}/g, "");
 }
 
 /** Run a popup on typed replies; returns what it printed and the questions it asked. */
@@ -224,7 +225,7 @@ test("as-is: it waives nothing else, and goes only with an approval", async () =
   writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), "# Needs a ruling\n\n1. Which AE field routes the lead?\n");
   const said = refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: REMARK }));
   // The words answer nothing that is open, so the command to approve with them asks for the ruling as well.
-  expect(said).toContain(`gw approve acme/p-01 --gate A --comment "${REMARK}; 1: <your ruling>" --as-is.`);
+  expect(said).toContain(`gw approve acme/p-01 --gate A --comment "1: <your ruling>". It leaves out "${REMARK}".`);
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment: `${REMARK}; 1: <your ruling>`, asIs: true }))).toContain("question 1 still needs your decision");
   for (const comment of [REMARK, undefined]) expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, asIs: true }))).toContain("Gate A has decisions only you can make");
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment: "only US", asIs: true }))).toContain("--as-is approves what the gate shows");
@@ -326,7 +327,7 @@ test("rulings: an approval that leaves one open is refused, lists it, and prints
   expect(feedback()).toEndWith("\n\n1: no\nrest as recommended\n");
 });
 
-test("rulings: every short way to finish works, a later ruling replaces an earlier one, and Q1 isn't question 1", async () => {
+test("rulings: every short way to finish works, one ruling for each question, and Q1 isn't question 1", async () => {
   for (const [comment, written] of [
     ["all as recommended", "all as recommended"],
     ["All as recommended.", "All as recommended."],
@@ -336,11 +337,14 @@ test("rulings: every short way to finish works, a later ruling replaces an earli
     ["1) yes 2) no 3) weekly", "1) yes\n2) no\n3) weekly"],
     ["1 & 3 as recommended, 2: no", "1 & 3 as recommended\n2: no"],
     ["1. yes, 2) no, 3: weekly", "1. yes\n2) no\n3: weekly"],
+    ["1. yes 2. no 3. weekly", "1. yes\n2. no\n3. weekly"],
+    ["1 yes, 2 no, 3 weekly", "1: yes\n2: no\n3: weekly"],
     ["1: seed AE. 2: 65. 3: no", "1: seed AE.\n2: 65.\n3: no"],
-    ["1: yes; 2: no; 3: no; 1: only US", "2: no\n3: no\n1: only US"],
+    // The same answer twice is one, and so is a yes to a recommendation that is a yes.
+    ["1: no; 1: No.; rest as recommended", "1: No.\nrest as recommended"],
     // A group that only partly holds is written out, so Build can't read it as covering the one ruled on alone.
-    ["1-3 as recommended; 2: yes", "1 as recommended\n3 as recommended\n2: yes"],
-    ["1: no; all as recommended", "1: no\n2 as recommended\n3 as recommended"],
+    ["1-3 as recommended; 2: no: consent is missing", "1 as recommended\n3 as recommended\n2: no: consent is missing"],
+    ["1: yes; all as recommended", "1: yes\n2 as recommended\n3 as recommended"],
   ] as const) {
     await atGateA();
     ask(THREE);
@@ -350,13 +354,26 @@ test("rulings: every short way to finish works, a later ruling replaces an earli
   }
   await atGateA();
   ask(THREE);
-  expect(refusal(() => sayA("Q1: yes; 2: no; 3: no"))).toContain('"Q1: yes" isn\'t a plain yes or a ruling');
+  expect(refusal(() => sayA("Q1: yes; 2: no; 3: no"))).toContain('"Q1: yes" starts with a number that no open decision has (they are 1, 2, 3)');
   // Undecided anywhere on the line.
   for (const comment of ["1: ?, 2: yes, 3: no", "1: 🛑, 2: yes, 3: no", "1: -, 2: yes, 3: no", "1: ? 2: yes, 3: no", "1: ?, 7: yes; 2: yes; 3: no"]) expect([comment, refusal(() => sayA(comment))]).toEqual([comment, expect.stringContaining("question 1 still needs your decision")]);
   expect(refusal(() => sayA("1: yes, 2: 👎, 3: no"))).toContain("question 2 still needs your decision");
   // Either could be meant, so neither is guessed.
-  for (const comment of ["1. yes 2. no 3. no", "1. cap at 2. Then weekly"]) expect(refusal(() => sayA(comment))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
+  expect(refusal(() => sayA("1. cap at 2. Then weekly"))).toContain("runs several numbers together (put ; between them), so question 1 still needs");
   expect(refusal(() => sayA("1: cap at 2. Then weekly"))).toContain('--comment "1: cap at 2. Then weekly; rest as recommended"');
+  // Two answers to one question: neither is taken, and "all" answers each of them.
+  for (const [comment, first, second, command] of [
+    ["1: yes; 2: no; 3: no; 1: only US", "1: yes", "1: only US", "2: no; 3: no; 1: <your ruling>"],
+    ["1: no; all as recommended", "1: no", "all as recommended", "2 as recommended; 3 as recommended; 1: <your ruling>"],
+    ["1-3 as recommended; 2: yes", "1-3 as recommended", "2: yes", "1 as recommended; 3 as recommended; 2: <your ruling>"],
+    ["1-2: weekly; 2: no; 3: no", "1-2: weekly", "2: no", "1: weekly; 3: no; 2: <your ruling>"],
+  ] as const) {
+    for (const asIs of [undefined, true] as const) {
+      const said = refusal(() => sayA(comment, { asIs }));
+      expect([comment, said]).toEqual([comment, expect.stringContaining(`"${first}" and "${second}" are different answers to question`)]);
+      expect([comment, said]).toEqual([comment, expect.stringContaining(`--comment "${command}"`)]);
+    }
+  }
   // Taking back an answer opens it again, and nothing printed brings the old one back.
   expect(refusal(() => sayA("1-3 as recommended; 2: not sure"))).toContain('--comment "1 as recommended; 3 as recommended; 2: <your ruling>"');
 });
@@ -418,12 +435,10 @@ test("rulings: a function's or routine's open decisions are answered too; one th
     t = tempFactory({ gold: true });
     const fn = new ScriptedRunner(kind);
     const ref = createPlay(t.f, "acme", `Normalize incoming domains as a reusable ${kind}`, { id: "p-01" });
-    const asking = { name: "asking", runStage: async (ctx: Parameters<typeof fn.runStage>[0]) => {
-      const r = await fn.runStage(ctx);
-      if (ctx.stage === "spec") writeFileSync(join(ctx.dir, "spec.md"), readFileSync(join(ctx.dir, "spec.md"), "utf8").replace("## Acceptance criteria", "## Open decisions\n1. What to return when nothing matches? Recommendation: null.\n2. Cap the test at 5 credits? Recommendation: yes.\n## Acceptance criteria"));
-      return r;
-    } };
-    expect(await advance(t.f, ref, { runner: asking })).toMatchObject({ stage: "gate_a", status: "gate" });
+    expect(await advance(t.f, ref, { runner: fn })).toMatchObject({ stage: "gate_a", status: "gate" });
+    // A spec written before a new one had to put its decisions in contract.json.
+    const at = join(playDir(t.f, ref), "spec.md");
+    writeFileSync(at, readFileSync(at, "utf8").replace("## Acceptance criteria", "## Open decisions\n1. What to return when nothing matches? Recommendation: null.\n2. Cap the test at 5 credits? Recommendation: yes.\n## Acceptance criteria"));
     expect(refusal(() => sayA())).toContain("Gate A has decisions only you can make: the spec's open decisions (1, 2)");
     expect(refusal(() => sayA("1: an empty string"))).toContain('--comment "1: an empty string; rest as recommended"');
     sayA("all as recommended");
@@ -439,7 +454,8 @@ test("rulings: the popup keeps what is settled and asks only for the rest", asyn
   expect(out).toContain('Your rulings so far: "1: no"');
   expect(asked[1]).toContain("type your ruling on 2");
   expect(out).toContain("1. Cap per seed. Keep 25? → no");
-  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: no\n2: yes\n3: weekly");
+  // The words that decided nothing stay on record, as on the board, and Build never gets them.
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe(`1: no\n2: yes\n3: weekly\n${setAside("2: ask the client")}`);
   expect(feedback()).toEndWith("\n\n1: no\n2: yes\n3: weekly\n");
   t.cleanup();
   // At the rulings prompt too, and a partial answer there is finished rather than dropped.
@@ -481,7 +497,7 @@ test("as-is: a ruling names what it answers; the other lines are refused, or sta
   // Only the line that isn't a ruling is named, and the command keeps the rest.
   const mixed = refusal(() => approve("1: owner\nBob wants a copy"));
   expect(mixed).toStartWith(`Nothing was approved: "Bob wants a copy" isn't a plain yes or a ruling that starts with the number or key of an open decision`);
-  expect(mixed).toContain(`gw approve ${NAME} --gate A --comment "1: owner; Bob wants a copy; rest as recommended" --as-is`);
+  expect(mixed).toContain(`gw approve ${NAME} --gate A --comment "1: owner; rest as recommended". It leaves out "Bob wants a copy".`);
   expect(refusal(() => approve("1: wait for enrichment before routing"))).toContain("asks for a wait, which an approval can't keep");
   const said: string[] = [];
   approve("1: wait for enrichment before routing; 2: no; Q1 = US\nconsent.eu: eGift only\nBob wants a copy", true, said);
@@ -519,7 +535,32 @@ const DOUBTFUL = [
 const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "no closed-won data yet", "We don’t have labelled data yet.", "No historical deals to test on", "new client, no data yet", "the client doesn't have past examples", "not enough closed-won deals", "I accept the risk, no backtest data yet", "No holdout in this fixture", "No holdout rows exist", "Pilot cohort, no labels in the CRM", "no holdouts in the fixture", "No holdout labels exist for this client", "Kundin hat keine Vergleichsdaten",
   // Said as lacking: in front, by the kind of data, or by how it ends.
   "the client has no deals", "we don't have records", "there are no customer records", "there's no data", "not enough data", "No labeled domains", "no past deals", "no known customer records", "no test data", "no customer records exist", "no data available", "no deals to test against", "no data for this play yet", "The twin has no holdout data", "small client with no deal history yet", "3 markets passed, the twin has no holdouts", "scored 12 separate rows, no data to test on",
+  // Everyday ways to say there is nothing to test on, or that this run doesn't need it (ORCHID-739).
+  "No history to hold out", "Nothing to hold out", "Nothing to hold out.", "No hold-out set", "no hold out data", "No job-change history", "No past job moves recorded", "No outcomes recorded", "No events yet", "No backtest possible",
+  "No answer key", "No past closed-won list to hand", "No gold history for A2", "Client has no history with this signal", "The twin holds no history", "Only 3 closed-won deals", "Only 12 closed-won deals so far", "First run for this client", "This is the first run for this client", "Not needed for a demo",
+  "First run for this client, no history to hold out",
 ];
+/** One word away from those, and a wait, a limit or a no. */
+const NEAR = [
+  "Hold out for legal", "Hold out until Monday", "Nothing to hold out yet, ask Dana", "Nothing goes out", "Hold this set", "No job-change emails", "No past job moves in EMEA", "No outcomes until Q2", "No events in the US", "No events, please", "No events this month",
+  "No backtest, no launch", "No answer from legal", "No closed-won list goes out", "No gold accounts for A2", "Client has no budget", "The twin holds the publish", "Only closed-won deals", "Only 3 deals", "Only 3 closed-won deals in EMEA", "Only publish 3 closed-won deals",
+  "First run it for this client", "Run it first for this client", "Not needed", "Not needed for the client", "Not for a demo", "No events yet, hold",
+];
+
+test("a reason a word away from an everyday one is still in doubt (ORCHID-739)", () => {
+  expect(NEAR.filter((x) => !reasonInDoubt(x))).toEqual([]);
+});
+
+test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate B, where they could ask for another build", async () => {
+  for (const words of ["build it", "Approve the plan.", "looks good, build it"]) {
+    await atGateA();
+    decideGate(t.f, REF, { gate: "A", decision: "approved", comment: words });
+    expect(loadApproval(t.f, REF, "A")?.decision).toBe("approved");
+    t.cleanup();
+  }
+  await atGateB();
+  for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
+});
 
 test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
   expect(DOUBTFUL.filter((x) => !reasonInDoubt(x))).toEqual([]);
@@ -535,9 +576,6 @@ test("as-is: a reason in doubt publishes nothing and starts nothing until the pe
   expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
   decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ acceptUnverified: "the backtest runs next month" });
-  t.cleanup();
-  await atGateA();
-  expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", waiveGold: "once Sam is back" }))).toContain('--waive-gold "once Sam is back" could mean');
 });
 
 // --approve on a rejection or a reopening ------------------------------------------------------------------------
@@ -615,18 +653,18 @@ test("as-is: the popup asks the same about a reason, and about words given with 
   // Without gold data Gate B needs a reason, so the popup asks for one.
   await atGateB(false);
   const why = "once Sam is back";
-  const cancelled = await popup(gatesPopup, ["approve", why, "y", "approve"]);
+  const cancelled = await popup(gatesPopup, ["approve", why, "no standards", "approve"]);
   expect(cancelled.out).toContain(`--accept-unverified "${why}" could mean a wait`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["approve", why, "y", "as is"]);
+  await popup(gatesPopup, ["approve", why, "no standards", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", acceptUnverified: why });
   t.cleanup();
   await atGateB(false);
   // as is covers the words it was typed for: a doubtful reason typed after it is asked about on its own.
-  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "cancel"]);
+  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "cancel"]);
   expect(later.out).toContain(`--accept-unverified "${why}" could mean a wait`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "y", "as is"]);
+  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "as is"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", comment: "Bob wants a copy", acceptUnverified: why });
   t.cleanup();
   await atGateA();
@@ -724,6 +762,20 @@ test("review 1: a cut that has only just become empty is shown first, and no com
     }
     t.cleanup();
   }
+});
+
+test("a cut that becomes empty as the plan expected is a person's yes, never a standing one (ORCHID-739)", async () => {
+  await atGateA();
+  const plan = join(playDir(t.f, REF), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace("~40 seeds", "0"));
+  liveCount(0);
+  const approve = (byRuling?: true) => decideGate(t.f, REF, { gate: "A", decision: "approved", waiveGold: "Twin demo has no holdouts", ...(byRuling ? { byRuling, comment: "Approved by ruling (--approve): Plan limit: cap 25 -> 10" } : {}) });
+  recordedCounts(40);
+  expect(() => approve(true)).toThrow("an audience cut has become empty since you were shown the counts");
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  recordedCounts(40);
+  approve();
+  expect(loadApproval(t.f, REF, "A")!.acceptedByYes).toMatchObject([{ kind: "empty_cut" }]);
 });
 
 test("review 2: a change isn't taken for a ruling because the recorded count was empty and Clay's no longer is", async () => {
@@ -1039,7 +1091,7 @@ test("2: a play another process is running says to stop it first, with the comma
   try {
     expect("busy" in lease).toBe(false);
     const said = refusal(() => reopenInAnotherProcess());
-    expect(said).toContain(`Stop it first: gw stop ${NAME} --force --comment "changing the plan" && gw reopen ${NAME} --gate A --comment "only US"`);
+    expect(said).toContain(`Stop it first: gw stop ${NAME} --force --comment "changing the plan" && gw reopen ${NAME} --gate A --no-run --comment "only US"`);
   } finally {
     if (!("busy" in lease)) lease.release();
     other.kill();
@@ -1227,6 +1279,15 @@ test("a pasted <…> placeholder is refused for every flag and field that takes 
     expect([flag, refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", [flag]: mark }))]).toEqual([flag, expect.stringContaining(`Replace ${mark} with your reason.`)]);
   }
   expect(refusal(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment: "Q1: <your answer>" }))).toContain("Replace <your answer> with your answer.");
+  // A numbered decision in any quotes, at a rejection and a reopening, from gw and from the popup.
+  const blanks = ["D1: “<your ruling>”", 'D1: "<your ruling>"', "D1: '<your ruling>'", "D1: <your ruling>", "**D2**: “<your ruling>”.", "1: yes; 2: “<your ruling>”; 3: no", "Send it back.\nQ3 = ‘<your ruling>’\nThanks"];
+  for (const comment of blanks) {
+    for (const decide of [() => decideGate(t.f, REF, { gate: "A", decision: "rejected", comment }), () => reopenGate(t.f, REF, { gate: "A", comment })]) expect([comment, refusal(decide)]).toEqual([comment, expect.stringMatching(/Replace .*<your ruling>.* with your (?:reason|answer)\./)]);
+    const r = cli("reject", NAME, "--gate", "A", "--comment", comment, "--no-run");
+    expect([comment, r.code, r.err]).toEqual([comment, 1, expect.stringContaining("so nothing was recorded")]);
+  }
+  expect(existsSync(approvalPath(t.f, REF, "A"))).toBe(false);
+  for (const own of ["D1: the email opens with “<First name>”", "D1: “<First name>” goes first", "Subject: “<First name>”", "D1: <50 people>", "C4D1: x"]) expect([own, numberedBlank(own)]).toEqual([own, undefined]);
   expect(refusal(() => stopPlay(t.f, REF, { comment: "<why>" }))).toContain("Replace <why> with your reason.");
   expect(refusal(() => correctReading(t.f, REF, "<what it should be>"))).toContain("Replace <what it should be>");
   const r = cli("approve", NAME, "--gate", "A", "--waive-gold", mark, "--no-run");

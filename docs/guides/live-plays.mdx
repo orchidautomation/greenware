@@ -1,0 +1,227 @@
+---
+title: "Live plays: watch, pause, change, hand over"
+description: "What Greenware watches once a play is live, how to stop one at once with gw pause, how to change it, and how to hand it to someone else."
+---
+
+Publishing isn't the end of a play. People opt out, someone edits the workflow in Clay, a provider starts failing, a run costs more than it did in tests. Greenware keeps watching every play it published and tells you when one needs you, with the command to run.
+
+| You want to | Run |
+|---|---|
+| see what needs you | `gw inbox` |
+| check everything live in Clay now | `gw check --all` |
+| stop a live play now | `gw pause acme/lookalikes-01` |
+| start it again | `gw resume acme/lookalikes-01` |
+| change it | `gw idea acme "change acme/lookalikes-01: only US accounts"` |
+
+Pausing is the one change to a live workflow that takes a single step. Everything else goes through a play and its two gates, or your own hands in Clay.
+
+## What is watched
+
+Every play with a publish record (`published.json`), whatever its status says: one that stopped while writing its docs, or that you stopped with `gw stop`, still runs in Clay. If that record is missing from a finished play, can't be read, is dated in the future or names another workflow than the one you approved, `gw check` says so and exits `1`, because nobody can tell whether the play still runs.
+
+`gw check` compares what Clay runs now with what you approved at Gate B:
+
+- **the steps:** each one added, removed or changed since, by name
+- **the triggers:** one added, gone or paused, another schedule, audience or batch size
+- **the audience filters:** the records it runs on
+- **its budget**, and what it does when a step fails
+- **the functions it calls**, and whether they changed
+
+It also looks at how the play is doing: failing runs, the credits of every run in the last 30 days against what the tests measured, a schedule that stopped or ended, and two live plays that write to the same campaign or field. [The inbox kinds](/guides/running-plays#after-publish-the-inbox) list what each finding means.
+
+What couldn't be read shows as "couldn't check" and makes `gw check` exit `1`. What no record covers, such as a play an older Greenware published, is one `drift` item that says so; hide it with `gw inbox ack` once you know. Neither is ever counted as fine.
+
+A play that `gw pause` stopped is called paused only when this check has just read everything that can start it: its own triggers, the live workflows that call it and the schedules that name it.
+
+## Hear about it only when you're needed
+
+One line in `crontab -e`, with your own paths:
+
+```txt
+15 * * * *  GW_HOME=$HOME/factory $HOME/.local/bin/gw check --all --quiet
+```
+
+`--quiet` prints nothing while every live play is fine, so cron has nothing to send. When one needs a person, or anything couldn't be read, it prints what and the command to run, and cron mails it to you:
+
+```txt
+gw: 1 live play needs you
+broken  acme/lookalikes-01  2 of the last 2 runs failed
+  next: gw clay --client acme workflows runs get wfr_live35
+drift   acme/lookalikes-01  edited in Clay since Gate B: "Add to Smartlead" was added; its contract no longer covers it
+  next: gw idea acme "change acme/lookalikes-01: bring in what was edited in Clay"
+next: gw inbox
+```
+
+It repeats every hour until you fix it or hide it with `gw inbox ack`. Plays waiting at a gate or on questions aren't in it: they aren't live. Cron needs a working mail setup on the machine. It spends no credits.
+
+Without mail, or to be told once instead of every hour, use the [notices](/guides/running-plays#notices-when-a-play-needs-you): `gw inbox --notify` sends one on your desktop and in Slack for each live play that needs you, then a reminder after 4 and after 24 hours. It reads what the last check found, so keep both lines and send the check's output to `/dev/null` ([the cron entries](/cookbook/headless-cron-and-ci#the-cron-entries)).
+
+## When someone opts out
+
+On a plan without Audiences, Build writes each [suppression list](/guides/no-audiences#suppression-lists) into the workflow, so a list you save later isn't in the plays that are already live. Saving one says which plays those are:
+
+```bash
+gw client suppression acme customers --csv customers.csv
+```
+
+```txt
+✓ Saved acme "customers" (3 emails) → clients/acme/suppression/customers.csv
+
+1 live play still holds the old "customers" list. Saving it changed nothing in Clay.
+  acme/lookalikes-01  contacting people on the new list
+    update it: gw idea acme "change acme/lookalikes-01: use the updated customers suppression list"
+
+Pause it now, until updated? [y/N] › y
+```
+
+Greenware reads Clay at that moment to say which plays can still start. One it couldn't read counts as contacting people, with the reason. One that nothing can start says `stopped`, whoever stopped it.
+
+The question covers only the plays that can reach someone outside Clay, and Enter pauses none. Each play stays at the top of `gw inbox` as `opt-out` until the updated play is live and this one is retired. For a paused play the item says so and when Clay was last read, because the inbox itself never calls Clay. A play that sends nothing outside Clay is listed too, in those words, and so is one whose list version no record holds.
+
+With Audiences, the lists live in Clay and Greenware can't see one change, so this doesn't cover them.
+
+## Stop it now
+
+```bash
+gw pause acme/lookalikes-01
+```
+
+```txt
+Paused audience_scheduled trigger (trg_twin2)
+Looking for other live workflows that start it…
+
+"Nightly catch-up" (wf_nightly), which no play here made, can still start this one.
+  - would pause: webhook trigger (trg_wf_nightly) of "Nightly catch-up"
+  Everything else it does stops too: "Post the weekly summary".
+Pause this whole workflow too? [y/N] › y
+Paused webhook trigger (trg_wf_nightly) of "Nightly catch-up"
+✓ Paused acme/lookalikes-01. Clay shows all 2 things that start "Closed-won lookalikes" as stopped.
+
+Stopped now:
+  - audience_scheduled trigger (trg_twin2)
+  - webhook trigger (trg_wf_nightly) of "Nightly catch-up"
+
+Still running, and how to stop it:
+  - anything "Add to Smartlead" already sent to another tool carries on there.
+    pause the campaign or automation in that tool
+
+A person can still run it by hand in Clay.
+next: gw resume acme/lookalikes-01   # when it should run again
+```
+
+It checks that the Clay login is in the client's pinned workspace, then pauses the play's own triggers and its own Clay schedules at once. Only then does it look for other live workflows that call it, and for schedules no play here made or another play did.
+
+**It never stops one of those without asking.** Such a workflow may do other work for the client, and pausing it stops all of that. So each is named, with the play it belongs to when Greenware knows and what else stops, and you answer for each one. Enter leaves it running.
+
+With nobody to ask (cron, a script, `--json`), they are left running. The play is then `not proven stopped`, the exit code is `1`, and the last line is the command that stops exactly the ones just named:
+
+```txt
+Could still start it:
+  - "Nightly catch-up" (wf_nightly), which no play here made, is still live and can start
+    it: webhook trigger trg_wf_nightly
+…
+next: gw pause acme/lookalikes-01 --also wf_nightly   # also stops what is named above
+```
+
+`--also` takes ids, so it can't stop one that turned up since. That one is named instead.
+
+At the end it reads every trigger and schedule back from Clay. If anything could still start the play, or couldn't be read, it says `is not proven stopped`, names it and exits `1`. Running it again is safe.
+
+| What starts it | Does `gw pause` stop it? |
+|---|---|
+| Its own triggers: schedule, audience, signal, webhook, CSV, manual and the rest | Yes, each one, read back |
+| Another live workflow that calls it, directly or through others | If you say yes to that one. All of its triggers are paused |
+| A Clay schedule (an agent on a timer) that the play made, and whose instructions name its workflow's id | Yes, for schedules your Clay login made. Clay doesn't list anyone else's |
+| Any other Clay schedule that names it, or that `resources.json` lists as the play's | If you say yes to that one, with the same limit |
+| A function that calls it, or a play that is itself a function | The live workflows that call the function, if you say yes to each. The function itself no: Clay has no command to pause one, and a table can call it. It is named and the exit code is `1` |
+| A Clay routine, which an API call or an agent starts | No. Clay has no command to pause one. It is named and the exit code is `1` |
+| A person pressing Run in Clay | No, and it says so |
+
+These keep going after a pause, and it says how to stop each:
+
+- **Runs that Clay didn't pause with the trigger.** They finish, and may still send.
+- **People already in a sequence**, if the sequence is still active. Pause it in Clay.
+- **Whatever was already handed to another tool**, such as a campaign in your sequencer.
+- **A signal the play listens to.** It keeps checking, and spending credits, until you pause it.
+- **A task a schedule already started.** Pausing the schedule doesn't stop it.
+
+**A play an older Greenware published** may have no signed record of its workflow. Then only `published.json` names it, and anyone can edit that file, so nothing is stopped yet. You're shown the workflow's name in Clay and the command to run if it is the right one: `gw pause acme/lookalikes-01 --workflow wf_abc123`. A workflow that belongs to another play is refused.
+
+Pausing is a person's to decide. Inside a play stage the command is refused. An agent helping you in your own session can run it, and the Greenware skills tell it to ask you first. It can't resume a play: that needs your answer at a terminal.
+
+## Start it again
+
+```bash
+gw resume acme/lookalikes-01
+```
+
+```txt
+acme/lookalikes-01 was paused 2026-12-25 18:39 UTC by sam.
+Nothing in the workflow changed since.
+
+Would start:
+  - audience_scheduled trigger (trg_twin2)
+  - webhook trigger (trg_wf_nightly) of "Nightly catch-up"
+
+Start these 2 again? [y/N] › y
+
+✓ Resumed acme/lookalikes-01. Clay shows all 2 things that start it live again.
+```
+
+It starts only what `gw pause` stopped, and leaves the rest alone, with the reason:
+
+- a trigger someone had paused before, or resumed by hand since
+- one that also runs another play you paused. That play's own `gw resume` starts it
+- one an earlier `gw resume` started and couldn't read back, because someone may have paused it since
+
+What changed since the pause is listed first: the steps, the triggers, the filters, and what each schedule tells its agent and when. If anything changes while you decide, nothing starts and you're asked to look again. Paused runs and sequences stay paused: start those in Clay.
+
+**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, one it calls, and every play a schedule's instructions name now. There is no way around it, `--yes` included, and `gw action` refuses to start a schedule, a routine, a function or a signal that would run one:
+
+```txt
+✗ Nothing was started: acme/lookalikes-01 can't be resumed yet.
+  - acme/lookalikes-01: an opt-out list changed since it went live ("customers"), and it
+    still holds the old one: starting it contacts people on the new list.
+    fix it: gw idea acme "change acme/lookalikes-01: use the updated customers suppression list"
+```
+
+It refuses the same way when nobody can tell which list a play holds. Pausing always works.
+
+**What it can't check, it asks about.** A workflow no play here made may hold a list too, and a schedule's instructions are free text. Those are named under `Opt-out lists not checked:`, and you're asked even with `--yes`:
+
+```txt
+Opt-out lists not checked:
+  - the Clay schedule "Monday run" names wf_elsewhere, which no play here made
+
+Did you check those opt-out lists yourself, and start these 2 again? [y/N] ›
+```
+
+A play that is retired and unpublished doesn't hold up another workflow you paused with it. Its own trigger stays paused.
+
+The record of what was paused is signed and stays on the machine that paused it (`.greenware/pause/`, which git ignores). On another machine, `gw check` shows the play as `off` and you resume its triggers in Clay.
+
+## Change it
+
+A finished play is never edited in place. Say what should change, and Greenware starts a new play for it, with its own gates:
+
+```bash
+gw idea acme "change acme/lookalikes-01: only US accounts"
+```
+
+1. Approve the new play at Gate A and Gate B as usual.
+2. The new workflow doesn't replace the old one. Both would run, so Gate B asks you to unpublish the old one in Clay first, or to keep both with `--ack-live` ([Changing a published workflow](/guides/running-plays#changing-a-published-workflow)).
+3. If the old one mustn't run while you wait, `gw pause` it. A paused workflow is still published, so Gate B still names it.
+
+Someone changed it in Clay, and the change is right? The `drift` item's command starts a play that brings the edit under a contract. If it's wrong, undo it in Clay, or pause the play while you find out.
+
+## Hand it over
+
+**To a teammate.** They need the factory's repository, a copy of `.greenware/secret` and their own Clay login (`gw client login acme`): [Working as a team](/guides/agency-playbook#working-as-a-team). Resume anything you paused before you go, because the pause record doesn't travel. Move the cron line to their machine.
+
+**To the client.** Give them:
+
+- `deliverables/README.md` from the play folder: what it does, its audiences, its runbook and how to change it
+- a brief for each reader: `gw brief acme/lookalikes-01 --for decision-maker` (or `crm-admin`, `reps`)
+- what they must do themselves from now on: watch its runs and spend in Clay, and update opt-out lists
+
+Then decide who watches it. While the play and its Clay login are in your factory, `gw check` keeps reading it, and every edit the client makes shows up as `drift`. If you're done with it, unpublish it in Clay and run `gw retire acme/lookalikes-01`, which previews what it would clean up. Don't retire a play the client goes on using: it archives the audiences the workflow runs on.

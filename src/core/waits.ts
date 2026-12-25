@@ -54,6 +54,8 @@ export interface Wait {
 
 /** The wait a play is in now: at a question, a gate or a stop, or `running` or `ready` with the process that ran it gone. */
 export function waitOf(f: Factory, play: PlayState): Wait {
+  // A login is asked for once: gw tries again by itself meanwhile, and `since` stays the same through every try (wait-out.ts).
+  if (play.status === "blocked" && play.wait?.kind === "login") return { id: `login:${play.stage}:${play.wait.since}`, since: play.wait.since };
   const entered = enteredAt(f, play);
   const lease = play.status === "running" || play.status === "ready" ? inspectRun(f, play).lease : undefined;
   // A ready play may have waited its turn for days before the run that died, so that run's lease tells its waits apart.

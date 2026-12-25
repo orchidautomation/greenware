@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { EXPANSION, NEW_BUSINESS } from "../src/clay/twin-record-types.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -25,8 +26,8 @@ const deal = (id: string, operator: string, value?: unknown, more: object = {}) 
 const company = (id: string, operator: string, value?: unknown) => ({ type: "BinOp", key: id, dataPath: ["account_entity_field_values", "field", id], operator, value, entityType: "ACCOUNT" });
 
 test("the closed-won cut of the issue counts, and the same cut as a saved filter returns the same companies", () => {
-  const where = 'opportunities.exists(stage = "Closed Won" and opportunity_type = "rt_new_business" and close_date >= today() - interval 45 day)';
-  const filter = all("And", deal("stage", "Equal", "Closed Won"), deal("opportunity_type", "Equal", "rt_new_business"), deal("close_date", "WithinLast", 45, { timeUnit: "day" }));
+  const where = `opportunities.exists(stage = "Closed Won" and opportunity_type = "${NEW_BUSINESS}" and close_date >= today() - interval 45 day)`;
+  const filter = all("And", deal("stage", "Equal", "Closed Won"), deal("opportunity_type", "Equal", NEW_BUSINESS), deal("close_date", "WithinLast", 45, { timeUnit: "day" }));
   expect(clay("audiences", "records", "search-count", "--query", `count from companies where ${where}`).json.count).toBe(2);
   expect(clay("audiences", "records", "search-count", "--entity-type", "companies", "--filter", JSON.stringify(filter)).json.count).toBe(2);
   expect(byQuery(where).json.data).toEqual([101, 102]);
@@ -55,11 +56,11 @@ for (const [name, where, filter, ids] of PAIRS) {
 
 test("the conditions of one exists, and of one And group, hold on the same deal", () => {
   // Northwind has a won deal and an expansion deal, but no won expansion deal.
-  expect(byQuery('opportunities.exists(is_won = true and opportunity_type = "rt_expansion")').json.data).toEqual([]);
-  expect(byFilter(all("And", deal("is_won", "True"), deal("opportunity_type", "Equal", "rt_expansion"))).json.data).toEqual([]);
+  expect(byQuery(`opportunities.exists(is_won = true and opportunity_type = "${EXPANSION}")`).json.data).toEqual([]);
+  expect(byFilter(all("And", deal("is_won", "True"), deal("opportunity_type", "Equal", EXPANSION))).json.data).toEqual([]);
   // Two exists may be met by two deals; no recording says what two And groups mean, so that filter is refused.
-  expect(byQuery('opportunities.exists(is_won = true) and opportunities.exists(opportunity_type = "rt_expansion")').json.data).toEqual([101]);
-  expect(byFilter(all("And", all("And", deal("is_won", "True")), all("And", deal("opportunity_type", "Equal", "rt_expansion")))).error).toMatchObject({ code: "twin_unsupported", message: expect.stringContaining("same deal") });
+  expect(byQuery(`opportunities.exists(is_won = true) and opportunities.exists(opportunity_type = "${EXPANSION}")`).json.data).toEqual([101]);
+  expect(byFilter(all("And", all("And", deal("is_won", "True")), all("And", deal("opportunity_type", "Equal", EXPANSION)))).error).toMatchObject({ code: "twin_unsupported", message: expect.stringContaining("same deal") });
 });
 
 test("not exists excludes a company with any such deal and keeps one with no deals", () => {
@@ -71,7 +72,7 @@ test("not exists excludes a company with any such deal and keeps one with no dea
 test("the deals are the ones the field values report, and close inside 45 days whenever the play runs", () => {
   const values = (id: string) => clay("audiences", "fields", "list-values", id, "--entity-type", "deals").json.data;
   expect(values("stage")).toEqual([{ value: "Closed Won", count: 2 }, { value: "Rejected", count: 1 }]);
-  expect(values("opportunity_type")).toEqual([{ value: "rt_new_business", count: 2 }, { value: "rt_expansion", count: 1 }]);
+  expect(values("opportunity_type")).toEqual([{ value: NEW_BUSINESS, count: 2 }, { value: EXPANSION, count: 1 }]);
   expect(values("owner_id")).toEqual([{ value: OWNER_ID, count: 2 }, { value: null, count: 1 }]);
   const dates = values("close_date") as { value: string; count: number }[];
   expect(dates.map((d) => d.count)).toEqual([2, 1]);
@@ -137,4 +138,12 @@ test("a field the workspace defines can be searched before any record holds a va
   expect(byFilter(all("And", company(id, "Equal", "A"))).json.data).toEqual([]);
   // Only on its own entity.
   expect(clay("audiences", "records", "search-count", "--query", `count from people where ${id} is_null`).error?.code).toBe("validation_error");
+});
+
+test("a filter on what falls outside a window is refused while the field is blank on some records, and answered beside Empty or NotEmpty", () => {
+  const id = clay("audiences", "fields", "create", "--entity-type", "companies", "--name", "Last touched", "--data-type", "date").json.id as string;
+  const outside = { ...company(id, "NotWithinLast", 30), timeUnit: "day" };
+  expect(byFilter(all("And", outside))).toMatchObject({ code: 80, error: { code: "twin_unsupported", message: expect.stringContaining("Empty beside it in an Or group") } });
+  expect(byFilter(all("Or", company(id, "Empty"), outside)).json.data).toEqual([101, 102, 103]);
+  expect(byFilter(all("And", company(id, "NotEmpty"), outside)).json.data).toEqual([]);
 });

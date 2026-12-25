@@ -13,7 +13,9 @@ import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
 import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
-import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
+import { isThere } from "../core/disk.ts";
+import { hasFactorySecret, secretHint, secretPath } from "../core/integrity.ts";
+import { signedFile } from "../core/signed-files.ts";
 import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
 import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
@@ -29,7 +31,7 @@ import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-ma
 import { ignoreLinesCheck } from "./ignore-lines.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
-import { writeAtomic } from "../core/fsutil.ts";
+import { neverInGit, writeAtomic } from "../core/fsutil.ts";
 
 export interface Check {
   name: string;
@@ -351,6 +353,13 @@ function reopen(f: Factory, d: PlayDamage, folder: string): string | null {
   return /no permission to read/.test(d.problem) ? `chmod -R u+rwX '${join(f.root, folder).replaceAll("'", `'\\''`)}' (with sudo if another user owns it), then run gw doctor again` : null;
 }
 
+/** How to put a file back that is no longer readable as one. A ledger is never in git, so only a copy of it helps. */
+function putBack(file: string): string {
+  return neverInGit(file)
+    ? `fix ${file} by hand or put a backup of it there (it is never in git; a new, empty one forgets what this client's plays spent)`
+    : `fix ${file} by hand or restore it from git`;
+}
+
 /** A play one unreadable file stops: the file, what is wrong with it, and how to put it back. */
 function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   const inPlay = d.file?.startsWith("plays/");
@@ -358,11 +367,13 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     name: `play ${d.ref}`,
     ok: false,
     detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
-    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay
+    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay && d.problem.includes("only its idea was saved")
+      ? `give gw idea the words in plays/${d.ref}/idea.md again and it finishes this play, or restore ${d.file} from git if it was there; then run gw doctor again`
+      : inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
       : d.file && !existsSync(join(f.root, d.file))
       ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
-      : `${d.file ? `fix ${d.file} by hand or restore it from git` : "fix the file the message is about"}, then run gw doctor again`),
+      : `${d.file ? putBack(d.file) : "fix the file the message is about"}, then run gw doctor again`),
   };
 }
 
@@ -370,7 +381,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
 function unreadableClientCheck(f: Factory, id: string, e: unknown): Check {
   const damage = damageFrom(f, { client: id, id }, e);
   const { file, problem } = damage;
-  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `fix ${file ?? `the file in clients/${id} the message is about`} by hand or restore it from git, then run gw doctor again` };
+  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `${putBack(file ?? `the file in clients/${id} the message is about`)}, then run gw doctor again` };
 }
 
 /** Remove the retired factory key only after preserving the original file, mirroring the trust fix's backup discipline. */
@@ -452,10 +463,22 @@ export function stageSettingsCheck(f: Factory): Check | null {
 /**
  * `gw doctor`'s factory secret check: a factory whose signing secret is gone can't verify a single record, so say
  * that once, with where to copy the secret from, instead of reporting every play as edited outside the engine. A
- * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem.
+ * factory with no play has signed nothing: gw makes the secret with the first one, so its absence is no problem. A
+ * damaged one is, because the first play is refused over it.
  */
 export function factorySecretCheck(f: Factory): Check | null {
-  if (hasFactorySecret(f.root) || !playDirs(f).length) return null;
+  const empty = !playDirs(f).length;
+  if (hasFactorySecret(f.root)) return null;
+  const absent = !isThere(secretPath(f.root));
+  let signed: string | null = null;
+  try {
+    if (empty && absent) signed = signedFile(f.root);
+  } catch (e) {
+    return { name: "factory secret", ok: false, detail: `it is missing, and gw couldn't check whether anything here was signed with it: ${(e as Error).message}`, fix: "make that readable, then run gw doctor again" };
+  }
+  if (empty && absent && !signed) return null;
+  const hint = `${secretHint(f.root)}${signed ? `. ${signed} was signed with it` : ""}`;
+  const unreadable = hint.includes("can't be read");
   const { unverified } = listPlaysWithProblems(f);
   const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
   const plays = unverified.length
@@ -464,8 +487,8 @@ export function factorySecretCheck(f: Factory): Check | null {
   return {
     name: "factory secret",
     ok: false,
-    detail: `${MISSING_SECRET_HINT}.${plays}`,
-    fix: "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
+    detail: `${hint}.${plays}`,
+    fix: unreadable ? "chmod 700 .greenware && chmod 600 .greenware/secret   # in the factory's folder; with sudo chown first if another user owns them" : empty && !signed ? "gw doctor --fix" : "copy the original .greenware/secret into this factory (a secure channel, never git), then run gw doctor again",
   };
 }
 

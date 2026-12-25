@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { hostname, uptime } from "node:os";
 import { join } from "node:path";
-import { FactoryError, nowIso, writeAtomic } from "./fsutil.ts";
+import { FactoryError, nowIso } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
 import { type PlayRef, refString } from "./play.ts";
 import type { PlayState, StageAttempt } from "./schemas.ts";
@@ -36,6 +37,8 @@ export interface LeaseInfo {
   bootId?: string;
   /** The owner process's start time, so a reused pid is never mistaken for the run. Absent on older files. */
   pidStart?: string | null;
+  /** Set where a taker is told who is in its way: this process runs nothing, it stopped part way through clearing an earlier lock. Never written. */
+  clearing?: true;
 }
 
 export interface Lease {
@@ -58,12 +61,25 @@ export class PlayBusyError extends FactoryError {
     readonly lease: LeaseInfo,
     hint = `wait for it: gw wait ${refString(ref)}; or stop it: gw stop ${refString(ref)} --force --comment "<why>"`,
   ) {
-    super(`${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt}); ${hint}`);
+    const stuck = clearingHint(lease);
+    super(
+      stuck
+        ? `${refString(ref)} can't be taken yet: pid ${lease.pid} on ${lease.host} began to clear an earlier run's lock at ${lease.startedAt} and hasn't finished${unsure(lease)}. ${stuck}`
+        : `${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`,
+    );
   }
 }
 
+/** What a person does about a process that stopped part way through clearing a lock, or null when it is not that. */
+export function clearingHint(lease: LeaseInfo): string | null {
+  if (!lease.clearing) return null;
+  if (!onThisHost(lease)) return `It is on another computer: wait ${STALE_MS / 60_000} minutes, then run this again`;
+  const look = leaseDoubt(lease) ? `See whether it is gw first: ps -p ${lease.pid} -o command=. If it is, a` : "A";
+  return `${look} person lets it go on with: kill -CONT ${lease.pid} (it may be suspended). If that doesn't help, end it with: kill -9 ${lease.pid}. Then run this again`;
+}
+
 export function hostName(): string {
-  return hostname();
+  return machine.hostname();
 }
 
 export function newRunId(): string {
@@ -74,10 +90,43 @@ export function leasePath(f: Factory, ref: PlayRef): string {
   return join(f.root, ".greenware", "locks", `${ref.client}--${ref.id}.lock`);
 }
 
+/** What this machine can say about its boot and its processes. Linux has /proc; a Mac has sysctl and ps. Tests replace it to stand in for a Mac. */
+export const machine = {
+  proc: "/proc",
+  hostname,
+  uptime,
+  /** macOS's id for this boot, new on every boot and untouched by a clock change. */
+  bootSession(): string | null {
+    if (process.platform !== "darwin") return null;
+    return answer(() => spawnSync("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"], { ...ASK, cwd: "/" }));
+  },
+  /** `ps`'s state and start stamp for a pid, in the caller's locale and time zone, or in fixed ones. */
+  ps(pid: number, fixed: boolean): string | null {
+    const env = fixed ? { ...process.env, LC_ALL: "C", TZ: "UTC" } : process.env;
+    return answer(() => spawnSync("/bin/ps", ["-p", String(pid), "-o", "stat=", "-o", "lstart="], { ...ASK, cwd: "/", env }));
+  },
+};
+
+/**
+ * How the two system programs above are asked. Each is named by its full path and starts in `/`, so neither a PATH nor
+ * a file in a play's folder decides what runs, and one that hangs is killed.
+ */
+const ASK = { encoding: "utf8", timeout: 5_000, killSignal: "SIGKILL" } as const;
+
+/** What a program printed, or null when it is missing, was refused, failed or took too long: then it has said nothing. */
+function answer(ask: () => { status: number | null; stdout: string }): string | null {
+  try {
+    const r = ask();
+    return (r.status === 0 && r.stdout.trim()) || null;
+  } catch {
+    return null;
+  }
+}
+
 /** Linux keeps a dead child as a zombie until its parent reaps it; a zombie is not a live process. */
 function procState(pid: number): string | null {
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`${machine.proc}/${pid}/stat`, "utf8");
     return stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3);
   } catch {
     return null;
@@ -96,6 +145,12 @@ export function pidAlive(pid: number): boolean {
 
 let boot: string | null = null;
 
+/** Ids read from a clock (`boot-<second>`), as earlier versions of gw wrote on a Mac. Two on one boot can differ, so they never prove a reboot. */
+const ESTIMATED = "boot-";
+/** Ids macOS gives the boot itself. */
+const MAC_SESSION = "session-";
+const UUID = /^[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}$/i;
+
 /**
  * This host boot's identity. A lease or attempt recorded in an earlier boot is dead, whatever pid it names now:
  * after a reboot a pid can belong to a completely unrelated process. Stable across processes on this boot.
@@ -103,21 +158,50 @@ let boot: string | null = null;
 export function bootId(): string {
   if (boot !== null) return boot;
   try {
-    const id = readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim();
+    const id = readFileSync(join(machine.proc, "sys/kernel/random/boot_id"), "utf8").trim();
     if (id) return (boot = id);
   } catch {
     /* not Linux */
   }
-  // Elsewhere: the boot instant from uptime, floored to the second so each process on this boot agrees.
-  boot = `boot-${Math.floor((Date.now() - uptime() * 1000) / 1000)}`;
+  // Anything but a UUID isn't the boot's id: taken for one, it would prove a reboot that never happened.
+  const session = machine.bootSession();
+  // Neither: the boot instant from uptime. The clock moves under it, so it is kept for people to read and proves nothing.
+  boot = session && UUID.test(session) ? `${MAC_SESSION}${session}` : `${ESTIMATED}${Math.floor((Date.now() - machine.uptime() * 1000) / 1000)}`;
   return boot;
 }
 
-/** A record with no boot id that predates this boot, with slack for uptime's one-second granularity. */
+/** Forgets the boot id already read. For tests that change `machine`. */
+export function rereadBoot(): void {
+  boot = null;
+}
+
+/** Whether two boot ids can be compared: both read from the system, the same way. */
+function comparable(a: string, b: string): boolean {
+  const kind = (id: string) => [ESTIMATED, MAC_SESSION].find((k) => id.startsWith(k)) ?? "linux";
+  return kind(a) === kind(b) && kind(a) !== ESTIMATED;
+}
+
+/**
+ * Whether a record was made on this machine. A Mac's name changes with the network it is on, so the same boot session
+ * counts too; a Linux boot id doesn't, because containers with their own pids share it.
+ */
+export function onThisHost(rec: { host: string; bootId?: string }): boolean {
+  return rec.host === hostName() || (rec.bootId?.startsWith(MAC_SESSION) === true && rec.bootId === bootId());
+}
+
+/** Whether a record from a Mac could be this one's under another name, because macOS didn't say which boot this is. */
+function mayBeThisHost(rec: { bootId?: string }): boolean {
+  return rec.bootId?.startsWith(MAC_SESSION) === true && bootId().startsWith(ESTIMATED);
+}
+
+/** A record with no usable boot id or start time that predates this boot, with slack for uptime's one-second granularity. */
 function recordedBeforeBoot(iso: string, now = Date.now()): boolean {
   const at = Date.parse(iso);
-  return Number.isFinite(at) && at < now - uptime() * 1000 - 10_000;
+  return Number.isFinite(at) && at < now - machine.uptime() * 1000 - 10_000;
 }
+
+/** Marks a start stamp `ps` gave in fixed locale and time zone; earlier gw wrote it in whatever the shell or cron had. */
+const FIXED = "utc ";
 
 /**
  * A process's start time, stable for the process's whole life and never equal for a later process that reuses the
@@ -127,7 +211,7 @@ function recordedBeforeBoot(iso: string, now = Date.now()): boolean {
 export function procStartTime(pid: number, ps = true): string | null {
   if (!Number.isInteger(pid) || pid <= 0) return null;
   try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`${machine.proc}/${pid}/stat`, "utf8");
     const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
     // rest: state ppid pgrp session tty_nr tpgid flags minflt cminflt majflt cmajflt utime stime cutime cstime priority nice num_threads itrealvalue starttime
     return rest[19] ?? null;
@@ -135,12 +219,35 @@ export function procStartTime(pid: number, ps = true): string | null {
     /* no /proc: try ps */
   }
   if (!ps) return null;
-  try {
-    const r = spawnSync("ps", ["-p", String(pid), "-o", "lstart="], { encoding: "utf8", timeout: 5_000 });
-    return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
-  } catch {
-    return null;
-  }
+  const start = PS_FIXED.exec(machine.ps(pid, true) ?? "")?.[1];
+  return start ? `${FIXED}${start}` : null;
+}
+
+/**
+ * What `ps` prints for one live process: its state, then when it started. An answer in any other shape says nothing
+ * about the process, so it never makes a live one look like another or like a dead one.
+ */
+const PS_FIXED = /^\S+\s+([A-Z][a-z]{2} [A-Z][a-z]{2} +\d{1,2} \d\d:\d\d:\d\d \d{4})$/;
+/** The same in the caller's own locale, where only the time of day has a known shape. */
+const PS_LOCAL = /^\S+\s+(\S.*\d\d?[:.]\d\d[:.]\d\d.*)$/;
+/** A dead child its parent hasn't reaped: state Z with ps's flags, and a start time or nothing after it. */
+const PS_ZOMBIE = /^Z[+<>AELNSsVWX]*(\s+(-|\S.*\d\d:\d\d:\d\d \d{4}))?$/;
+
+/**
+ * Whether the live process `pid` is the one a start time was recorded for. "unmatched" when an older gw wrote the
+ * stamp and it isn't this shell's: another process, or the same one seen from another locale or time zone. "unknown"
+ * when this machine can't say: `ps` is missing, refused (a sandbox) or slow, answers in a shape gw doesn't know, or
+ * was not to be asked (`ps` false).
+ */
+function identity(pid: number, start: string, ps = true): "same" | "other" | "unmatched" | "unknown" {
+  // Without /proc only ps can tell a dead child its parent hasn't reaped yet from a live process.
+  if (ps && !existsSync(join(machine.proc, "self/stat")) && PS_ZOMBIE.test(machine.ps(pid, true) ?? "")) return "other";
+  const now = procStartTime(pid, ps);
+  if (now === null) return "unknown";
+  if (now === start) return "same";
+  if (!now.startsWith(FIXED) || start.startsWith(FIXED)) return "other";
+  const local = PS_LOCAL.exec(machine.ps(pid, false) ?? "")?.[1]?.trim();
+  return local === undefined ? "unknown" : local === start ? "same" : "unmatched";
 }
 
 /** A recorded process: who it claims to be, and how to tell it from whatever holds its pid now. */
@@ -159,10 +266,16 @@ export interface ProcessRef {
  */
 export function sameProcess(rec: ProcessRef | undefined): boolean {
   if (!rec || !Number.isInteger(rec.pid) || rec.pid <= 0) return false;
-  if (rec.host !== hostName()) return false;
-  if (rec.bootId && rec.bootId !== bootId()) return false;
+  if (!onThisHost(rec)) return false;
+  if (rec.bootId && comparable(rec.bootId, bootId()) && rec.bootId !== bootId()) return false;
   if (!rec.start) return false;
-  return pidAlive(rec.pid) && procStartTime(rec.pid) === rec.start;
+  return pidAlive(rec.pid) && identity(rec.pid, rec.start) === "same";
+}
+
+/** Whether a process recorded on this host may still be running: false only when its boot, pid or start time says it isn't. */
+export function mayStillRun(rec: ProcessRef, ps = true): boolean {
+  if (rec.bootId && comparable(rec.bootId, bootId()) && rec.bootId !== bootId()) return false;
+  return pidAlive(rec.pid) && (!rec.start || identity(rec.pid, rec.start, ps) !== "other");
 }
 
 /**
@@ -183,11 +296,11 @@ export function groupAlive(pgid: number): boolean {
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
-  if (!existsSync("/proc/self/stat")) return true;
-  for (const name of readdirSync("/proc")) {
+  if (!existsSync(join(machine.proc, "self/stat"))) return true;
+  for (const name of readdirSync(machine.proc)) {
     if (!/^\d+$/.test(name)) continue;
     try {
-      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      const stat = readFileSync(`${machine.proc}/${name}/stat`, "utf8");
       const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
       // rest: state ppid pgrp …
       if (Number(rest[2]) === pgid && rest[0] !== "Z") return true;
@@ -235,6 +348,29 @@ export function waitForExitSync(pid: number, ms: number): boolean {
   return !pidAlive(pid);
 }
 
+/**
+ * Who a record's process is, in the fields the record carries. Linux's boot id and start time go where every gw reads
+ * them. A Mac's go in fields of their own: gw up to v0.20.1 compares `bootId` and `start` with its own clock, locale and
+ * time zone, and one still in memory after an update would take a live run for a dead one. Without them it goes by the pid.
+ */
+export function identityFields(boot: string | undefined = bootId(), start: string | null | undefined = procStartTime(process.pid)): { bootId?: string; start?: string | null; macBoot?: string; macStart?: string } {
+  if (boot && [ESTIMATED, MAC_SESSION].some((k) => boot.startsWith(k))) return { macBoot: boot, ...(start ? { macStart: start } : {}) };
+  return { ...(boot ? { bootId: boot } : {}), start };
+}
+
+/** The same two back from a record, whichever fields hold them. */
+export function readIdentity(rec: { bootId?: unknown; start?: unknown; macBoot?: unknown; macStart?: unknown }): { bootId?: string; start?: string } {
+  const text = (...of: unknown[]) => of.find((x) => typeof x === "string") as string | undefined;
+  const [boot, start] = [text(rec.macBoot, rec.bootId), text(rec.macStart, rec.start)];
+  return { ...(boot ? { bootId: boot } : {}), ...(start ? { start } : {}) };
+}
+
+/** A lease as its file holds it: `pidStart` is the process's start. */
+function leaseText({ bootId: boot, pidStart, ...rest }: LeaseInfo): string {
+  const { start, ...who } = identityFields(boot ?? "", pidStart ?? null);
+  return `${JSON.stringify({ ...rest, ...who, ...(who.macBoot ? {} : { pidStart: start }) })}\n`;
+}
+
 export function readLease(f: Factory, ref: PlayRef): LeaseInfo | null {
   return readLeaseFile(leasePath(f, ref));
 }
@@ -246,22 +382,8 @@ function readLeaseFile(path: string): LeaseInfo | null {
   } catch {
     return null;
   }
-  try {
-    const v = JSON.parse(text) as Partial<LeaseInfo>;
-    if (typeof v.pid === "number" && typeof v.host === "string" && typeof v.runId === "string" && typeof v.heartbeatAt === "string") {
-      return {
-        pid: v.pid,
-        host: v.host,
-        runId: v.runId,
-        startedAt: v.startedAt ?? v.heartbeatAt,
-        heartbeatAt: v.heartbeatAt,
-        ...(typeof v.bootId === "string" ? { bootId: v.bootId } : {}),
-        ...(typeof v.pidStart === "string" ? { pidStart: v.pidStart } : {}),
-      };
-    }
-  } catch {
-    /* hand-edited or truncated: aged by its mtime below */
-  }
+  const lease = parseLease(text);
+  if (lease) return lease;
   let mtime = nowIso();
   try {
     mtime = statSync(path).mtime.toISOString();
@@ -271,26 +393,78 @@ function readLeaseFile(path: string): LeaseInfo | null {
   return { pid: 0, host: "?", runId: "", startedAt: mtime, heartbeatAt: mtime };
 }
 
-/** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
-export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): string | null {
-  // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
-  // boot, or one whose pid now belongs to another process, protects nothing.
-  if (lease.host === hostName()) {
-    if (lease.bootId ? lease.bootId !== bootId() : recordedBeforeBoot(lease.startedAt, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
-    if (!pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
-    const start = lease.pidStart ? procStartTime(lease.pid, ps) : null;
-    if (lease.pidStart && start !== lease.pidStart && (ps || start !== null)) return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
-    return null;
+/** Null for a lease that was edited by hand or cut short, which is aged by its file's time. */
+function parseLease(text: string): LeaseInfo | null {
+  try {
+    const v = JSON.parse(text) as Partial<LeaseInfo> & { macBoot?: unknown; macStart?: unknown };
+    if (typeof v.pid === "number" && typeof v.host === "string" && typeof v.runId === "string" && typeof v.heartbeatAt === "string") {
+      const who = readIdentity({ ...v, start: v.pidStart });
+      return {
+        pid: v.pid,
+        host: v.host,
+        runId: v.runId,
+        startedAt: v.startedAt ?? v.heartbeatAt,
+        heartbeatAt: v.heartbeatAt,
+        ...(who.bootId ? { bootId: who.bootId } : {}),
+        ...(who.start ? { pidStart: who.start } : {}),
+      };
+    }
+  } catch {
+    /* not JSON */
   }
-  const beat = Date.parse(lease.heartbeatAt);
-  if (!Number.isFinite(beat) || now - beat > STALE_MS) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
   return null;
 }
 
+/** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
+export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): string | null {
+  const beat = Date.parse(lease.heartbeatAt);
+  const silent = !Number.isFinite(beat) || now - beat > STALE_MS;
+  // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
+  // boot, or one whose pid now belongs to another process, protects nothing.
+  if (onThisHost(lease)) {
+    const id = lease.bootId && comparable(lease.bootId, bootId()) ? lease.bootId : null;
+    // With neither a usable boot id nor a start time, the last sign of life decides; the oldest leases have only their start.
+    const seen = lease.bootId ? lease.heartbeatAt : lease.startedAt;
+    if (id ? id !== bootId() : !lease.pidStart && recordedBeforeBoot(seen, now)) return `it was recorded before this host booted (pid ${lease.pid} on ${lease.host})`;
+    if (!pidAlive(lease.pid)) return `pid ${lease.pid} on ${lease.host} is gone`;
+    if (!lease.pidStart) return null;
+    const is = identity(lease.pid, lease.pidStart, ps);
+    if (is === "other") return `pid ${lease.pid} on ${lease.host} now belongs to another process`;
+    // Something has that pid and nothing says it isn't the run: only an older gw's lease nobody refreshes is given up,
+    // and only when ps answered.
+    if (is === "unmatched" && silent) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
+    return null;
+  }
+  if (silent && !(mayBeThisHost(lease) && mayStillRun({ ...lease, start: lease.pidStart }, ps))) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
+  return null;
+}
+
+/**
+ * For a lease that counts as live only because its pid is in use: what gw can't tell, and why. Null when the pid is
+ * known to be the run, or the lease is another machine's or expired. A live run is never called dead on such a doubt, and
+ * nothing is signalled on it.
+ */
+export function leaseDoubt(lease: LeaseInfo): string | null {
+  if (lease.pid === process.pid || !onThisHost(lease) || leaseExpiry(lease)) return null;
+  const is = lease.pidStart ? identity(lease.pid, lease.pidStart) : "unknown";
+  if (is === "same") return null;
+  const why = !lease.pidStart ? "its lease doesn't say when that process started" : is === "unmatched" ? "an older gw recorded its start in another locale or time zone" : "ps gave no usable answer";
+  return `a process with that pid is running, but gw couldn't tell whether it is this run (${why})`;
+}
+
+/** After this, a `.reclaim` file, or a claim that names nobody, is what a process that died left. v0.20.1 uses the same limit for the first. */
+const RECLAIM_MS = 10_000;
+
 /** Create `path` with `content` only if it doesn't exist, atomically and never half-written. */
-function createExclusive(path: string, content: string): boolean {
+export function createExclusive(path: string, content: string, durable = false): boolean {
   const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-  writeFileSync(tmp, content, { flag: "wx" });
+  const fd = openSync(tmp, "wx");
+  try {
+    writeSync(fd, content);
+    if (durable) fsyncSync(fd); // on disk before it has its name: a power cut can't leave the name on an empty file
+  } finally {
+    closeSync(fd);
+  }
   try {
     linkSync(tmp, path); // atomic: fails with EEXIST if another process created it first
     return true;
@@ -300,6 +474,132 @@ function createExclusive(path: string, content: string): boolean {
   } finally {
     rmSync(tmp, { force: true });
   }
+}
+
+/** The file's text, or null when there is none. One that can't be read is an error, never taken for an absent one. */
+function textAt(path: string): string | null {
+  try {
+    return readFileSync(path, "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+const hash = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 16);
+
+/** How long ago a file was written, whichever way the clock moved since; null when it is gone. */
+function ageOf(path: string): number | null {
+  const at = statSync(path, { throwIfNoEntry: false });
+  return at ? Math.abs(Date.now() - at.mtimeMs) : null;
+}
+
+/** Who wrote a claim; null when the text doesn't say. */
+function claimant(text: string): ProcessRef | null {
+  try {
+    const rec = JSON.parse(text) as { pid?: unknown; host?: unknown } & Parameters<typeof readIdentity>[0];
+    return typeof rec.pid === "number" && typeof rec.host === "string" ? { pid: rec.pid, host: rec.host, ...readIdentity(rec) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the process that wrote this claim may still act on it: only one known to be gone may not. */
+function claimantMayAct(at: string, text: string): boolean {
+  const who = claimant(text);
+  if (who && onThisHost(who)) return mayStillRun(who);
+  const age = ageOf(at);
+  // Another machine's process can't be looked at; removing a file takes milliseconds, and leases give it this long too.
+  // A claim that names nobody was cut short by a crash or edited: gw gives it its name only once it is whole.
+  return age === null || age < (who ? STALE_MS : RECLAIM_MS);
+}
+
+const claimName = (path: string, key: string) => `${path}.${hash(key)}`;
+
+/** The process that is part way through removing the lock `key` names, as a lease for the message about it; null when none is. */
+export function clearerOf(path: string, key: string): LeaseInfo | null {
+  const base = claimName(path, key);
+  for (let at = `${base}.gone`; ; ) {
+    const text = textAt(at);
+    if (text === null) return null;
+    const who = claimant(text);
+    if (claimantMayAct(at, text)) return who && clearing(at, who);
+    at = `${base}.${hash(text)}.gone`;
+  }
+}
+
+function clearing(at: string, { start, ...who }: ProcessRef): LeaseInfo {
+  const since = (statSync(at, { throwIfNoEntry: false })?.mtime ?? new Date()).toISOString();
+  return { ...who, runId: "", startedAt: since, heartbeatAt: since, pidStart: start ?? null, clearing: true };
+}
+
+/**
+ * Removes the lock file at `path` only while it is the lock `key` names, never one that took its place. `keyNow` reads the
+ * key of what is there now. Keys never come back once their lock is gone. True when that lock is gone.
+ *
+ * Reading a file and then removing it by name can remove another file: the one a third process put there in between. So
+ * whoever removes a lock first claims that very lock, with a file named after its key that only one process can create.
+ * While the claim is held nobody else removes the lock, and nobody can create one over it, so what is checked is what is
+ * removed. A claim made too late finds another key at `path` and lets go. A claimant that died hands on to one successor,
+ * whose claim is named after the dead one's, so clearing up after it can't let two in. `durable`: see createExclusive.
+ */
+export function removeExactly(path: string, key: string, keyNow: () => string | null, durable = true): boolean {
+  if (keyNow() !== key) return true;
+  const mine = JSON.stringify({ pid: process.pid, host: hostName(), ...identityFields(), nonce: Math.random().toString(36).slice(2) });
+  const base = claimName(path, key);
+  const claims = [`${base}.gone`];
+  let before: string | null = null;
+  while (!createExclusive(claims.at(-1)!, mine, durable)) {
+    const theirs = textAt(claims.at(-1)!);
+    if (theirs === null) continue; // let go this instant
+    if (claimantMayAct(claims.at(-1)!, theirs)) return false;
+    before = theirs;
+    claims.push(`${base}.${hash(theirs)}.gone`);
+  }
+  let done = false;
+  try {
+    // The dead claim this one follows may have been let go, and that name claimed again, before this one was made.
+    if (before !== null && textAt(claims.at(-2)!) !== before) return keyNow() !== key;
+    if (keyNow() === key) rmSync(path, { force: true });
+    done = true;
+    return true;
+  } finally {
+    // The dead claims go only once the lock is gone: while it stands, they are what keeps a second successor out.
+    for (const claim of done ? claims : claims.slice(-1)) rmSync(claim, { force: true });
+  }
+}
+
+/** What makes a lease that one and no other. Its heartbeat is left out: it changes while the lease stays the same. */
+const leaseKey = (l: LeaseInfo) => JSON.stringify([l.runId, l.pid, l.host, l.startedAt]);
+
+function removeLease(path: string, lease: LeaseInfo): boolean {
+  return removeExactly(path, leaseKey(lease), () => {
+    const now = readLeaseFile(path);
+    return now && leaseKey(now);
+  });
+}
+
+/**
+ * v0.20.1's mutex, for a driver of that version still in memory: under it, that version removes whatever lease is there,
+ * so this one creates and removes leases only while holding it. Nothing between two processes of this version depends on
+ * it. Null while another process has it; the function returned lets it go.
+ */
+function holdReclaim(path: string): (() => void) | null {
+  const mutex = `${path}.reclaim`;
+  const mine = `${process.pid}:${Math.random().toString(36).slice(2)}`;
+  if (createExclusive(mutex, mine)) {
+    return () => {
+      if (textAt(mutex) === mine) rmSync(mutex, { force: true });
+    };
+  }
+  const theirs = textAt(mutex);
+  try {
+    const left = Date.now() - statSync(mutex).mtimeMs >= RECLAIM_MS || !pidAlive(Number.parseInt(theirs ?? "", 10));
+    if (left && theirs !== null && textAt(mutex) === theirs) rmSync(mutex, { force: true });
+  } catch {
+    /* let go meanwhile */
+  }
+  return null;
 }
 
 /** Leases this process holds, by lease path (for `interruptCurrentRun` in signal handlers). */
@@ -315,6 +615,19 @@ export interface AcquireOptions {
   /** Called once if a heartbeat finds another process has taken the lease. */
   onLost?: (reason: string) => void;
   heartbeatMs?: number;
+  /** How long to try again while other processes are taking or clearing the same lease (default 1 s). */
+  settleMs?: number;
+}
+
+/** Who keeps this lease from being taken: its live holder, or the process part way through clearing a dead one. */
+function inTheWay(path: string): LeaseInfo | null {
+  const cur = readLeaseFile(path);
+  if (cur && !leaseExpiry(cur)) return cur;
+  const clearer = cur && clearerOf(path, leaseKey(cur));
+  if (clearer) return clearer;
+  const mutex = `${path}.reclaim`;
+  const pid = Number.parseInt(textAt(mutex) ?? "", 10);
+  return pid !== process.pid && pidAlive(pid) ? clearing(mutex, { pid, host: hostName() }) : cur;
 }
 
 /**
@@ -327,32 +640,24 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   mkdirSync(join(f.root, ".greenware", "locks"), { recursive: true });
   const ts = nowIso();
   const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
-  const body = `${JSON.stringify(info)}\n`;
-  if (createExclusive(path, body)) return makeLease(ref, path, info, opts);
-  const cur = readLeaseFile(path);
-  if (cur && !leaseExpiry(cur)) return { busy: cur };
-
-  // Reclaim a dead lease under a short mutex, so two reclaimers can't both win.
-  const mutex = `${path}.reclaim`;
-  if (!createExclusive(mutex, String(process.pid))) {
-    let age = 0;
-    try {
-      age = Date.now() - statSync(mutex).mtimeMs;
-    } catch {
-      /* released meanwhile */
+  const body = leaseText(info);
+  const until = Date.now() + (opts.settleMs ?? 1_000);
+  for (;;) {
+    const cur = readLeaseFile(path);
+    if (cur && !leaseExpiry(cur)) return { busy: cur };
+    const letGo = holdReclaim(path);
+    if (letGo) {
+      try {
+        const again = readLeaseFile(path);
+        if (again && !leaseExpiry(again)) return { busy: again };
+        // Where there is no lease there is nothing to remove: only to create, which fails if another process was first.
+        if ((!again || removeLease(path, again)) && createExclusive(path, body)) return makeLease(ref, path, info, opts);
+      } finally {
+        letGo();
+      }
     }
-    if (age < 10_000) return { busy: readLeaseFile(path) ?? cur ?? info };
-    rmSync(mutex, { force: true }); // left by a process that died mid-reclaim
-    if (!createExclusive(mutex, String(process.pid))) return { busy: readLeaseFile(path) ?? cur ?? info };
-  }
-  try {
-    const again = readLeaseFile(path);
-    if (again && !leaseExpiry(again)) return { busy: again };
-    rmSync(path, { force: true });
-    if (!createExclusive(path, body)) return { busy: readLeaseFile(path) ?? info };
-    return makeLease(ref, path, info, opts);
-  } finally {
-    rmSync(mutex, { force: true });
+    if (Date.now() >= until) return { busy: inTheWay(path) ?? cur ?? info };
+    Bun.sleepSync(1 + Math.random() * 4);
   }
 }
 
@@ -373,35 +678,59 @@ export function withPlayLease<T>(f: Factory, ref: PlayRef, fn: () => T): T {
   }
 }
 
+/**
+ * Write `text` over the lease file if it is still this process's. It is opened once, checked and written through that one
+ * opening: a lease another process put at the same path meanwhile is another file, so it can't be written over. The text
+ * keeps its length (only the time changes), so a reader never sees half of one.
+ */
+function rewriteOwn(path: string, isMine: (l: LeaseInfo) => boolean, text: string): boolean {
+  let fd: number;
+  try {
+    fd = openSync(path, "r+");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw e;
+  }
+  try {
+    const cur = parseLease(readFileSync(fd, "utf8"));
+    if (!cur || !isMine(cur)) return false;
+    writeSync(fd, text, 0);
+    return true;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function makeLease(ref: PlayRef, path: string, info: LeaseInfo, opts: AcquireOptions): Lease {
   let timer: ReturnType<typeof setInterval> | null = null;
   let lost = false;
+  const isMine = (cur: LeaseInfo) => cur.runId === info.runId && cur.pid === info.pid && cur.host === info.host;
   const lease: Lease = {
     ref: { client: ref.client, id: ref.id },
     path,
     info,
     held() {
       const cur = readLeaseFile(path);
-      return Boolean(cur && cur.runId === info.runId && cur.pid === info.pid && cur.host === info.host);
+      return cur !== null && isMine(cur);
     },
     heartbeat() {
       if (lost) return false;
-      if (!lease.held()) {
+      const heartbeatAt = nowIso();
+      if (!rewriteOwn(path, isMine, leaseText({ ...info, heartbeatAt }))) {
         lost = true;
         if (timer) clearInterval(timer);
         HELD.delete(path);
         opts.onLost?.("another process took over this play's run lease");
         return false;
       }
-      info.heartbeatAt = nowIso();
-      writeAtomic(path, `${JSON.stringify(info)}\n`);
+      info.heartbeatAt = heartbeatAt;
       return true;
     },
     release() {
       if (timer) clearInterval(timer);
       timer = null;
       if (HELD.get(path) === lease) HELD.delete(path);
-      if (!lost && lease.held()) rmSync(path, { force: true });
+      if (!lost) removeLease(path, info);
       lost = true;
     },
   };
@@ -424,19 +753,27 @@ export interface RunInspection {
   reason: string;
 }
 
+/** A lease's doubt, to follow "pid N on host …", or nothing. */
+export function unsure(lease: LeaseInfo, ps = true): string {
+  const doubt = ps ? leaseDoubt(lease) : null;
+  return doubt ? `, as far as gw can tell: ${doubt}` : "";
+}
+
 /**
  * Whether a play's run is live, stale or idle. Stale = the play is `running` and there is no lease, or the lease's
  * process is gone, belongs to an earlier boot, or has had its pid reused (same host), or (another host) its
  * heartbeat is older than STALE_MS, or it belongs to a different run than the open attempt. A fresh lease on another
  * host is always live: this never guesses about a process it can't see. `ps: false` is for a look every second: where
- * there is no /proc (macOS) it starts no `ps`, so it sees that a process is gone, but not that its pid was reused.
+ * there is no /proc (macOS) it starts no `ps`, so it sees that a process is gone, but not that its pid was reused, nor what gw can't tell about it.
  */
 export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
   const lease = readLease(f, play) ?? undefined;
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
-    if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it` };
-    return { state: "idle", lease, reason: `${play.status}; no run in progress` };
+    if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it${unsure(lease, ps)}` };
+    // A play that waits by itself (wait-out.ts) has no run to miss: what a gw killed right after planning the wait left behind says nothing.
+    const waits = play.status === "ready" && play.wait?.until;
+    return { state: "idle", ...(waits ? {} : { lease }), reason: `${play.status}; no run in progress` };
   }
   if (!lease) return { state: "stale", reason: "no process holds its run lease" };
   if (expiry) return { state: "stale", lease, reason: expiry };
@@ -444,7 +781,7 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   if (open?.runId && open.runId !== lease.runId) {
     return { state: "stale", lease, reason: `its open attempt belongs to run ${open.runId}, but the lease is ${lease.runId}` };
   }
-  return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it` };
+  return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it${unsure(lease, ps)}` };
 }
 
 /**
@@ -459,14 +796,14 @@ export function cutShort(f: Factory, play: PlayState): boolean {
 
 /**
  * Every play with a live run lease in this factory (a run holds one for its whole length, and a Build test holds a
- * second, short one), by play ref. Stale leases are left out: nothing is running behind them.
+ * second, short one, as does gw pause), by play ref. Stale leases are left out: nothing is running behind them.
  */
 export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: LeaseInfo }> {
   const dir = join(f.root, ".greenware", "locks");
   if (!existsSync(dir)) return [];
   const runs = new Map<string, LeaseInfo>();
   for (const name of readdirSync(dir)) {
-    const m = name.match(/^(.+?)--(.+?)(?:\.build-test)?\.lock$/);
+    const m = name.match(/^(.+?)--(.+?)(?:\.(?:build-test|pause))?\.lock$/);
     if (!m) continue;
     const lease = readLeaseFile(join(dir, name));
     if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);
@@ -474,7 +811,7 @@ export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: 
   return [...runs].map(([ref, lease]) => ({ ref, lease })).sort((a, b) => a.ref.localeCompare(b.ref));
 }
 
-/** Remove a lease file whatever it holds (after its owner was killed by `gw stop --force`). */
-export function breakLease(f: Factory, ref: PlayRef): void {
-  rmSync(leasePath(f, ref), { force: true });
+/** Remove a lease without asking whether it is live (after its owner was killed by `gw stop --force`): the one given, or the one there now. */
+export function breakLease(f: Factory, ref: PlayRef, lease = readLease(f, ref)): void {
+  if (lease) removeLease(leasePath(f, ref), lease);
 }

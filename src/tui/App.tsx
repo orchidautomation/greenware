@@ -4,8 +4,12 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, decideGate, joinWords, recordGatePreview, setAside, WordsRefused } from "../core/gates.ts";
-import { gateSummary } from "../core/review.ts";
+import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, openGateReview, WordsRefused } from "../core/gates.ts";
+import { askLines, type Consents, type GateAList, gateAList, withConsents } from "../core/gate-asks.ts";
+import { gateSummary, plainText } from "../core/review.ts";
+import { approvalSteps, takeStep } from "../core/approval-steps.ts";
+import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
+import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { STRIP_LEGEND, stageWords } from "../cli/board.ts";
 import { statusCell } from "../cli/views.ts";
 import { createPlay, loadPlay } from "../core/play.ts";
@@ -13,19 +17,20 @@ import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClien
 import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
 import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
-import { linesOf, oneLine } from "../core/reasons.ts";
+import { oneLine } from "../core/reasons.ts";
+import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { inspectRun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
-import { clientLines, detailLines, reviewOnDisk } from "./panel.ts";
+import { clientLines, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
 import { type BoardModel, type BoardRow, DETAIL_TABS, tabWindow, type DetailLine, type DetailTab, gateOf, type InboxItem, inboxItems, initialSelection, loadBoard, PRIORITY_WORDS, runningRefs } from "./model.ts";
 import { BADGE, BOLD, C } from "./theme.ts";
 
 export interface BoardActions {
-  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). */
-  kick(ref: { client: string; id: string }): void;
+  /** Make sure something is advancing the play (Herdr driver or a background `gw run`). `byItself`: nobody asked, the play goes on after a wait or a dead run. */
+  kick(ref: { client: string; id: string }, byItself?: boolean): void;
   retry(ref: { client: string; id: string }): void;
   quit(): void;
 }
@@ -107,7 +112,14 @@ function createCursor(keys: () => string[]) {
 const GONE = "That row is gone: it was decided or answered somewhere else. Press j or k to pick another.";
 
 type View = "board" | "inbox" | "gates" | "client";
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B" } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** Rulings typed after "approve", kept for the approval if the person then types approve alone. */ comment?: string; /** Words gw wouldn't take as a yes, kept until the person chooses what to do with them. */ refused?: { words: string; canStand: boolean; open: string[] } } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+/** What the person has taken on so far for one approval, each typed on its own. */
+interface Taken {
+  keys: string[];
+  gives: ReturnType<ApprovalStep["gives"]>;
+  /** Reasons they let stand as typed. */
+  asIs: string[];
+}
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string; hash: string | null; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -165,6 +177,32 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   /** The detail tabs that fit the panel, around the active one. */
   const tabsShown = () => tabWindow(DETAIL_TABS, tab(), dims().width - leftWidth() - 2);
 
+  /** Each play state the board started again by itself, so it starts one only once. */
+  const carriedOn = new Set<string>();
+  /**
+   * Plays that go on without being told to: a wait that is over, a login that works again, a run whose process died
+   * (wait-out.ts). None of them moves a file, so this looks every second. It draws nothing: the play's own change does.
+   */
+  const carryOn = () => {
+    for (const { ref, play } of model().rows) {
+      if (play.status !== "running" && !play.wait) continue;
+      const key = `${ref} ${play.updatedAt}`;
+      if (carriedOn.has(key)) continue;
+      let goes = false;
+      try {
+        goes = goesOnByItself(f, play);
+      } catch {
+        // A file went bad just now: the next look finds the play damaged and says so.
+      }
+      if (!goes) continue;
+      carriedOn.add(key);
+      try {
+        props.actions.kick(play, true);
+      } catch (e) {
+        say(`✗ ${(e as Error).message}`);
+      }
+    }
+  };
   const refresh = () => {
     setModel((was) => keepModel(was, loadBoard(f, Date.now(), props.client)));
     setTick((n) => n + 1);
@@ -172,15 +210,19 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
-  // The client panel names runs whose process died, which moves no file.
+  // A run whose process died moves no file, and every view says that it stopped.
   const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
   // All of a damaged play too, so that it comes back once its file reads again.
   const seeAll = (see: See) => {
     seeBoard(see, f, props.client, inPanel());
     for (const d of model().damaged) seePlay(see, f, d);
   };
-  const changes = new Changes(seeAll, () => `${view() === "client" ? runs() : inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
-  const timer = setInterval(() => changes.due() && refresh(), props.refreshMs ?? 1000);
+  const changes = new Changes(seeAll, () => `${runs()} ${inPanel() ? shownRef() : ""} ${model().damaged.map((d) => d.ref).join()}`);
+  const look = () => {
+    carryOn();
+    if (changes.due()) refresh();
+  };
+  const timer = setInterval(look, props.refreshMs ?? 1000);
   onCleanup(() => clearInterval(timer));
 
   const rows = () => model().rows;
@@ -192,6 +234,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return was ?? []; // a file went bad just now: the next look finds the play damaged. A throw here would freeze the panel.
     }
   });
+  const stopped = createMemo((was: ReturnType<typeof readStopped> | undefined) => (tick(), keepItems(was, readStopped(f, rows()))));
   const gates = () => rows().filter((r) => r.play.status === "gate");
   const questionKey = (x: { ref: string; question: { id: string } }) => `${x.ref} ${x.question.id}`;
   const plays = createCursor(() => (view() === "gates" ? gates() : rows()).map((r) => r.ref));
@@ -301,26 +344,63 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (recorded) questions.advance(before, `${ref} ${qid}`);
   };
 
-  const reject = (ref: string, gate: "A" | "B", comment: string) => {
+  const reject = (ref: string, gate: "A" | "B", comment: string, to?: string) => {
     const [client, id] = ref.split("/") as [string, string];
     act((report) => {
-      decideGate(f, { client, id }, { gate, decision: "rejected", comment, report });
+      decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, report });
       props.actions.kick({ client, id });
     }, `Rejected at Gate ${gate}`);
   };
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
-  const holdWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused) => {
-    // The rulings that hold are kept as rulings, so none of them is set aside with the words that don't.
-    const { settled, left, open } = e.parts;
-    const words = [...new Set([...linesOf(m.refused?.words ?? ""), ...left])].join("; ");
-    setMode({ ...m, comment: joinWords(...settled) || undefined, refused: { words, canStand: e.canStand, open } });
+  const keepWords = (m: Extract<Mode, { kind: "approve" }>, e: WordsRefused, before = m.held) => {
+    const held = holdWords(e, before);
+    const { settled, means, replaced, canStand, open } = held;
+    const words = held.waiting.join("; ");
+    setMode({ ...m, held });
     setNotice([
       e.why,
       settled.length ? `Your rulings so far: "${settled.join("; ")}"` : "",
+      means.length ? `That is: ${means.join("; ")}` : "",
+      replaced.length ? `Replaced, and only on record: "${oneLine(replaced.join("; "))}"` : "",
       words ? `Your words: "${oneLine(words)}"` : "",
-      `${e.canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
+      `${canStand && held.needed ? "Type as is to approve with exactly these words, or another answer to replace them; " : canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
     ].filter(Boolean).join("\n"));
+  };
+
+  /** Ask one thing the approval needs, in plain words. Only its word, typed whole, or a reason gives it. */
+  const askStep = (m: Extract<Mode, { kind: "step" }>, problem = "") => {
+    const step = m.steps[0]!;
+    setMode(m);
+    setNotice([problem, ...step.lines, `${step.ask}${m.doubt ? ", or type as is to keep that reason" : ""}. Nothing typed, or esc, leaves the gate open.`].filter(Boolean).join("\n"));
+  };
+
+  /** Approve the review the confirm step opened on, as the popup does, with all the person typed for it. */
+  const approve = (m: Extract<Mode, { kind: "approve" }>, stands: boolean) => {
+    const [client, id] = m.ref.split("/") as [string, string];
+    const { comment, asIs = [] } = approveWith(m.held, stands ? "as is" : "approve");
+    const taken = m.taken ?? { keys: [], gives: {}, asIs: [] };
+    const stood = [...asIs, ...taken.asIs];
+    let error: unknown;
+    act((report) => {
+      if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
+      try {
+        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, asIs: stood.length ? stood : undefined, expectedArtifactHash: m.hash, report });
+      } catch (e) {
+        error = e;
+        throw e;
+      }
+      props.actions.kick({ client, id });
+    }, `Approved Gate ${m.gate} for ${m.ref}`);
+    if (error instanceof StepNeeded && error.step) return askStep({ kind: "step", ref: m.ref, of: m, stands, steps: [error.step] });
+    if (!(error instanceof WordsRefused)) return;
+    if (!error.isReason || error.parts.asked.length) return keepWords(m, error);
+    // One of their reasons: it is asked for again, and the rest of what they typed stands.
+    const doubt = error.words;
+    const gave = (x: ApprovalStep) => (taken.gives as Record<string, unknown>)[Object.keys(x.gives(doubt))[0]!] === doubt;
+    const step = approvalSteps(f, loadPlay(f, { client, id }), m.gate).find((x) => x.word === null && gave(x));
+    if (step) askStep({ kind: "step", ref: m.ref, of: { ...m, taken: { ...taken, keys: taken.keys.filter((k) => k !== step.key) } }, stands, steps: [step], doubt }, error.why);
+    else keepWords(m, error);
   };
 
   const submit = (value: string) => {
@@ -334,53 +414,52 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (m.kind === "approve") {
       const [client, id] = m.ref.split("/") as [string, string];
       const typed = text.toLowerCase();
-      const held = m.refused;
-      if (held && ["r", "reject"].includes(typed)) return joinWords(m.comment, held.words) ? reject(m.ref, m.gate, joinWords(m.comment, held.words)) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
+      const { held } = m;
+      if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate });
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
       // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
-      if (held && !held.canStand && !held.open.length && typed === "approve") {
+      if (held && !held.open.length && (!held.canStand || held.needed) && typed === "approve") {
         setMode(m);
-        return say("Not approved: your words leave a decision open. Type your ruling, or reject or cancel.");
+        return say(held.canStand ? "Not approved: approve alone doesn't answer that. Type as is to approve with exactly those words, another answer, or reject or cancel." : "Not approved: your words leave a decision open. Type your ruling, or reject or cancel.");
       }
-      const stands = held?.canStand && /^(approve )?as[ -]is$/.test(typed);
+      const stands = held?.canStand && (held.needed || held.aside.length > 0) && /^(approve )?as[ -]is$/.test(typed);
       if (!stands && typed !== "approve") {
         // With the words before it: "use the password:" and then the password alone.
-        if (held && holdsSecret([held.words, text])) {
+        if (held && holdsSecret([held.said, text])) {
           setMode(m);
           return setNotice("That looks like it holds a password or key, so nothing was saved. Take it out and type the rest again.");
         }
-        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, m.comment);
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, held);
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
-        if (words && "refused" in words) return holdWords(m, words.refused);
+        if (words && "refused" in words) return keepWords(m, words.refused, words.before);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
         // Rulings typed in several goes add up. Words before them that aren't rulings stay on record as set aside.
-        if (words && "comment" in words) {
-          // Typed again once it could stand, a ruling isn't set aside any more.
-          const aside = linesOf(held?.words ?? "").filter((w) => !linesOf(words.comment).includes(w)).join("; ");
-          return void setMode({ ...m, comment: words.comment, refused: aside || words.open.length ? { words: aside, canStand: !words.open.length, open: words.open } : undefined });
-        }
+        if (words && "comment" in words) return void setMode({ ...m, held: holdRulings(words, words.before) });
         if (held) setMode(m);
         return say(`Not approved: type the word approve to confirm Gate ${m.gate} for ${m.ref}.`);
       }
-      // Bound to the review shown when the confirm step opened, as the popup's approval is.
-      const kept = held?.words ? (stands ? held.words : setAside(held.words)) : undefined;
-      const comment = joinWords(m.comment, kept) || undefined;
-      let refused: WordsRefused | undefined;
-      act((report) => {
-        if (!m.hash) throw new Error(`Gate ${m.gate}'s files couldn't be read when you opened this, so nothing was approved. Check gw show ${m.ref}, then press a again.`);
-        try {
-          decideGate(f, { client, id }, { gate: m.gate, decision: "approved", comment, asIs: kept ? [kept] : undefined, expectedArtifactHash: m.hash, report });
-        } catch (e) {
-          if (e instanceof WordsRefused) refused = e;
-          throw e;
-        }
-        props.actions.kick({ client, id });
-      }, `Approved Gate ${m.gate} for ${m.ref}`);
-      if (refused) holdWords(m, refused);
+      let steps: ApprovalStep[] = [];
+      try {
+        if (m.hash) steps = approvalSteps(f, loadPlay(f, { client, id }), m.gate).filter((x) => !m.taken?.keys.includes(x.key));
+      } catch (e) {
+        say(`✗ ${(e as Error).message}`);
+        return setNotice((e as Error).message);
+      }
+      return steps.length ? askStep({ kind: "step", ref: m.ref, of: m, stands: !!stands, steps }) : approve(m, !!stands);
+    }
+    if (m.kind === "step") {
+      const step = m.steps[0]!;
+      const was = m.of.taken ?? { keys: [], gives: {}, asIs: [] };
+      if (!text) return setNotice(`Nothing was approved: ${m.ref} stays at Gate ${m.of.gate}.`);
+      const stand = m.doubt !== undefined && /^as[ -]is$/i.test(text) ? m.doubt : undefined;
+      const took = takeStep(step, stand ?? text);
+      if ("problem" in took) return askStep(m, took.problem);
+      const of = { ...m.of, taken: { keys: [...was.keys, step.key], gives: { ...was.gives, ...took.gives }, asIs: stand ? [...was.asIs, stand] : was.asIs } };
+      return m.steps.length > 1 ? askStep({ kind: "step", ref: m.ref, of, stands: m.stands, steps: m.steps.slice(1) }) : approve(of, m.stands);
     }
     if (m.kind === "reject") {
       if (!text) return say("A rejection needs a comment telling the planner what to change.");
-      reject(m.ref, m.gate, text);
+      reject(m.ref, m.gate, text, m.to);
     }
     const start = (client: string, idea: string) => act(() => props.actions.kick(createPlay(f, client, idea)), `New play for ${client}`);
     if (m.kind === "idea" && text) {
@@ -398,11 +477,13 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
   };
 
+  const typesHere = () => mode().kind === "approve" || mode().kind === "step";
   useKeyboard((key) => {
     if (mode().kind === "normal") setNotice("");
     // The approve confirm reads keys itself: an input element would also receive the "a" that opened it.
-    if (mode().kind === "approve") {
+    if (typesHere()) {
       if (key.name === "escape") {
+        if (mode().kind === "step") setNotice(`Nothing was approved: ${(mode() as Extract<Mode, { kind: "step" }>).ref} stays at its gate.`);
         setMode({ kind: "normal" });
         setDraft("");
       } else if (key.name === "return" || key.name === "enter") submit(draft());
@@ -454,13 +535,25 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const row = view() === "gates" ? gates()[plays.index()] : current();
     if (!row) return ["a", "x", "r"].includes(k) ? say(gone((view() === "gates" ? gates() : rows()).length)) : undefined;
     const gate = gateOf(row.play);
+    const replan = (k === "a" || k === "x") && gate && row.play.status === "gate" ? gateReplan(f, row.play) : null;
+    // Said before the prompt opens: typing approve would only be refused.
+    if (replan && (k === "a" || !replanByReject(row.play, replan))) return setNotice(replanLines(row.play, replan, "Press x").join("\n"));
     if (k === "a" && gate && row.play.status === "gate") {
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
-      return setMode({ kind: "approve", ref: row.ref, gate, summary: gateSummary(f, row.play, gate), hash: recordGatePreview(f, row.play, gate) });
+      // This reads the steps from Clay and keeps the list the hash covers, which the Review tab then shows.
+      const { hash, steps } = openGateReview(f, row.play, gate);
+      let list: GateAList | null = null;
+      try {
+        list = gate === "A" ? gateAList(f, row.play) : null;
+      } catch (e) {
+        return say(`Gate A can't be approved here: ${(e as Error).message}`);
+      }
+      const summary = [gateSummary(f, row.play, gate, steps), ...(list && (list.asks.length || list.accepts.length || list.waits.length || list.risks.length || list.settled) ? askLines(list).map((l) => plainText(l.text)) : [])].join("\n ");
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash, consents: list ? withConsents(list.asks) : {} });
     }
-    if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate });
-    if (k === "r" && (row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
+    if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate, to: replan ? replanTo(row.play, replan) : undefined });
+    if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });
 
   const header = () => {
@@ -477,7 +570,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const all = parts.map((p) => p[1]).join("  ");
     // A narrow pane drops the zero counts: what is there is what you read.
     const stats = name.length + 1 + all.length <= dims().width ? all : parts.filter((p) => p[0]).map((p) => p[1]).join("  ") || "nothing running";
-    const credits = `${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
+    const credits = `${m.damaged.length ? "without the damaged plays: " : ""}${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
     // A narrow pane keeps the counts and drops the credits (the Cost tab has them).
     return { text: name, stats, credits: name.length + stats.length + credits.length + 2 <= dims().width ? credits : "" };
   };
@@ -504,7 +597,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       return `${m.ref} ${m.qid} · enter = default (${(q?.default ?? "").slice(0, 60)}) ›`;
     }
     if (m.kind === "reject") return `Reject Gate ${m.gate} for ${m.ref}: what should change? ›`;
-    if (m.kind === "approve") return m.refused ? `${m.refused.canStand ? `${m.refused.words ? "as is · " : ""}approve · ` : m.refused.open.length ? `your ruling on ${m.refused.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "approve") return m.held && (m.held.needed || m.held.aside.length || m.held.open.length) ? `${m.held.canStand ? `${m.held.needed || m.held.aside.length ? "as is · " : ""}${m.held.needed ? "" : "approve · "}` : m.held.open.length ? `your ruling on ${m.held.open.join(", ")} · ` : ""}reject · cancel ›` : `Approve Gate ${m.gate} for ${m.ref}? Type approve to confirm ›`;
+    if (m.kind === "step") return m.steps[0]!.word ? `Type ${m.steps[0]!.word} ›` : "Your reason ›";
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     if (m.kind === "whose") return `${askWhich(m.client, m.others)} enter = ${m.client} ›`;
     return "";
@@ -512,7 +606,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
 
   const tabBar = (active: View) =>
     (props.client ? (["board", "inbox", "gates", "client"] as const) : (["board", "inbox", "gates"] as const)).map((v, i) => ({
-      label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length})` : v === "gates" ? `Gates (${gates().length})` : "Client"} `,
+      label: ` ${i + 1} ${v === "board" ? "Board" : v === "inbox" ? `Inbox (${inbox().length + stopped().length})` : v === "gates" ? `Gates (${gates().length})` : "Client"} `,
       on: v === active,
     }));
 
@@ -559,8 +653,21 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       <box flexDirection="row" flexGrow={1}>
         <box flexDirection="column" width={leftWidth()} border borderStyle="rounded" borderColor={C.dim} title={view() === "inbox" ? " Questions " : view() === "gates" ? " Waiting at a gate " : props.client ? ` ${props.client}'s plays ` : " Plays "}>
           <Show when={view() === "inbox"}>
-            <Show when={inbox().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
+            <Show when={inbox().length + stopped().length} fallback={<text fg={C.dim}> Inbox zero. Nothing is waiting on you.</text>}>
               <scrollbox flexGrow={1} ref={(r: ScrollBoxRenderable) => (questionList = r)}>
+                <For each={stopped()}>
+                  {(item) => (
+                    <box flexDirection="column" paddingBottom={1}>
+                      <text fg={C.accent} attributes={BOLD} wrapMode="word">{` ${item.play ?? item.client}`}</text>
+                      <box paddingLeft={3} flexDirection="column">
+                        <text fg={C.bad} wrapMode="word">{`✗ ${item.title}`}</text>
+                        <Show when={item.next}>
+                          <text fg={C.dim} wrapMode="word">{`next: ${item.next}`}</text>
+                        </Show>
+                      </box>
+                    </box>
+                  )}
+                </For>
                 <For each={inbox()}>
                   {(item, i) => {
                     const on = () => i() === questions.index();
@@ -629,8 +736,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
                         <For each={r.cells}>{(cell) => <span style={tint(cellColor(cell))}>{cell === " " ? "·" : cell}</span>}</For>
                         <span style={tint(C.fg)}>{` ${stageWords(r.play, r.cells, leftWidth() - 5 - r.cells.length)}`}</span>
                       </text>
-                      <text fg={STATUS_COLOR[r.play.status] ?? C.dim} wrapMode="none">
-                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.play.attention ?? statusCell(r.play)}`, leftWidth() - 2)}
+                      <text fg={r.dead ? C.bad : (STATUS_COLOR[r.play.status] ?? C.dim)} wrapMode="none">
+                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.dead ? statusCell(r.play, null, { state: "stale", reason: "" }) : (r.play.attention ?? statusCell(r.play))}`, leftWidth() - 2)}
                       </text>
                     </box>
                   );
@@ -664,7 +771,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate flexShrink={0 /* a long inbox must not squeeze the footer off the screen */}>{footer()}</text>}>
         <box flexDirection="row" height={1}>
           <text fg={C.warn}>{prompt()} </text>
-          <Show when={mode().kind === "approve"} fallback={<input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />}>
+          <Show when={typesHere()} fallback={<input flexGrow={1} focused value={draft()} onInput={setDraft} onSubmit={submit} placeholder="type and press enter · esc cancels" />}>
             <text fg={C.fg}>{draft()}▏</text>
           </Show>
         </box>

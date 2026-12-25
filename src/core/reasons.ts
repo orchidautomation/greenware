@@ -14,28 +14,35 @@ import { FactoryError } from "./factory.ts";
  */
 const YESES = new Set(
   `yes|y|yep|yeah|yup|yes...|yes please|yes, please|yes go ahead|yes, go ahead|yes, go|yes, proceed|yes, approved|yes, ship it|yes, thanks|sure|ok|okay|k|fine|good|great|perfect|excellent
-approve|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
+approve|approve it|approve this|approved|i approve|i approve this|approved, thanks|tested and approved|reviewed and approved|confirm|confirmed|i confirm|agreed|correct|that's correct|that’s correct|that's right|that’s right|looks right|accepted
 lgtm|looks good|looks great|looks fine|looks good to me|looks good, thanks|looks good, ship it|looks great, ship it|looks good to go|ok looks good|sounds good|sounds good to me|all good|great work|works for me|fine by me|+1
 go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|ship it|ship it now|publish|please publish|publish it|publish the draft|yes publish|yes publish it|yes ship it|let's do it|let’s do it|good to go|ready to go|no objections|no changes|no comments
 👍|👍🏻|👍🏼|👍🏽|👍🏾|👍🏿|✅
 sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|einverstanden|genehmigt|sì|sim|да|はい|是|好|네`.split(/[|\n]/),
 );
 
+/** A yes at Gate A only, where they mean the plan on screen. At Gate B "build it" could ask for another build. */
+const PLAN_YESES = new Set(["build it", "approve the plan"]);
+
 /** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
-const isOneYes = (text: string) => {
+const isOneYes = (text: string, gate?: "A" | "B") => {
   const t = text.trim().toLowerCase();
-  return YESES.has(t) || YESES.has(t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, ""));
+  return [t, t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, "")].some((x) => YESES.has(x) || (gate === "A" && PLAN_YESES.has(x)));
 };
 
 /**
  * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
  * exclamation mark between them ("looks good, publish it"). Every part must be on the list, so nothing else gets in.
  */
-export function isYes(text: string): boolean {
-  if (isOneYes(text)) return true;
+export const isYes = (text: string): boolean => wholeYes(text);
+/** The same for the words of a whole approval, which at Gate A can also name the plan. */
+export const isGateYes = (text: string, gate: "A" | "B"): boolean => wholeYes(text, gate);
+
+function wholeYes(text: string, gate?: "A" | "B"): boolean {
+  if (isOneYes(text, gate)) return true;
   // Thanks, or one 🚀 or 🎉, after a yes adds nothing; on its own it is no yes.
   const parts = text.trim().replace(/ ?(?:🚀|🎉)$/u, "").replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
-  return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every(isOneYes);
+  return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every((x) => isOneYes(x, gate));
 }
 
 /** Lower case, apostrophes dropped ("that's" is one word), then every run of letters and numbers in any script. */
@@ -53,6 +60,9 @@ export function isBareAcknowledgement(text: string): boolean {
   return isYes(text) || text.split(/[.,;:!?\n—–]+| - /).every((clause) => isYes(clause) || EMPTY_WORDS.test(phrase(clause)));
 }
 
+/** Refused for the words themselves: whoever asked for them gives them back to be edited. */
+export class WordsError extends FactoryError {}
+
 /** Any quote a blank may be pasted in: a chat app turns "<why>" into “<why>”. */
 const QUOTE = "[\"'`“”„‟«»‘’‚‛]*";
 /** gw's blanks start with a word: `<the same words>`. `<50 people>` and `<$5k a year>` are somebody's answer. */
@@ -60,12 +70,19 @@ const BLANK = "<\\s*(?:[\\p{L}…][^<>]*)?>";
 const ONLY_BLANK = new RegExp(`^\\s*${QUOTE}\\s*(?:${BLANK}|…|\\.{3})\\s*${QUOTE}\\s*$`, "u");
 const CURLY_BLANK = new RegExp(`[“„«]\\s*${BLANK}\\s*[”“»]`, "gu");
 /** The blanks gw prints as part of a longer text, in place of words it left out. */
-const OWN_BLANK = /<\s*(?:the same [\p{L} ]+|your answer)\s*>/iu;
+const OWN = "<\\s*(?:the same [\\p{L} ]+|your (?:answer|ruling))\\s*>";
+const OWN_BLANK = new RegExp(OWN, "iu");
 
 /** Text that is one `<…>` placeholder, or only an ellipsis, and nothing else but quotes around it: a printed command pasted without filling it in. */
 export function isPlaceholder(text: string): boolean {
-  return ONLY_BLANK.test(text);
+  return ONLY_BLANK.test(text) || holdsOnlyKeys(text);
 }
+
+/** Whether `text` has a blank in it that only gw prints: `<your answer>`, `<the same words>`. */
+export const ownBlank = (text: string): boolean => OWN_BLANK.test(text);
+
+/** Text made only of what a key leaves behind (Esc, an arrow) or can't be seen: nobody's words. */
+export const holdsOnlyKeys = (text: string): boolean => text.trim() !== "" && !visible(text).replace(/[\u200c\u200d]/g, "").trim();
 
 /**
  * An unfilled blank in curly quotes somewhere in `args`: one the shell split at its spaces, or one only gw prints. Any
@@ -74,19 +91,43 @@ export function isPlaceholder(text: string): boolean {
 export function curlyBlank(args: readonly string[]): string | undefined {
   const text = args.join(" ");
   const ends = args.map((_, i) => args.slice(0, i + 1).join(" ").length);
-  for (const m of text.matchAll(CURLY_BLANK)) if (OWN_BLANK.test(m[0]) || ends.some((at) => at > m.index && at < m.index + m[0].length)) return m[0];
+  for (const m of text.matchAll(CURLY_BLANK)) if (ownBlank(m[0]) || ends.some((at) => at > m.index && at < m.index + m[0].length)) return m[0];
+  return undefined;
+}
+
+const IS = "[*_]{0,2}\\s*[:=][*_]{0,2}\\s*";
+/**
+ * `1: <your ruling>` anywhere. And at the start of a clause, the id of a question or decision (`Q1`, `D2`, or `Qn` as gw
+ * writes "any of them") with any blank and nothing else: what stands behind an id is its answer. Behind anything but an
+ * id it is a person's words about an email: `Email 2: <First name>`, `In email 1: “<First name>, saw your post” is too casual`.
+ */
+const NUMBERED_BLANKS = [
+  new RegExp(`(?<![\\p{L}\\p{N}_])(\\p{L}{0,2})\\d{1,3}${IS}(${QUOTE}\\s*${OWN}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;,\\n]))`, "imu"),
+  new RegExp(`(?<=^|[;\\n])[ \\t*_]*([QD])(?:\\d{1,3}|n)${IS}(${QUOTE}\\s*${BLANK}\\s*${QUOTE})(?=[ \\t.]*(?:$|[;\\n]|,[ \\t]*\\p{L}{0,2}\\d{1,3}[ \\t]*[:=]))`, "imu"),
+];
+
+/**
+ * A numbered question or decision whose whole answer is a blank, in any quotes: `D1: “<your ruling>”`. `asked`: leaves
+ * out a plain `1: <your ruling>`, which an approval refuses itself, naming the question that is still open.
+ */
+export function numberedBlank(text: string, asked = false): string | undefined {
+  for (const rule of NUMBERED_BLANKS) {
+    const [, letters, blank] = rule.exec(text) ?? [];
+    if (blank && !(asked && !letters && blank.startsWith("<"))) return blank.trim();
+  }
   return undefined;
 }
 
 /** Refuses a `<…>` placeholder passed as real text. `what` names the flag or field for the message, `by` what goes there. */
 export function rejectPlaceholder(text: string | undefined, what: string, by = "your reason"): void {
-  if (text !== undefined && isPlaceholder(text)) throw new FactoryError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
+  if (text !== undefined && holdsOnlyKeys(text)) throw new WordsError(`${what} must be real text, so nothing was recorded. It holds only control characters, which a key such as Esc or an arrow types. Give ${by}.`);
+  if (text !== undefined && isPlaceholder(text)) throw new WordsError(`${what} must be real text, so nothing was recorded. Replace ${oneLine(text)} with ${by}.`);
 }
 
 /** Refuses a person's justification that is only an acknowledgement or an unfilled placeholder. `what` names the flag or field for the message. */
 export function requireSubstance(text: string, what: string): void {
   rejectPlaceholder(text, what);
-  if (isBareAcknowledgement(text)) throw new FactoryError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
+  if (isBareAcknowledgement(text)) throw new WordsError(`${what} needs more than an acknowledgement (got "${text.trim()}"): say what you decide, or the reason, in words a later stage can act on.`);
 }
 
 /**
@@ -202,7 +243,7 @@ export function requireSpecific(text: string, retry: string): void {
 
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)|\x1b[ -/]*[0-~]/g;
 /** Characters that move the cursor, reorder the line or can't be seen. The joiners emoji and some scripts need (U+200C, U+200D) stay. */
-const UNSEEN = /[\p{Cc}\u00ad\u061c\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
+const UNSEEN = /[\p{Cc}\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
 
 /** Text as one line a terminal can be given: without escape codes, control characters or bidi controls; a line break or tab in it is a space. */
 export const visible = (line: string): string => line.replace(ESCAPES, "").replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, " ").replace(UNSEEN, "").replace(/[^\S ]/g, " ");
@@ -235,7 +276,7 @@ const HOLDS =
 const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
 /** Sets a time, a condition or a limit, says who decides or where else to publish, or says no. */
 const LIMITS = new RegExp(
-  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
+  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nothing (?:goes|gets|is|should|may|must|can)|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
 );
 /** Says something is lacking, which a bare "no" doesn't: "no deals" could mean "leave the deals out". */
 const LACKS = String.raw`do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|not enough`;
@@ -266,6 +307,29 @@ const NO_TEST_DATA = new RegExp(
   ].join("|")})(?= *(?:$|[.,;)]))`,
   "gm",
 );
+const DEALS = "(?:deals|accounts|customers|records|wins)";
+/**
+ * The other everyday ways to say there is nothing to test on, or that this run doesn't need it. Each counts only as a
+ * whole sentence or clause: "no events yet" says what is missing, and "no events in EMEA" or "hold out for legal" says
+ * something else.
+ */
+const NOTHING_TO_TEST = new RegExp(
+  `^(?:${[
+    `(?:(?:there is|there\\Ws) )?(?:no history|nothing|no data|no past ${DEALS}) to hold[ -]?out`,
+    "no hold[ -]out(?: (?:set|data|rows|file))?",
+    "no (?:job[ -](?:change|move) |event |signal |deal )?history(?: with this signal)?",
+    "no (?:past |previous )?(?:job[ -](?:moves|changes)|outcomes|events) (?:(?:recorded|on record)(?: yet)?|yet)",
+    "no backtest(?: is)? possible", "no answer key",
+    "no (?:past )?(?:closed[- ]won|closed[- ]lost|labell?ed|gold|holdout) (?:list|file|export|deals|data) (?:to|on|at) hand",
+    "no gold (?:history|data|records) for a\\d+",
+    "(?:the )?(?:client|twin) (?:has|holds) no (?:history|outcomes|past deals)(?: with this signal)?",
+    `only \\d+ (?:closed[- ]won|closed[- ]lost|past|labell?ed) ${DEALS}(?: so far)?`,
+    "(?:this is )?(?:the )?first (?:run|play) for this client",
+    "not needed (?:for|in) (?:a|this) (?:demo|pilot|practice run)",
+  ].join("|")})$`,
+);
+const withoutKnown = (t: string): string => t.split(/([.,;\n]+)/).map((x) => (NOTHING_TO_TEST.test(x.trim()) ? " data" : x)).join("");
+
 /** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
 const PLAIN_REASON = /^[A-Za-z\u00c0-\u024f0-9\s.,;:!'"’‘“”()&%+/#@_$€£·–—-]*$/;
 
@@ -277,7 +341,7 @@ export const asksToWait = (text: string): boolean => HOLDS.test(text.normalize("
  * `--as-is`, and a miss would publish on "once Sam is back".
  */
 export function reasonInDoubt(text: string): boolean {
-  const t = text.normalize("NFKC").toLowerCase().replace(NO_TEST_DATA, "data");
+  const t = withoutKnown(text.normalize("NFKC").toLowerCase()).replace(NO_TEST_DATA, "data");
   return !PLAIN_REASON.test(t) || MARKET.test(text) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
 }
 
@@ -317,4 +381,16 @@ export function rulingAnswers(comment: string): RulingAnswers {
   }
   const named = [...comment.matchAll(/(?<![\p{L}\p{N}_])Q(\d+)(?![\p{L}\p{N}_])/giu)].map((m) => `Q${Number(m[1])}`);
   return { answers: [...found].map(([id, text]) => ({ id, text })), mentioned: [...new Set(named)].filter((id) => !found.has(id)) };
+}
+
+const SET_ASIDE = "Typed at the gate and set aside before approving: ";
+const ASIDE_BETWEEN = " / ";
+/** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
+export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(ASIDE_BETWEEN)}`;
+export const isSetAside = (line: string): boolean => line.startsWith(SET_ASIDE);
+/** That line with some of its words left out, and `instead` in their place. */
+export function setAsideWithout(line: string, out: (words: string) => boolean, instead: string): string {
+  const all = line.slice(SET_ASIDE.length).split(ASIDE_BETWEEN);
+  const kept = all.filter((w) => !out(w));
+  return kept.length === all.length ? line : `${SET_ASIDE}${[...kept, instead].join(ASIDE_BETWEEN)}`;
 }

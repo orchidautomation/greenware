@@ -43,10 +43,11 @@ const texts = (ref: PlayRef, gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t
 describe("with the standing decision", () => {
   test("Gate A and Gate B approve a holdout-less play without the waiver flags, and both show the decision line", async () => {
     const ref = await atGateA();
-    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(/Gate A needs gold data: A2.*verify\.holdouts "none: <reason>"/);
+    expect(texts(ref, "A").some((l) => l.startsWith("no gold data: A2"))).toBe(true);
     noHoldouts();
     expect(missingGold(t.f, ref)).toEqual([]);
     expect(texts(ref, "A").some((l) => LINE.test(l))).toBe(true);
+    expect(texts(ref, "A").some((l) => l.startsWith("no gold data"))).toBe(false);
     expect(nextStep(t.f, loadPlay(t.f, ref)).command).not.toContain("--waive-gold");
 
     decideGate(t.f, ref, { gate: "A", decision: "approved", by: "sam" });
@@ -112,12 +113,23 @@ test("revoking the decision makes the gates ask again", async () => {
   expect(missingGold(t.f, ref)).toHaveLength(1);
 }, 60_000);
 
-test("without the decision, Gate A still refuses a holdout-less plan unless it is waived", async () => {
+test("without the decision, a plain approval goes ahead as shown, on record as not the person's words, and Gate B asks for a reason", async () => {
   const ref = await atGateA();
   expect(missingGold(t.f, ref)).toHaveLength(1);
   expect(texts(ref, "A").some((l) => l.startsWith("Proceeding without holdouts"))).toBe(false);
-  expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain("--waive-gold");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow("Gate A needs gold data");
+  const next = nextStep(t.f, loadPlay(t.f, ref));
+  expect(next.command).not.toContain("--waive-gold");
+  expect(next.gate!.accepts.map((x) => x.kind)).toEqual(["gold"]);
+  expect(next.gate!.accepts[0]!.what).toStartWith("no gold data: A2");
+  expect(texts(ref, "A")).toContain(next.gate!.accepts[0]!.what);
+  // A standing --approve was given for a plan nobody had seen, so it goes ahead without nothing.
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", byRuling: true })).toThrow("Gate A needs gold data");
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ acceptedByYes: next.gate!.accepts });
+  expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
+  await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
+  expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "<the user\'s reason>"');
+  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
 }, 60_000);
 
 describe("recording the decision", () => {

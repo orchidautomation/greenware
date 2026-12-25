@@ -13,7 +13,7 @@ import { sameWordsAgain } from "../src/cli/shell.ts";
 import { decide } from "../src/core/decisions.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory } from "../src/core/factory.ts";
-import { approvalWords, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
+import { approvalWords, holdRulings, correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { SecretError } from "../src/core/secrets.ts";
@@ -140,6 +140,10 @@ test("a secret in a proposed standard, sure or likely: none is adopted, none is 
     const error = thrown(() => acceptProposedStandards(f, "acme", "jo")) as Error;
     expect(error).toBeInstanceOf(SecretError);
     expect(error.message).toStartWith("The proposed outreach.policy (clients/acme/standards.proposed.json) looks like it holds");
+    // It wasn't typed: it is in a file, and stays there until a person takes it out.
+    expect(error.message).toContain("so nothing was accepted. It is still in that file, where research wrote it");
+    expect(error.message).toContain("A person has to edit it out of the file, and replace it in the tool it is for if it is a real one");
+    expect(error.message).not.toContain("nothing was saved");
     const [list, accept] = [standards(), standards("--accept")];
     expect([list.code, accept.code, accept.said.includes("next: gw client standards acme --accept --not-a-secret")]).toEqual([0, 1, secret !== KEY]);
     for (const text of [error.message, list.said, accept.said, proposedStandards(f, "acme").join("\n")]) expect(text).not.toContain(secret);
@@ -190,7 +194,7 @@ test("words typed at the board's or the popup's approve prompt are refused befor
 
 test("a login split over two replies at the approve prompt is refused when the second one completes it", () => {
   const { f, ref } = play();
-  expect(JSON.stringify(approvalWords(f, loadPlay(f, ref), "A", PASSWORD, "D1: use the ops login, password:"))).toContain("looks like it holds a password");
+  expect(JSON.stringify(approvalWords(f, loadPlay(f, ref), "A", PASSWORD, holdRulings({ comment: "D1: use the ops login, password:", means: [], open: [] })))).toContain("looks like it holds a password");
 });
 
 test("the gates popup never prints a secret back, at any of its prompts", async () => {
@@ -278,6 +282,7 @@ test("a secret in any position and form of any command that takes words is in no
     [["stop", "acme/p-01"], ["comment"]],
     [["todo", "done", "acme/p-01", "slack"], ["value"]],
     [["client", "decide", "acme", "outreach.sequencer", "Outreach"], ["note"]],
+    [["client", "read-only", "acme", "t_suppress", "--play", "p-01"], ["note"]],
     [["client", "standard", "acme", "customer.definition"], ["rule", "impl"]],
     [["client", "standard", "acme", "customer.definition", "--rule", "Active accounts"], ["golden", "requires-input", "precedes", "write-switch"]],
     [["client", "resolve-call", "acme", "c-1", "happened"], ["note"]],

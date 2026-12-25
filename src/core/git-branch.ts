@@ -155,6 +155,9 @@ export async function onClientBranch<T>(
   return { result, outcome: { kind: "committed", branch, base, commit, files: staged, remote } };
 }
 
+/** The branch checked out now: inside a `--branch` command, the one its change goes on. */
+export const branchNow = (root: string): string => must(gitIn(root), ["symbolic-ref", "--short", "HEAD"], "name the current branch");
+
 /** What to tell the person after `--branch`: where the change is and the commands that send it (never run here). */
 export function branchOutcomeLines(o: BranchOutcome): string[] {
   if (o.kind === "unchanged") return [`Nothing changed, so no branch was made; you're still on ${o.base}.`];

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
-import { personsWords } from "./open-decisions.ts";
+import { feedbackFrom, personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
 import { type Question, QuestionsFile } from "./schemas.ts";
@@ -56,6 +56,26 @@ export function loadRequirements(dir: string): RequirementsFile | null {
 }
 
 export const humanAnswered = (x: Question) => x.status === "answered" && x.answeredBy === "human" && Boolean(x.answer?.trim());
+
+/** A Clarify question the person settled: their own answer, or the default they took when they were asked. */
+export interface ClarifyAnswer { id: string; said: string; byDefault: boolean }
+
+/** What the person settled in Clarify, by question. A default the agent assumed without asking isn't theirs: only taking one while asked leaves an event. */
+export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
+  const events = join(dir, "events.jsonl");
+  const taken = new Set((existsSync(events) ? readFileSync(events, "utf8").split("\n") : []).flatMap((line) => {
+    try {
+      const e = JSON.parse(line) as { type?: string; data?: { id?: string; by?: string } };
+      return e.type === "question.answered" && e.data?.by === "default" && e.data.id ? [e.data.id] : [];
+    } catch {
+      return []; // a line cut short by a killed process
+    }
+  }));
+  return new Map((readQuestions(dir)?.questions ?? []).flatMap((x): [string, ClarifyAnswer][] => {
+    const byDefault = x.status === "assumed" && x.answeredBy === "default" && taken.has(x.id);
+    return x.answer?.trim() && (byDefault || humanAnswered(x)) ? [[x.id, { id: x.id, said: x.answer.trim(), byDefault }]] : [];
+  }));
+}
 
 function readQuestions(dir: string): QuestionsFile | null {
   try {
@@ -117,7 +137,7 @@ function hasRulingCitation(dir: string, citation: string): boolean {
     if (!/^(?:gate-|accepted-).+\.md$/.test(name)) return false;
     try {
       const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`\\b${escaped}\\b`).test(personsWords(readFileSync(join(feedback, name), "utf8")));
+      return new RegExp(`\\b${escaped}\\b`).test(personsWords(name, readFileSync(join(feedback, name), "utf8")));
     } catch {
       return false;
     }
@@ -176,7 +196,7 @@ export function unreadableRequirements(dir: string, blockedWas = false): string 
 /**
  * Keys that were blocked when Research finished and aren't now, and that no ruling of the person names: the
  * planner can't rule on a blocked requirement. A ruling is a Gate A comment (`comment`, the one being given) or a
- * feedback/ file, which only the engine writes from the person's words.
+ * feedback/ file with the person's words; what Clay or a checking stage said is none.
  */
 export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment = ""): string[] {
   const was = loadPlay(f, ref).blockedAtResearch ?? [];
@@ -186,7 +206,7 @@ export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment =
   if (!file) return was;
   const blocked = new Set(file.requirements.filter((r) => r.status === "blocked").map((r) => r.key));
   const feedback = join(dir, "feedback");
-  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).map((n) => personsWords(readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
+  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).filter((n) => feedbackFrom(n) === "person").map((n) => personsWords(n, readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
   return was.filter((k) => !blocked.has(k) && !said.includes(k));
 }
 

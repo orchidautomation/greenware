@@ -58,7 +58,7 @@ export function loginExpired(f: Factory, clientId: string): boolean {
   const at = `${mtimeMs}:${size}`;
   const hit = logins.get(path);
   if (hit?.at === at) return hit.expired;
-  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || /Clay session expired/.test(c.denied ?? "")));
+  const last = [...readLedger(f, clientId).calls].reverse().find((c) => c.mode === "live" && !c.args.includes("--help") && (c.exitCode === 0 || c.passing?.kind === "login" || /Clay session expired/.test(c.denied ?? "")));
   const expired = last !== undefined && last.exitCode !== 0;
   logins.set(path, { at, expired });
   return expired;
@@ -111,6 +111,12 @@ export function loadCutCounts(dir: string): CutCount[] {
     return [];
   }
 }
+
+/**
+ * Whether the plan itself expects this cut to hold nobody today ("0", "0 → grows"). Only a plain zero counts: a range
+ * from 0, or words, leave it to the person.
+ */
+export const expectsNone = (c: Pick<CutCount, "expected">): boolean => /^\s*0(?:\s*(?:(?:→|->|\().*|records?|rows?|today|now))?\s*$/i.test(c.expected);
 
 /** Source and suppression cuts that match no records. */
 export function emptyCuts(cuts: CutCount[]): CutCount[] {

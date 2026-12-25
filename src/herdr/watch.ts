@@ -8,11 +8,11 @@ import { isHeld } from "../core/hold.ts";
 import { nextStep } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, loadReading, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
+import { appendEvent, loadPlay, loadReading, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { FactoryError } from "../core/fsutil.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -24,9 +24,11 @@ import { buildFixableFindings, noBuildLoopLeft, stoppedOn } from "../core/checks
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
-import { ensureMaestro, type MaestroHandle, maestroMessage } from "./maestro.ts";
+import { ensureMaestro, maestroMessage } from "./maestro.ts";
+import { MaestroMail } from "./maestro-mail.ts";
+import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
-import { hostName } from "../core/lease.ts";
+import { onThisHost, withPlayLease } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -46,7 +48,7 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
     case "running":
       return { state: "working", message: stageDef(play.stage).title };
     case "ready":
-      return { state: "working", message: `${stageDef(play.stage).title} next` };
+      return { state: "working", message: pendingWait(play) ? play.statusMessage : `${stageDef(play.stage).title} next` };
     case "waiting_human":
       if (isHeld(play)) return { state: "blocked", message: play.statusMessage ?? "Which client is it for?" };
       // Plan waits only for suppression lists a person must save (its message names each command).
@@ -76,7 +78,8 @@ export function attentionFor(play: PlayState, openCount: number, perRun?: string
  */
 function recoverIfStale(f: Factory, ref: PlayRef): void {
   const p = loadPlay(f, ref);
-  if (p.status !== "running" || inspectRun(f, p).state !== "stale") return;
+  const run = inspectRun(f, p);
+  if (p.status !== "running" || run.state !== "stale" || diedLongAgo(p, run)) return;
   try {
     recoverInterrupted(f, ref, "resumed by gw watch");
   } catch (e) {
@@ -119,7 +122,10 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     case "gate.decided":
       return `Gate ${String(d.gate ?? "?")} ${String(d.decision ?? "decided")}`;
     case "note":
-      // The driver picked up an update (ORCHID-289), or waits to; every other note is bookkeeping.
+      // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
+      if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
+      if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
+      if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
     case "clay.call": {
@@ -137,14 +143,15 @@ function localTime(ts: string): string {
   return Number.isNaN(d.getTime()) ? ts.slice(11, 16) : `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-/** What the person should know right now, in one or two sentences. */
-function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
+/** What the person should know right now, in one or two sentences. `died`: why nobody runs a play that says it runs. */
+function nowLines(play: PlayState, open: number, maestro: boolean, died?: string): string[] {
   const title = stageDef(play.stage).title;
+  if (died) return [`${title} stopped partway: ${died}.`];
   switch (play.status) {
     case "running":
       return [`${title} is running. Nothing needed from you.`];
     case "ready":
-      return [`${title} is next. Nothing needed from you.`];
+      return [pendingWait(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -166,6 +173,30 @@ function nowLines(play: PlayState, open: number, maestro: boolean): string[] {
 }
 
 /**
+ * A command on as many lines as the pane needs, broken only at spaces outside quotes and with a trailing backslash, so
+ * the lines still paste as one command.
+ */
+export function commandLines(command: string, width: number): string[] {
+  const words = command.match(/(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s"'])+|\S+/g) ?? [command];
+  const lines: string[] = [];
+  let line = "";
+  for (const word of words) {
+    if (line && line.length + 1 + word.length + 2 > width) {
+      lines.push(`${line} \\`);
+      line = `  ${word}`;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  return [...lines, line];
+}
+
+/** Where a finished play's files for the person are, from the factory's folder: its README, or else the folder. */
+function deliverables(f: Factory, play: PlayState): string | null {
+  const dir = join(playDir(f, play), "deliverables");
+  const readme = join(dir, "README.md");
+  return existsSync(readme) ? relative(f.root, readme) : existsSync(dir) ? relative(f.root, dir) : null;
+}
+
+/**
  * The play's live view (the viewer pane). A glanceable status, not a transcript: where the play is, what it
  * needs now, the open questions one line each, and recent activity in plain words, fitted to the pane.
  * Full text lives in gw questions and gw show. The OpenTUI board replaces this in S3.
@@ -178,24 +209,26 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   /** Prose wrapped to the pane, continuation lines hanging under the text (never cut with "…"). */
   const hang = (lead: string, text: string) => wrapHanging(text, width - lead.length).map((l, i) => (i ? " ".repeat(lead.length) : lead) + l);
   /** A label and the command it introduces: one line when it fits, else the command alone on the next, so it never breaks mid-word. */
-  const withCommand = (label: string, command: string) => (`  ${label} ${command}`.length <= width ? [`  ${label} ${command}`] : [`  ${label}`, `    ${command}`]);
+  const withCommand = (label: string, command: string) => (`  ${label} ${command}`.length <= width ? [`  ${label} ${command}`] : [`  ${label}`, ...commandLines(command, width - 4).map((l) => `    ${l}`)]);
   const one = (text: string, indent = "") => `${indent}${truncate(text, width - indent.length)}`;
   const top: string[] = [];
   // With color (a terminal), the ref is a gw:// link: Ctrl-click focuses the play (the plugin's link handler).
   top.push(`${c.bold}${opts.color === false ? one(ref) : hyperlink(playUrl(ref), one(ref))}${c.reset}`);
   top.push(...wrapHanging(play.idea, width).map((l) => `${c.dim}${l}${c.reset}`), "");
-  const cells = stageCells(play);
+  const run = play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined;
+  const died = run?.state === "stale" ? run.reason : undefined;
+  const cells = stageCells(play, Boolean(died));
   const cellTone = (x: string) => (x === "✓" ? c.green : x === "◐" ? c.cyan : x === "?" || x === "⛨" ? c.yellow : x === "✗" || x === "⊘" ? c.red : c.dim);
   const strip = cells.map((x) => `${cellTone(x)}${x === " " ? "·" : x}${c.reset}`).join("");
   top.push(`${strip} ${truncate(stageWords(play, cells, width - cells.length - 1), width - cells.length - 1)}`);
   // The legend, where the pane has room for it on one line.
   const legend = STRIP_LEGEND.join("  ");
   if (legend.length <= width) top.push(`${c.dim}${legend}${c.reset}`);
-  const glyph = STATUS_GLYPH[play.status];
+  const glyph = STATUS_GLYPH[died ? "manual" : play.status];
   // A gate its approval would refuse reads "replan needed", in red: there's nothing to review (ORCHID-565/569).
   const replan = gateReplan(f, play);
-  const tone = replan || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
-  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan)}`)}${c.reset}`);
+  const tone = replan || died || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
+  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
   const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not measured yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
@@ -210,9 +243,13 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const assumedCount = `${plural(assumed.length, "assumed answer")} (${byAgent} by the agent, ${plural(assumed.length - byAgent, "default")})`;
   const change = changeAssumed(play);
   const now: string[] = ["", `${c.bold}Now${c.reset}`];
-  for (const l of nowLines(play, open.length, maestro)) now.push(...wrap(l, width, "  "));
+  for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
   const step = humanNext(play, nextStep(f, play));
+  if (play.status === "done") {
+    const made = deliverables(f, play);
+    if (made) now.push(...withCommand("deliverables:", made));
+  }
   // A command is never cut: it has to paste whole.
   if (step) now.push(...withCommand("next:", step.command).map((l) => l.replace("next:", `${c.dim}next:${c.reset}`)));
 
@@ -359,51 +396,8 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   if (driving) recoverIfStale(f, ref);
   let last = "";
   let advancing: Promise<unknown> | null = null;
-  let maestro: MaestroHandle | null = null;
-  let maestroKey: string | null | undefined; // undefined: nothing observed yet
-  let pendingMaestro: { key: string; text: string; retried: boolean } | null = null;
-  const tellMaestro = (play: PlayState, open: number) => {
-    if (!maestro || !o.herdr) return;
-    // The state at startup is covered by the intro (fresh maestro) or already known (reused one).
-    const first = maestroKey === undefined;
-    const m = maestroMessage(f, play, open);
-    const key = m?.key ?? null;
-    if (first) {
-      maestroKey = key;
-      return;
-    }
-    if (pendingMaestro) {
-      const current = loadPlay(f, ref);
-      const currentMessage = maestroMessage(f, current, openQuestions(loadQuestions(f, current)).length);
-      if (currentMessage?.key !== pendingMaestro.key) pendingMaestro = null;
-      else {
-        const pending = pendingMaestro;
-        try {
-          o.herdr.agentSend(maestro.name, pending.text);
-          maestroKey = pending.key;
-          pendingMaestro = null;
-          return;
-        } catch {
-          if (pending.retried) pendingMaestro = null;
-          else pendingMaestro = { ...pending, retried: true };
-          return;
-        }
-      }
-    }
-    if (!m || key === maestroKey) return;
-    maestroKey = key;
-    // Re-read at the send boundary: a stop can be followed by a stage transition between the tick's
-    // initial read and delivery to Herdr. Never deliver the stale text.
-    const current = loadPlay(f, ref);
-    const currentMessage = maestroMessage(f, current, openQuestions(loadQuestions(f, current)).length);
-    if (currentMessage?.key !== key) return;
-    const text = `${m.text}\n[greenware] ${new Date().toISOString()}`;
-    try {
-      o.herdr.agentSend(maestro.name, text);
-    } catch {
-      pendingMaestro = { key, text, retried: false };
-    }
-  };
+  let tidying: Promise<void> | null = null;
+  let mail: MaestroMail | null = null;
   let reloadFailed = false; // a failed reload stops this driver starting stages (ORCHID-289)
   // Why the updated code can't load yet (ORCHID-720). Until it can, this driver starts no stage: the play waits, as it is.
   let reloadWaits: { file: string; why: string } | null = null;
@@ -413,35 +407,50 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
   const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
+  // Nor does a wait that ends, so a driver asks that every time too. It costs a look at the clock until then.
+  const goes = () => (driving && !advancing && shown !== null && shown.status !== "running" && goesOnByItself(f, shown) ? "goes on" : "");
   // The pane's size too: the view is fitted to it.
-  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()}`);
+  const changes = new Changes((see) => seePlay(see, f, ref), () => `${process.stdout.columns}x${process.stdout.rows} ${run()} ${goes()}`);
   let socket: string | undefined;
   const chrome = o.herdr && o.paneId ? new ChromeReporter(f, o.herdr, o.paneId, { resume: o.resume, socketPath: () => (socket ??= o.herdr!.socketPath()) }) : null;
   const tick = async (mayAdvance: boolean, n: number) => {
     const play = loadPlay(f, ref);
     shown = play;
     const open = openQuestions(loadQuestions(f, play)).length;
-    tellMaestro(play, open);
+    mail?.read(maestroMessage(f, play, open));
     const priced = creditEstimate(f, play);
     // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
-    const att: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(play, open, priced ? creditsShort(priced) : undefined);
+    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(play, open, priced ? creditsShort(priced) : undefined);
+    // Claude Code's sign-in and trust screens look idle to Herdr, and the maestro can't say anything before them.
+    const att: Attention = mail?.held && mail.needsPerson && own.state !== "blocked" ? { state: "blocked", message: mail.held } : own;
     chrome?.tick(play, att, creditsToken(priced?.total, priced?.atLeast), n);
-    const waits = reloadWaits ? wrap(reloadWaits.why, termWidth()) : [];
+    const waits = [reloadWaits?.why, mail?.held].flatMap((why) => (why ? wrap(why, termWidth()) : []));
     const screen = [renderPlay(f, play, { driving, ...(waits.length ? { height: (process.stdout.rows || 40) - waits.length - 1 } : {}) }), ...(waits.length ? ["", ...waits.map((l) => `${C.yellow}${l}${C.reset}`)] : [])].join("\n");
     if (screen !== last) {
       (o.render ?? ((s) => process.stdout.write(`\x1b[H\x1b[2J${s}\n`)))(screen);
       last = screen;
     }
-    // The driver keeps the tab's layout: a failed stage's pane goes once the play has moved past it.
-    if (driving && o.herdr && play.herdr.stagePaneId && !advancing) {
-      try {
-        tidyStagePane(f, o.herdr, ref);
-      } catch {
-        /* Herdr unreachable: the pane stays until the next tick or the next stage */
-      }
+    // The driver keeps the tab's layout: a stage's pane goes once its agent ended, or the play has moved past it.
+    if (driving && o.herdr && play.herdr.stagePaneId && !advancing && !tidying) {
+      // Herdr unreachable: the pane stays until the next look or the next stage.
+      tidying = tidyStagePane(f, o.herdr, ref).then(() => {}, () => {}).finally(() => {
+        tidying = null;
+        if (play.status === "ready") again = true; // the next stage waited for the pane's place
+      });
     }
-    if (mayAdvance && driving && play.status === "ready" && !advancing && !reloadFailed && !reloadWaits) {
-      advancing = (o.advance ?? advance)(f, ref)
+    const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
+    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
+      if (goesOn && pendingWait(play)) {
+        // The wait may have lasted days: what the person set meanwhile holds for this try.
+        try {
+          readSettingsAgain(f, ref);
+        } catch (e) {
+          withPlayLease(f, ref, () => stopWaiting(f, loadPlay(f, ref), (e as Error).message));
+          void tellAboutWait(f, ref);
+          return;
+        }
+      }
+      advancing = (o.advance ?? advance)(f, ref, goesOn ? { mayGoOn: stillGoesOn(f) } : {})
         .catch((e) => {
           // Another process runs it (or took it over): this viewer keeps watching.
           if (e instanceof PlayBusyError || e instanceof RunSupersededError) return;
@@ -462,7 +471,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   const loaded = LOADED_CODE;
   let seen: { stamp: CodeStamp; since: number } | null = null;
     const reloadIfUpdated = (): boolean => {
-    if (!loaded || reloadFailed || advancing || pendingMaestro) return false;
+    if (!loaded || reloadFailed || advancing || tidying) return false;
     const now = codeStamp();
     if (!now || updateInProgress()) {
       seen = null; // a wait for an earlier update stays: this driver's code is still the old one
@@ -477,7 +486,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     if (Date.now() - seen.since < (o.settleMs ?? RELOAD_SETTLE_MS)) return false;
     // A run this process still holds (advance() releasing its lease) waits for the next tick.
     const lease = inspectRun(f, loadPlay(f, ref)).lease;
-    if (lease && lease.pid === process.pid && lease.host === hostName()) return false;
+    if (lease && lease.pid === process.pid && onThisHost(lease)) return false;
     const change = `${stampLabel(loaded)} → ${stampLabel(now)}`;
     // The new Bun starts in this folder, the play's own. Over a tsconfig.json there it doesn't start: this driver stays
     // up on the code it has and looks again on every tick, so deleting the file is all a person does.
@@ -505,23 +514,25 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
     // The first tick only renders; the maestro starts before any stage, so stage panes open in the right column, under the viewer.
     const mayAdvance = n > 0 || !wantMaestro;
-    const read = changes.due() || again || pendingMaestro !== null;
+    const read = changes.due() || again;
     if (read) {
       again = false;
       await tick(mayAdvance, n);
     } else chrome?.idle(n);
     // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
-    if (mayAdvance && driving && !advancing && (read || run() === "stale")) recoverIfStale(f, ref);
+    if (mayAdvance && driving && !advancing && (read || (run() === "stale" && !diedLongAgo(shown!, inspectRun(f, shown!, { ps: false }))))) recoverIfStale(f, ref);
     if (driverError || terminalGone()) break;
+    if (await mail?.deliver(n)) again = true;
     const waited = waitsOn();
     if (n > 0 && reloadIfUpdated()) return;
     if (waitsOn() !== waited) again = true;
     if (n === 0 && wantMaestro) {
       try {
-        maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
+        const maestro = await ensureMaestro(f, o.herdr!, loadPlay(f, ref), o.paneId!);
+        mail = new MaestroMail(f, o.herdr!, ref, maestro);
         if (chrome) chrome.maestroPaneId = maestro.paneId;
       } catch (e) {
-        maestro = null; // the play runs without one: stages split off the viewer as before
+        // The play runs without one: stages split off the viewer as before.
         appendEvent(f, ref, "note", { maestro: "failed to start", error: (e as Error).message.slice(0, 300) });
       }
       again = true;
@@ -530,6 +541,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     await Bun.sleep(o.intervalMs ?? 1000);
   }
   // A closed window too: the run goes on, stage after stage, until the play needs a person. advance() releases the lease.
+  if (tidying) await tidying;
   if (advancing) await advancing;
   if (driverError) {
     const name = refString(ref);

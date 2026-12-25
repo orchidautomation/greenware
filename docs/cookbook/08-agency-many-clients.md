@@ -39,7 +39,7 @@ gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example
 gw client login kestrel           # opens Clay sign-in in this client's own login, then pins its workspace
 gw client research kestrel        # reads the workspace (read-only) and researches the company
 gw client status kestrel          # what's left
-gw client standards kestrel --accept   # after you've read the proposed standards
+gw client sheet kestrel           # one page to read; it ends with the command that approves it
 ```
 
 Each client's Clay login lives in `clients/<id>/.clay/` by default (the CLI's `CLAY_CONFIG_HOME`). You don't need `--clay-config-home` unless you keep logins elsewhere. The default folder is gitignored, and a path outside the factory is outside its git repo anyway.
@@ -138,7 +138,7 @@ A starting `factory.yaml` for an agency is in `~/.greenware/app/examples/factory
 
 ## Git for an agency factory
 
-Keep the factory in its own private repo. `gw init` writes a `.gitignore` that keeps out Clay logins, holdouts, suppression lists, ledgers, the engine's signing secret and per-stage context copies. Commit the rest: your blueprints, client context, standards, decisions and every play's artifacts and approvals. Together they're your audit trail when a client asks "what did we approve, and why?". [Your factory in git](/guides/factory-in-git) lists exactly what to commit and how a teammate joins.
+Keep the factory in its own private repo. `gw init` writes a `.gitignore` that keeps out Clay logins, holdouts, suppression lists, ledgers, data files and test rows, the engine's signing secret and per-stage context copies. Commit the rest: your blueprints, client context, standards, decisions and every play's artifacts and approvals. Together they're your audit trail when a client asks "what did we approve, and why?". [Your factory in git](/guides/factory-in-git) lists exactly what to commit and how a teammate joins.
 
 ## Your best plays, shared across clients
 

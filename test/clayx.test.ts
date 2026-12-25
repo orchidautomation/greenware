@@ -1,5 +1,6 @@
+import { ledgerPath } from "../src/core/ledger.ts";
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import {
@@ -617,6 +618,7 @@ ${request("pub", "workflows.publish", { workflowId: "wf_own" })}
 ${request("done", "workflows.run", { workflowId: "wf_own" }, '"approved"')}
     esac;;
   "workflows get") echo '{"workspace":{"id":"ws_demo"},"id":"wf_own","publishedSnapshotId":${opts.published ? '"snap_1"' : "null"}}';;
+  "workflows graph") echo '{"workspace":{"id":"ws_demo"},"summary":{"workflowId":"wf_own","triggers":[{"id":"trg_1"}],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs") echo '{"workspace":{"id":"ws_demo"},"data":[]}';;
   "approvals approve") echo '{"workspace":{"id":"ws_demo"},"id":"'"$3"'","decision":"approved"}';;
   *) echo '{"workspace":{"id":"ws_demo"}}';;
@@ -639,6 +641,10 @@ esac
     );
     return { play, o: { factory: t.f, client: loadClient(t.f, "acme"), stage: "verify" as const, play, mode: "live" as const } };
   }
+  /** The receipts of runs this person started and Clay held. */
+  const started = (play: ReturnType<typeof createPlay>, held: Record<string, string>) => {
+    for (const [id, rows] of Object.entries(held)) appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: "2026-11-27T00:00:00Z", play: `acme/${play.id}`, stage: "human", mode: "live", args: ["workflows", "test-data", "run", "wf_own", `--rows=${rows}`], class: "spend", exitCode: 1, denied: null, started: [], heldRequest: id })}\n`);
+  };
   const approve = (play: ReturnType<typeof createPlay>, id: string) => manageTestData(t.f, play, { operation: "run", approvalId: id, confirmed: false });
   const approved = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").match(/^approvals approve .+$/gm) ?? [];
 
@@ -659,6 +665,7 @@ esac
 
   test("a person approves a held run of the play's own unpublished draft; it is limited and billed", () => {
     const { play } = setup();
+    started(play, { aar_test: "wfts_1" });
     expect(approve(play, "aar_test").exitCode).toBe(0);
     expect(approved()).toEqual(["approvals approve aar_test"]);
     expect(metered(t.f, play, "live").credits).toBe(0);
@@ -677,6 +684,7 @@ esac
 
   test("a held first run of more than one row is refused before Clay approves it", () => {
     const { play } = setup();
+    started(play, { aar_test: "wfts_1", aar_big: "wfts_1,wfts_2,wfts_3" });
     const r = approve(play, "aar_big");
     expect(r.exitCode).toBe(EXIT_BUDGET);
     expect(errorOf(r).code).toBe("budget_would_exceed");

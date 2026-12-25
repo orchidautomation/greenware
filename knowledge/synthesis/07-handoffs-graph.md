@@ -2,7 +2,48 @@
 
 The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on accounts known to be in the CRM before go-live (07, rule 7). It leaves out the live-run check that goes before each write (07, rule 8). Add it, and send the step before the write there instead: a code step's `transition_to` names its target, so change that name too.
 
-Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section below is also in the cookbook page `route-to-reps`, and the two must stay the same.
+It also leaves out the client's rep list (07, "Who gets it"). Where the graph says "active owner", send the owner's ID through `[GREENWARE] reps`, then **Find the rep** and **Rep active?** on its `rep_id`, and use that `rep_id` as the task's `OwnerId`. In `owned`, return an inactive owner's ID instead of a hold, because the list may name who takes over.
+
+Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section "The graph" is also in the cookbook page `route-to-reps`, and the two must stay the same.
+
+## Each account's latest won new-business deal, with its owner
+
+For a play that starts from won deals: which account, when it closed, and who owns the deal. SOQL can't return one deal per account together with its owner, so the query sorts and a code step keeps the first. Run it once, not once per record.
+
+```sql
+SELECT Id, Name, AccountId, Account.Name, Account.Website, CloseDate, Owner.Id, Owner.Name, Owner.Email, Owner.IsActive FROM Opportunity WHERE IsWon = true AND RecordType.DeveloperName = 'New_Business' AND CloseDate = LAST_N_DAYS:45 ORDER BY CloseDate DESC, Id LIMIT 500
+```
+
+- **`New_Business` is a guess until someone confirms it.** Each Salesforce names its own record types, and some mark new business in `Type` or in a field of their own. The deal type in Clay's synced deals (`opportunity_type`) is whatever the client mapped: a record type's ID, its label, or `Type`. An ID (`012…`) goes in `RecordTypeId = '…'`, which takes nothing else; a label such as `New Business` is no `DeveloperName`. To see the names: `SELECT DeveloperName, Name FROM RecordType WHERE SobjectType = 'Opportunity' AND IsActive = true`.
+- `LAST_N_DAYS:45` counts today, and `CloseDate` takes no quotes.
+- An empty answer means no such deal or a wrong name, so check it against the won deals Clay has synced before reading it as "no wins".
+
+The code step takes the query's whole output, `$`, as `deals`, and starts with the shared code below:
+
+```python
+# Latest win per account
+def handler(context):
+    won = rows(context.get_input("deals"))
+    if len(won) >= 500:
+        raise ValueError("500 deals came back, so older ones may be cut off: shorten the window")
+    latest, held = {}, []
+    for deal in won:
+        first = latest.setdefault(deal["AccountId"], deal)
+        same_day = first["CloseDate"] == deal["CloseDate"] and (first["Owner"] or {}).get("Id") != (deal["Owner"] or {}).get("Id")
+        if same_day and first["AccountId"]:
+            held.append({"account": deal["AccountId"], "reason": "two owners won a deal there on the same day"})
+    unsure = {h["account"] for h in held}
+    picked = []
+    for account, deal in latest.items():
+        owner, reason, check = owned(deal, "Name")
+        if not account:
+            held.append({"account": "", "reason": f"the deal {deal['Name']} ({deal['Id']}) has no account"})
+        elif reason:
+            held.append({"account": account, "reason": f"{reason}: {check}"})
+        elif account not in unsure:
+            picked.append({"account": account, "website": deal["Account"]["Website"], "closed": deal["CloseDate"], "owner": owner, "email": deal["Owner"]["Email"]})
+    return {"picked": picked, "held": held}
+```
 
 ## The graph
 
@@ -37,23 +78,23 @@ Each row brings `domain`, `company`, `new_owner` (the User Id your routing rule 
 A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares whole hosts:
 
 ```sql
-SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50
+SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain_soql}}%' LIMIT 50
 ```
 
 **Find open leads** does the same and selects the lead's own owner:
 
 ```sql
-SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain_soql}}%' AND IsConverted = false LIMIT 50
 ```
 
 An account with no website looks new. So before a lead is made, **Find contacts there** and **Find leads by email** look for people at that domain. Anyone found means hold, never a choice of owner: the contact may be a partner's.
 
 ```sql
-SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50
+SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain_soql}}' LIMIT 50
 ```
 
 ```sql
-SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain_soql}}' AND IsConverted = false LIMIT 50
 ```
 
 **Find the rep** reads whether your rule's rep still works there:
@@ -67,14 +108,14 @@ SELECT Id, IsActive FROM User WHERE Id = '{{new_owner}}'
 **Find open account task** and **Find open lead task** look for the task an earlier run made. A lead's task hangs on `WhoId`, an account's on `WhatId`:
 
 ```sql
-SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
 ```sql
-SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
-`{{domain}}` here is what **Clean the domain** returned, never the raw input. No name goes into a query, so an apostrophe can't break one.
+`{{domain_soql}}` is what **Clean the domain** returned, never the raw input, after `soql()`. Every text value goes through that function before it enters a query: an apostrophe or a backslash left as it is can break the query, or change what it finds. The other values here are IDs a step has checked.
 
 ### The code
 
@@ -97,6 +138,10 @@ def host(text):
     """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
     m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
     return m[1] if m else None
+
+def soql(text):
+    """Text for a quoted value in a query: a backslash goes before each backslash, then before each apostrophe."""
+    return str(text or "").replace("\\", "\\\\").replace("'", "\\'")
 
 def home(text):
     """Is this a site's front page, such as acme.com or acme.com/en, not a page on it, such as etsy.com/shop/acme?"""
@@ -156,7 +201,7 @@ def owned(record, name):
 # Clean the domain
 def handler(context):
     domain = own(context.get_input("domain"))
-    return {"ok": bool(domain), "domain": domain or "", "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
+    return {"ok": bool(domain), "domain": domain or "", "domain_soql": soql(domain), "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
 ```
 
 ```python
@@ -254,5 +299,13 @@ def handler(context):
 - **Why it is held** is a merge step. `reason` is the first that isn't empty from the four code steps, else "the rep your routing rule gives it is not active". `check` is the records to look at, else "nothing to open in the CRM".
 - **Tell the team** posts `{{company}} ({{domain}}): {{reason}}. Check: {{check}}`, with the domain as the row gave it.
 - **Mark as told** writes the reason to the company's own field in Audiences, so held companies can be counted by reason. Clear the field to be told again.
+
+**Before each write outside Clay, add a live-run check**, or no test may run the draft. Those are the three create steps and **Tell the team**; **Create task for the new lead** follows **Create lead**, so one check covers both.
+
+1. Start with a merge step, **Set run mode**, that fixes `run_mode` at `test`. `golive.md` changes that one value to `live`.
+2. Before each write put a rules step, **Live run?** and the write's name, with one rule: `run_mode` `Equal` `live`. Wire the write to that rule's route, and the default route to a step that only notes the test.
+3. The three code steps that choose a branch name the step they lead to, so name the check there: `context.transition_to("Live run? Create account task", "new")`.
+
+A test then decides every branch and stops at the check.
 
 Leave the workflow's `onNodeFailure` unset. A failed step then fails the run where you can see it, nothing after it is written, and a rerun picks up what is missing.

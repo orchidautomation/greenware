@@ -9,13 +9,17 @@ import type { Factory } from "../core/factory.ts";
 import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
+import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
+import { gateAList } from "../core/gate-asks.ts";
+import { gateACommand } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
-import { gateReviewLines, plainText } from "../core/review.ts";
+import { gateReviewLines, plainText, repsChangedLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import { activitySentence } from "../herdr/watch.ts";
 import type { DetailLine } from "./model.ts";
@@ -26,6 +30,16 @@ import { localStamp, zoneName } from "./time.ts";
  * ending with the action (a board key, then the command). Every rule comes from src/core; this only picks
  * what each state shows.
  */
+
+/** The command that approves the gate: at Gate A with a yes to everything its list shows. */
+function approveAs(f: Factory, play: PlayState, gate: "A" | "B"): string {
+  try {
+    if (gate === "A") return gateACommand(play, gateAList(f, play).asks);
+  } catch {
+    // The list above says what can't be read.
+  }
+  return `gw approve ${refString(play)} --gate ${gate}`;
+}
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -40,7 +54,7 @@ function nextLines(f: Factory, play: PlayState): DetailLine[] {
   return n ? [{ text: `next: ${n.command}`, tone: "id" }] : [];
 }
 
-const KIND_TONE: Record<InboxItem["kind"], DetailLine["tone"]> = { broken: "bad", off: "bad", drift: "warn", spend: "warn", quiet: "warn", stopped: "bad", waiting: "warn", stale: "warn" };
+const KIND_TONE: Record<InboxItem["kind"], DetailLine["tone"]> = { "opt-out": "bad", broken: "bad", off: "bad", drift: "warn", spend: "warn", overlap: "warn", quiet: "warn", stopped: "bad", waiting: "warn", stale: "warn" };
 
 /** An inbox item as two or three panel lines: what, why, the command. */
 export function inboxItemLines(x: InboxItem, withRef = false): DetailLine[] {
@@ -87,7 +101,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
   const lines: DetailLine[] = [
-    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: `${title} is next. Nothing needed from you.`, tone: "work" },
+    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: pendingWait(play) ? play.statusMessage! : `${title} is next. Nothing needed from you.`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });
@@ -195,7 +209,8 @@ function gate(f: Factory, play: PlayState): DetailLine[] {
     ...(assumed ? [{ text: `Approving builds on ${plural(assumed, "assumed answer")}.`, tone: "warn" as const }] : []),
     { text: "" },
     { text: `Press a to approve (you type approve to confirm), x to reject with a comment.`, tone: "dim" },
-    { text: `next: gw approve ${refString(play)} --gate ${g}`, tone: "id" },
+    // This pane reads nothing from Clay, so at Gate B it has no hash to give: the review has.
+    { text: g === "B" ? `next: gw show ${refString(play)} (prints the approve command with its hash)` : `next: ${approveAs(f, play, g)}`, tone: "id" },
   ];
 }
 
@@ -227,6 +242,7 @@ function published(f: Factory, play: PlayState, now: number): DetailLine[] {
     }
   }
   if (existsSync(join(dir, "deliverables", "README.md"))) lines.push({ text: `docs: ${join(dir, "deliverables", "README.md")}`, tone: "dim" });
+  for (const l of repsChangedLines(f, play)) lines.push({ text: "" }, { text: plainText(l.text), tone: l.tone });
   const owed = owedLines(f, play);
   if (owed.length) lines.push({ text: "" }, ...owed.map((l): DetailLine => ({ text: plainText(l.text), tone: l.tone })));
   // After publishing, what the last `gw check` (cached, no Clay call) and the briefs found for this play.
@@ -268,10 +284,23 @@ export function stoppedBanner(f: Factory, play: PlayState, running: string[] = [
   ];
 }
 
+/** A play that says it runs, with nobody running it: its tab was closed, Herdr was stopped, or gw was killed. */
+function interrupted(f: Factory, play: PlayState, reason: string): DetailLine[] {
+  return [
+    { text: `✗ ${stageDef(play.stage, play.deliverable).title} stopped partway: ${reason}.`, tone: "bad" },
+    { text: "" },
+    { text: "It no longer runs. Press r to run this stage again.", tone: "dim" },
+    ...nextLines(f, play),
+  ];
+}
+
 /** The Now panel for one play. */
 export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: NowOptions = {}): DetailLine[] {
   switch (play.status) {
-    case "running":
+    case "running": {
+      const run = inspectRun(f, play);
+      return run.state === "stale" ? interrupted(f, play, run.reason) : working(f, play, now);
+    }
     case "ready":
       return working(f, play, now);
     case "waiting_human":

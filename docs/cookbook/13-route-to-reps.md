@@ -1,6 +1,6 @@
 ---
 title: Hand each account to its rep
-description: A Salesforce task for the account's active owner, a lead when the CRM has no account, and a message to the team when anything is unclear. The workflow looks the rep up when it runs, so nobody keeps a list.
+description: A Salesforce task for the account's active owner, a lead when the CRM has no account, and a message to the team when anything is unclear. You confirm who the client's reps are once, and every play uses that list.
 ---
 
 Works with any play that ends at a person: lookalikes, signals, inbound, renewals. The steps below are the ones to look for in the plan at Gate A.
@@ -13,7 +13,79 @@ Works with any play that ends at a person: lookalikes, signals, inbound, renewal
 gw idea acme "lookalikes off last 45 days of closed-won; give each one to the account's owner as a Salesforce task" --id reps-01
 ```
 
-You don't need to give Greenware your reps' emails or user ids. The workflow finds the owner, their name and email, and whether they still work there, each time it runs.
+You don't put your reps' emails or user ids in the idea. The workflow finds the owner of each record when it runs. Who that owner is, and who takes over for someone who left, comes from the client's one rep list.
+
+## The client's rep list
+
+Each client has one list: CRM owner ID, name, work email, whether they left, and who takes over. A person confirms it once and every play that hands work to a rep uses it.
+
+```bash
+gw client reps acme
+```
+
+The first time, Greenware reads who owns the client's won and open deals. The read is free and changes nothing.
+
+```text
+OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
+005SIM000000001AAA  ?     ?           held  26 won and 15 open deals  no
+005SIM000000002AAA  ?     ?           held  17 won and 8 open deals   no
+
+Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
+! Clay's users couldn't be read, so no name or email is proposed.
+
+For someone who left, write "left, " and who takes over.
+next: gw client reps acme --rep '005SIM000000001AAA = <name, work email, active>'
+```
+
+Say who they are, and who left:
+
+```bash
+gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+```
+
+Write it in full like this and it is saved. Anything shorter or less clear is shown back as Greenware reads it (`005SIM000000001AAA → Riley Novak, riley@acme.example, active`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
+
+Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. Nobody receives anything until a person has confirmed them.
+
+| The record's owner | What happens |
+|---|---|
+| On the list, active | They get it |
+| Left, and someone takes over | That person gets it. The workflow records who it came from |
+| Left, and nobody takes over | Held, with the reason |
+| Left, and the person who takes over left too | Held, with the reason. It is never passed on a second time: name someone who still works there |
+| Not on the list | Held, with the owner ID |
+| Blank | Held: "this record has no owner" |
+| On the list as active, but the CRM says they are inactive | Held, when the workflow uses Salesforce or HubSpot. The list is only what someone said once, so the workflow asks the CRM too |
+
+A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It trusts the list, and Gate B says so. When a rep leaves, record it with `gw client reps`.
+
+### If you skip it, Gate A asks
+
+A play that meets an owner who isn't on the list asks once at Gate A, before anything else:
+
+```text
+Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
+```
+
+Answer in the approval. It is saved for this play and the next ones:
+
+```bash
+gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example, active"
+```
+
+The answer is shown back to you first, as Greenware reads it, with the command to run if it is right. The names and addresses go on the client's list only: the approval records that the list is used.
+
+Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their address was corrected, it has to go back to Build before it can be published.
+
+With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000002AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
+
+The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
+
+### When the list changes later
+
+A play that is already built keeps working on the earlier list, and `gw show` and Gate B say that it changed and how to rebuild. One case stops: a draft that still hands work to someone who has left since can't be published until it is rebuilt.
+
+The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. Greenware signs it, so change it with the command, never by hand.
 
 ## What only you can answer
 
@@ -46,6 +118,10 @@ upsert-object  Create or update record
 ```
 
 Simulated Clay serves these with the definitions real Clay gave, word for word.
+
+## Where the list goes in
+
+The graph below is the part that finds each record's owner. The plan sends the owner it finds through one more step, `[GREENWARE] reps`, which holds the client's list, then a check that the rep is still active, before any task is made. So "its owner has left" below ends held only when nobody takes over. The graph and results on this page leave that step out.
 
 ## The graph
 
@@ -80,23 +156,23 @@ Each row brings `domain`, `company`, `new_owner` (the User Id your routing rule 
 A `LIKE` search only finds candidates: `box.com` also finds `dropbox.com`. So **Find accounts** selects `Website`, and the code after it compares whole hosts:
 
 ```sql
-SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50
+SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain_soql}}%' LIMIT 50
 ```
 
 **Find open leads** does the same and selects the lead's own owner:
 
 ```sql
-SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain}}%' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Lead WHERE Website LIKE '%{{domain_soql}}%' AND IsConverted = false LIMIT 50
 ```
 
 An account with no website looks new. So before a lead is made, **Find contacts there** and **Find leads by email** look for people at that domain. Anyone found means hold, never a choice of owner: the contact may be a partner's.
 
 ```sql
-SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50
+SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain_soql}}' LIMIT 50
 ```
 
 ```sql
-SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50
+SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain_soql}}' AND IsConverted = false LIMIT 50
 ```
 
 **Find the rep** reads whether your rule's rep still works there:
@@ -110,14 +186,14 @@ SELECT Id, IsActive FROM User WHERE Id = '{{new_owner}}'
 **Find open account task** and **Find open lead task** look for the task an earlier run made. A lead's task hangs on `WhoId`, an account's on `WhatId`:
 
 ```sql
-SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhatId = '{{account}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
 ```sql
-SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain}}' AND IsClosed = false LIMIT 1
+SELECT Id FROM Task WHERE WhoId = '{{lead}}' AND Subject = 'Lookalike review: {{domain_soql}}' AND IsClosed = false LIMIT 1
 ```
 
-`{{domain}}` here is what **Clean the domain** returned, never the raw input. No name goes into a query, so an apostrophe can't break one.
+`{{domain_soql}}` is what **Clean the domain** returned, never the raw input, after `soql()`. Every text value goes through that function before it enters a query: an apostrophe or a backslash left as it is can break the query, or change what it finds. The other values here are IDs a step has checked.
 
 ### The code
 
@@ -140,6 +216,10 @@ def host(text):
     """shop.acme.com for https://www.shop.acme.com/en: the whole host without www, or None when there is none to read."""
     m = re.fullmatch(r"(?:https?://)?(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d+)?(?:[/?#].*)?", str(text or "").strip().lower())
     return m[1] if m else None
+
+def soql(text):
+    """Text for a quoted value in a query: a backslash goes before each backslash, then before each apostrophe."""
+    return str(text or "").replace("\\", "\\\\").replace("'", "\\'")
 
 def home(text):
     """Is this a site's front page, such as acme.com or acme.com/en, not a page on it, such as etsy.com/shop/acme?"""
@@ -199,7 +279,7 @@ def owned(record, name):
 # Clean the domain
 def handler(context):
     domain = own(context.get_input("domain"))
-    return {"ok": bool(domain), "domain": domain or "", "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
+    return {"ok": bool(domain), "domain": domain or "", "domain_soql": soql(domain), "reason": "" if domain else "the domain is blank, a sub-domain, or not one company's own"}
 ```
 
 ```python
@@ -298,6 +378,14 @@ def handler(context):
 - **Tell the team** posts `{{company}} ({{domain}}): {{reason}}. Check: {{check}}`, with the domain as the row gave it.
 - **Mark as told** writes the reason to the company's own field in Audiences, so held companies can be counted by reason. Clear the field to be told again.
 
+**Before each write outside Clay, add a live-run check**, or no test may run the draft. Those are the three create steps and **Tell the team**; **Create task for the new lead** follows **Create lead**, so one check covers both.
+
+1. Start with a merge step, **Set run mode**, that fixes `run_mode` at `test`. `golive.md` changes that one value to `live`.
+2. Before each write put a rules step, **Live run?** and the write's name, with one rule: `run_mode` `Equal` `live`. Wire the write to that rule's route, and the default route to a step that only notes the test.
+3. The three code steps that choose a branch name the step they lead to, so name the check there: `context.transition_to("Live run? Create account task", "new")`.
+
+A test then decides every branch and stops at the check.
+
 Leave the workflow's `onNodeFailure` unset. A failed step then fails the run where you can see it, nothing after it is written, and a rerun picks up what is missing.
 
 ## What a test run shows
@@ -324,12 +412,14 @@ Hosts are compared whole, so the input `shop.northwind.example` is held for some
 
 A held company costs a person time, so report how many were held for each reason. Often one fix in the CRM, such as filling in missing websites, clears a whole group.
 
-The writes change nothing on simulated Clay, and each says so (`simulated: nothing was sent or changed`). On real Clay a test run writes for real, so the plan must keep the five writes outside Clay behind its live-run check.
+The writes change nothing on simulated Clay, and each says so (`simulated: nothing was sent or changed`). On real Clay a test run writes for real, so Greenware refuses any test that could reach one of the five writes outside Clay. With the live-run checks above in place, the whole graph tests up to them.
 
 Clay doesn't publish what the Salesforce steps return. Where simulated Clay had to choose a shape, the step's output carries a `simulatorAssumption` line. **Before go-live, run accounts you know are in Salesforce through the client's workspace and check that they reach the live-run check before Create account task.** If the real shape differs, the code above stops the run and says so.
 
 ## Check at Gate A
 
+- **Nothing leads the gate with "Without this, nothing will be handed off".** If something does, do that first: the play would hold or drop every row.
+- **The graph has `[GREENWARE] reps`** between the owner lookup and the handoff, with a held route behind it.
 - **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
 - **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.
 - **Every lookup has a not-found route**, and a failed lookup never takes it.
@@ -341,6 +431,7 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 
 | What you see | What it means | What to do |
 |---|---|---|
+| Every row is held | No owner has a confirmed rep, or the records have no owner. Gate B leads with "Nothing was handed off in testing" | `gw client reps <client>`, then rebuild |
 | Every task belongs to one person | The task had no `OwnerId`, so Salesforce gave it to whoever connected Clay | Bind `object_fields\|OwnerId` |
 | Tasks land on the wrong company | The first search result was taken as the match: `box.com` found `dropbox.com` | Select `Website` and compare whole hosts |
 | Two companies share one match | Their hosts were shortened to an ending they share, such as `asso.fr` or `weebly.com` | Compare the whole host; hold sub-domains |
@@ -348,5 +439,5 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 | A known account comes back as "no account" | The match was exact and the CRM stores `https://www.…`, or a failed lookup was read as "not found" | Search with `LIKE '%domain%'`, and leave `onNodeFailure` unset |
 | Every company matches the same account | The domain was empty, and `LIKE '%%'` matches everything | Clean the domain before the lookup |
 | The same rep gets the same company each week | Nothing looked for the earlier task | Add the open task check, on `WhoId` for a lead |
-| The step fails for some companies | Their owner is inactive, or a name with an apostrophe broke the query | Check `IsActive` first; search by domain or Id, not by name |
+| The step fails for some companies | Their owner is inactive, or a name with an apostrophe broke the query | Check `IsActive` first; search by domain or Id, and put every text value through `soql()` |
 | Someone was marked as told but got no message | The marker was written without reading the send's answer | Check `wasSent` before the marker |

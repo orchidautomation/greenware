@@ -118,11 +118,25 @@ test("a suppression-save to-do counts as done once its lists are saved, and Gate
 
 test("a to-do for one named list is done when that list is saved", async () => {
   const { a } = await twoWaitingPlays();
-  setPrereqs(a, [todo("suppression.own-domains")]);
+  setPrereqs(a, [{ ...todo("suppression.own-domains"), what: "Save the own-domains list" }]);
   save("customers");
   expect(personTodos(t.f, a)[0]!.done).toBe(false);
   save("own-domains");
   expect(personTodos(t.f, a)[0]).toMatchObject({ done: true, savedLists: ["own-domains"] });
+});
+
+test("a to-do keyed to one list whose text asks for more of them waits for each", async () => {
+  const { a } = await twoWaitingPlays();
+  save("customers");
+  for (const what of ["Save both suppression lists", "Save all the lists", "Save customers and own-domains", "Save the lists"]) {
+    setPrereqs(a, [{ ...todo("suppression.customers"), what }]);
+    expect([what, personTodos(t.f, a)[0]!.done]).toEqual([what, false]);
+  }
+  setPrereqs(a, [{ ...todo("suppression.customers"), what: "Save the suppression list" }]);
+  expect(personTodos(t.f, a)[0]).toMatchObject({ done: true, savedLists: ["customers"] });
+  save("own-domains");
+  setPrereqs(a, [{ ...todo("suppression.customers"), what: "Save both suppression lists" }]);
+  expect(personTodos(t.f, a)[0]).toMatchObject({ done: true, savedLists: ["customers", "own-domains"] });
 });
 
 test("a to-do that asks for more than saving the lists stays the person's", async () => {
@@ -132,6 +146,10 @@ test("a to-do that asks for more than saving the lists stays the person's", asyn
   for (const [what, done] of [
     ["Save the suppression lists", true], ["Save the customers and own-domains lists.", true], ["Save customers as a CSV file", true],
     ["Save the suppression lists, then have legal confirm the EU rows are out", false], ["Confirm the lists are the client's current ones", false], ["Don't save the suppression lists", false], ["Save the lists in Salesforce", false],
+    ["Save the lists", true], ["Save all suppression lists as CSV files for this client", true], ["Save both suppression lists.", true], ["Save customers, and own-domains", true],
+    // One more word, in any script, may ask for something nobody here can see.
+    ["Save the lists, 并请法务确认名单完整", false], ["Save the lists и проверьте их", false], ["Save the lists ✅ 確認", false],
+    ["Save a list of all this client's client files", false], ["Save the file", false], ["Save customers and prospects", false], ["Save the customers list of the client", false],
   ] as const) {
     setPrereqs(a, [{ ...todo("suppression.save"), what }]);
     expect([what, personTodos(t.f, a)[0]!.done]).toEqual([what, done]);

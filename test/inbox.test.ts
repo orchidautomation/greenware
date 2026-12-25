@@ -23,7 +23,7 @@ test("a play waiting on questions is one 'waiting' item with its next command", 
 });
 
 test("kinds are ordered worst first, and an empty inbox has an empty line", () => {
-  expect(INBOX_KINDS[0]).toBe("broken");
+  expect(INBOX_KINDS.slice(0, 2)).toEqual(["opt-out", "broken"]);
   expect(INBOX_KINDS.indexOf("stopped")).toBeLessThan(INBOX_KINDS.indexOf("waiting"));
   expect(inboxLine([])).toBe("");
 });

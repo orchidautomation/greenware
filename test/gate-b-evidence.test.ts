@@ -230,8 +230,7 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
 
   test("Gate A names the missing holdout data, and --waive-gold is now accepted for functions", async () => {
     const { ref } = await toFunctionGateB(false);
-    expect(loadPlay(t.f, ref).statusMessage).toContain("provide gold data");
-    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow("--waive-gold");
+    expect(loadPlay(t.f, ref).statusMessage).toContain("no gold data (");
     decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains" });
     expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("No labeled domains");
   }, 60_000);

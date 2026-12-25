@@ -578,6 +578,8 @@ test("a signal deleted in Clay under an unchanged plan is created again on the p
   const again = "gw todo recreate acme/sig-deleted signal.news";
   replanned(ref);
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("is still in Clay, so it isn't created again");
+  // A password typed where the signal's key goes is never printed back.
+  expect(() => recreateSignal(t.f, ref, "password: hunter2-Zk9", "dana")).toThrow("has no signal … in its plan. Its signals: signal.news");
   injectFault(t.f.root, { command: "signals get", kind: "error", exitCode: 4, code: "rate_limited", message: "slow down" });
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("Clay couldn't say whether");
   const first = claim().triggerId!;

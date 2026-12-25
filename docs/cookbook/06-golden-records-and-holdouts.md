@@ -54,7 +54,7 @@ And for every standard the plan applies that has golden records, `contract.json`
 
 Verify runs those records through the draft. A golden record that comes out wrong fails the assertion, however good the rest looks.
 
-Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs. A plan with an `audience_signal` trigger passes without either, because you [add each golden record as a signal event](/guides/running-plays#real-events-for-a-signal-trigger) after Build. For the node test:
+Verify loads golden records into the draft's test dataset as record rows, and Clay accepts those only on a segment trigger (`audience_segment` or `audience_scheduled`). A plan whose only trigger is a webhook, a CSV or a schedule can't run them that way ("Only audience triggers hold record test samples"), so Plan fails it rather than let Gate A approve a test Verify can't run. Plan reads the trigger from `prereqs.json` `triggers`, where each trigger states its `name`, `need`, Clay `type` and `recordOrigin`; it never reads the type from prose. The plan either adds a segment entry point or makes the `std:` assertion a node test of the gate logic, with the golden record's fields as inputs. A plan with an `audience_signal` trigger passes without either, because Greenware [gives each golden record a test event](/guides/running-plays#real-events-for-a-signal-trigger) after Build. For the node test:
 
 ```json
 { "id": "A5", "statement": "std:customer.definition: companies 1042 and 2077 come out excluded as customers", "kind": "deterministic", "tool": "gw clay workflows nodes test <wf> <suppression node> --inputs gold/golden.json", "status": "pending" }
@@ -123,7 +123,7 @@ The pattern is the same each time: find a question the play's own output can't a
 
 ### When Verify can't score it
 
-Gate A won't approve a plan whose holdout file is missing (`gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`) unless you waive it with a reason: `--waive-gold "<reason>"`. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
+Gate A lists a holdout file that is missing (`no gold data: A2: provide gold/closed_won.csv …`), and approving goes ahead without it. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
 
 ```text
 acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin25
@@ -151,7 +151,7 @@ Some clients have none to give (no closed-won history yet, no labeled outcomes).
 gw client decide acme verify.holdouts "none: first quarter on Clay, no closed-won history yet"
 ```
 
-While it stands, Gate A approves a holdout-less plan without `--waive-gold`, and Gate B approves without `--accept-unverified` for those holdouts alone. Both gates still show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`, and the approval records it. Everything else is unchanged: holdouts that didn't pass still count toward `maxUnverifiedShare`, and a failed assertion still needs `--accept-failed`. `gw client decide acme verify.holdouts required` revokes it, and the gates ask again. Only a person outside a play stage can record it. Onboarding (`gw client research`, `gw start`, `gw client status`) offers the holdouts first, with the exact `gw client gold` command for the client's plan (`--audience` or `--csv`).
+While it stands, Gate A doesn't list the missing holdout, and Gate B approves without `--accept-unverified` for those holdouts alone. Both gates still show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`, and the approval records it. Everything else is unchanged: holdouts that didn't pass still count toward `maxUnverifiedShare`, and a failed assertion still needs `--accept-failed`. `gw client decide acme verify.holdouts required` revokes it, and the gates ask again. Only a person outside a play stage can record it. Onboarding (`gw client research`, `gw start`, `gw client status`) offers the holdouts first, with the exact `gw client gold` command for the client's plan (`--audience` or `--csv`).
 
 ### When a holdout fails and the loops run out
 
