@@ -32,10 +32,10 @@ const env = () => {
 };
 
 /** `gw herdr <popup>` on a terminal of its own. `says` waits for text that comes after what was read before. */
-function popup(name: string) {
+function popup(name: string, cols = 200, rows = 50) {
   let screen = "";
   let read = 0;
-  const child = Bun.spawn(["bun", MAIN, "herdr", name], { env: env(), terminal: { cols: 200, rows: 50, data: (_: unknown, d: Uint8Array) => void (screen += Buffer.from(d).toString("utf8")) } } as Parameters<typeof Bun.spawn>[1]);
+  const child = Bun.spawn(["bun", MAIN, "herdr", name], { env: env(), terminal: { cols, rows, data: (_: unknown, d: Uint8Array) => void (screen += Buffer.from(d).toString("utf8")) } } as Parameters<typeof Bun.spawn>[1]);
   const { terminal } = child as unknown as { terminal: { write(s: string): void; close(): void } };
   ends.push(() => (child.kill("SIGKILL"), terminal.close()));
   return {
@@ -49,6 +49,12 @@ function popup(name: string) {
     },
     type: (s: string) => terminal.write(s),
     ended: () => child.exited,
+    /** What a pane of this size shows now: the last screenful, long lines wrapped. */
+    shown(): string {
+      const plain = screen.slice(screen.lastIndexOf("\u001b[2J") + 1).replace(/\u001b?\[[0-?]*[ -/]*[@-~]/g, "");
+      const lines = plain.split(/\r?\n/).flatMap((l) => l.match(new RegExp(`.{1,${cols}}`, "gu")) ?? [""]);
+      return lines.slice(-rows).join("\n");
+    },
   };
 }
 
@@ -70,6 +76,20 @@ const toAnswers = async (p: ReturnType<typeof popup>, ref: PlayRef) => {
   }
   await p.says(ANSWER);
 };
+
+test("inbox: Esc, then Enter, at the reading confirms and saves nothing", async () => {
+  const ref = await withQuestions();
+  const files = () => ["questions.json", "state.json", "events.jsonl"].map((n) => readFileSync(join(playDir(t.f, ref), n), "utf8"));
+  const before = files();
+  const p = popup("inbox");
+  await p.says("right? (enter = yes");
+  p.type("\u001b[D\u001b");
+  await Bun.sleep(300);
+  p.type("\r");
+  expect(await p.ended()).toBe(0);
+  expect(files()).toEqual(before);
+  expect(p.shown()).not.toContain(ANSWER);
+});
 
 test("inbox: Esc closes the question and saves nothing, also after some words", async () => {
   const ref = await withQuestions();
@@ -108,6 +128,9 @@ for (const [name, paste] of PASTES) {
     const p = popup("idea");
     await p.says("raw idea › ");
     p.type(`${paste(idea)}\r`);
+    await p.says("Enter to close › ");
+    expect(p.shown()).toContain(`next: gw run acme/${listPlays(t.f)[0]!.id}`); // no Herdr here, so no tab has it
+    p.type("\r");
     expect(await p.ended()).toBe(0);
     expect(listPlays(t.f).map((x) => x.idea)).toEqual([idea]);
   });
@@ -136,6 +159,57 @@ for (const [name, paste] of PASTES) {
     expect(JSON.parse(readFileSync(approvalPath(t.f, ref, "A"), "utf8"))).toMatchObject({ decision: "rejected", comment: words });
   });
 }
+
+// Herdr gives the popup 85% by 80% of the window: 120x35 and 80x24 windows, and a bare 80x24.
+for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
+  test(`gates at ${cols}x${rows}: what is approved stays beside the prompt, and the rest is a key away`, async () => {
+    t = await factoryAtGateA();
+    const p = popup("gates", cols, rows);
+    const PROMPT = "[s]kip › ";
+    /** The play and its client, the cost and what approving does. */
+    const stays = () => {
+      const now = p.shown().replace(/\s+/g, " ");
+      for (const text of ["Gate A · acme/p-01 · Acme", "Approving: ", "/run planned", "creates 6 fields and 1 audience", "type approve"]) expect(now).toContain(text);
+      return now;
+    };
+    await p.says(PROMPT);
+    expect(stays()).toMatch(/↑ \d+ more lines? above: u, then Enter/);
+    let pages = 0;
+    while (p.shown().includes("above: u")) {
+      p.type("u\r");
+      await p.says("\u001b[2J");
+      await p.says(PROMPT);
+      stays();
+      if (++pages > 20) throw new Error("the top is never reached");
+    }
+    expect(p.shown()).toContain("gate hash"); // the review's first lines
+    expect(p.shown()).toMatch(/↓ \d+ below: d, then Enter/);
+    p.type("d\r");
+    await p.says("\u001b[2J");
+    await p.says(PROMPT);
+    expect(stays()).not.toContain("gate hash");
+    p.type("yes\r"); // no page key, and no approval
+    await p.says("Type approve in full");
+    await p.says(PROMPT);
+    stays();
+    p.type("\u001b");
+    expect(await p.ended()).toBe(0);
+    expect([loadApproval(t.f, { client: "acme", id: "p-01" }, "A"), loadPlay(t.f, { client: "acme", id: "p-01" }).status]).toEqual([null, "gate"]);
+  });
+}
+
+test("gates: Gate B on a small screen keeps the cost and what gets published beside the prompt", async () => {
+  t = await factoryAtGateA();
+  const ref = { client: "acme", id: "p-01" };
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
+  const p = popup("gates", 68, 19);
+  await p.says("[s]kip › ");
+  for (const text of ["Gate B · acme/p-01 · Acme", "/run", "publishes snapshot ", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
+  p.type("\u001b");
+  expect(await p.ended()).toBe(0);
+  expect(loadPlay(t.f, ref).stage).toBe("gate_b");
+});
 
 test("gates: closing the last question of a rejection rejects nothing, and neither does a blank", async () => {
   t = await factoryAtGateA();

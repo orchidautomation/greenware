@@ -8,7 +8,7 @@ import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, missingGold, pendingRulings, ReadingConfirmed, recordGatePreview, joinWords, openDecisions, setAside, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, numberedBlank, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { ackableTodos } from "../core/owed.ts";
-import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
+import { clayTarget, gateReviewFiles, gateReviewLines, gateSummary, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
@@ -28,14 +28,58 @@ import { ttyAsker } from "../cli/tty.ts";
 
 /** Small, dependency-free popups for Herdr (the OpenTUI board replaces these in S3). Text fits the pane (termWidth). */
 
+/** The lines of the gate review being shown, for as long as one is. */
+let review: string[] | null = null;
+const out = (line = "") => {
+  review?.push(line);
+  console.log(line);
+};
+
+/** How many of a pane's rows printed lines take. */
+const rowsOf = (lines: readonly string[]) => lines.reduce((n, l) => n + Math.max(1, Math.ceil(Bun.stringWidth(l) / termWidth())), 0);
+
+/**
+ * What a person approves stays beside the prompt when the review is taller than the pane: the play, its cost and what
+ * approving does, with how much of the review is out of sight. `u` and `d` page through it; anything else is the reply.
+ */
+async function askAtGate(r: Asker, prompt: string, about: () => string[], again: boolean): Promise<string | null> {
+  const lines = review ?? [];
+  const height = process.stdout.rows ?? 0; // none when no pane shows this
+  if (!height || (!again && rowsOf(lines) < height)) return r.question(prompt);
+  const block = about();
+  const room = Math.max(3, height - rowsOf(block) - 2); // the line on what is out of sight, and the prompt
+  /** The first line of a screenful that ends before `to`. */
+  const pageUpTo = (to: number) => {
+    let from = to;
+    while (from > 0 && rowsOf(lines.slice(from - 1, to)) <= room) from--;
+    return from;
+  };
+  let [from, to] = [pageUpTo(lines.length), lines.length];
+  for (;;) {
+    for (const l of block) console.log(l);
+    const hidden = [...(from > 0 ? [`↑ ${from} more line${from === 1 ? "" : "s"} above: u, then Enter`] : []), ...(to < lines.length ? [`↓ ${lines.length - to} below: d, then Enter`] : [])];
+    if (hidden.length) console.log(truncate(hidden.join(" · "), termWidth()));
+    const typed = await r.question(prompt);
+    const key = word(typed);
+    if (key === "u" && from > 0) [from, to] = [pageUpTo(from), from];
+    else if (key === "d" && to < lines.length) {
+      from = to;
+      do to++;
+      while (to < lines.length && rowsOf(lines.slice(from, to + 1)) <= room);
+    } else if (!["u", "d"].includes(key) || !hidden.length) return typed;
+    console.log("\u001b[2J\u001b[H"); // the page takes the whole pane
+    for (const l of lines.slice(from, to)) console.log(l);
+  }
+}
+
 /** Print prose wrapped to the pane, continuation lines indented; `style` paints each line. */
 const say = (text: string, style: (s: string) => string = (x) => x, indent = 2) => {
-  for (const l of wrapReflow(text, termWidth(), indent)) console.log(style(l));
+  for (const l of wrapReflow(text, termWidth(), indent)) out(style(l));
 };
 /** A play's header line: the ref in bold, then as much of the idea as fits, dimmed. */
 const header = (title: string, idea: string) => {
   const room = termWidth() - title.length - 2;
-  console.log(room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth())));
+  out(room >= 10 ? `${bold(title)}  ${dim(truncate(idea, room))}` : bold(truncate(title, termWidth())));
 };
 
 export interface Asker {
@@ -346,6 +390,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       };
       const read = (n: string) => (existsSync(join(dir, n)) ? plainText(readFileSync(join(dir, n), "utf8")) : "");
       console.log("");
+      review = [];
       header(`Gate ${gate} · ${refString(play)}`, plainText(play.idea));
       if (shown) say(`gate hash ${shown} · the approval is bound to exactly this review`, dim);
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
@@ -355,7 +400,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         say(plainText(clayTarget(f, play)));
         if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
         for (const file of gateArtifacts(play.deliverable, gate)) {
-          console.log(bold(file));
+          out(bold(file));
           say(read(file), undefined, 0);
         }
       } else if (gate === "A") {
@@ -390,8 +435,13 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) say(creditWarning, bold);
       // One key never approves: approving takes the whole word, as on the board.
+      let asked = 0;
+      const about = () => [
+        bold(truncate(`Gate ${gate} · ${refString(play)} · ${plainText(loadClient(f, play.client).name)}`, termWidth())),
+        ...wrapReflow(`Approving: ${play.deliverable === "workflow" || (gate === "B" && buildsFunction(play.deliverable)) ? gateSummary(f, play, gate) : plainText(clayTarget(f, play))}`, termWidth(), 2),
+      ];
       const ask = async () => {
-        const raw = ((await r.question("type approve · [r]eject · [s]kip › ")) ?? "s").trim();
+        const raw = ((await askAtGate(r, "type approve · [r]eject · [s]kip › ", about, asked++ > 0)) ?? "s").trim();
         const w = word(raw);
         // "reject: only US" already says why.
         const why = /^reject\s*[:,]?\s+(\S[\s\S]*)$/i.exec(raw)?.[1] ?? "";
@@ -524,6 +574,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
     }
     if (refused) await r.question(dim("Enter to close › "));
   } finally {
+    review = null;
     r.close();
   }
   return 0;
@@ -531,9 +582,10 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
 
 /**
  * Capture a raw idea: pick a client, type the idea, the play opens in its own tab. With a client (the key pressed
- * in that client's workspace or one of its play tabs), the idea is for that client and no pick is asked.
+ * in that client's workspace or one of its play tabs), the idea is for that client and no pick is asked. `open` returns
+ * false when it opened no tab.
  */
-export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opts: { asker?: Asker; client?: string } = {}): Promise<number> {
+export async function ideaPopup(f: Factory, open: (play: PlayState) => unknown, opts: { asker?: Asker; client?: string } = {}): Promise<number> {
   const clients = listClients(f);
   if (!clients.length) {
     console.log("No clients yet, so there is nowhere to start a play.");
@@ -575,9 +627,11 @@ export async function ideaPopup(f: Factory, open: (play: PlayState) => void, opt
       await Bun.sleep(4000);
       return 1;
     }
-    open(play);
-    say(`${green("✓")} Created ${refString(play)}. It runs in its own tab.`);
-    await Bun.sleep(900);
+    const tab = open(play);
+    say(`${green("✓")} Created ${refString(play)}.`);
+    if (tab === false) console.log(nextLine(`gw run ${refString(play)}`, "starts it"));
+    else say(`It is in the workspace gw:${play.client}, in the tab ${play.id}.`);
+    await r.question(dim("Enter to close › ")); // the pane closes when this returns
     return 0;
   } finally {
     r.close();
