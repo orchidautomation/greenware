@@ -1,12 +1,13 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { uptime } from "node:os";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_DENIED, EXIT_TIMEOUT } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
 import { holdDrafts } from "../src/core/draft-lock.ts";
 import { hostName, procStartTime } from "../src/core/lease.ts";
-import { createPlay, loadPlay, refString } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { errorOf, HARMLESS, liveDraft, SENDS, TEST_STEP, TO_SLACK, WF } from "./helpers-live-draft.ts";
 
 /**
@@ -103,10 +104,10 @@ test("two tests don't stop each other, two edits don't, and a wait ends as soon 
 const settle = () => {
   const dir = join(d!.t.f.root, ".greenware", "locks", "drafts", "acme");
   const [name] = readdirSync(dir);
-  const held = JSON.parse(readFileSync(join(dir, name!), "utf8")) as { until: string };
-  const left = Date.parse(held.until) - Date.now();
-  expect(left > 20_000 && left <= 30_000).toBe(true);
-  writeFileSync(join(dir, name!), JSON.stringify({ ...held, until: new Date().toISOString() }));
+  const held = JSON.parse(readFileSync(join(dir, name!), "utf8")) as { until: number };
+  const left = held.until - uptime();
+  expect(left > 20 && left <= 30).toBe(true);
+  writeFileSync(join(dir, name!), JSON.stringify({ ...held, until: uptime() }));
 };
 const landed = () => { while (!existsSync(d!.at("landed"))) Bun.sleepSync(50); };
 /** The edit reaches Clay a second after its `gw` is gone. */
@@ -121,6 +122,123 @@ test("an edit that times out in gw and lands later: the next test waits for it, 
   settle();
   expect(errorOf(d.run(TEST_STEP)).code).toBe("test_writes_outside");
   expect([d.read("outside"), d.read("sent-args"), holders()]).toEqual(["", "", []]);
+});
+
+test("an edit that ends without a clear answer may still land: the next test waits for it, and the agent is told", () => {
+  const network = '{"error":{"code":"network_error","message":"socket hang up","details":{"retryable":true,"requestId":"r1"}}}';
+  for (const [exit, said] of [[5, network], [1, "Error: aborted"]] as const) {
+    d = liveDraft({ update: LATE(`echo '${said}' >&2; exit ${exit}`) });
+    const edit = d.run(TO_SLACK);
+    expect(edit.exitCode).toBe(exit);
+    expect(edit.stderr).toMatch(/the edit may have gone through, or may still .*Read the draft before you send it again/);
+    if (exit === 5) expect(errorOf(edit)).toMatchObject({ code: "network_error", message: "socket hang up", details: { retryable: false, requestId: "r1" } });
+    else expect(edit.stderr).toStartWith("Error: aborted\n");
+    expect(errorOf(d.run(TEST_STEP)).code).toBe("draft_busy");
+    landed();
+    settle();
+    expect(errorOf(d.run(TEST_STEP)).code).toBe("test_writes_outside");
+    expect([d.read("outside"), d.read("sent-args"), holders()]).toEqual(["", "", []]);
+    d.t.cleanup();
+  }
+  // Clay's clear no holds nothing: refused, not found, or held for a person.
+  for (const [exit, said] of [[2, network], [6, network], [1, '{"error":{"code":"approval_required","message":"held","details":{"actionApprovalRequestId":"aar_1"}}}']] as const) {
+    d = liveDraft({ update: `echo '${said}' >&2; exit ${exit}` });
+    const edit = d.run(TO_SLACK);
+    expect([edit.exitCode, edit.stderr.includes("may have gone through"), holders()]).toEqual([exit, false, []]);
+    d.t.cleanup();
+  }
+  d = liveDraft();
+});
+
+test("an agent's command outlasts the hold of an edit without a clear answer, so the stage doesn't fail on it", () => {
+  d = liveDraft({ update: `echo '{"error":{"code":"network_error","message":"socket hang up"}}' >&2; exit 5` });
+  expect(d.run(TO_SLACK).exitCode).toBe(5);
+  process.env.GW_STAGE = "build";
+  try {
+    const from = performance.now();
+    expect(d.run(TEST_STEP, { draftWaitMs: undefined }).stderr).toBe("");
+    expect(performance.now() - from).toBeGreaterThan(25_000);
+  } finally {
+    delete process.env.GW_STAGE;
+  }
+  expect(d.read("sent-args")).not.toBe("");
+});
+
+test("an edit of an agent step waits for every test of the client: it can change the saved Claygent other drafts use", () => {
+  d = liveDraft();
+  const hold = holdDrafts(d.t.f, "acme", "test", ["wf_other", "c_shared"], 0);
+  if ("busy" in hold) throw new Error("nothing else holds it");
+  const update = (input: object | string) => d!.run(["workflows", "nodes", "update", WF, "look", "--input", typeof input === "string" ? input : JSON.stringify(input)], { draftWaitMs: 0 });
+  writeFileSync(join(playDir(d.t.f, d.play), "agent.json"), JSON.stringify({ agentPrompt: "Post it to Slack" }));
+  for (const input of [{ agentPrompt: "Post it" }, { agentName: "Poster" }, { agentClaygentId: "c_shared", name: "x" }, { nodeType: "agent" }, { outputSchema: {} }, { tools: [] }, { tools: [{ toolType: "mcp_server" }] }, { name: "x", mcpServers: ["slack"] }, "agent.json"]) {
+    const r = update(input);
+    expect([input, r.stderr ? errorOf(r).code : ""]).toEqual([input, "draft_busy"]);
+  }
+  expect(errorOf(d.run(["workflows", "nodes", "create", WF, "--input", JSON.stringify({ nodeType: "agent", name: "a" })], { draftWaitMs: 0 })).code).toBe("draft_busy");
+  // Any other step belongs to this draft alone.
+  for (const input of [{ name: "Look it up" }, { code: "return {}", outputSchema: {} }, { tools: [{ toolType: "clay_action", actionKey: "enrich-company", actionPackageId: "pkg_clay" }] }, { nodeType: "conditional", inputSchema: {} }]) expect([input, update(input).stderr]).toEqual([input, ""]);
+  hold.release();
+});
+
+test("what could make something live on Audiences waits for a test that counted on nothing being live", () => {
+  const save = { toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: {} };
+  const list = (rows = "[]") => `echo '{"data":${rows}}'`;
+  d = liveDraft({
+    cases: `"workflows test-data run") cat "$root"/.greenware/locks/drafts/acme/*.json > "$root/held.json"; echo '{"runs":[{"rowId":"wfts_1","workflowRunId":"wfr_1"}]}';;\n"workflows test-data list") ${list('[{"id":"wfts_1","origin":"csv","inputs":{"domain":"a.example"}}]')};;\n"workflows triggers list") [ "$4" = "--scope" ] && echo '{"scope":"live","data":[]}' || ${list()};;\n"signals list "*|"sequences list "*|"ad-syncs list "*|"tables list "*) ${list()};;`,
+  });
+  writeFileSync(d.at("draft.json"), JSON.stringify({ ...HARMLESS, nodes: HARMLESS.nodes.map((n) => (n.id === "look" ? { ...n, tools: [save] } : n)) }));
+  expect(d.run(["workflows", "test-data", "run", WF, "--rows", "wfts_1"], { stage: "verify" }).stderr).toBe("");
+  const held = (JSON.parse(d.read("held.json")) as { ids: string[] }).ids;
+  const { t, client, run } = d;
+  const person = { stage: "human" as const, personConfirmed: true as const, acknowledgedUnowned: ["sig_1"], draftWaitMs: 0 };
+  const resume = () => run(["signals", "resume", "sig_1"], person);
+  const hold = holdDrafts(t.f, "acme", "test", held, 0);
+  if ("busy" in hold) throw new Error("nothing else holds it");
+  expect(errorOf(resume()).code).toBe("draft_busy");
+  // Pausing one is always safe, and a test that saves nothing to Audiences doesn't mind.
+  expect(run(["signals", "pause", "sig_1"], person).stderr).toBe("");
+  hold.narrow([WF]);
+  expect(resume().stderr).toBe("");
+  hold.release();
+  expect(client.id).toBe("acme");
+});
+
+test("tests that follow each other without a gap don't keep an edit out", async () => {
+  d = liveDraft();
+  const lock = JSON.stringify(join(import.meta.dir, "../src/core/draft-lock.ts"));
+  const loop = `const { holdDrafts } = await import(${lock}); for (;;) { const h = holdDrafts({ root: ${JSON.stringify(d.t.f.root)} }, "acme", "test", null, 20_000); if ("busy" in h) continue; Bun.sleepSync(400); h.release(); }`;
+  const loops = [0, 1, 2].map(() => Bun.spawn([process.execPath, "-e", loop]));
+  try {
+    while (holders().length < 3) await Bun.sleep(20);
+    const edit = holdDrafts(d.t.f, "acme", "edit", [WF], 5_000);
+    expect("busy" in edit).toBe(false);
+    if ("busy" in edit) return;
+    await Bun.sleep(300);
+    edit.release();
+    // And the tests go on.
+    await Bun.sleep(300);
+    expect(holders().length).toBeGreaterThan(0);
+  } finally {
+    for (const p of loops) p.kill();
+    await Promise.all(loops.map((p) => p.exited));
+  }
+});
+
+test("one that only waits never keeps others out for long: what it waits for can take ten minutes", async () => {
+  d = liveDraft();
+  const long = holdDrafts(d.t.f, "acme", "test", ["wf_slow"], 0);
+  const lock = JSON.stringify(join(import.meta.dir, "../src/core/draft-lock.ts"));
+  const edit = Bun.spawn([process.execPath, "-e", `const { holdDrafts } = await import(${lock}); holdDrafts({ root: ${JSON.stringify(d.t.f.root)} }, "acme", "edit", null, 60_000);`]);
+  try {
+    while (holders().length < 2) await Bun.sleep(20);
+    const next = holdDrafts(d.t.f, "acme", "test", null, 2_000);
+    expect("busy" in next).toBe(false);
+    if (!("busy" in next)) next.release();
+  } finally {
+    edit.kill();
+    await edit.exited;
+    if (!("busy" in long)) long.release();
+  }
 });
 
 test("a gw killed while Clay works on its edit: the next test waits for the edit too, and reads the draft again", () => {
@@ -152,12 +270,31 @@ test("a computer that slept or a clock that was set neither ends a hold nor make
       expect([jump, "busy" in holdDrafts(d.t.f, "acme", "edit", null, 200)]).toEqual([jump, true]);
       expect(performance.now() - from).toBeLessThan(10_000);
     }
+    // Nor does it end or stretch the time a cut-off call gets to land.
+    writeFileSync(join(dir, "me.json"), JSON.stringify({ ...me, until: uptime() + 30 }));
+    for (const jump of [-500, -86_400_000, 86_400_000]) {
+      Date.now = () => now() + jump;
+      expect([jump, "busy" in holdDrafts(d.t.f, "acme", "edit", null, 0)]).toEqual([jump, true]);
+    }
+    const hold = holdDrafts(d.t.f, "acme", "edit", ["wf_cut"], 0);
+    expect("busy" in hold).toBe(true);
   } finally {
     Date.now = now;
   }
-  // The same process number, for a program that started at another time, holds nothing. Nor does a time to land that a
-  // clock set back would stretch.
-  for (const gone of [{ ...me, pidStart: "1" }, { ...me, until: new Date(Date.now() + 3_600_000).toISOString() }]) {
+  rmSync(join(dir, "me.json"));
+  const cut = holdDrafts(d.t.f, "acme", "edit", ["wf_cut"], 0);
+  if ("busy" in cut) throw new Error("nothing else holds it");
+  cut.release(true);
+  Date.now = () => now() - 500;
+  try {
+    expect("busy" in holdDrafts(d.t.f, "acme", "test", null, 0)).toBe(true);
+  } finally {
+    Date.now = now;
+  }
+  settle();
+  // The same process number, for a program that started at another time, holds nothing. Nor does a time to land
+  // from before the machine was started again.
+  for (const gone of [{ ...me, pidStart: "1" }, { ...me, until: uptime() + 3_600 }]) {
     writeFileSync(join(dir, "me.json"), JSON.stringify(gone));
     const got = holdDrafts(d.t.f, "acme", "edit", null, 0);
     expect("busy" in got).toBe(false);

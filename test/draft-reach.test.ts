@@ -225,6 +225,21 @@ describe("inside a table function", () => {
     }
   });
 
+  test("a second action anywhere in a column counts, as it does in a step", () => {
+    const find = column("Find", "action", "lookup-audiences-record");
+    const inner = (actionKey: string, more: object = {}) => ({ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey, ...more });
+    const kindsOf = (...columns: object[]) => whole(g, facts({ data: columns })).map((w) => w.kind);
+    const beside = (at: object) => ({ ...find, settings: { ...find.settings, ...at } });
+    expect(kindsOf(beside({ then: inner("salesforce-create-task") }))).toEqual(["sends"]);
+    expect(kindsOf(beside({ steps: [{ providers: [inner("salesforce-create-task")] }] }))).toEqual(["sends"]);
+    expect(kindsOf({ ...find, onDone: inner("salesforce-create-task") })).toEqual(["sends"]);
+    expect(kindsOf({ ...column("Domain", "basic"), settings: { then: inner("salesforce-create-task") } })).toEqual(["sends"]);
+    expect(kindsOf(beside({ then: { toolType: "clay_function", tableId: "t_2" } }))).toEqual(["unproven"]);
+    expect(kindsOf(beside({ then: inner("some-new-thing") }))).toEqual(["unproven"]);
+    // One that only reads is fine, as in a step.
+    expect(kindsOf(beside({ then: inner("enrich-company") }))).toEqual([]);
+  });
+
   test("what the columns leave open, or columns that can't be read, a person may settle", () => {
     const open = [undefined, {}, { data: [] }, { data: [null] }, { data: [column("Call", "action", "http-api")] }, { data: [column("New", "action", "some-new-thing")] }, { data: [column("Fn", "action", "execute-subroutine")] }, { data: [column("Odd", "teleport")] }, { data: [column("Bare", "action")] }];
     for (const columns of open) {
@@ -324,6 +339,15 @@ describe("an agent", () => {
     expect(kinds(agent({ nodeConfig: { agentClaygentId: "c_2" } }), facts({}))).toEqual(["unproven"]);
     expect(kinds(bare({ mcpServers: ["slack-mcp"] }), factsOf())).toEqual(["unproven"]);
     expect(kinds(bare({ tools: [{ type: "mcp_server", key: "slack" }] }), factsOf())).not.toEqual([]);
+  });
+
+  test("a browser or an MCP server turned on, on the step or on its saved Claygent, counts as a write", () => {
+    const answer = (over: object) => ({ id: "c_1", version: { id: "v_1", number: 1 }, internetSearchEnabled: true, tools: [], prompt: "x", ...over });
+    const judged = (step: object, saved: object) => kinds(agent(step), factsOf({ read: () => answer(saved) }));
+    for (const on of [{ browserEnabled: true }, { browser: { mode: "full" } }, { mcpServers: ["slack"] }]) {
+      expect([on, judged(on, {}), judged({ nodeConfig: on }, {}), judged({}, on), judged({}, { settings: on })]).toEqual([on, ["unproven"], ["unproven"], ["unproven"], ["unproven"]]);
+    }
+    for (const off of [{ browserEnabled: false }, { mcpServers: [] }, { browser: null }, { inputSchema: { properties: { browser: { type: "string" } } } }]) expect([off, judged(off, {}), judged({}, off)]).toEqual([off, [], []]);
   });
 
   test("one with no Claygent is judged by what the draft holds", () => {

@@ -20,9 +20,9 @@ export const TEST_STEP = ["workflows", "nodes", "test", WF, "look", "--inputs", 
 /**
  * A live-mode factory on a stand-in for the Clay CLI that keeps one draft on disk. `nodes update` puts the Slack step
  * in it, and `nodes test` runs whatever the draft holds by then: a Slack step leaves a line in `outside`. `during` is
- * shell that runs inside a command, before it does its work.
+ * shell that runs inside a command, before it does its work; its `cases` answer other commands.
  */
-export function liveDraft(during: { test?: string; update?: string; graph?: string } = {}) {
+export function liveDraft(during: { test?: string; update?: string; graph?: string; cases?: string } = {}) {
   const t: TempFactory = tempFactory();
   const at = (name: string) => join(t.f.root, name);
   writeFileSync(at("draft.json"), JSON.stringify(HARMLESS));
@@ -33,6 +33,7 @@ ${CLAY_VERSION_LINE}
 root="${t.f.root}"
 echo "$*" >> "$root/clay-calls.txt"
 case "$1 $2 $3" in
+${during.cases ?? ""}
   "workflows graph get") ${during.graph ?? ":"}
     cat "$root/draft.json";;
   "workflows get ${WF}") echo '{"id":"${WF}","publishedSnapshotId":null,"workspace":{"id":"ws_demo"}}';;

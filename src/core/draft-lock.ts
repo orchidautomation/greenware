@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Factory } from "./factory.ts";
@@ -13,10 +14,11 @@ import { bootId, hostName, leaseExpiry, newRunId, pidAlive, procStartTime } from
  *
  * Tests don't stop tests, and edits don't stop edits. Each holder has a file of its own, written before it looks for
  * others, so of a test and an edit that start together at least one sees the other. A test's file stays while it waits
- * for edits already being sent, and an edit steps back for it.
+ * for edits already being sent, and an edit steps back for it. One that waits says so in its file, and a newcomer of the
+ * other kind lets it go first (YIELD_MS), so tests that follow each other closely never keep an edit out.
  *
- * A call whose answer never came (it timed out, or its `gw` was killed) may still reach Clay, so what it held stays held
- * for SETTLE_MS more. One that lands later still is seen only by the guard's own two reads.
+ * A call without a clear answer (it timed out, the network failed, or its `gw` was killed) may still reach Clay, so what
+ * it held stays held for SETTLE_S more. One that lands later still is seen only by the guard's own two reads.
  *
  * It holds off this factory's `gw` only. A person who edits on Clay's own screen isn't seen here: the guard's second
  * read is what is left for them (docs/reference/security.mdx).
@@ -30,8 +32,10 @@ const Holder = z.object({
   ids: z.array(z.string()).nullable(),
   pid: z.number(), host: z.string(), runId: z.string(), startedAt: z.string(), heartbeatAt: z.string(),
   bootId: z.string().optional(), pidStart: z.string().nullish(),
-  /** Its call ended without an answer: it holds until then, whatever its process does. */
-  until: z.string().optional(),
+  /** It holds nothing yet: it waits for the other kind. */
+  waiting: z.boolean().optional(),
+  /** Its call ended without a clear answer: it holds until this many seconds after the machine started, whatever its process does. */
+  until: z.number().optional(),
 });
 type Holder = z.infer<typeof Holder>;
 
@@ -40,25 +44,25 @@ export interface DraftHold {
   readonly waited: boolean;
   /** Holds only these from now on. */
   narrow(ids: readonly string[]): void;
-  /** Idempotent. `unanswered`: the call it was held for may still reach Clay. */
-  release(unanswered?: boolean): void;
+  /** Idempotent. `unclear`: the call it was held for may still reach Clay. */
+  release(unclear?: boolean): void;
 }
 
 /** Longer than any call through clayx takes. Only a holder on another machine is aged: on this one its process decides. */
 const LONGEST_MS = 15 * 60_000;
 const POLL_MS = 100;
-/** How long a call that was stopped gets to land in Clay. The request was on its way already, so seconds are enough. */
-const SETTLE_MS = 30_000;
+/** How long a call without a clear answer gets to land in Clay. The request was on its way already, so seconds are enough. */
+export const SETTLE_S = 30;
+/** The longest a newcomer lets one that already waits go first. What that one waits for can take ten minutes, and nobody else should. */
+const YIELD_MS = 10_000;
 
 const folder = (f: Pick<Factory, "root">, client: string) => join(f.root, ".greenware", "locks", "drafts", client);
 
 /**
  * Whether the process that holds it still runs, here. Told by the process alone, never by a time of day: a laptop that
- * slept or a clock that was set must not end a hold. (Off Linux `bootId` is worked out from the clock, so it says
- * nothing.) What can't be read counts as running.
+ * slept or a clock that was set must not end a hold. What can't be read counts as running.
  */
 function running(h: Holder): boolean {
-  if (h.bootId && !h.bootId.startsWith("boot-") && h.bootId !== bootId()) return false;
   if (!pidAlive(h.pid)) return false;
   const start = h.pidStart ? procStartTime(h.pid) : null;
   return start === null || start === h.pidStart;
@@ -66,21 +70,25 @@ function running(h: Holder): boolean {
 
 /** `gone`, or `settling` when its process died after it may have sent its call. */
 function stateOf(h: Holder): "holds" | "settling" | "gone" {
-  if (h.until) {
-    const left = Date.parse(h.until) - Date.now();
-    // More than it was ever given: the clock was set back.
-    return left > 0 && left <= SETTLE_MS ? "holds" : "gone";
-  }
+  // Only another machine's holder is aged by the time of day: nothing here can tell whether its process runs.
   if (h.host !== hostName()) return leaseExpiry({ ...h, pidStart: h.pidStart ?? null }) ? "gone" : "holds";
+  // From before this machine started. Off Linux `bootId` is worked out from the clock, so it says nothing.
+  if (h.bootId && !h.bootId.startsWith("boot-") && h.bootId !== bootId()) return "gone";
+  if (h.until !== undefined) {
+    const left = h.until - uptime();
+    // More than it was ever given: the machine was started again.
+    return left > 0 && left <= SETTLE_S + 1 ? "holds" : "gone";
+  }
   if (running(h)) return "holds";
-  // A test that still held every draft was being judged: it had sent nothing.
-  return h.use === "edit" || h.ids ? "settling" : "gone";
+  // One that waited, or a test that still held every draft because it was being judged, had sent nothing.
+  return !h.waiting && (h.use === "edit" || h.ids) ? "settling" : "gone";
 }
 
-const settling = (h: Holder): Holder => ({ ...h, until: new Date(Date.now() + SETTLE_MS).toISOString() });
+/** Another machine counts two minutes from `heartbeatAt`. */
+const settling = (h: Holder): Holder => ({ ...h, heartbeatAt: new Date().toISOString(), until: uptime() + SETTLE_S });
 const put = (path: string, h: Holder) => writeAtomic(path, `${JSON.stringify(h)}\n`);
 
-/** The holders of the other kind that hold any of `ids` now. The file of one that is over is removed. */
+/** The holders of the other kind on any of `ids`, and those that wait to hold them. The file of one that is over is removed. */
 function others(dir: string, use: DraftUse, ids: readonly string[] | null): Holder[] {
   return readdirSync(dir).filter((name) => name.endsWith(".json")).flatMap((name) => {
     let text: string;
@@ -131,21 +139,39 @@ export function holdDrafts(f: Pick<Factory, "root">, client: string, use: DraftU
   };
   const write = () => put(path, holder);
   let over = false;
-  const release = (unanswered = false) => {
+  const release = (unclear = false) => {
     if (over) return;
     over = true;
-    if (unanswered) put(path, settling(holder));
+    if (unclear) put(path, settling(holder));
     else rmSync(path, { force: true });
   };
+  const yieldMs = Math.min(YIELD_MS, waitMs / 2);
+  const first = (h: Holder) => h.startedAt < holder.startedAt || (h.startedAt === holder.startedAt && h.runId < runId);
   try {
-    for (let waited = false; ; waited = true) {
-      write();
-      const [other] = others(dir, use, ids);
-      if (!other) return { waited, narrow: (to) => { holder.ids = [...to]; write(); }, release };
-      const end = late();
-      if (use === "edit" || end) rmSync(path, { force: true });
-      if (end) return { busy: other };
+    holder.waiting = true;
+    write();
+    for (let waited = false; ; ) {
+      const found = others(dir, use, ids);
+      const holds = found.find((h) => !h.waiting);
+      if (!holder.waiting && !holds) return { waited, narrow: (to) => { holder.ids = [...to]; write(); }, release };
+      if (holder.waiting) {
+        const ahead = performance.now() - from < yieldMs && found.some((h) => h.waiting && first(h));
+        // A test holds from here on, also while an edit that is being sent goes on, so no new edit starts.
+        if (!ahead && (use === "test" || !holds)) {
+          holder.waiting = undefined;
+          write();
+          continue;
+        }
+      } else if (use === "edit") {
+        holder.waiting = true;
+        write();
+      }
+      if (late()) {
+        rmSync(path, { force: true });
+        return { busy: holds ?? found[0]! };
+      }
       Bun.sleepSync(Math.min(POLL_MS, waitMs));
+      waited = true;
     }
   } catch (e) {
     release();

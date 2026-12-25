@@ -878,7 +878,7 @@ gw clay --client acme audiences create --entity-type companies --name "[GREENWAR
 gw clay --client acme workflows create --help     # help never runs the command, in twin mode too
 ```
 
-Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message","details"?}}` on stderr. Branch on `error.code`, not the exit number. The Clay CLI's own exits are `2` validation, `3` auth, `4` rate limit, `5` network, `6` not found. clayx adds:
+Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message","details"?}}` on stderr. Branch on `error.code`, not the exit number. The Clay CLI's own exits are `2` validation, `3` auth, `4` rate limit, `5` network, `6` not found. After `1` or `5` a draft edit may have gone through: its error says so in `details.hint`, with `retryable: false`. clayx adds:
 
 | `error.code` | Exit | Meaning |
 | --- | --- | --- |

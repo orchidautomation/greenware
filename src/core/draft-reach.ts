@@ -218,15 +218,21 @@ export function tableWrites(id: string, facts: DraftFacts): Finding[] {
   const known: Finding[] = [];
   let unclear: string | undefined;
   for (const c of columns) {
-    if (c.type === "basic" || c.type === "source") continue;
+    if (c.type === "source") continue;
     const settings = isRecord(c.settings) ? c.settings : {};
     const key = str(settings.actionKey);
+    // Whatever a column holds beside its own action is found as in a step (nodeFacts).
+    const nested = nodeFacts({ nodeType: "tool", column: { ...c, settings: Object.values(settings) } }).tools ?? [];
+    if (c.type === "basic" && !nested.length) continue;
     const column = `"${(str(c.name).trim() || str(c.id)).replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 80)}"`;
-    // A column that calls another function shows no steps of its own.
-    const does = c.type === "action" && key && !/subroutine/i.test(key) ? actionWrites(`clay_action:${str(settings.actionPackageId)}/${key.replaceAll("?", "%3F")}`, "tool", undefined) : { why: "", kind: "unsure" as const };
-    // An HTTP column may only read: how a column keeps its method isn't documented, so nothing here says which.
-    if (does && KNOWN.has(does.kind) && !/(?:^|-)http(?:-|$)/.test(key)) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
-    else if (does) unclear ??= column;
+    const own = c.type === "action" && key ? [`clay_action:${str(settings.actionPackageId)}/${key.replaceAll("?", "%3F")}`] : c.type === "basic" ? [] : [""];
+    for (const tool of [...own, ...nested]) {
+      // One that calls another function shows no steps of its own.
+      const does = tool && !/subroutine/i.test(tool) && !FUNCTION.test(tool) ? actionWrites(tool, "tool", undefined) : { why: "", kind: "unsure" as const };
+      // An HTTP action may only read: how a column keeps its method isn't documented, so nothing here says which.
+      if (does && KNOWN.has(does.kind) && !/^clay_action:[^/]*\/(?:.*-)?http(?:-|$)/.test(tool)) known.push({ kind: does.kind, why: `calls the table function ${id}, whose column ${column} ${does.why}` });
+      else if (does) unclear ??= column;
+    }
   }
   return known.length ? known : unclear ? unproven(`calls the table function ${id}, and Clay doesn't show what its column ${unclear} does`, id, facts) : [];
 }
@@ -246,10 +252,11 @@ export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
   if (ids.length > 1 || ids[0] === "") return [{ why: "is an agent that names its Claygent in two places that differ, so it counts as a write", kind: "unproven" }];
   const id = ids[0];
   if (!id) {
-    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k, v]) => /claygent|mcp|browser/i.test(k) && v !== false);
+    const whole = str(body.agentPrompt) !== "" && Array.isArray(body.tools) && !fields.some(([k]) => /claygent/i.test(k)) && !opensMore(body);
     // Its own tools were judged as a step's are.
     return whole ? [] : [{ why: "is an agent whose tools the draft doesn't show, so it counts as a write", kind: "unproven" }];
   }
+  if (opensMore(body)) return [{ why: `is an agent (${id}) whose step turns on a browser or an MCP server, so it counts as a write`, kind: "unproven" }];
   // Clay keeps these itself and doesn't return them (`clay claygents get --help`), whatever id the step names.
   if (fields.some(([k, v]) => k === "agentType" && v === "account")) return unproven(`is an agent with account context (${id}), whose tools Clay doesn't show`, id, facts);
   return claygentWrites(id, facts, fields.flatMap(([k, v]) => (/version/i.test(k) && /agent/i.test(k) ? [String(v)] : [])));
@@ -258,12 +265,17 @@ export function agentWrites(body: Raw, facts: DraftFacts): Finding[] {
 /** Every field anywhere inside a value, with what it holds. */
 const everyField = (v: unknown): [string, unknown][] => (Array.isArray(v) ? v.flatMap(everyField) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [[k, x] as [string, unknown], ...everyField(x)]) : []);
 
+/** Whether an agent's settings, on its step or its Claygent, turn on a browser or an MCP server. The names of its inputs and outputs aren't settings. */
+const opensMore = (v: unknown): boolean =>
+  Array.isArray(v) ? v.some(opensMore) : isRecord(v) && Object.entries(v).some(([k, x]) => !/^(?:input|output)Schema$/.test(k) && ((/mcp|browser/i.test(k) && ![null, undefined, "", false].includes(x as null) && !(Array.isArray(x) && !x.length)) || opensMore(x)));
+
 /** What a saved Claygent may do. `pins` are the versions the step names, none when it names none. */
 export function claygentWrites(id: string, facts: DraftFacts, pins: readonly string[] = []): Finding[] {
   const agent = /^[A-Za-z0-9_-]+$/.test(id) ? facts.read(["claygents", "get", id]) : undefined;
   if (!isRecord(agent) || agent.id !== id || !Array.isArray(agent.tools) || !agent.tools.every(isRecord) || !isRecord(agent.version)) return unproven(`is an agent (${id}) whose tools Clay didn't show`, id, facts);
   const writes = (agent.tools as Raw[]).find((x) => x.type !== "document_source");
   if (writes) return [{ why: `is an agent that can use ${str(writes.key) || (isRecord(writes.routine) ? str(writes.routine.id) : "") || str(writes.type) || "a tool"}, which may write or send`, kind: "sends" }];
+  if (opensMore(agent)) return [{ why: `is an agent (${id}) that can use a browser or an MCP server, so it counts as a write`, kind: "unproven" }];
   const { id: current, number } = agent.version;
   if (pins.length ? pins.every((v) => v === current || v === String(number)) : number === 1) return [];
   return unproven(`is an agent (${id}) of which Clay shows only the current version, and this step may use an older one`, id, facts);
@@ -591,11 +603,8 @@ export const draftWrites = (graph: unknown, start: readonly string[] | null, fac
 export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, facts: DraftFacts): WriteStep[] | null {
   if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
   const nodes = graph.nodes as Raw[];
-  if (triggersOf(graph).has(nodeId)) {
-    // From the trigger, everything runs. With `fromHere` another run's values may decide the routes, so each step counts.
-    const run = draftWrites(graph, null, facts);
-    return fromHere && !run.some((w) => !w.id) ? nodes.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, [])) : run;
-  }
+  // From the trigger, everything runs.
+  if (triggersOf(graph).has(nodeId)) return fromHere ? everyStep(graph, facts) : draftWrites(graph, null, facts);
   const ids = new Set([nodeId]);
   if (fromHere) {
     const routes = routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : undefined);
@@ -605,6 +614,12 @@ export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, fa
   const steps = nodes.filter((n) => ids.has(idOf(n)));
   // No declared switch either: the test's own inputs decide what it holds.
   return steps.length === ids.size ? steps.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, [])) : null;
+}
+
+/** Every write of a run of the whole draft that brings another run's values: they may decide any route, so each step counts. */
+export function everyStep(graph: unknown, facts: DraftFacts): WriteStep[] {
+  const run = draftWrites(graph, null, facts);
+  return run.some((w) => !w.id) ? run : (graph as { nodes: Raw[] }).nodes.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, []));
 }
 
 /** Every id a graph's triggers go by, as a trigger or as a step. */

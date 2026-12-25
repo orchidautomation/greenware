@@ -25,7 +25,7 @@ import { type Classified, classify, isKnownCommand, subcommandsOf, suggestComman
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, recordJudged, RUNS, testRefusal } from "../core/test-guard.ts";
-import { type DraftHold, holdDrafts } from "../core/draft-lock.ts";
+import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
 import { ClayTwin } from "./twin.ts";
 import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
@@ -255,18 +255,14 @@ export function commandTimeoutMs(args: string[]): number {
 }
 
 function timeoutResult(args: string[], ms: number): { exitCode: number; stdout: string; stderr: string } {
-  const c = classify(args);
-  const cmd = `clay ${c.path.join(" ")}`;
-  const edit = c.path[0] === "workflows" && c.path[1] !== "publish" && draftsChanged(args, { classified: c }) !== undefined;
+  const cmd = `clay ${classify(args).path.join(" ")}`;
   return {
     exitCode: EXIT_TIMEOUT,
     stdout: "",
     stderr: errorEnvelope("timeout", `\`${cmd}\` was still running after ${Math.round(ms / 1000)}s and was stopped; it may have finished in Clay`, {
       timeoutSeconds: Math.round(ms / 1000),
       retryable: false,
-      hint: edit
-        ? "the edit may have gone through, or may still in the next moments. Read the draft before you send it again (`gw clay workflows graph get <workflowId>`, or `workflows test-data list` for test rows), and send only what isn't there. A test of this draft waits up to 30 seconds for it, then checks the draft as it is"
-        : "check what happened before running it again (e.g. `gw clay workflows runs list <workflowId>`); runs and writes are not idempotent. Long waits: `--wait <s>` raises the limit to s+30 (at most 600 s)",
+      hint: "check what happened before running it again (e.g. `gw clay workflows runs list <workflowId>`); runs and writes are not idempotent. Long waits: `--wait <s>` raises the limit to s+30 (at most 600 s)",
     }),
   };
 }
@@ -466,7 +462,7 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
   return file ? { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope(PLAY_CONFIG_CODE, playConfigMessage(file), { retryable: false, hint: PLAY_CONFIG_HINT }) } : null;
 }
 
-function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string; unanswered?: true } {
+function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {
@@ -510,9 +506,9 @@ function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? com
     ...(stdin === undefined ? {} : { input: stdin }),
     maxBuffer: 256 * 1024 * 1024, // records get returns up to 100 full records; Node's 1 MB default is too small
   });
-  if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") return { ...timeoutResult(args, timeoutMs), unanswered: true };
+  if (r.error && (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT") return timeoutResult(args, timeoutMs);
   if (r.error) return { exitCode: 5, stdout: "", stderr: errorEnvelope("spawn_failed", `${bin}: ${r.error.message}`) };
-  return { exitCode: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(r.status === null ? { unanswered: true as const } : {}) };
+  return { exitCode: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
 function parseJson(text: string): unknown {
@@ -1041,7 +1037,7 @@ const WATCH_SLICE_S = 15;
  * `runs get <run> --wait N` on the play's own run, waited out in slices: after each one the run is metered, and the
  * play's unfinished runs are paused if its spend has reached the limit. The answer is Clay's last one.
  */
-function watchRun(args: string[], o: ClayCallOptions, human?: HumanTestData): { exitCode: number; stdout: string; stderr: string; unanswered?: true } {
+function watchRun(args: string[], o: ClayCallOptions, human?: HumanTestData): { exitCode: number; stdout: string; stderr: string } {
   // Clay takes the last `--wait` of several, so only that one is waited out, and none of the others is passed on.
   const path = ["workflows", "runs", "get"];
   const { flags, given, positionals } = argParts(args, path.length);
@@ -1079,8 +1075,8 @@ const BULK_PAUSE_FLAGS = new Set(["--run-id", "--dry-run", "--submission-id", "-
 /** Spend-class commands that only stop runs. */
 const STOPS_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs bulk stop"]);
 
-/** Ends what a call holds. `unanswered`: it was stopped, so it may still reach Clay. */
-type Done = (unanswered?: boolean) => void;
+/** Ends what a call holds. `unclear`: it may still reach Clay (`mayStillLand`). */
+type Done = (unclear?: boolean) => void;
 type Prepared = { denied: ClayCallResult } | {
   classified: Classified; expected: string | null; runArgs: string[]; workflowId?: string; buildTest: boolean;
   /** What the call is about to start, for the ledger's write-ahead line. Set when it starts runs. */
@@ -1534,29 +1530,78 @@ const DRAFT_BUSY_HINT = "run the same command again in a moment, until it goes t
 /**
  * How long a call waits for a draft another one holds. The engine's own calls have nobody to run them again, and a
  * refusal would cost the stage, so they outlast the longest test call. A stage's agent (GW_STAGE) and a person are told
- * to retry before their shell gives up on them.
+ * to retry before their shell gives up on them, but not before the hold of a call without a clear answer is over.
  */
-const draftWait = (o: ClayCallOptions): number => o.draftWaitMs ?? (o.stage !== "human" && !process.env.GW_STAGE ? MAX_CALL_TIMEOUT_MS + 2 * METER_DEADLINE_MS : 20_000);
+const draftWait = (o: ClayCallOptions): number => o.draftWaitMs ?? (o.stage !== "human" && !process.env.GW_STAGE ? MAX_CALL_TIMEOUT_MS + 2 * METER_DEADLINE_MS : (SETTLE_S + 5) * 1000);
 
-/** Command groups that change no draft, function, table or Claygent: nothing a test's judgment of a draft rests on. */
-const NOT_DRAFTS = new Set(["ad-syncs", "app-accounts", "audiences", "folders", "knowledge-hub", "schedules", "signals", "webhooks"]);
+/** Whether a call that failed may still change something in Clay: no answer that says it was refused, held for approval or not paid for. */
+const mayStillLand = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean =>
+  r.exitCode !== 0 && !definitelyNotAccepted(r) && !heldApproval(r.stderr) && !UNPAID.has(clayErrorCode(r.stderr) ?? "");
 
-/** The ids of what this call changes (null: Greenware can't name them all), or undefined when it changes no draft. A command nobody listed counts as a change. */
-function draftsChanged(args: string[], { classified: c, workflowId }: { classified: Classified; workflowId?: string }): string[] | null | undefined {
+/** An edit's error without a clear answer, with what to do about it. Clay's own "retry" would send the edit twice. */
+function editMayHaveLanded(stderr: string): string {
+  const hint = "the edit may have gone through, or may still in the next moments. Read the draft before you send it again (`gw clay workflows graph get <workflowId>`, or `workflows test-data list` for test rows), and send only what isn't there. A test of this draft waits up to 30 seconds for it, then checks the draft as it is";
+  const { error } = (parseJson(stderr) ?? {}) as { error?: { code?: unknown; message?: unknown; details?: unknown } };
+  if (typeof error?.code !== "string" || typeof error.message !== "string") return `${stderr.trimEnd()}\n${hint}\n`.trimStart();
+  return errorEnvelope(error.code, error.message, { ...(error.details && typeof error.details === "object" ? error.details : {}), retryable: false, hint });
+}
+
+/** Command groups that change no draft, function, table or Claygent and start nothing: nothing a test's judgment of a draft rests on. */
+const NOT_DRAFTS = new Set(["app-accounts", "audiences", "folders", "knowledge-hub", "schedules", "webhooks"]);
+
+/**
+ * Held by what can make something in the workspace live on Audiences. It is the word a test reads the lists of live
+ * things with (draft-reach.ts `startsFromAudiences`), so a test that may save to Audiences holds it too.
+ */
+const LIVE = "signals";
+/** Whether a command can: publishing, a trigger's or a signal's settings, an ad sync, a table's source. Stopping something can't. */
+const goesLive = (path: readonly string[]): boolean =>
+  (["signals", "ad-syncs", "tables"].includes(path[0]!) && !["pause", "delete"].includes(path.at(-1)!)) || ["workflows publish", "workflows triggers update"].includes(path.join(" "));
+
+const AGENT_FIELD = /agent|prompt|mcp|browser|model/i;
+/** Fields every step has, and fields only a step that isn't an agent has. */
+const ANY_STEP = new Set(["name", "description", "position", "incomingEdges", "outgoingEdges"]);
+const NO_AGENT_STEP = new Set(["code", "conditionalMode", "rulesConditionalConfig", "mergeInputMappingConfig", "delay", "delayUnit", "subworkflowId"]);
+
+/**
+ * Whether an edit of a step may be one of an agent. That can rewrite the saved Claygent
+ * (knowledge/synthesis/01-clay-workflows-mechanics.md), which steps of any other draft may use. What can't be read may be.
+ */
+function editsAgent(command: string, args: string[], pathLen: number, stdin?: string): boolean {
+  if (/^workflows nodes (?:create|upgrade-to)-account-agent$/.test(command)) return true;
+  if (!/^workflows nodes (?:create|insert|update)$/.test(command)) return false;
+  const inputs = argParts(args, pathLen).given.filter(([flag]) => flag === "--input").map(([, v]) => parseJson(v.trim() === "-" ? stdin ?? "" : v));
+  return !inputs.length || inputs.some((x) => {
+    if (!x || typeof x !== "object" || Array.isArray(x)) return true;
+    const step = x as Record<string, unknown>;
+    const keys = Object.keys(step);
+    if (step.nodeType === "agent" || keys.some((k) => AGENT_FIELD.test(k))) return true;
+    const actions = Array.isArray(step.tools) && step.tools.length > 0 && step.tools.every((t) => ["clay_action", "clay_function"].includes((t as { toolType?: string } | null)?.toolType ?? ""));
+    return !(typeof step.nodeType === "string" || actions || keys.some((k) => NO_AGENT_STEP.has(k)) || keys.every((k) => ANY_STEP.has(k)));
+  });
+}
+
+/**
+ * The ids of what this call changes (null: Greenware can't name them all), or undefined when it changes nothing a test
+ * rests on. A command nobody listed counts as a change. `args` hold what the call's files held.
+ */
+function draftsChanged(args: string[], { classified: c, workflowId, stdin }: { classified: Classified; workflowId?: string; stdin?: string }): string[] | null | undefined {
   const command = c.path.join(" ");
   // A new, empty workflow is in no draft yet.
   if (c.help || !["build", "testdata", "gated"].includes(c.cls) || NOT_DRAFTS.has(c.path[0]!) || command === "workflows create") return undefined;
   // It publishes a function under an id of its own, which other drafts call.
-  if (command === "workflows groups publish-as-function") return null;
-  if (workflowId) return [workflowId];
+  if (command === "workflows groups publish-as-function" || editsAgent(command, args, c.path.length, stdin)) return null;
+  const live = goesLive(c.path) ? [LIVE] : [];
+  if (["signals", "ad-syncs"].includes(c.path[0]!)) return live.length ? live : undefined;
+  if (workflowId) return [workflowId, ...live];
   const id = argParts(args, c.path.length).positionals[0];
-  return id && ((c.path[0] === "workflows" && id.startsWith("wf_")) || ["tables", "claygents"].includes(c.path[0]!)) ? [id] : null;
+  return id && ((c.path[0] === "workflows" && id.startsWith("wf_")) || ["tables", "claygents"].includes(c.path[0]!)) ? [id, ...live] : null;
 }
 
 /** Every guard that runs before the CLI does. Shared by clayx and clayxReads so they can't drift. */
 function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Prepared {
   const steps: Done[] = [];
-  const done: Done = (unanswered) => steps.splice(0).forEach((step) => step(unanswered));
+  const done: Done = (unclear) => steps.splice(0).forEach((step) => step(unclear));
   try {
     const p = prepareCall(args, o, human, steps);
     if ("denied" in p) done();
@@ -2558,7 +2603,7 @@ function signalTrigger(o: ClayCallOptions & { play: PlayRef }, workflowId: strin
 
 function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): ClayCallResult {
   let p = prepare(args, o, human);
-  const changes = "denied" in p ? undefined : draftsChanged(args, p);
+  const changes = "denied" in p ? undefined : draftsChanged(p.runArgs, p);
   if (!("denied" in p) && changes !== undefined) {
     const hold = holdDrafts(o.factory, o.client.id, "edit", changes, draftWait(o));
     if ("busy" in hold) {
@@ -2574,11 +2619,16 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
           hold.release();
           throw e;
         }
+        // Its file was changed meanwhile, to an edit of something this doesn't hold.
+        if (!("denied" in p) && JSON.stringify(draftsChanged(p.runArgs, p)) !== JSON.stringify(changes)) {
+          p.done();
+          p = { denied: denial(o, p.classified, EXIT_DENIED, "draft_busy", "the file this command names changed while it waited for a test; nothing was changed", { retryable: true, hint: DRAFT_BUSY_HINT }) };
+        }
       }
       if ("denied" in p) hold.release();
       else {
         const { done } = p;
-        p = { ...p, done: (unanswered) => (done(unanswered), hold.release(unanswered)) };
+        p = { ...p, done: (unclear) => (done(unclear), hold.release(unclear)) };
       }
     }
   }
@@ -2604,11 +2654,13 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
   const command = p.classified.path.join(" ");
   const watched = !!o.play && !p.classified.help && command === "workflows runs get";
   const asked = Date.now();
-  const raw: ReturnType<typeof exec> = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified)
+  let raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified)
     : watched && args.some((a) => a === "--wait" || a.startsWith("--wait=")) ? watchRun(p.runArgs, o, human) : exec(p.runArgs, o, undefined, p.stdin);
-  // Clay has answered: a run it started is on the version of the draft it started with. A call that was stopped has no
-  // answer, and may still land.
-  p.done(raw.unanswered);
+  // Once Clay has answered, a run it started is on the version of the draft it started with. Without a clear answer the
+  // call may still land.
+  const unclear = mayStillLand(raw);
+  p.done(unclear);
+  if (unclear && p.classified.path[0] === "workflows" && p.classified.path[1] !== "publish" && draftsChanged(p.runArgs, p) !== undefined) raw = { ...raw, stderr: editMayHaveLanded(raw.stderr) };
   let approvalReceipt: unknown;
   if (raw.exitCode === 0 && p.classified.path.join(" ") === "approvals approve" && (o.stage === "verify" || human?.operation === "run")) {
     const id = args[p.classified.path.length];

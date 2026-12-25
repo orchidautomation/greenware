@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type DraftFacts, draftWrites, inATest, leavesClay, type ReadJson, snapshotGraph, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
+import { type DraftFacts, draftWrites, everyStep, inATest, leavesClay, type ReadJson, snapshotGraph, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
@@ -187,11 +187,11 @@ const idOf = (n: Raw): string => [n.id, n.nodeId].find((v): v is string => typeo
 const graphOf = (wf: string) => ["workflows", "graph", "get", wf, "--mode", "full"];
 
 /** What a call runs of a draft: all of it, or one step and with `fromHere` everything after it. */
-type RunScope = { kind: "whole" } | { kind: "step"; nodeId: string; fromHere: boolean; aiSettled: boolean };
+type RunScope = { kind: "whole"; /** With values of another run, which may decide any route. */ replay?: true } | { kind: "step"; nodeId: string; fromHere: boolean; aiSettled: boolean };
 
 /** Every write the call would run; null when that can't be read. */
 function findings(graph: Graph, scope: RunScope, facts: DraftFacts): WriteStep[] | null {
-  if (scope.kind === "whole") return draftWrites(graph, null, facts);
+  if (scope.kind === "whole") return scope.replay ? everyStep(graph, facts) : draftWrites(graph, null, facts);
   const writes = stepWrites(graph, scope.nodeId, scope.fromHere, facts);
   if (triggersOf(graph).has(scope.nodeId)) return writes;
   const node = graph.nodes.find((n) => idOf(n) === scope.nodeId);
@@ -270,11 +270,11 @@ function heldScope(held: HeldTest | undefined, wf: string, guard: TestGuard): Re
     if (typeof id !== "string" || version[1] !== id) return { refused: `the held request names a version of the workflow (${version[0]}) that isn't the draft as it is now`, hint: again };
   }
   const nodes = [held.input.startingNodeId, held.input.nodeId].filter((v) => v !== undefined && v !== null);
-  if (!nodes.length) return { kind: "whole" };
-  const [nodeId] = nodes;
-  if (typeof nodeId !== "string" || nodes.some((n) => n !== nodeId)) return { refused: "the held request doesn't name one step to start from", hint: again };
   // A held test that reuses a run may be a --from-here one, and Clay's record of one isn't known to say so.
   const reused = [held.input.sourceRunId, held.input.seedSourceContext].some((v) => v !== undefined && v !== null && v !== false);
+  if (!nodes.length) return { kind: "whole", ...(reused ? { replay: true } : {}) };
+  const [nodeId] = nodes;
+  if (typeof nodeId !== "string" || nodes.some((n) => n !== nodeId)) return { refused: "the held request doesn't name one step to start from", hint: again };
   return { kind: "step", nodeId, fromHere: reused, aiSettled: !reused && aiSettled(held.input.inputs ?? {}) };
 }
 
@@ -312,6 +312,7 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
   // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
   const route = scope.kind === "step"
     ? ". A test of one step skips the live-run check before a write, so never test the writing step itself: only a run of the whole draft ends at a check that is off"
+    : scope.replay ? ". This request reuses another run, whose values may open any live-run check, so a check that is off proves nothing here: deny it in Clay and start the test again without a source run"
     : ". To run the whole draft in one test, Build puts a live-run check right before the refused step: a rules step that goes on to it only when run_mode is \"live\", with run_mode fixed to \"test\" in a merge step. The check is off only when the draft itself fixes that value, not when the row or a workflow input decides it";
   return {
     code: "test_writes_outside",

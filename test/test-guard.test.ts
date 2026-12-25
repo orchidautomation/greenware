@@ -692,6 +692,14 @@ describe("held requests", () => {
     for (const sourceRunId of ["wfr_own", ""]) expect(steps(held("workflows.nodes.test", { nodeId: "a", sourceRunId }))).toEqual(["w"]);
     expect(steps(held("workflows.test-data.run", { rowIds: ["1"] }))).toEqual(["w"]);
     expect(held("workflows.code.test", {})).toBeNull();
+    // One that reuses a run and names no step: that run's values may open the live-run check.
+    const check = step("c", { nodeType: "conditional", tools: undefined, conditionalMode: "rules", inputMappingConfig: { run_mode: lit("test") }, rulesConditionalConfig: LIVE }, ["start"]);
+    const gated = graph(check, { ...step("w", { tools: [action("send-slack-message")] }), incomingEdges: [{ sourceNodeId: "c", ruleId: "live" }] });
+    expect(held("workflows.run", { inputs: {} }, gated)).toBeNull();
+    for (const reuse of [{ sourceRunId: "wfr_own" }, { seedSourceContext: true }]) {
+      const r = held("workflows.run", { inputs: {}, ...reuse }, gated);
+      expect([steps(r), r!.hint.includes("without a source run")]).toEqual([["w"], true]);
+    }
     expect(held("workflows.actions.test", {})!.code).toBe("test_call_unclear");
     expect(held("workflows.run", { startingNodeId: "a", nodeId: "w" })!.code).toBe("test_call_unclear");
   });
