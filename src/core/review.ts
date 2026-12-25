@@ -30,7 +30,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { leftSinceBuild, nothingHandedOff, nothingReachedARep, repsChangedLine, repsGateLines } from "./play-reps.ts";
+import { leftSinceBuild, nothingHandedOff, nothingReachedARep, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -344,8 +344,9 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     return plainLines([...lead, ...reps, target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
+  const trusts = trustsListLine(f, play);
   const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
-  return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), target, ...cost]), ...gateBLines(report)];
+  return [...plainLines([...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */

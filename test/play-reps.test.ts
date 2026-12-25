@@ -40,17 +40,22 @@ function overlay(): string {
   };
   for (const stage of ["plan", "build"]) cpSync(join(from, stage), join(dir, stage), { recursive: true });
   edit("plan/script.ts");
-  edit("plan/plan.md", ["| Code: review card | code | Audiences: pending_ae_review |", `| Code: review card | code | Account owner |\n| Account owner | code | ${REPS_NODE} |\n| ${REPS_NODE} | code | Has a rep? |\n| Has a rep? | conditional | Handoff, Held: no rep |\n| Held: no rep | code | — |\n| Handoff | code | Audiences: pending_ae_review |`]);
+  edit("plan/plan.md", ["| Code: review card | code | Audiences: pending_ae_review |", `| Code: review card | code | Account owner |\n| Account owner | code | ${REPS_NODE} |\n| ${REPS_NODE} | code | Has a rep? |\n| Has a rep? | conditional | Look the rep up, Held: no rep |\n| Look the rep up | tool | Still active? |\n| Still active? | code | Active? |\n| Active? | conditional | Handoff, Held: inactive |\n| Held: inactive | code | — |\n| Held: no rep | code | — |\n| Handoff | code | Audiences: pending_ae_review |`]);
   edit("build/script.ts",
     ["const terminals:", `const pin = (path: string) => ({ type: "string", sourceNodeId: reps, sourcePath: "$." + path });
 const owner = node("owner", { nodeType: "code", name: "Account owner", outputSchema: { owner_id: "string" }, code: \`def handler(context):\\n    return {"owner_id": \${JSON.stringify(process.env.TEST_OWNER ?? "")}}\\n\`, incomingEdges: [{ sourceNode: ppl }] });
 const reps: string = node("reps", { nodeType: "code", name: "${REPS_NODE}", code: readFileSync(".greenware/context/client/reps/reps.py", "utf8"), inputSchema: { type: "object", properties: { owner_id: { type: "string", sourceNodeId: owner, sourcePath: "$.owner_id" } } }, outputSchema: { rep_id: "string", rep_name: "string", rep_email: "string", took_over_from: "string", rep_missing: "string" }, incomingEdges: [{ sourceNode: owner }] });
 const has = node("has-rep", { nodeType: "conditional", name: "Has a rep?", conditionalMode: "rules", inputSchema: { type: "object", properties: { rep_missing: pin("rep_missing") } }, rulesConditionalConfig: { rules: [{ id: "rep", name: "Rep", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["rep_missing"], operator: "Equal", value: "" }] } }] }, incomingEdges: [{ sourceNode: reps }] });
-const handoff = node("handoff", { nodeType: "code", name: "Handoff", inputSchema: { type: "object", properties: { rep_email: pin("rep_email") } }, outputSchema: { to: "string" }, code: 'def handler(context):\\n    return {"to": context.get_input("rep_email")}\\n', incomingEdges: [{ sourceNode: has, ruleId: "rep" }] });
+const pinOf = (node: string, path: string) => ({ type: "string", sourceNodeId: node, sourcePath: path });
+const look = node("look", { nodeType: "tool", name: "Look the rep up", inputSchema: { type: "object", properties: { rep_id: pin("rep_id") } }, tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql", actionPackageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", inputMappingConfig: { soql_query: ref("SELECT Id, IsActive FROM User WHERE Id = '{{rep_id}}' LIMIT 1") } }], incomingEdges: [{ sourceNode: has, ruleId: "rep" }] });
+const works = node("works", { nodeType: "code", name: "Still active?", inputSchema: { type: "object", properties: { found: pinOf(look, "$"), rep_id: pin("rep_id") } }, outputSchema: { rep_inactive: "string" }, code: 'def handler(context):\\n    rows = ((context.get_input("found") or {}).get("result") or {}).get("records") or []\\n    ok = len(rows) == 1 and rows[0].get("IsActive") is True\\n    return {"rep_inactive": "" if ok else "held: owner " + context.get_input("rep_id") + " is not active in the CRM"}\\n', incomingEdges: [{ sourceNode: look }] });
+const active = node("active", { nodeType: "conditional", name: "Active?", conditionalMode: "rules", inputSchema: { type: "object", properties: { rep_inactive: pinOf(works, "$.rep_inactive") } }, rulesConditionalConfig: { rules: [{ id: "yes", name: "Active", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["rep_inactive"], operator: "Equal", value: "" }] } }] }, incomingEdges: [{ sourceNode: works }] });
+const gone = node("gone", { nodeType: "code", name: "Held: inactive", inputSchema: { type: "object", properties: { why: pinOf(works, "$.rep_inactive") } }, outputSchema: { status: "string" }, code: 'def handler(context):\\n    return {"status": context.get_input("why")}\\n', incomingEdges: [{ sourceNode: active, isDefaultRoute: true }] });
+const handoff = node("handoff", { nodeType: "code", name: "Handoff", inputSchema: { type: "object", properties: { rep_email: pin("rep_email") } }, outputSchema: { to: "string" }, code: 'def handler(context):\\n    return {"to": context.get_input("rep_email")}\\n', incomingEdges: [{ sourceNode: active, ruleId: "yes" }] });
 const held = node("held", { nodeType: "code", name: "Held: no rep", inputSchema: { type: "object", properties: { why: pin("rep_missing") } }, outputSchema: { status: "string" }, code: 'def handler(context):\\n    return {"status": context.get_input("why")}\\n', incomingEdges: [{ sourceNode: has, isDefaultRoute: true }] });
 const terminals:`],
     ['"held:pending_ae_review", { sourceNode: ppl }]', '"held:pending_ae_review", { sourceNode: handoff }]'],
-    ["...terminals,", `{ id: owner, name: "Account owner", nodeType: "code" }, { id: reps, name: "${REPS_NODE}", nodeType: "code" }, { id: has, name: "Has a rep?", nodeType: "conditional" }, { id: handoff, name: "Handoff", nodeType: "code" }, { id: held, name: "Held: no rep", nodeType: "code" }, ...terminals,`],
+    ["...terminals,", `{ id: owner, name: "Account owner", nodeType: "code" }, { id: reps, name: "${REPS_NODE}", nodeType: "code" }, { id: has, name: "Has a rep?", nodeType: "conditional" }, { id: handoff, name: "Handoff", nodeType: "code" }, { id: held, name: "Held: no rep", nodeType: "code" }, { id: look, name: "Look the rep up", nodeType: "tool" }, { id: works, name: "Still active?", nodeType: "code" }, { id: active, name: "Active?", nodeType: "conditional" }, { id: gone, name: "Held: inactive", nodeType: "code" }, ...terminals,`],
     ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the rep lookup" },`]);
   return dir;
 }
@@ -263,6 +268,32 @@ test("real rows whose owner is on the list reach the handoff, and Gate B has not
   expect(built.stage).toBe("gate_b");
   expect(nothingReachedARep(t.f, REF)).toBeNull();
   expect(readEvents(t.f, REF).flatMap((e) => ((e.data as { repRows?: { tested: number; reached: number } }).repRows ? [(e.data as { repRows: { tested: number; reached: number } }).repRows] : []))).toMatchObject([{ tested: 3, reached: 3 }]);
+});
+
+test("someone the CRM says has left gets nothing, even when a person confirmed them as active", async () => {
+  // Simulated Salesforce has this owner as inactive. The list is told otherwise.
+  process.env.TEST_OWNER = SAM;
+  confirm([SAM, "Sam Idris, sam@acme.example"]);
+  approve("1: as recommended");
+  const built = await advance(t.f, REF, { runner: runner() });
+  expect(built.stage).toBe("gate_b");
+  expect(nothingReachedARep(t.f, REF)).toContain("none of the 3 real rows reached a step that uses the rep");
+});
+
+test("a draft that uses the CRM has to ask it whether the rep is active; one that uses none says it trusts the list", () => {
+  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  const task = { tools: [{ actionKey: "create-object" }] };
+  expect(wrong(graph({ extra: task }))).toContain('"Tell the rep" hands off without asking the CRM');
+  const [reps, has, send] = graph({ extra: task }).nodes as Record<string, unknown>[];
+  const look = { id: "nd_look", name: "Look the rep up", nodeType: "tool", tools: [{ actionKey: "salesforce-lookup-via-soql" }], incomingEdges: [{ sourceNode: "nd_has" }], inputSchema: { properties: { rep_id: pin("rep_id") } } };
+  const judge = (code: string) => ({ id: "nd_ok", name: "Still active?", nodeType: "code", code, incomingEdges: [{ sourceNode: "nd_look" }], inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$" } } } });
+  const after = { ...send, incomingEdges: [{ sourceNode: "nd_ok" }] };
+  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), after] })).toBe("");
+  // Looked up and ignored, or gone around.
+  expect(wrong({ nodes: [reps, has, look, judge("return {}"), after] })).toContain("without asking the CRM");
+  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), { ...send, incomingEdges: [{ sourceNode: "nd_ok" }, { sourceNode: "nd_has" }] }] })).toContain("without asking the CRM");
+  const slack = repsGraphErrors(t.f, REF, graph({ extra: { tools: [{ actionKey: "slack-send-message-to-dm" }] } }), new Date().toISOString());
+  expect([slack.errors, slack.trustsList]).toEqual([[], true]);
 });
 
 // ------------------------------------------------------------------------------------------------------- where the list may go

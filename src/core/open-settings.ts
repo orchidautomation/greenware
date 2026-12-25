@@ -330,7 +330,7 @@ export function builtNodes(graph: unknown): BuiltNode[] {
  * step's reason for having no `<name>`: a reader is held by it when it is code that acts on the reason, or when every
  * path from the step to it passes a conditional that reads the reason.
  */
-export function readersOf(graph: unknown, stepId: string): { has: (id: string, output: string) => boolean; open: (reader: BuiltNode, name: string) => boolean } {
+export function readersOf(graph: unknown, stepId: string): { has: (id: string, output: string) => boolean; any: (id: string) => boolean; reaches: (id: string, past: ReadonlySet<string>) => boolean; open: (reader: BuiltNode, name: string) => boolean } {
   const nodes = builtNodes(graph);
   const into = new Map<string, string[]>();
   const wire = (from: string | null, to: string | null) => {
@@ -345,25 +345,31 @@ export function readersOf(graph: unknown, stepId: string): { has: (id: string, o
 
   const reads = new Map(nodes.map((n) => [n.id, readsFrom(n.raw, stepId)]));
   const has = (id: string, output: string) => reads.get(id)!.has(output) || reads.get(id)!.has("$");
-  const open = (reader: BuiltNode, name: string): boolean => {
-    // Only code can act on the reason itself: a tool or an agent that pins it still runs.
-    if (nodeKind(reader.type) === "code" && has(reader.id, missingOutput(name)) && usesReason(reader.raw, stepId, name)) return false;
-    // With the conditionals that read the reason taken out, no path from the step may still reach the reader.
-    const holds = new Set(nodes.filter((n) => nodeKind(n.type) === "conditional" && has(n.id, missingOutput(name))).map((n) => n.id));
+  /** Whether it reads anything of the step at all. */
+  const any = (id: string) => reads.get(id)!.size > 0;
+  /** Whether some path from the step reaches a node without passing one of `past`. */
+  const reaches = (id: string, past: ReadonlySet<string>): boolean => {
     const seen = new Set<string>();
-    const queue = [reader.id];
+    const queue = [id];
     while (queue.length) {
       for (const from of into.get(queue.pop()!) ?? []) {
         if (from === stepId) return true;
-        if (!holds.has(from) && !seen.has(from)) {
+        if (!past.has(from) && !seen.has(from)) {
           seen.add(from);
           queue.push(from);
         }
       }
     }
-    return !holds.size;
+    return false;
   };
-  return { has, open };
+  const open = (reader: BuiltNode, name: string): boolean => {
+    // Only code can act on the reason itself: a tool or an agent that pins it still runs.
+    if (nodeKind(reader.type) === "code" && has(reader.id, missingOutput(name)) && usesReason(reader.raw, stepId, name)) return false;
+    // With the conditionals that read the reason taken out, no path from the step may still reach the reader.
+    const holds = new Set(nodes.filter((n) => nodeKind(n.type) === "conditional" && has(n.id, missingOutput(name))).map((n) => n.id));
+    return !holds.size || reaches(reader.id, holds);
+  };
+  return { has, any, reaches, open };
 }
 
 /**

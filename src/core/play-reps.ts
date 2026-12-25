@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, readersOf } from "./open-settings.ts";
+import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, readersOf } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { linesOf } from "./reasons.ts";
@@ -42,11 +42,11 @@ export function repsPrompt(f: Factory, play: PlayState): string {
   if (play.deliverable !== "workflow") return "";
   if (play.stage === "plan") {
     const r = loadReps(f, play.client);
-    return `\n\n## The client's sales reps\n\nGreenware keeps one list of this client's reps (owner ID, name, work email, whether they left and who takes over). When this play hands anything to a rep, put exactly one code node named \`${REPS_NODE}\` in \`## Graph\`, after the step that finds the record's owner and before every step that needs the rep. Greenware writes its code. It takes \`owner_id\` and gives ${Object.keys(REPS_OUTPUTS).map((x) => `\`${x}\``).join(", ")}, all text. \`rep_missing\` is empty when there is a rep, else the reason: a blank owner, one who isn't on the list, or one who left with nobody to take over. Put a conditional on it, and end those rows held with that reason. Send only to the step's outputs, never to the owner on the record: that person may have left.\n\nNever ask for reps' names, emails or ids in a to-do, a setting or a decision, and write none in the plan: Greenware asks at Gate A for owners it doesn't know, and saves the answer for the next play. Give at least one assertion a \`pathNode\` after \`${REPS_NODE}\`, so a handoff is proven on a row that reached it. A play that hands nothing to a rep leaves the node out.\n\nOn the list now:\n${expected(r)}\n`;
+    return `\n\n## The client's sales reps\n\nGreenware keeps one list of this client's reps (owner ID, name, work email, whether they left and who takes over). When this play hands anything to a rep, put exactly one code node named \`${REPS_NODE}\` in \`## Graph\`, after the step that finds the record's owner and before every step that needs the rep. Greenware writes its code. It takes \`owner_id\` and gives ${Object.keys(REPS_OUTPUTS).map((x) => `\`${x}\``).join(", ")}, all text. \`rep_missing\` is empty when there is a rep, else the reason: a blank owner, one who isn't on the list, or one who left with nobody to take over. Put a conditional on it, and end those rows held with that reason. Send only to the step's outputs, never to the owner on the record: that person may have left. Let an inactive owner through to the step, which knows who takes over. The list is what a person said once, so when the workflow uses the CRM, look \`rep_id\` up there after the step and hold the row unless that rep is active.\n\nNever ask for reps' names, emails or ids in a to-do, a setting or a decision, and write none in the plan: Greenware asks at Gate A for owners it doesn't know, and saves the answer for the next play. Give at least one assertion a \`pathNode\` after \`${REPS_NODE}\`, so a handoff is proven on a row that reached it. A play that hands nothing to a rep leaves the node out.\n\nOn the list now:\n${expected(r)}\n`;
   }
   if (!routesToReps(playDir(f, play))) return "";
   if (play.stage === "build") {
-    return `\n\n## The client's sales reps\n\nCreate one code step named exactly \`${REPS_NODE}\` with the code in \`.greenware/context/client/${REPS_DIR}/${REPS_CODE}\` (in the play folder) unchanged and this outputSchema: \`${JSON.stringify(REPS_OUTPUTS)}\`. Pin its input \`owner_id\` to the record's owner ID. Every step that uses \`rep_id\`, \`rep_name\` or \`rep_email\` sits behind a conditional that reads \`rep_missing\`; a row with a reason there ends held with it. The engine compares the step with the draft. Write no rep's name or address into another step or into this play's files.\n`;
+    return `\n\n## The client's sales reps\n\nCreate one code step named exactly \`${REPS_NODE}\` with the code in \`.greenware/context/client/${REPS_DIR}/${REPS_CODE}\` (in the play folder) unchanged and this outputSchema: \`${JSON.stringify(REPS_OUTPUTS)}\`. Pin its input \`owner_id\` to the record's owner ID. Every step that uses \`rep_id\`, \`rep_name\` or \`rep_email\` sits behind a conditional that reads \`rep_missing\`; a row with a reason there ends held with it. When the workflow uses the CRM, look \`rep_id\` up after the step (Salesforce \`User.IsActive\`; HubSpot \`hubspot-find-owner\`, \`archived\`) and hold the row, naming the owner ID, unless the rep is active: Build is refused without it. The engine compares the step with the draft. Write no rep's name or address into another step or into this play's files.\n`;
   }
   if (play.stage === "verify") {
     return `\n\n## Handoffs to reps\n\nThe draft's \`${REPS_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, and a record with none: held, with the reason\n\nRun real rows whose owner is listed, so a handoff step really runs, and one row for each other case the test data has. A handoff assertion passes only on rows that reached the handoff step: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email.\n`;
@@ -312,7 +312,7 @@ export function repsMissing(f: Factory, play: PlayState): string | null {
  * read by the steps that hand off, none of them reached by a row that has no rep, and no rep's address typed elsewhere.
  * A list that changed while Build ran doesn't fail it: the code it was given at `startedAt` still counts.
  */
-export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, startedAt: string): { errors: string[]; hash?: string } {
+export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, startedAt: string): { errors: string[]; hash?: string; trustsList?: boolean } {
   if (!routesToReps(playDir(f, play))) return { errors: [] };
   const r = loadReps(f, play.client);
   const nodes = builtNodes(graph);
@@ -330,23 +330,57 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
   const readers = nodes.filter((n) => n.id !== step.id && USES_REP.some((x) => has(n.id, x)));
   if (!readers.length) errors.push(`no step reads the rep from "${REPS_NODE}": pin $.rep_email, $.rep_id or $.rep_name in the step that hands off, never the owner on the record, who may have left`);
   for (const n of readers) if (open(n, "rep")) errors.push(`"${n.name}" uses the rep with nothing to hold a row that has none: put a conditional on $.rep_missing before "${n.name}", and end the row as held with that text as the reason`);
+  const { usesCrm, unchecked } = activeCheck(graph, step.id);
+  if (usesCrm) for (const name of unchecked) errors.push(`"${name}" hands off without asking the CRM whether the rep still works there. The list is what a person said once, and this draft can look: after "${REPS_NODE}", look rep_id up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{rep_id}}'; HubSpot: hubspot-find-owner, archived), and hold the row, saying which owner isn't active, unless it is`);
   for (const n of nodes) {
     if (n.id === step.id) continue;
     const text = JSON.stringify(n.raw).toLowerCase();
     for (const rep of r.reps) if (rep.email && text.includes(rep.email)) errors.push(`"${n.name}" types the address of the rep with owner ID ${rep.ownerId}. Read it from "${REPS_NODE}" ($.rep_email), so a rep who leaves stops getting handoffs`);
   }
-  return { errors, ...(at < 0 ? {} : { hash }) };
+  return { errors, ...(at < 0 ? {} : { hash }), ...(unchecked.length ? { trustsList: true } : {}) };
 }
 
 const USES_REP = ["rep_id", "rep_name", "rep_email"];
 
-/** The steps of a draft that use the rep a row was given: a row held for want of one never reaches them. */
+const actionsOf = (n: BuiltNode): string[] => (Array.isArray(n.raw.tools) ? n.raw.tools : []).flatMap((x) => { const key = (x as { actionKey?: unknown } | null)?.actionKey; return typeof key === "string" ? [key] : []; });
+/** Actions that need the client's CRM connection: a draft with one can also ask the CRM who still works there. */
+const IN_CRM = /^(?:salesforce|hubspot)-|^(?:create|update|upsert)-object$/;
+/** The recorded actions that can read a CRM user (knowledge 07). */
+const USER_LOOKUPS = new Set(["salesforce-lookup-via-soql", "salesforce-lookup-record-v2", "salesforce-lookup-by-id", "hubspot-find-owner"]);
+const looksUpUser = (n: BuiltNode) => actionsOf(n).some((a) => USER_LOOKUPS.has(a));
+const SENDS = new Set(["tool", "agent", "subworkflow"]);
+
+/** The code steps and routes that read a lookup of the rep, and what it says about being active (Salesforce) or archived (HubSpot). */
+function activeJudges(graph: unknown, stepId: string): Set<string> {
+  const nodes = builtNodes(graph);
+  const { has } = readersOf(graph, stepId);
+  return new Set(nodes.filter((n) => n.id !== stepId && looksUpUser(n) && USES_REP.some((x) => has(n.id, x))).flatMap((l) => {
+    const from = readersOf(graph, l.id);
+    return nodes.filter((n) => ["code", "conditional"].includes(nodeKind(n.type) ?? "") && from.any(n.id) && /is_?active|archived/i.test(JSON.stringify(n.raw))).map((n) => n.id);
+  }));
+}
+
+/**
+ * Whether the CRM is asked, when the workflow runs, if the rep still works there: the list is what a person said once, and
+ * no free read of Clay shows that someone has left since. `unchecked` are the steps that hand off without it.
+ */
+function activeCheck(graph: unknown, stepId: string): { usesCrm: boolean; unchecked: string[] } {
+  const nodes = builtNodes(graph);
+  const { has, reaches } = readersOf(graph, stepId);
+  const usesRep = (n: BuiltNode) => USES_REP.some((x) => has(n.id, x));
+  const judges = activeJudges(graph, stepId);
+  const sends = nodes.filter((n) => n.id !== stepId && SENDS.has(nodeKind(n.type) ?? "") && !looksUpUser(n) && usesRep(n));
+  return { usesCrm: nodes.some((n) => actionsOf(n).some((a) => IN_CRM.test(a))), unchecked: sends.filter((n) => reaches(n.id, judges)).map((n) => n.name) };
+}
+
+/** The steps of a draft that use the rep a row was given, but for looking them up: a row held for want of one never reaches them. */
 export function handoffSteps(graph: unknown): string[] {
   const nodes = builtNodes(graph);
   const step = nodes.find((n) => n.name === REPS_NODE);
   if (!step) return [];
   const { has } = readersOf(graph, step.id);
-  return nodes.filter((n) => n.id !== step.id && USES_REP.some((x) => has(n.id, x))).map((n) => n.id);
+  const judges = activeJudges(graph, step.id);
+  return nodes.filter((n) => n.id !== step.id && !looksUpUser(n) && !judges.has(n.id) && USES_REP.some((x) => has(n.id, x))).map((n) => n.id);
 }
 
 /** Record how many real rows reached a handoff in Verify's runs, counted by the engine: every assertion can pass while every row was held. */
@@ -361,6 +395,11 @@ export function nothingReachedARep(f: Factory, ref: PlayRef): string | null {
   const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested?: unknown; reached?: unknown } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
   if (!rows || rows.reached !== 0) return null;
   return `Nothing was handed off in testing: ${rows.tested ? `none of the ${listed(Number(rows.tested), "real row")} reached a step that uses the rep` : "no real row ran"}, so no check shows that a rep gets anything. Each held row says why in its run in Clay. To test rows whose owner is on the rep list: gw reject ${refString(ref)} --gate B --to verify --comment "run rows whose owner is on the rep list"`;
+}
+
+/** What Gate B says of a draft that hands off on the list alone, or null. */
+export function trustsListLine(f: Factory, play: PlayState): string | null {
+  return play.deliverable === "workflow" && snapshotOf(f, play)?.repsUnchecked ? `This draft uses no CRM, so it trusts ${play.client}'s rep list for who still works there. When a rep leaves, record it: gw client reps ${play.client} --rep '<owner ID> = left, <who> takes over'` : null;
 }
 
 /** How the list has changed since a play was built, or null when it hasn't or the play doesn't use it. */
