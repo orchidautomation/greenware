@@ -283,7 +283,7 @@ export function pullMain(f: Factory): { from: string | null; to: string; written
       const plan = incoming(git, head, base);
       // git's own rule for paths that would reach its folder on any disk, before a file is written.
       git.must("take the main branch's file names", ["-c", "core.protectHFS=true", "-c", "core.protectNTFS=true", "read-tree", base]);
-      if (plan.clash.length) throw new SaveProblem(`${printable(plan.clash[0]!)}${plan.clash.length > 1 ? ` and ${plan.clash.length - 1} more` : ""} changed both here and on GitHub, so nothing was changed. Commit yours on a branch, or move it aside, then run this again`, byHand);
+      if (plan.clash.length) throw new SaveProblem(`${printable(plan.clash[0]!)}${plan.clash.length > 1 ? ` and ${plan.clash.length - 1} more` : ""} changed both here and on GitHub, so nothing was changed. Commit your version on a branch of its own, then switch back and run this again`, byHand);
       for (const x of plan.write) {
         const at = join(git.root, x.path);
         mkdirSync(dirname(at), { recursive: true });
