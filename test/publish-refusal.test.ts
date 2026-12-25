@@ -482,7 +482,7 @@ describe("never to Build while a version may be live", () => {
       for (const stopped of [await step(), await retry()]) {
         expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
         expect(stopped.statusMessage).toMatch(/Clay approval aar_held1 is undecided.*deny aar_held1 in Clay, then gw retry/);
-        expect(nextStep(t.f, stopped)).toMatchObject({ action: "retry", needsHuman: true, reason: expect.stringContaining("by denying it") });
+        expect(nextStep(t.f, stopped)).toMatchObject({ action: "retry", needsHuman: true, reason: expect.stringContaining("so it has to be denied") });
       }
       expect(runMode()).toBe("live");
       requests.get("aar_held1")!.decision = "denied";

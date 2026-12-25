@@ -219,5 +219,5 @@ export const notLiveCommand = (play: PlayState, c: PublishCall): string => `gw c
 export function settleSeenLive(f: Factory, play: PlayState, snapshotId: string, only = false): void {
   const open = earlierPublishes(f, play).open.filter((c) => only || !("exitCode" in c && c.exitCode === 0));
   if (only && open.length !== 1) return;
-  for (const c of open) resolveInterruptedCall(f, play.client, c.callId!, "happened", { by: "greenware", note: `gw read snapshot ${snapshotId} live in Clay, which this call was sent to publish` });
+  for (const c of open) resolveInterruptedCall(f, play.client, c.callId!, "happened", { by: "greenware", note: `Greenware read snapshot ${snapshotId} live in Clay, which this call was sent to publish` });
 }

@@ -615,7 +615,7 @@ function draftErrorsIfRead(f: Factory, play: PlayState): string[] | null {
 /** Clay refused to convert the group: sorted as a refused workflow is, once Clay shows that nothing was converted. */
 function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, failure: string, answer: Parameters<typeof draftRefusal>[0]): PublishResult {
   const refusal = draftRefusal(answer, draftNames(snap));
-  if (!refusal) return { ok: false, error: `${failure}. Clay refused it, so nothing was converted; gw retry submits it again.` };
+  if (!refusal) return { ok: false, error: `${failure}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
   const found = refusal.about === "access" ? null : draftErrorsIfRead(f, play);
   // A conversion leaves a new source snapshot, so the tested one being the latest shows there was none.
   const now = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);

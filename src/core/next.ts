@@ -561,7 +561,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         };
       }
       if (play.status === "blocked" && play.stage === "publish" && (msg.includes(UNDECIDED) || /^Publish: Clay approval \S+ is pending/.test(msg))) {
-        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said.split(", so the play stays here")[0]!, 400)}. Only the user can decide it, in Clay${msg.includes(UNDECIDED) ? ", by denying it" : ""}: once they have, retry goes on` };
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `${cut(said.split(", so the play stays here")[0]!, 400)}${msg.includes(UNDECIDED) ? ", so it has to be denied" : ""}. Only the user can decide it, in Clay: once they have, retry goes on` };
       }
       if (play.status === "blocked" && play.stage === "publish" && msg.includes(NO_ACCESS)) {
         return {
