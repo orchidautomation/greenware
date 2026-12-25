@@ -347,11 +347,26 @@ export function addMissingIgnores(root: string, patterns: readonly string[] = mi
  */
 export function loginFolder(f: Factory, client: ClientConfig): string | null {
   const home = resolve(clayConfigHome(f, client));
-  for (const root of [resolve(f.root), realpathSync(f.root)]) {
-    const rel = relative(root, home);
-    if (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)) return rel.split(sep).join("/");
+  const root = resolve(f.root);
+  const factory = folderId(root);
+  // The folder itself, by whatever path it is reached: a link, or another spelling of its name.
+  for (let at = home; ; at = dirname(at)) {
+    if (at === root || (factory !== null && folderId(at) === factory)) return relative(at, home).split(sep).join("/");
+    if (dirname(at) === at) return null;
   }
-  return null;
+}
+
+/**
+ * Which folder a path leads to, or null when nothing is there yet or it can't be read. Not its real path: Bun's
+ * realpathSync says a folder with a backslash in its path doesn't exist.
+ */
+function folderId(path: string): string | null {
+  try {
+    const s = statSync(path);
+    return `${s.dev}:${s.ino}`;
+  } catch {
+    return null;
+  }
 }
 
 /** The folders FACTORY_GITIGNORE keeps a login out of git in. */
