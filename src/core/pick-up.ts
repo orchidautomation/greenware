@@ -21,6 +21,8 @@ import { pendingBuildTodos } from "./setup.ts";
 
 /** Who a record says decided when it was gw itself: its own words are never suggested to the person as theirs. */
 const GW = "greenware";
+/** What reopenGate records: the words of a reopening, which is never a rejection cut short at the gate itself. */
+const REOPENED = /^Reopened from \w+: ([\s\S]+)$/;
 
 /** Clarify has asked its questions and none is open any more. */
 export function answered(f: Factory, play: PlayState): boolean {
@@ -128,7 +130,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
   });
   const words = (a: Approval) => quoteArg((a.comment ?? "").trim());
   const here = decidedHere(f, play);
-  if (here?.decision === "rejected" && here.by !== GW && run().state !== "live") {
+  if (here?.decision === "rejected" && here.by !== GW && !REOPENED.test(here.comment ?? "") && run().state !== "live") {
     const said = readEvents(f, play).filter((e) => e.type === "gate.decided" && e.data.gate === here.gate && e.ts >= here.at).at(-1)?.data as { to?: string; rows?: string[] } | undefined;
     const step = again("reject", here.gate, `${said?.to ? ` --to ${said.to}` : ""}${said?.rows?.length ? ` --rows ${said.rows.join(",")}` : ""} --comment ${words(here)}`);
     return said ? step : { ...step, reason: `${step.reason}. Add --to if it named a stage` };
@@ -138,7 +140,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
     const at = order.findIndex((s) => s.id === play.stage);
     for (const s of order.slice(0, Math.max(at, 0)).reverse()) {
       const a = s.gate ? loadApproval(f, play, s.gate) : null;
-      const said = a && a.decision === "rejected" && a.by !== GW ? /^Reopened from \w+: ([\s\S]+)$/.exec(a.comment ?? "")?.[1] : undefined;
+      const said = a && a.decision === "rejected" && a.by !== GW ? REOPENED.exec(a.comment ?? "")?.[1] : undefined;
       if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(said)}`);
     }
   }
