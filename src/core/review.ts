@@ -37,6 +37,8 @@ import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
 import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
+import { decidedSincePlan, sincePlanLines } from "./decided.ts";
+import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
@@ -365,9 +367,10 @@ const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unsee
 /**
  * What a gate shows. `opened` is what the review whose hash the same screen prints was read with (reviewGate): Gate A's
  * list, and Gate B's steps. Without it a pane shows the last list read.
- * `others`: false leaves out the client's other plays (overlap.ts), which change without this one.
+ * `others`: false leaves out what changes without this play: the client's other plays (overlap.ts), its decisions (decided.ts) and the records its audiences hold.
  */
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", opened?: { list?: GateAList | null; steps?: DraftSteps } | null, { others = true } = {}): ReviewLine[] {
+  const late = others ? sincePlanLines(f, play, gate) : [];
   const ledger = ledgerNotes(f, play).map((text): ReviewLine => ({ text, tone: "bad" }));
   const named = (at: "A" | "B") => (play.deliverable === "workflow" ? namedLines(f, play, at).map((text): ReviewLine => ({ text, tone: "warn" })) : []);
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
@@ -389,15 +392,17 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
   const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
   // What was confirmed comes before everything else a person reads here (ORCHID-782); only a ledger that isn't whole comes first.
+  // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
   const opening = confirmedOpening(f, play).length;
   const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
-  return [...plainLines([...ledger, ...confirmed, ...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report)];
+  const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
+  return [...plainLines([...ledger, ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
@@ -425,6 +430,12 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
   const warnings: string[] = [];
   const where = [`${f.config.clay} Clay`, client.clayWorkspaceId ?? "no workspace"];
   if (f.config.clay === "live" && !client.clayWorkspaceConfirmed) warnings.push("no person confirmed the workspace");
+  const { decisions } = decidedSincePlan(f, play, gate);
+  const late = decisions.filter((d) => !d.contractOnly).map((d) => d.key);
+  const unsure = decisions.filter((d) => d.contractOnly).map((d) => d.key);
+  const plural = (keys: string[]) => `the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`;
+  if (late.length) warnings.push(`not in this play: ${plural(late)}, which the plan was made without`);
+  if (unsure.length) warnings.push(`maybe not in the contract: ${plural(unsure)}, new since Spec started`);
   if (gate === "A" || (play.deliverable !== "workflow" && !buildsFunction(play.deliverable))) {
     try {
       const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
@@ -447,6 +458,9 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (missed) warnings.push(`${missed} of ${r.assertions.length} checks didn't pass${r.counts.failed ? ` (${r.counts.failed} failed)` : ""}`);
     if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
     if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
+    const audiences = planAudiencesSinceGateA(f, play);
+    warnings.push(...audiences.filter((x) => x.moved && x.atGateA !== null).map(audienceText));
+    if (audiences.some((x) => !x.counted)) warnings.push(audiences.some((x) => x.counted) ? "some of the plan's audiences aren't counted since Gate A" : "the plan's audiences aren't counted since Gate A");
     const listed = r.draftSteps;
     if (listed?.off?.length) warnings.unshift(offInShort(listed));
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
@@ -704,7 +718,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const audiences = recorded?.at === "gate_b" ? recorded : null;
   if (goLive && audiences) {
     goLive.triggers = goLive.triggers.map((t) => {
-      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map(audienceLine);
+      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map((a) => audienceLine(a, audiences.checkedAt));
       return live.length ? { ...t, live } : t;
     });
   }

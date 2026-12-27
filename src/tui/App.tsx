@@ -4,10 +4,11 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
-import { approvalWords, approveWith, decideGate, type GateReview, type HeldWords, holdRulings, holdWords, reviewGate, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, type OpenedReview, openReview, WordsRefused } from "../core/gates.ts";
 import { askLines, type Consents, withConsents } from "../core/gate-asks.ts";
 import { wrapColumns } from "../cli/format.ts";
 import { pageOf, rowsOf } from "../cli/read-to-end.ts";
+import { sincePlanLines } from "../core/decided.ts";
 import { gateSummary, plainText } from "../core/review.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
@@ -124,7 +125,7 @@ interface Taken {
   /** Reasons they let stand as typed. */
   asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -267,12 +268,15 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   /** Why a key has no row to act on, or "". */
   const gone = (left: number) => (damagedHere() ? `✗ ${damagedHere()!.ref} is damaged. next: gw doctor` : left ? GONE : "");
+  /** The review the Now tab holds. */
+  let nowReview: OpenedReview | null = null;
   const shownLines = (): DetailLine[] => {
+    nowReview = null;
     if (view() === "client" && props.client) return clientLines(f, props.client);
     const play = shown();
     const damage = play ? undefined : damagedHere();
     if (damage) return [{ text: `${damage.ref} can't be read: ${damage.problem}`, tone: "bad" }, { text: "next: gw doctor", tone: "id" }];
-    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()) }) : [{ text: !rows().length ? "No plays yet. Press n to drop in a raw idea." : (view() === "inbox" ? inbox() : view() === "gates" ? gates() : rows()).length ? GONE : "Nothing here needs you.", tone: "dim" as const }];
+    return play ? detailLines(f, play, tab(), detailWidth(), { besideInbox: view() === "inbox", running: runningRefs(rows()), opened: (r) => (nowReview = r) }) : [{ text: !rows().length ? "No plays yet. Press n to drop in a raw idea." : (view() === "inbox" ? inbox() : view() === "gates" ? gates() : rows()).length ? GONE : "Nothing here needs you.", tone: "dim" as const }];
   };
   const detail = createMemo((): DetailLine[] => {
     tick();
@@ -456,6 +460,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         setMode(m);
         return setNotice(rowsShown() ? "Not approved yet: what approving does goes on below what you see. Press ↓ or PgDn to its end, then type approve." : `Not approved: this terminal is too small to show what approving does. Make it larger, or read it with gw show ${m.ref}, which ends with the command that approves it.`);
       }
+      m.review.printed();
       let steps: ApprovalStep[] = [];
       try {
         steps = approvalSteps(f, loadPlay(f, { client, id }), m.gate).filter((x) => !m.taken?.keys.includes(x.key));
@@ -565,16 +570,17 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       // One key never approves: show what the approval commits to and ask for the word.
       setTab("Review");
       // At Gate B this reads the steps from Clay and keeps the list the hash covers, which the Review tab then shows.
-      let now: GateReview;
+      let now: OpenedReview;
       try {
-        now = reviewGate(f, row.play, gate);
+        now = openReview(f, row.play, gate);
       } catch (e) {
         return say(`Gate ${gate} can't be approved here: ${(e as Error).message}`);
       }
-      const summary = [gateSummary(f, row.play, gate, now.steps), ...(now.list ? askLines(now.list).map((l) => plainText(l.text)) : [])];
+      // What is newer than the plan first: on a small screen the Review tab gives way to this step.
+      const summary = [...sincePlanLines(f, row.play, gate).map((l) => plainText(l.text)), gateSummary(f, row.play, gate, now.steps), ...(now.list ? askLines(now.list).map((l) => plainText(l.text)) : [])];
       setTop(0);
       setReadAll(false);
-      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, consents: now.list ? withConsents(now.list.asks) : {} });
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, review: now, consents: now.list ? withConsents(now.list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate, to: replan ? replanTo(row.play, replan) : undefined });
     if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
@@ -647,6 +653,29 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   createEffect(on(() => [dims().width, dims().height], () => setTop((at) => (readAll() ? Math.max(0, Math.min(summaryRows().length - rowsShown(), at)) : 0)), { defer: true }));
   createEffect(() => {
     if (mode().kind === "approve" && page().end) setReadAll(true);
+  });
+  // The Now tab prints Gate A's approval. Its review is kept as shown once its last row was in a frame the terminal got,
+  // and its first row before that, never when it is read: a board killed before then has shown nobody anything.
+  let detailBox: ScrollBoxRenderable | undefined;
+  let begun = "";
+  let painted: OpenedReview | null = null;
+  const onPaint = () => {
+    painted = null;
+    if (!nowReview || !detailBox || !showDetail() || !panels()) return;
+    const { scrollTop, scrollHeight, viewport } = detailBox;
+    if (viewport.height < 1) return;
+    if (scrollTop <= 0) begun = nowReview.hash;
+    if (begun === nowReview.hash && scrollTop + viewport.height >= scrollHeight) painted = nowReview;
+  };
+  const onFrame = () => {
+    painted?.printed();
+    painted = null;
+  };
+  renderer.addPostProcessFn(onPaint);
+  renderer.on("frame", onFrame);
+  onCleanup(() => {
+    renderer.removePostProcessFn(onPaint);
+    renderer.off("frame", onFrame);
   });
 
   const tabBar = (active: View) =>
@@ -800,7 +829,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
             <box flexDirection="row" height={1} visible={view() !== "client"}>
               <For each={tabsShown()}>{(t) => <text fg={t === tab() ? C.fg : C.dim} attributes={t === tab() ? BADGE : 0} wrapMode="none">{t === "…" ? "…" : ` ${t} `}</text>}</For>
             </box>
-            <scrollbox flexGrow={nextAt() < detail().length ? 0 : 1} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
+            <scrollbox flexGrow={nextAt() < detail().length ? 0 : 1} ref={(r: ScrollBoxRenderable) => (detailBox = r)} stickyScroll={tab() === "Log" && view() !== "client"} stickyStart="bottom">
               <For each={detailKept().slice(0, nextAt())}>{detailLine}</For>
             </scrollbox>
             {/* Below the lines that scroll, so however long they are, what to do next stays in view. */}

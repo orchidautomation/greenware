@@ -6,6 +6,7 @@ import { clayText } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isSharedLedgerField } from "./field-budget.ts";
 import { nowIso, readFile, removeFile, writeAtomic, zodIssues } from "./fsutil.ts";
+import { canonical } from "./integrity.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { FieldConcept, type Prereqs } from "./schemas.ts";
 import { conflictLine, confirmSaved, withClientLock } from "./standards.ts";
@@ -142,6 +143,10 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
   const map = loadFieldMap(f, clientId);
   const stamp = { ...(d.note?.trim() ? { note: d.note.trim() } : {}), by: d.by ?? process.env.USER ?? "human", at: nowIso() };
   const save = (entry: FieldEntry) => {
+    // The same decision again is no new one: when it was made is what says whether a play was planned with it (decided.ts).
+    const { at: _, by: __, ...says } = entry;
+    const had = map[d.concept];
+    if (had && canonical({ ...had, at: undefined, by: undefined }) === canonical(says)) return { concept: d.concept, entry: had };
     saveFieldMap(f, clientId, { ...map, [d.concept]: entry });
     confirmSaved(clientId, "fields.yaml", key, entry, loadFieldMap(f, clientId)[d.concept]);
     return { concept: d.concept, entry };
