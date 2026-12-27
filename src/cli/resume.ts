@@ -14,6 +14,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, refString } from "../core/play.ts";
 import { refuseInStage } from "../core/questions.ts";
 import { type ResumeItem, survey } from "../core/resume.ts";
+import { stillInTurn } from "../core/wait-out.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { type Io, landing, leaveWaiting, type Result, runHere, startGw } from "./drive.ts";
 
@@ -82,7 +83,7 @@ async function goOn(f: Factory, x: ResumeItem): Promise<Result> {
   if (playDamage(f, x.play)) return landing(f, { ...l, play: x.play });
   // Under Herdr the play's viewer pane recovers the dead run and drives it.
   if (usingHerdr(f)) openPlay(f, x.play);
-  return landing(f, { ...l, play: usingHerdr(f) ? loadPlay(f, x.play) : await runHere(f, x.play, { onWait: "return" }) });
+  return landing(f, { ...l, play: usingHerdr(f) ? loadPlay(f, x.play) : await runHere(f, x.play, { onWait: "return", mayGoOn: stillInTurn(f, x.play) }) });
 }
 
 /** One `gw resume` in the background: it takes the plays one after another, as this one would. */

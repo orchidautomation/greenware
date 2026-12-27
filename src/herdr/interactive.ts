@@ -6,6 +6,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
+import { saysNoPastResults } from "../core/no-data.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
@@ -20,7 +21,7 @@ import { askLines, withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd } from "../cli/read-to-end.ts";
@@ -273,6 +274,7 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
       text = typed!;
       continue;
     }
+    if (e.parts.noGold && !rejection && saysNoPastResults(typed!)) return { more: typed! };
     if (again && !["approve", "yes", "y", "ok"].includes(reply) && !/^(approve )?as[ -]is$/.test(reply)) return { more: typed! };
     say(`That isn't one of the choices, so nothing is decided yet. ${keys}`);
   }
@@ -379,6 +381,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         say(plainText(`${q.id} [${q.priority}] ${q.question}`), bold);
         say(plainText(`why: ${q.why}`), dim, 5);
         say(plainText(`default: ${q.default}`), dim, 9);
+        markShown(f, play, [q]);
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
@@ -408,7 +411,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           const save = (words: string | null, vouched?: Vouched) => {
             last = words ?? "";
             assertOpen();
-            answerQuestion(f, play, q.id, words, { report, vouched });
+            answerQuestion(f, play, q.id, words, { expect: questionPrint(q), report, vouched });
           };
           const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, save) : null;
           if (a && !given) {

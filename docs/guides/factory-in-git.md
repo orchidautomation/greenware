@@ -113,7 +113,7 @@ Many orgs protect a repo's `main` with a rule like "Changes must be made through
 Add `--branch` to the command. gw makes a `client/<id>/<change>` branch, writes and commits the change there, and switches you back, so `main`'s working tree is as it was. It prints the push and pull-request commands and never runs them:
 
 ```text
-$ gw client decide acme outreach.sequencer "instantly" --note "AEs already use it" --branch
+$ gw client decide acme outreach.sequencer 'instantly' --note 'AEs already use it' --branch
 acme: outreach.sequencer = instantly (human, 2026-12-24). Every stage reads it from decisions.md.
 
 ✓ Committed on client/acme/decide-outreach.sequencer (f0586fc): clients/acme/decisions.jsonl, clients/acme/decisions.md
@@ -160,7 +160,7 @@ Without the secret, `gw status` warns about every play, and `gw doctor` fails `f
 Nothing replaces it for you: gw makes a secret only in a factory that holds no plays, with the first one. Where there are plays it refuses instead, because a new secret would make every existing record look edited:
 
 ```txt
-$ gw idea kestrel "route demo requests to reps"
+$ gw idea kestrel 'route demo requests to reps'
 gw: No play was started: the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git. From this factory's folder, with the other computer and its factory folder filled in:
   mkdir -p .greenware && scp <computer>:<factory folder>/.greenware/secret .greenware/secret && chmod 600 .greenware/secret
 Don't paste it into a chat or an email, and don't commit it: whoever has it can forge an approval.

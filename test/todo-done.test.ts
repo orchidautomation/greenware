@@ -243,7 +243,7 @@ test("gw todo done on the command line: prints what it recorded and next: gw ret
   const json = run({}, "todo", "done", "acme/todo-cli", "crm.attio", "--value", "sig_def", "--json");
   expect(json.code).toBe(0);
   const parsed = JSON.parse(json.out);
-  expect(parsed).toMatchObject({ command: "todo done", ref: "acme/todo-cli", todo: { key: "crm.attio", value: "sig_def", previous: "sig_abc", by: "dana" }, next: { action: "retry", command: "gw retry acme/todo-cli" } });
+  expect(parsed).toMatchObject({ command: "todo done", ref: "acme/todo-cli", words: { value: "sig_def" }, todo: { key: "crm.attio", value: "sig_def", previous: "sig_abc", by: "dana" }, next: { action: "retry", command: "gw retry acme/todo-cli" } });
 
   const missing = run({}, "todo", "done", "acme/todo-cli");
   expect(missing.code).toBe(2);
