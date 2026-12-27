@@ -176,7 +176,7 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|fro
  * its text doesn't name would only stop there again. What a person owes is read anew instead (owedAtPublish).
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishWaits(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play)) return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);

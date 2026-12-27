@@ -119,7 +119,7 @@ const place = (f: Factory) => {
 
 interface Way { did: string; to: string; says: string; code: number; told: string }
 /** What a person is told to do first, when a command got the play no further: in its answer, and in the next step before they ran it. */
-const FIRST = [/undo(?:es)? the edit/i, /unpublish it/i, /Recorded \S+ done|waited for is recorded/, /still missing: |supplied after this draft was built/];
+const FIRST = [/undo(?:es)? the edit/i, /unpublish it/i, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after/, /still missing: |supplied after this draft was built/];
 /** The answer names something to do first, and the next step (`told`) had named the same thing. */
 const saidFirst = (w: Way): boolean => {
   const first = FIRST.find((x) => x.test(w.says));
