@@ -26,6 +26,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/; kept from the user's earlier approval, and given again by the next one, so tell them: /, "; kept from your earlier approval, and given again by the next one: "],
   [/; approving also accepts, so tell the user first: /, "; approving also accepts: "],
   [/ only if the user approves it(?=;|$)/g, " only if you approve it"],
+  [/ only if the user says that it doesn't apply, else reject so that the plan applies it(?=;|$)/g, " only if it doesn't apply, else reject so that the plan applies it"],
   [/Gate A is the user's decision: show them /, "Gate A is your decision: review "],
   [/, and they stop for the user's ruling/, ", and they stop for your ruling"],
   [/: the user sends it back to Verify for a fresh run/, ": send it back to Verify for a fresh run"],
@@ -74,6 +75,7 @@ const COMMANDS: readonly [RegExp, string][] = [
   [/<(?:the user's|their) /g, "<your "],
   [/<the user's>/g, "<yours>"],
   [/, only if the user approved it>/g, ", only if you approve it>"],
+  [/, only if the user says that it doesn't apply>/g, ", only if it doesn't apply>"],
   [/, once the user has seen it>/g, ", once you have read it>"],
   [/, only if the user keeps it live>/g, ", only if you keep it live>"],
 ];

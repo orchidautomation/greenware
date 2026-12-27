@@ -7,6 +7,7 @@ import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, loadApproval } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
+import { forReader } from "../src/cli/next-words.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
@@ -196,7 +197,11 @@ test("a list saved after Plan is asked about by name at Gate A: only a person's 
   expect(loadPlay(f, ref).withoutLists).toBeUndefined();
   expect(said(() => approveShown(f, ref, { ...waive, withoutLists: ["dnc"] }))).toContain('--without-list names "dnc", and acme has no saved opt-out list by that name');
   // An agent is given a place for the person's answer, never the answer.
-  expect(nextStep(f, loadPlay(f, ref)).command).toContain('--without-list "<list 1, only if the user says it doesn\'t apply>"');
+  const next = nextStep(f, loadPlay(f, ref));
+  expect(next.command).toContain('--without-list "<list 1, only if the user says that it doesn\'t apply>"');
+  const read = forReader(next);
+  expect(read.command).toContain('--without-list "<list 1, only if it doesn\'t apply>"');
+  expect(read.reason).toContain("in --without-list only if it doesn't apply, else reject so that the plan applies it");
   // Also when gw was stopped before it applied the approval.
   const { resumed } = await cutShort(f, ref, () => approveShown(f, ref, { ...waive, withoutLists: [DNC], by: "pat" }));
   expect(resumed).toMatchObject({ withoutLists: [DNC] });

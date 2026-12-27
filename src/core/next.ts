@@ -376,8 +376,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const maps = list.asks.filter((a) => a.kind === "field_map");
         const changed = list.asks.filter((a) => a.kind === "audience");
         const without = list.asks.filter((a) => a.kind === "list");
-        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}${without.map((_, i) => ` --without-list "<list ${i + 1}, only if the user says it doesn't apply>"`).join("")}`;
-        const otherNote = [...maps, ...changed, ...without].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user ${a.kind === "list" ? "says so, else reject so that the plan applies it" : "approves it"}`).join("");
+        const otherFlags = `${maps.length ? ' --waive-field-map "<the token, only if the user approved it>"' : ""}${changed.map((_, i) => ` --update-audience "<audience ${i + 1}, only if the user approved it>"`).join("")}${without.map((_, i) => ` --without-list "<list ${i + 1}, only if the user says that it doesn't apply>"`).join("")}`;
+        const listNote = without.map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user says that it doesn't apply, else reject so that the plan applies it`).join("");
+        const otherNote = [...maps, ...changed].map((a) => `; ${a.text}: put ${a.flag!.value} in ${a.flag!.name} only if the user approves it`).join("") + listNote;
         const flags = `${tableFlags}${todoFlags}${otherFlags}`;
         const notes = `${accepts}${tableNote}${todoNote}${otherNote}`;
         const review = gateReviewFiles(f, play, "A");
