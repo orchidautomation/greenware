@@ -140,6 +140,7 @@ gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AE
 gw answer acme/csv-01 --defaults
 gw show acme/csv-01
 gw approve acme/csv-01 --gate A
+gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
 gw approve acme/csv-01 --gate B --accept-unverified 'practice run: the sample holdout is too small to score' --ack-no-standards
 ```
 

@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { actionReach } from "../src/clay/action-reach.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
-import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
+import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID, RECORDS } from "../src/clay/twin-records.ts";
-import { outsideSteps } from "../src/core/golive.ts";
+import { editDoor, nodeFacts, parseGoLive, stepsBefore } from "../src/core/golive.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
+import { draftWrites } from "../src/core/draft-reach.ts";
+import { ungatedWrites } from "../src/core/made-guard.ts";
 import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -42,7 +44,7 @@ const tool = (actionKey: string, inputMappingConfig: object) => [{ toolType: "cl
 function draft(settings: Json = {}) {
   const wf = clay("workflows", "create", "--name", "Handoff").id as string;
   if (settings.onNodeFailure) clay("workflows", "update", wf, "--on-node-failure", settings.onNodeFailure);
-  const start = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify(settings.runMode ? { triggerType: "audience_segment" } : { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, company: { type: "string" }, new_owner: { type: "string" }, record: { type: "string" }, told: { type: "string" } }) })).workflowNodeId as string;
+  const start = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify(settings.members ? { triggerType: "audience_segment" } : { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, company: { type: "string" }, new_owner: { type: "string" }, record: { type: "string" }, told: { type: "string" } }) })).workflowNodeId as string;
   const node = (spec: object) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify(spec)).nodeId as string;
   return { wf, start, node };
 }
@@ -96,50 +98,54 @@ const rule = (id: string, ...items: object[]) => ({ id, name: id, condition: { t
 const is = (field: string, value: string) => ({ dataPath: [field], operator: "Equal", value });
 const task = (link: string, id: string) => ({ object_type: lit("Task"), "object_fields|OwnerId": ref("{{owner}}"), [`object_fields|${link}`]: ref(`{{${id}}}`), "object_fields|Subject": ref("Lookalike review: {{domain}}") });
 
-function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object; runMode?: string } = {}) {
+/** `members`: started by the members of an audience, not by hand. `runMode`: the draft Build leaves, with every write behind a rules step that needs run_mode "live", and one merge step that fixes it at this value. */
+function routing(settings: { onNodeFailure?: string; accounts?: string; contacts?: string; emailLeads?: string; tell?: object; runMode?: string; members?: boolean } = {}) {
   const d = draft(settings);
   const ids: Record<string, string> = {};
   const made = (name: string, spec: object) => (ids[name] = d.node({ name, ...spec }));
   const row = (name: string) => pin(d.start, `$.${name}`);
   const from = (sourceNode: string, edge: object = {}) => ({ incomingEdges: [{ sourceNode, ...edge }] });
   const code = (name: string, properties: object, after: object) => made(name, { nodeType: "code", code: codeOf(name), inputSchema: inputs(properties), ...after });
-  const choose = (name: string, properties: object, after: object) => made(name, { nodeType: "conditional", conditionalMode: "code", code: codeOf(name), inputSchema: inputs(properties), ...after });
+  const choose = (name: string, properties: object, after: object) => made(name, { nodeType: "conditional", conditionalMode: "code", code: mode ? codeOf(name).replace(/transition_to\("(Create [^"]+)"/g, 'transition_to("Live run? $1"') : codeOf(name), inputSchema: inputs(properties), ...after });
   const rules = (name: string, properties: object, list: object[], after: object) => made(name, { nodeType: "conditional", conditionalMode: "rules", inputSchema: inputs(properties), rulesConditionalConfig: { rules: list }, ...after });
   const find = (name: string, soql: string, properties: object, after: object) => made(name, { nodeType: "tool", tools: tool("salesforce-lookup-via-soql", { soql_query: ref(soql) }), inputSchema: inputs(properties), ...after });
   const create = (name: string, values: object, properties: object, after: object) => made(name, { nodeType: "tool", tools: tool("create-object", values), inputSchema: inputs(properties), ...after });
   const whole = (id: string) => pin(id, "$", "object");
+  const mode = settings.runMode === undefined ? undefined : made("Set run mode", { nodeType: "merge", inputSchema: inputs({ run_mode: { type: "string" } }), mergeInputMappingConfig: { run_mode: lit(settings.runMode) }, ...from(d.start) });
+  const stops: string[] = [];
+  /** Where a write is wired in: straight in, or through its own live-run check. */
+  const live = (write: string, after: { incomingEdges: object[] }) => {
+    if (!mode) return after;
+    const check = rules(`Live run? ${write}`, { run_mode: pin(mode, "$.run_mode") }, [rule("live", is("run_mode", "live"))], after);
+    stops.push(check);
+    return from(check, { ruleId: "live" });
+  };
 
-  const clean = code("Clean the domain", { domain: row("domain") }, from(d.start));
+  const clean = code("Clean the domain", { domain: row("domain") }, from(mode ?? d.start));
   const domain = pin(clean, "$.domain");
+  const domain_soql = pin(clean, "$.domain_soql");
   const safe = rules("Safe to search?", { ok: pin(clean, "$.ok", "boolean") }, [rule("safe", { dataPath: ["ok"], operator: "True" })], from(clean));
-  const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain }, from(safe, { ruleId: "safe" }));
+  const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain_soql }, from(safe, { ruleId: "safe" }));
   const account = code("Pick the account", { found: whole(accounts), domain }, from(accounts));
   const who = rules("Who gets it?", { route: pin(account, "$.route") }, [rule("owner", is("route", "owner")), rule("none", is("route", "none"))], from(account));
-  const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain };
+  const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain, domain_soql };
   const open = find("Find open account task", ACCOUNT_TASK, accountPins, from(who, { ruleId: "owner" }));
-  // The step before a write names where it goes, so a live-run check in between has to be named there instead.
-  const fresh = made("New account task?", { nodeType: "conditional", conditionalMode: "code", code: codeOf("New account task?").replace('"Create account task"', settings.runMode ? '"Run mode"' : '"Create account task"'), inputSchema: inputs({ tasks: whole(open) }), ...from(open) });
-  if (settings.runMode) {
-    // The live-run check of 07-handoffs.md rule 8: the run mode is a constant in a step of its own, and the write is behind it.
-    const mode = made("Run mode", { nodeType: "merge", inputSchema: inputs({ run_mode: { type: "string" } }), mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit(settings.runMode)] } }, ...from(fresh, { transitionId: "new" }) });
-    const check = rules("Live run?", { run_mode: pin(mode, "$.run_mode") }, [rule("live", is("run_mode", "live"))], from(mode));
-    made("Would create the task", { nodeType: "code", code: "def handler(context):\n    return {'account': context.get_input('account'), 'owner': context.get_input('owner')}\n", inputSchema: inputs(accountPins), ...from(check, { isDefaultRoute: true }) });
-    create("Create account task", task("WhatId", "account"), accountPins, from(check, { ruleId: "live" }));
-  } else create("Create account task", task("WhatId", "account"), accountPins, from(fresh, { transitionId: "new" }));
-  const leads = find("Find open leads", LEADS, { domain }, from(who, { ruleId: "none" }));
+  const fresh = choose("New account task?", { tasks: whole(open) }, from(open));
+  create("Create account task", task("WhatId", "account"), accountPins, live("Create account task", from(fresh, { transitionId: "new" })));
+  const leads = find("Find open leads", LEADS, { domain_soql }, from(who, { ruleId: "none" }));
   const lead = code("Pick the lead", { found: whole(leads), domain }, from(leads));
   const known = rules("Lead already?", { route: pin(lead, "$.route") }, [rule("lead", is("route", "lead")), rule("none", is("route", "none"))], from(lead));
-  const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain };
+  const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain, domain_soql };
   const openLead = find("Find open lead task", LEAD_TASK, leadPins, from(known, { ruleId: "lead" }));
   const freshLead = choose("New lead task?", { tasks: whole(openLead) }, from(openLead));
-  create("Create lead task", task("WhoId", "lead"), leadPins, from(freshLead, { transitionId: "new" }));
-  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain }, from(known, { ruleId: "none" }));
-  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain }, from(contacts));
+  create("Create lead task", task("WhoId", "lead"), leadPins, live("Create lead task", from(freshLead, { transitionId: "new" })));
+  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain_soql }, from(known, { ruleId: "none" }));
+  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain_soql }, from(contacts));
   const people = code("Who is known there", { contacts: whole(contacts), leads: whole(emailLeads), new_owner: row("new_owner") }, from(emailLeads));
   const unknown = rules("New to the CRM?", { route: pin(people, "$.route") }, [rule("new", is("route", "new"))], from(people));
   const rep = find("Find the rep", FIND_REP, { new_owner: row("new_owner") }, from(unknown, { ruleId: "new" }));
   const active = choose("Rep active?", { rep: whole(rep) }, from(rep));
-  const newLead = create("Create lead", { object_type: lit("Lead"), "object_fields|Company": ref("{{company}}"), "object_fields|LastName": lit("Unknown"), "object_fields|Website": ref("https://{{domain}}"), "object_fields|OwnerId": ref("{{new_owner}}") }, { company: row("company"), domain, new_owner: row("new_owner") }, from(active, { transitionId: "active" }));
+  const newLead = create("Create lead", { object_type: lit("Lead"), "object_fields|Company": ref("{{company}}"), "object_fields|LastName": lit("Unknown"), "object_fields|Website": ref("https://{{domain}}"), "object_fields|OwnerId": ref("{{new_owner}}") }, { company: row("company"), domain, new_owner: row("new_owner") }, live("Create lead", from(active, { transitionId: "active" })));
   const created = code("Lead created?", { made: whole(newLead) }, from(newLead));
   create("Create task for the new lead", task("WhoId", "lead"), { lead: pin(created, "$.lead"), owner: row("new_owner"), domain }, from(created));
   const first = (field: string, steps: string[], last: string) => ({ type: "coalesce", candidates: [...steps.map((n) => ({ type: "reference", expression: `{{${field}}}`, sourceBindings: { [field]: { sourceNodeId: n, sourcePath: `$.${field}` } } })), lit(last)] });
@@ -148,9 +154,10 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
     incomingEdges: [safe, who, known, unknown, active].map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
   const told = rules("Told already?", { told: row("told") }, [rule("told", { dataPath: ["told"], operator: "NotEmpty" })], from(held));
   made("Already handed over", { nodeType: "code", code: 'def handler(context):\n    return {"status": "skipped"}\n', incomingEdges: [{ sourceNode: fresh, isDefaultRoute: true }, { sourceNode: freshLead, isDefaultRoute: true }, { sourceNode: told, ruleId: "told" }] });
-  const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ company: row("company"), domain: row("domain"), reason: pin(held, "$.reason"), check: pin(held, "$.check") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{company}} ({{domain}}): {{reason}}. Check: {{check}}") }), ...from(told, { isDefaultRoute: true }) });
+  const tell = made("Tell the team", { nodeType: "tool", inputSchema: inputs({ company: row("company"), domain: row("domain"), reason: pin(held, "$.reason"), check: pin(held, "$.check") }), tools: settings.tell ?? tool("send-message-to-channel-botname", { targetSlackChannel: lit("C0ROUTING"), summary: ref("{{company}} ({{domain}}): {{reason}}. Check: {{check}}") }), ...live("Tell the team", from(told, { isDefaultRoute: true })) });
   const sent = code("Message sent?", { sent: whole(tell) }, from(tell));
   made("Mark as told", { nodeType: "tool", inputSchema: inputs({ record: row("record"), reason: pin(held, "$.reason") }), tools: [{ toolType: "clay_action", actionKey: "upsert-audiences-record", actionPackageId: "pkg_clay", inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{record}}"), "recordFields|selectedRecordFields": lit(["handoff_told"]), "recordFields|handoff_told": ref("{{reason}}") } }], ...from(sent) });
+  if (stops.length) made("Test run: nothing written", { nodeType: "code", code: 'def handler(context):\n    return {"status": "test"}\n', incomingEdges: stops.map((sourceNode) => ({ sourceNode, isDefaultRoute: true })) });
 
   const run = (...given: (string | Json)[]) => {
     const all = given.map((g) => ({ company: "New Company", new_owner: OWNER_ID, record: "9001", told: "", ...(typeof g === "string" ? { domain: g } : g) }));
@@ -225,12 +232,12 @@ test("the cookbook graph takes each case where the handoff guide says, and holds
 });
 
 /** A play at the end of Verify on the handoff graph: rows of companies the CRM knows, run through `gw clay` as Verify runs them. */
-async function verified(runMode: string, pathNode: string) {
+async function verified(pathNode: string) {
   const known = ["kite.example", "thunderbolt.example"].map((domain, i) => ({ id: 201 + i, fields: { ...RECORDS.companies[0]!.fields, org_name: domain, domain } }));
   RECORDS.companies.push(...known);
   try {
     const ref = createPlay(t.f, "acme", "Hand accounts to their reps");
-    const d = routing({ runMode });
+    const d = routing({ runMode: "test", members: true });
     addResource(t.f, loadClient(t.f, "acme"), { kind: "workflow", id: d.wf, name: "Handoff", createdAt: new Date().toISOString(), stage: "build", play: refString(ref), workspaceId: "ws_demo", mode: "twin" });
     const o = { factory: t.f, client: loadClient(t.f, "acme"), play: ref, mode: "twin" as const, stage: "verify" as const };
     const gw = (...args: string[]): Json => {
@@ -264,16 +271,17 @@ async function verified(runMode: string, pathNode: string) {
 }
 
 test("Verify can pass the known-accounts assertion at the live-run check, and never at the write behind it", async () => {
-  const atCheck = await verified("test", "Live run?");
+  const atCheck = await verified("Live run? Create account task");
   expect(atCheck.errors).toBe("");
   // Every row got as far as the check, and none reached the write.
-  for (const names of atCheck.done) expect(names.filter((n) => ["Live run?", "Would create the task", ...ENDS].includes(n)).sort()).toEqual(["Live run?", "Would create the task"]);
+  for (const names of atCheck.done) expect(names.filter((n) => n.startsWith("Live run?") || n.startsWith("Test run:") || ENDS.includes(n)).sort()).toEqual(["Live run? Create account task", "Test run: nothing written"]);
   // What Spec used to ask for: the same runs can't prove the handoff step itself.
   t.cleanup(); t = tempFactory();
-  expect((await verified("test", "Create account task")).errors).toContain("A1 cites 0 distinct verified real rows");
+  expect((await verified("Create account task")).errors).toContain("A1 cites 0 distinct verified real rows");
   // The check is real: with the constant flipped, the same rows do reach the write.
   t.cleanup(); t = tempFactory();
-  for (const names of (await verified("live", "Live run?")).done) expect(names).toContain("Create account task");
+  const live = routing({ runMode: "live" });
+  expect(live.run("kite.example")[0]!.done).toEqual(["Create account task"]);
 });
 
 test("stage agents get the same graph: the page's section is in the knowledge folder, word for word", () => {
@@ -284,7 +292,7 @@ test("stage agents get the same graph: the page's section is in the knowledge fo
 
 test("a failed lookup stops the run, whatever onNodeFailure says: it never reads as a company the CRM doesn't know", () => {
   // Without its quotes the query is one Salesforce can't read: a step set up wrong, which Clay's help says still fails the run.
-  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain\}\}%?)'/, "{{domain}}");
+  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain_soql\}\}%?)'/, "{{domain_soql}}");
   for (const onNodeFailure of [undefined, "continue_empty"]) for (const [setting, soql, name, next] of [["accounts", ACCOUNTS, "Find accounts", "Pick the account"], ["contacts", CONTACTS, "Find contacts there", "Find leads by email"], ["emailLeads", EMAIL_LEADS, "Find leads by email", "Who is known there"]] as const) {
     const [run] = routing({ ...(onNodeFailure ? { onNodeFailure } : {}), [setting]: broken(soql) }).run("initech.example");
     expect([name, run!.status, run!.done, run!.at(name).status, run!.at(next).status]).toEqual([name, "failed", [], "failed", "skipped"]);
@@ -322,6 +330,9 @@ test("the page's code stops on an empty answer or another shape, and says no acc
   expect(known(list({ Id: "003000000000001AAA", Email: "a@acme.com" }), list()).output).toMatchObject({ route: "hold", check: "contact a@acme.com (003000000000001AAA), on no account" });
 
   const clean = (domain: string) => step("Clean the domain", { domain }).output.domain;
+  // What a query gets is escaped, by the one function every text value goes through.
+  const escaped = Bun.spawnSync(["python3", "-I", "-c", `${SHARED}\nimport sys\nprint(soql(sys.argv[1]))`, "O'Neil \\ Sons"]).stdout.toString().trim();
+  expect(escaped).toBe("O\\'Neil \\\\ Sons");
   expect(["HTTPS://WWW.Acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"].map(clean)).toEqual(["acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"]);
   const held = ["about.gitlab.com", "co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.asso.fr", "acme.firm.in", "acme.pages.dev", "web.app", "squarespace.com", "netlify.app", "uk.com", "acme.com?x=1", "50%.com", "a_c.com"];
   expect(held.map((domain) => [domain, clean(domain)])).toEqual(held.map((domain) => [domain, ""]));
@@ -363,12 +374,109 @@ test("continue_empty goes past only a record the other tool turns down, and says
   }
 });
 
-test("a test run is told which of these steps reach outside Clay: every write, no lookup", () => {
-  const d = routing();
-  const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
-  expect(outsideSteps(graph.nodes, graph.edges ?? []).map((s) => s.name).sort()).toEqual(["Create account task", "Create lead", "Create lead task", "Create task for the new lead", "Tell the team"]);
+test("every write of the recording reaches outside Clay, and no lookup does", () => {
   const WRITES = ["add-lead-to-campaign", "create-object", "google-sheets-add-row-v2", "hubspot-create-association", "hubspot-create-object", "outreach-create-task", "send-message-to-channel-botname", "slack-send-message-to-dm", "update-object", "upsert-object"];
   expect(recording.actions.filter((a) => actionReach(a.packageId, a.actionKey).reach === "outside").map((a) => a.actionKey).sort()).toEqual(WRITES);
+});
+
+test("the graph tests end to end up to its live-run checks: no stop, every branch decided, and nothing leaves Clay (ORCHID-752)", () => {
+  const play = createPlay(t.f, "acme", "Route to reps");
+  const client = loadClient(t.f, "acme");
+  const o = { factory: t.f, client, play, stage: "verify" as const, mode: "twin" as const };
+  const verify = (...args: string[]) => {
+    const r = clayx(args, o);
+    return { code: r.exitCode, json: r.json as Json, error: r.exitCode ? (JSON.parse(r.stderr).error as Json) : undefined };
+  };
+  const owned = (runMode?: string) => {
+    const d = routing(runMode === undefined ? {} : { runMode });
+    addResource(t.f, client, { kind: "workflow", id: d.wf, name: "Handoff", createdAt: "x", stage: "build", play: refString(play), workspaceId: client.clayWorkspaceId!, mode: "twin" });
+    const rows = (...domains: string[]) => (verify("workflows", "test-data", "add", d.wf, "--rows", JSON.stringify(domains.map((domain) => ({ inputs: { domain, company: "New Company", new_owner: OWNER_ID, record: "9001", told: "" } })))).json.data as Json[]).map((r) => r.id as string);
+    return { ...d, rows };
+  };
+  const calls = () => (existsSync(outsideCallsPath(t.f.root)) ? readFileSync(outsideCallsPath(t.f.root), "utf8").trim().split("\n") : []);
+  const writes = ["Create account task", "Create lead task", "Create lead", "Tell the team"];
+
+  const d = owned("test");
+  // One domain for each way a row can end: an account, an open lead, a stranger, one to hold, one already handled.
+  const cases: [string, string][] = [["northwind.example", "Create account task"], ["fernwood.example", "Create lead task"], ["bolt.example", "Create lead"], ["globex.example", "Tell the team"], ["larkspur.example", "Already handed over"]];
+  const rows = d.rows(...cases.map(([domain]) => domain));
+  // One row at a time, as a new draft whose cost isn't known yet is tested.
+  const runs = rows.map((row) => {
+    const started = verify("workflows", "test-data", "run", d.wf, "--rows", row);
+    expect(started.error).toBeUndefined();
+    const id = started.json.data[0].run.id as string;
+    for (let i = 0; i < 10 && verify("workflows", "runs", "get", id).json.status === "running"; i++);
+    return verify("workflows", "runs", "get", id, "--verbose").json;
+  });
+  for (const [i, [domain, end]] of cases.entries()) {
+    const status = (name: string) => (runs[i]!.nodes as Json[]).find((n) => n.nodeName === name)?.status;
+    // The step before the write decided it would run, and the check stopped it there.
+    const reached = writes.includes(end) ? `Live run? ${end}` : end;
+    expect([domain, runs[i]!.status, status(reached), status("Test run: nothing written")]).toEqual([domain, "completed", "completed", writes.includes(end) ? "completed" : "skipped"]);
+    for (const write of [...writes, "Create task for the new lead", "Mark as told"]) expect([domain, write, status(write)]).toEqual([domain, write, "skipped"]);
+  }
+  expect(calls()).toEqual([]);
+
+  // As printed, with no check, the same call is refused and names all five writes.
+  const bare = owned();
+  const refused = verify("workflows", "test-data", "run", bare.wf, "--rows", bare.rows("northwind.example")[0]!);
+  expect(refused.error!.code).toBe("test_writes_outside");
+  expect(refused.error!.details.outsideSteps.map((s: Json) => s.name).sort()).toEqual([...writes, "Create task for the new lead"].sort());
+  expect(calls()).toEqual([]);
+});
+
+test("the edit that opens the graph's live-run checks is one-way: everything it lets through can't be taken back (ORCHID-752)", () => {
+  const d = routing({ runMode: "test" });
+  const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
+  const before = stepsBefore(graph.nodes, graph.summary.edges)!;
+  const nodes = Object.fromEntries((graph.nodes as Json[]).map((n) => [n.id, { name: n.name, ...nodeFacts(n), from: before.get(n.id) ?? [] }]));
+  const [edit] = parseGoLive('- node "Set run mode" mergeInputMappingConfig.run_mode.value: "test" → "live"').edits;
+  expect(editDoor(edit!, nodes).door).toBe("one-way");
+  // Every other edit that feeds a write is too, such as the pin of the domain it searches for.
+  const [query] = parseGoLive('- node "Find accounts" tools.0.inputMappingConfig.soql_query.expression: "a" → "b"').edits;
+  expect(editDoor(query!, nodes).door).toBe("one-way");
+});
+
+/** The five steps the page says a plan keeps behind its live-run check. */
+const OUTSIDE = ["Create account task", "Create lead task", "Create lead", "Create task for the new lead", "Tell the team"];
+/** The draft Build would leave: each step outside Clay behind a rules route on `run_mode` = live, which a merge fixes at `mode`. */
+function behindLiveCheck(graph: Json, start: string, mode: string): Json {
+  const nodes = (graph.nodes as Json[]).flatMap((n) => {
+    if (!OUTSIDE.includes(n.name)) return [n];
+    const gate = `gate-${n.id}`;
+    return [
+      { id: gate, name: `Live run? ${n.name}`, nodeType: "conditional", conditionalMode: "rules", incomingEdges: n.incomingEdges, inputSchema: inputs({ run_mode: pin("mode", "$.run_mode") }), rulesConditionalConfig: { rules: [{ id: "live", name: "live", condition: { type: "BinOp", ...is("run_mode", "live") } }] } },
+      { ...n, incomingEdges: [{ sourceNodeId: gate, ruleId: "live" }] },
+    ];
+  });
+  nodes.push({ id: "mode", name: "Set run mode", nodeType: "merge", incomingEdges: [{ sourceNodeId: start }], mergeInputMappingConfig: { run_mode: lit(mode) } });
+  // Only the connections each step lists itself: the graph's other lists still hold the ones from before.
+  return { ...graph, edges: [], nodes: nodes.map(({ outgoingEdges, ...n }) => n), summary: { ...graph.summary, edges: [] } };
+}
+
+test("a test of the graph may not run its five writes unless a live-run check holds them; its lookups never count as writes (ORCHID-739)", () => {
+  const d = routing();
+  const graph = clay("workflows", "graph", "get", d.wf, "--mode", "full");
+  const facts = { switches: [], readOnly: [], client: "acme", play: "p", read: () => undefined };
+  const names = (g: Json) => draftWrites(g, null, facts).map((w) => [w.name, w.kind]).sort();
+  const outside = OUTSIDE.map((n) => [n, "sends"]);
+  expect(names(graph)).toEqual([...outside, ["Mark as told", "saves"]].sort());
+  const refused = ungatedWrites(graph, facts, false);
+  expect(refused).toHaveLength(5);
+  for (const n of OUTSIDE) expect(refused.filter((x) => x.startsWith(`The draft's step "${n}" writes or sends outside Clay (`))).toHaveLength(1);
+  // On a signal the events are invented, so the Audiences mark counts too.
+  expect(ungatedWrites(graph, facts, true)).toHaveLength(6);
+
+  const held = behindLiveCheck(graph, d.start, "test");
+  expect(names(held)).toEqual([]);
+  expect([ungatedWrites(held, facts, false), ungatedWrites(held, facts, true)]).toEqual([[], []]);
+  // Every real action of the recording, alone in a draft: one that writes is known to, and a lookup never counts.
+  for (const a of recording.actions) {
+    const alone = { summary: { workflowId: "wf_1", triggers: [{ id: "tr" }], edges: [] }, nodes: [{ id: "n", name: "Step", nodeType: "tool", tools: tool(a.actionKey, {}), incomingEdges: [{ sourceNodeId: "tr" }] }] };
+    expect([a.actionKey, names(alone)]).toEqual([a.actionKey, actionReach(a.packageId, a.actionKey).reach === "outside" ? [["Step", "sends"]] : []]);
+  }
+  // The same draft with the check fixed at live is what golive.md leaves behind: a test of it would write.
+  expect(ungatedWrites(behindLiveCheck(graph, d.start, "live"), facts, false)).toHaveLength(5);
 });
 
 test("each lookup answers from the simulated records, and null when nothing matches", () => {
@@ -408,15 +516,18 @@ test("an answer in a shape Clay doesn't declare says so in the step's output; a 
     const got = one(key, values);
     expect([key, got.status, got.error]).toEqual([key, "completed", ""]);
     const declared = recording.actions.find((a) => a.actionKey === key)!.outputParameters.map((o: Json) => o.outputPath.replace(/\[\d*\]/g, "")) as string[];
-    expect([key, typeof got.output.simulatorAssumption]).toEqual([key, declared.length ? "undefined" : "string"]);
+    // A search or enrichment says it is simulated either way; only a shape Clay doesn't declare is called the simulator's own.
+    const assumption = got.output.simulatorAssumption as string | undefined;
+    expect([key, assumption?.startsWith("Simulated: ") ?? false]).toEqual([key, /^(?:cpj-|find-company)/.test(key)]);
+    expect([key, assumption?.includes("Clay declares no output") ?? false]).toEqual([key, !declared.length]);
     const paths = (v: unknown, at: string): string[] => (Array.isArray(v) ? v.flatMap((x) => paths(x, at)) : typeof v === "object" && v !== null ? Object.entries(v).flatMap(([k, x]) => [at ? `${at}.${k}` : k, ...paths(x, at ? `${at}.${k}` : k)]) : []);
     if (declared.length) expect(paths(got.result, "").filter((p) => !declared.some((d) => d === p || d.startsWith(`${p}.`)))).toEqual([]);
   }
-  expect(one("cpj-find-lists-of-people-v2", { company_identifier: "northwind.example", limit: 2 }).result).toMatchObject({ people: { length: 2 }, peopleCount: 2 });
-  expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result.domain).toBe("northwind.example");
+  expect(one("cpj-find-lists-of-people-v2", { company_identifier: "northwind.example", limit: 2 }).result).toMatchObject({ people: [{ name: "Ada Park" }], peopleCount: 1 });
+  expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result).toMatchObject({ name: "Northwind", domain: "northwind.example", employee_count: 180 });
 });
 
-test("SOQL answers the subset a routing play needs, reads names in any case, and refuses the rest", () => {
+test("SOQL answers what a routing play needs, reads names in any case, and refuses the rest", () => {
   const good: [string, number][] = [
     ["select id, name from account where website like '%NORTHWIND.example' limit 1", 1],
     ["SELECT Id FROM Account WHERE OwnerId IN ('005SIM000000001', '005SIM000000002AAA') AND Name IN ('Northwind', 'Globex', 'Harbor Goods')", 2],
@@ -426,6 +537,24 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
     [`SELECT Id, Owner.Name FROM Opportunity WHERE IsWon = true AND Amount = 48000`, 1],
     ["SELECT Id FROM Lead WHERE Company LIKE 'Fernwood%' AND IsConverted = false AND Email = null", 1],
   ];
+  // One level of IN (SELECT …), by the reference's own rules: every won deal here is on Northwind or Globex.
+  const won = "(SELECT AccountId FROM Opportunity WHERE IsWon = true)";
+  const held = (where: string) => query(`SELECT Id, Name FROM Account WHERE Name IN ('Northwind', 'Globex', 'Harbor Goods') AND ${where}`).result?.records.map((r: Json) => r.Name) ?? [];
+  const customers = query("SELECT Account.Name FROM Opportunity WHERE IsWon = true").result.records.map((r: Json) => r.Account.Name) as string[];
+  const three = ["Northwind", "Globex", "Harbor Goods"];
+  expect([held(`Id IN ${won}`), held(`Id NOT IN ${won}`)]).toEqual([three.filter((x) => customers.includes(x)), three.filter((x) => !customers.includes(x))]);
+  expect(held(`Id NOT IN ${won}`)).toContain("Harbor Goods");
+  expect([held(`Id IN (SELECT AccountId FROM Opportunity WHERE Amount < 0)`), held(`Id NOT IN (SELECT AccountId FROM Opportunity WHERE Amount < 0)`)]).toEqual([[], three]);
+  expect(query("SELECT Id FROM Task WHERE WhoId IN (SELECT Id FROM Lead WHERE Company = 'Tidewater')").result.totalSize).toBe(1);
+  // A blank on either side: what the reference doesn't settle is said, and only where a record turns on it.
+  const noa = "SELECT Id FROM Contact WHERE Email = 'noa@solo.example' AND AccountId";
+  expect(query(`${noa} IN ${won}`)).toMatchObject({ status: "completed", result: null });
+  const kept = query(`${noa} NOT IN ${won}`);
+  expect([kept.result.totalSize, kept.output.simulatorAssumption]).toEqual([1, expect.stringContaining("ASSUMED: AccountId NOT IN (SELECT …) keeps a record with no AccountId")]);
+  expect(query(`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Contact)`).output.simulatorAssumption).toContain("ASSUMED: a blank AccountId on Contact leaves nothing out of Id NOT IN (SELECT …)");
+  expect(query(`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Contact WHERE AccountId != null)`).output.simulatorAssumption).not.toContain("ASSUMED: ");
+  // A date literal inside says what it assumed too.
+  expect(query("SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE CloseDate = LAST_N_DAYS:3)").output.simulatorAssumption).toContain("LAST_N_DAYS is worked out in UTC");
   for (const [soql, count] of good) {
     const got = query(soql);
     expect([soql, got.error, got.result?.totalSize]).toEqual([soql, "", count]);
@@ -434,14 +563,34 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
   for (const slow of [`${"%".repeat(40)}!`, `${"%a".repeat(40)}!`, `${"%_".repeat(40)}!`]) expect(query(`SELECT Id FROM Account WHERE Website LIKE '${slow}'`)).toMatchObject({ status: "completed", result: null });
   expect(performance.now() - began).toBeLessThan(10_000);
   for (const [soql, why] of [
-    ["SELECT Id FROM Account WHERE Name = 'a' OR Name = 'b'", "does not model \"OR\""], ["SELECT Id FROM Account ORDER BY Name", "does not model \"ORDER\""], ["SELECT COUNT() FROM Account", "does not model COUNT"],
-    ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "does not model the value"],
-    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "can't be read"], ["SELECT Id FROM Account WHERE OwnerId = ''", "not a Salesforce record Id"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
-    ["SELECT Id FROM User WHERE IsActive = 'true'", "holds a boolean"],
+    ["SELECT COUNT() FROM Account", "does not model COUNT()"], ["SELECT Id FROM Opportunity ORDER BY StageName", "does not model the order of StageName"], ["SELECT Id FROM Opportunity WHERE CloseDate = THIS_FISCAL_QUARTER", "does not model THIS_FISCAL_QUARTER"],
+    ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "INVALID_FIELD: Status holds text"],
+    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "does not model OwnerId = '', an ID that is empty"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
+    ["SELECT Id FROM User WHERE IsActive = 'true'", "IsActive holds true or false, and the query compares it with the text 'true'"],
+    // What a subquery asks for that isn't held here is named, and what Salesforce refuses in one is refused.
+    ["SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Case)", 'does not model the Salesforce object "Case"'], ["SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE Tier__c = 'A')", "does not model the field Tier__c on Opportunity"],
+    ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Opportunity GROUP BY AccountId)", "does not model GROUP BY"], ["SELECT Id, (SELECT Id FROM Contacts) FROM Account", "does not model a subquery in SELECT"], ["SELECT Id FROM Account WHERE NOT Id IN (SELECT AccountId FROM Contact)", "to write as NOT IN (SELECT …)"],
+    ["SELECT Id FROM Lead WHERE Id NOT IN (SELECT WhoId FROM Task)", "MALFORMED_QUERY: a subquery in WHERE can't read Task"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Email LIKE '%%')", "matches every record"],
+    // A query that isn't one, or has something around it.
+    [" ", "MALFORMED_QUERY: the query is empty"], ['"SELECT Id FROM Account"', 'MALFORMED_QUERY: the query starts with "\\"SELECT Id FROM Account\\"", where SELECT belongs'], ["FIND {Acme} IN ALL FIELDS RETURNING Account(Id)", 'MALFORMED_QUERY: the query starts with "FIND {Acme}'],
+    ...["'SELECT Id FROM Account'", "```sql\nSELECT Id FROM Account\n```", "(SELECT Id FROM Account)", "-- all\nSELECT Id FROM Account", "FROM Account", ";", "UPDATE Account SET Name = 'x'"].map((q) => [q, "where SELECT belongs"] as const),
     // Names every JavaScript object has are no Salesforce name.
     ["SELECT constructor.name FROM Account", "does not model constructor.name"], ["SELECT __proto__.Id FROM Account", "does not model __proto__.Id"], ["SELECT Id, __proto__ FROM Account", "does not model the field __proto__"],
-    ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "does not model the value"],
+    ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "\"constructor\" is not in quotes"],
   ] as const) expect([soql, query(soql)]).toEqual([soql, expect.objectContaining({ status: "failed", error: expect.stringContaining(why) })]);
+});
+
+test("an object bound where an action takes one value fails the step, and says which input", () => {
+  const record = { Email: "ada@northwind.example" };
+  const odd = { toString: 1 };
+  for (const [key, values, input] of [
+    ["salesforce-lookup-via-soql", { soql_query: record }, "soql_query"], ["salesforce-lookup-via-soql", { soql_query: odd }, "soql_query"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": odd }, "dynamicFields|Email"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": [record] }, "dynamicFields|Email"],
+    ["create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": odd }, "object_fields|OwnerId"], ["update-object", { object_type: "Task", recordId: odd, "object_fields|Subject": "Call" }, "recordId"],
+    ["hubspot-find-owner", { email: odd }, "email"], ["hubspot-lookup-object", { objectTypeId: "0-2", "fields|domain": odd }, "fields|domain"], ["hubspot-create-object", { objectTypeId: "0-27", "fields|hs_task_subject": "Call", "fields|hubspot_owner_id": odd }, "fields|hubspot_owner_id"],
+    ["slack-lookup-user-by-email", { email: odd }, "email"], ["slack-send-message-to-dm", { recipientType: "email", recipient: odd, summary: "hi" }, "recipient"], ["slack-send-message-to-dm", { recipientType: "email", recipient: "riley.novak@demo.example", summary: odd }, "summary"],
+  ] as const) expect([key, input, one(key, values)]).toEqual([key, input, expect.objectContaining({ status: "failed", error: expect.stringContaining(`${input} is given `) })]);
+  // A written field that isn't an ID may hold anything.
+  expect(one("create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": OWNER_ID, "object_fields|Description": record }).status).toBe("completed");
 });
 
 test("a write that would go wrong in the real tool fails here, by name", () => {

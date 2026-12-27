@@ -22,18 +22,37 @@ const fieldIds = new Map(wanted.map((f) => {
   if (!id) throw new Error(`No signed setup id for companies:${f.name}`);
   return [f.name, id] as const;
 }));
+const ref = (expression: string) => ({ type: "reference", expression });
+const lit = (value: unknown) => ({ type: "static", value });
+const tool = (actionKey: string, inputMappingConfig: Record<string, unknown>) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
+const WRITE = "Write to Audiences: ";
+const ledgerWrite = (outcome: string) => {
+  const values = new Map([
+    [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(`${play.id}:${outcome}`)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
+    ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
+  ]);
+  return tool("upsert-audiences-record", {
+    entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
+    "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
+    ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
+  });
+};
 const state = JSON.parse(readFileSync("state.json", "utf8"));
 if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json"))) {
   const { workflowId, nodes } = JSON.parse(readFileSync("build.json", "utf8"));
   const description = state.goLive === "applying" ? "Go-live read-back fixture" : `Revised after ${state.gateFeedback.at}`;
   gw("workflows", "nodes", "update", workflowId, nodes[0].id, "--input", JSON.stringify({ description }));
   gw("workflows", "nodes", "get", workflowId, nodes[0].id);
+  // A draft Clay won't publish, such as one an older Greenware built: its Audiences writes get the mapping Clay takes now.
+  if (!JSON.parse(gwClayCall(["workflows", "graph", "validate", workflowId]).stdout || "{}").valid) {
+    for (const n of nodes.filter((x: { name: string }) => x.name.startsWith(WRITE))) {
+      gw("workflows", "nodes", "update", workflowId, n.id, "--input", JSON.stringify({ tools: ledgerWrite(n.name.slice(WRITE.length)) }));
+      gw("workflows", "nodes", "get", workflowId, n.id);
+    }
+  }
   process.exit(0);
 }
 const file = (name: string, v: unknown) => (writeFileSync(`build/${name}.json`, JSON.stringify(v)), `build/${name}.json`);
-const ref = (expression: string) => ({ type: "reference", expression });
-const lit = (value: unknown) => ({ type: "static", value });
-const tool = (actionKey: string, inputMappingConfig: Record<string, unknown>) => [{ toolType: "clay_action", actionKey, actionPackageId: "pkg_clay", inputMappingConfig }];
 // Read each action's real inputs first, as the build prompt requires.
 for (const key of ["find-similar-companies", "find-people", "upsert-audiences-record"]) gw("workflows", "actions", "schema", "pkg_clay", key);
 gw("functions", "get", "function:t_suppress");
@@ -45,12 +64,16 @@ const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger"
   domain: { type: "string" }, run_mode: { type: "string" }, run_id: { type: "string" }, processed_at: { type: "string" },
 } } }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
-const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
-const sup = node("suppress", { nodeType: "tool", name: "Suppression check", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: sim }] });
+// The draft holds the run mode at a fixed "test", because a value a row brings holds nothing off (draft-reach.ts). A
+// signal play is tested on events nobody observed, so it also checks suppression with a step that is known to only read.
+const signal = planned.type === "audience_signal";
+const settings = node("settings", { nodeType: "merge", name: "Play settings", mergeInputMappingConfig: { run_mode: { type: "coalesce", candidates: [lit("test")] } }, incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
+const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: settings }] });
+const sup = signal ? node("suppress", { nodeType: "tool", name: "Suppression check", tools: tool("lookup-audiences-record", { entity_type: lit("companies"), domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: sim }] }) : node("suppress", { nodeType: "tool", name: "Suppression check", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: ref("{{domain}}") } }], incomingEdges: [{ sourceNode: sim }] });
 const fit = node("fit", { nodeType: "conditional", name: "Hard ICP filters + fit >= 70", conditionalMode: "rules", incomingEdges: [{ sourceNode: sup }] });
 const ppl = node("people", { nodeType: "tool", name: "Find people by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "fit" }] });
 const inputs = { type: "object", properties: Object.fromEntries(["domain", "run_mode", "run_id", "processed_at"].map((name) =>
-  [name, { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: `$.${name}` }])) };
+  [name, { type: "string", sourceNodeId: name === "run_mode" ? settings : trig.workflowNodeId, sourcePath: `$.${name}` }])) };
 const terminals: Array<{ id: string; name: string; nodeType: string }> = [];
 for (const [key, outcome, edge] of [
   ["reject", "skipped:below_fit", { sourceNode: fit, isDefaultRoute: true }],
@@ -67,16 +90,8 @@ for (const [key, outcome, edge] of [
       ] } }] }, incomingEdges: [edge],
     });
     terminals.push({ id: guard, name, nodeType: "conditional" });
-    const values = new Map([
-      [playStatusField(play.id), lit(outcome)], ["[GREENWARE] Play", lit(play.id)], ["[GREENWARE] Play Status", lit(status)], ["[GREENWARE] Play Mode", ref("{{run_mode}}")],
-      ["[GREENWARE] Play At", ref("{{processed_at}}")], ["[GREENWARE] Play Receipt", ref("{{run_id}}")],
-    ]);
-    const write = "Write to Audiences: " + outcome;
-    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: tool("upsert-audiences-record", {
-      entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"),
-      "recordFields|selectedRecordFields": lit([...fieldIds.values()]),
-      ...Object.fromEntries([...fieldIds].map(([field, id]) => [`recordFields|${id}`, values.get(field)])),
-    }), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
+    const write = WRITE + outcome;
+    const id = node(key, { nodeType: "tool", name: write, inputSchema: inputs, tools: ledgerWrite(outcome), incomingEdges: [{ sourceNode: guard, ruleId: "live" }] });
     terminals.push({ id, name: write, nodeType: "tool" });
     outputEdges = [{ sourceNode: guard, isDefaultRoute: true }, { sourceNode: id }];
   }
@@ -108,6 +123,7 @@ writeFileSync(
       ],
       claims: ["A1", "A3", "A4"],
       planDeltas: [
+        { kind: "node-added", node: "Play settings", reason: "holds the run mode at a fixed test value, so a test run writes nothing" },
         { kind: "node-dropped", node: "Hard ICP filters", reason: "merged with the fit threshold into one rules conditional, so the firmographic test runs once" },
         { kind: "node-dropped", node: "Code: fit score", reason: "the rules conditional computes the fit score directly; a separate code node reimplemented the same formula" },
         { kind: "node-dropped", node: "Fit >= 70", reason: "merged into `Hard ICP filters + fit >= 70` so one conditional routes both rejections" },

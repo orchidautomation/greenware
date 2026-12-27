@@ -121,6 +121,18 @@ test("a play another live process runs is busy: exit 4, with the lease in the --
   expect(json(gw("show", ref, "--json").out).next).toMatchObject({ action: "wait", command: `gw wait ${ref}` });
 }, 30_000);
 
+test("a run whose process isn't known is never pid 0 in --json: `kill 0` would signal the caller's own process group", () => {
+  const ref = queued();
+  mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
+  writeFileSync(join(root, ".greenware", "locks", "acme--p-01.lock"), '{"pid":'); // cut short: it names nobody
+  const busy = gw("run", ref, "--json");
+  expect(busy.code).toBe(4);
+  expect(json(busy.out).error).toMatchObject({ code: "play_busy", lease: { pid: null } });
+  const shown = gw("show", ref, "--json");
+  expect(json(shown.out).run).toMatchObject({ state: "live", pid: null });
+  for (const said of [busy.out, shown.out, gw("run", ref).err, gw("show", ref).out, gw("status").out]) expect(said).not.toMatch(/"pid":0|pid (?:0|null)\b/);
+}, 30_000);
+
 test("status --json is a compact array with next steps; --full keeps the full play states", () => {
   const ref = queued();
   expect(gw("run", ref).code).toBe(0);
@@ -208,7 +220,7 @@ test("answer says what's still open, and the gate's next step is the user's deci
   expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], words: { answer: "AEs in Salesforce" }, to: { stage: "gate_a", status: "gate" } });
   // Q2 was answered in the person's own words, so Clarify's second round follows up on it first.
   expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["clarify", "research", "spec", "plan"]);
-  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A --waive-gold "<the user's reason>"`, needsHuman: true });
+  expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A`, needsHuman: true, gate: { asks: [], accepts: [{ kind: "gold" }] } });
   expect(r.next.reason).toContain("Gate A is the user's decision");
   expect(r.next.review).toContain("plan.md");
   expect(JSON.stringify(r)).not.toContain("--defaults");

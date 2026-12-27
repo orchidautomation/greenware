@@ -114,7 +114,7 @@ For Greenware clients, route workflows, segments, searches, signals, routines, a
 | A skill seems missing after install | Installed isn't loaded | Restart Claude Code or run `/reload-plugins` |
 | Claude asks you to confirm `gw approve` | Working as intended: gate commands always ask | Confirm, or say no |
 | Claude won't approve from the status skill | Working as intended: its steps never run a gate command | `/greenware-gates` |
-| A Bash call timed out and the play still says `running` | The run was interrupted; nothing is driving it | "get it moving" (`greenware-unblock`): `gw retry <client>/<play>` recovers it |
+| A Bash call timed out and the play still says `running` | The run was interrupted; nothing is driving it now. The next `gw run`, or an open board, goes on with it once, within 24 hours | "get it moving" (`greenware-unblock`): `gw retry <client>/<play>` does it at once |
 | "--accept needs a terminal" from `gw blueprint promote` | Working as intended: a person reads a blueprint draft before it is saved | Run the command it prints in your own terminal |
 | A twin play goes `manual` at Plan ("contract.json needs an assertion tagged std:…") | A standard has golden records, and the scripted sample contract has no `std:` assertion to run them | On the scripted twin, leave out `--golden`; the sample plan maps standards without golden records |
 | The sign-in link never appears | `gw client login` is waiting in the background | Ask Claude to read its output again; it re-runs the login if it failed |

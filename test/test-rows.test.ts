@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { casesCoverSignal, generatedRows, guardPersonRows, isReservedHost, personRowFiles, realAddress, testCaseErrors, writeTestRows, writtenByGreenware } from "../src/core/test-rows.ts";
+import { generatedRows, guardPersonRows, isReservedHost, personRowFiles, realAddress, testCaseErrors, writeTestRows, writtenByGreenware } from "../src/core/test-rows.ts";
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -87,13 +87,6 @@ test("Greenware's rows are recognised in a dataset whatever origin Clay shows; a
     { id: "r2", inputs: { email: "dana@acme.com", employees: 50 } },
     { id: "r3" },
   ])]).toEqual(["r1"]);
-});
-
-test("cases on a signal trigger give Verify its events; an old plan without cases doesn't", () => {
-  const triggers = [{ name: "moves", type: "audience_signal" }];
-  expect(casesCoverSignal(play({ triggers, testCases: [lead] }))).toBe(true);
-  expect(casesCoverSignal(play({ triggers }))).toBe(false);
-  expect(casesCoverSignal(play({ testCases: [lead] }))).toBe(false);
 });
 
 test("reserved names only", () => {

@@ -33,9 +33,9 @@ Without the installer (skills only):
 
 `allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). **The list holds until your next message.** After you reply, Claude Code asks about these commands again, `gw show` included, unless the skill is started again. To stop that for the ones that only read, allow `Bash(gw show *)`, `Bash(gw status *)` and `Bash(gw wait *)` in your own settings. No skill pre-approves a gate command, `gw answer`, `gw retry`, `gw client login` or `gw client suppression`, so Claude Code asks you before each one. If Clay signs in to a workspace that doesn't look like the client's, Claude stops and gives you the `gw client login <id>` command to run in your own terminal and answer yourself: `--yes` is refused without a terminal, so it can't confirm for you.
 
-With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, `gw retry <client>/<play>` recovers it. See [the CLI reference](/reference/cli#long-runs-detach-and-wait). To run plays with nobody at the keyboard (cron, CI), see [Headless in cron and CI](/cookbook/headless-cron-and-ci).
+With the headless runner, a play-moving command (`gw idea`, the last `gw answer`, a gate decision, `gw retry`) runs stages for minutes, longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and report where it landed. If a run was interrupted, the next `gw run` goes on with it ([once, within 24 hours](/guides/running-plays#when-the-run-itself-died)); `gw retry <client>/<play>` does it at once. See [the CLI reference](/reference/cli#long-runs-detach-and-wait). To run plays with nobody at the keyboard (cron, CI), see [Headless in cron and CI](/cookbook/headless-cron-and-ci).
 
-To try the skills without a Clay account, ask for the demo ("show me Greenware without Clay"). Or point Claude Code at a twin factory: the scripted twin runs one fixed sample play, on a bare client added with `--workspace-id ws_demo` or on one you onboard there first (research proposes the five core standards, and the sample plan maps them once you accept). The `greenware-guide` skill has the exact commands.
+To try the skills without a Clay account, ask for the demo ("show me Greenware without Clay"). Or point Claude Code at a twin factory: the scripted twin runs one fixed sample play, on a bare client added with `--workspace-id ws_demo` or on one you onboard there first (research proposes the five core standards, and the sample plan maps them once you approve its sheet). The `greenware-guide` skill has the exact commands.
 
 ## From an idea to a published play
 
@@ -70,7 +70,7 @@ What you can count on:
 - **It waits without you.** A play works for minutes to an hour between stops. Claude waits in the background and comes back when the play needs you or is finished. Close the session if you like: the play goes on, and "where did we get to with the lookalikes?" picks it up in a new one.
 - **You hear the same things before each decision:** what can't be taken back once it's live, anything you asked for that this version won't do, gw's warnings, what a yes does, the cost with measured and estimated apart, what is a guess, what wasn't confirmed, and a recommendation.
 - **Only you approve.** A yes counts when it answers that decision, for the version you were shown. "Looks good" about one part, a yes to something else, silence, or "approve whatever comes up" said beforehand doesn't. Claude passes your words on as you typed them, and `gw` decides whether they are a yes.
-- **Open decisions are asked by number.** When the plan leaves some to you, a yes alone doesn't settle them. "All as recommended" does, and Claude still needs your yes to the build. It works except where the recommendation is to wait, to say no or on a condition: answer that one in your own words, and Claude gives you a line that works, such as `1 as recommended; 2: don't send a company to anyone while it has no owner`.
+- **Open decisions are asked by number.** When the plan leaves some to you, a yes alone doesn't settle them. Answer with an option's name, "all as recommended" or your own words, and say yes to the build. When an answer could mean something else, such as your own words or a recommendation to hold something back, Claude reads you what would be built and asks whether that is what you mean.
 - **A reason is asked for once.** If you built without past wins to test against and said why, Claude shows you that reason again before publishing, and your yes covers it.
 - **"Not that audience" is enough** to send a plan back. Your words go with it, and Claude shows you what changed.
 - **One fix, then a plain answer.** When something stops, Claude tries the fix `gw` calls safe, once. If that doesn't do it, you get one paragraph: what stopped, what it means and what it needs.
@@ -81,7 +81,7 @@ Claude Code still asks you to allow each `gw answer`, `gw approve`, `gw reject`,
 
 ## What it looks like
 
-- **Setup:** Claude runs `gw doctor`, offers the one-minute demo, asks where the factory should live, and offers to keep it in a private GitHub repo. For the first client it starts `gw client login` in the background and hands you the Clay sign-in link and code, runs research (5–10 minutes) and summarizes the brief, then reads the proposed standards to you one line each and asks before accepting them.
+- **Setup:** Claude runs `gw doctor`, offers the one-minute demo, asks where the factory should live, and offers to keep it in a private GitHub repo. For the first client it starts `gw client login` in the background and hands you the Clay sign-in link and code, runs research (5–10 minutes) and summarizes the brief, then shows you the client sheet, takes your corrections and approves it only when you say so.
 - **Several asks at once:** each becomes its own play, in your words, and Claude says which question belongs to which.
 - **An idea you've had before:** if the factory has an `index/` folder with a page for each play, Claude reads that client's pages first, and nothing outside the factory. When a play does much the same, it says which one and whether it is live, and asks whether you want a new play or a change to that one.
 - **A change to a live play:** "can it do the UK as well?" starts a new play. The live one keeps running as it is until the new one is ready and you switch over.
@@ -130,9 +130,5 @@ Greenware: 2 plays are waiting for you, the longest for 3 days. To see them: gw 
 It reads the factory the session is in, or the one `gw` remembers. It says nothing when no play waits, inside stage agent sessions, or when `gw` can't read the factory. It makes no request, and a session never fails on it. See also [notices](/guides/running-plays#notices-when-a-play-needs-you), which reach you without a session.
 
 ## Update notices
-
-:::note[New in v0.8.0]
-The update hook arrived in v0.8.0.
-:::
 
 The plugin also checks for updates at session start. When a newer Greenware release is out, Claude learns about it at the start of a session and offers to run `gw upgrade` for you. It stays silent when you're up to date, inside stage agent sessions, and with `GW_NO_UPDATE_CHECK=1`.

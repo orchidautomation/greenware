@@ -9,7 +9,7 @@ import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { DRAFT_FILE, draftBlueprint, findLeaks, promoteRefusal, REPORT_FILE, saveDraft, scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 const MAIN = resolve(import.meta.dir, "..", "src", "cli", "main.ts");
 const SHIPPED_LOOKALIKES = resolve(import.meta.dir, "..", "blueprints", "lookalikes");
@@ -46,7 +46,7 @@ async function toGateB(): Promise<PlayRef> {
 
 async function passedGateB(): Promise<PlayRef> {
   const ref = await toGateB();
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, ref, { runner: scripted });
   return ref;
 }
@@ -218,7 +218,7 @@ describe("what promote refuses", () => {
     expect(promoteRefusal(t.f, ref)).toBe("acme/lookalikes-01 hasn't passed Gate B; it is at gate_b (gate). Promote a play after Gate B is approved.");
     expect(() => draftBlueprint(t.f, ref)).toThrow(/hasn't passed Gate B/);
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     expect(promoteRefusal(t.f, ref)).toBeNull();
     appendFileSync(join(playDir(t.f, ref), "verification.md"), "\nedited after approval\n");
     expect(promoteRefusal(t.f, ref)).toMatch(/Gate B approval no longer covers its verified artifacts/);
@@ -262,7 +262,7 @@ describe("gw blueprint promote (the real CLI, no terminal)", () => {
     const refused = gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`);
     expect(refused.code).not.toBe(0);
     expect(refused.err).toContain("hasn't passed Gate B; it is at gate_b (gate)");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const r = gw(t.f.root, "blueprint", "promote", `${ref.client}/${ref.id}`, "--json");
     expect(r.code).toBe(0);
     const j = JSON.parse(r.out) as { id: string; saved: boolean; markdown: string; replacements: unknown[]; leaks: string[] };

@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
 import { costCapWarnings } from "../src/core/credits.ts";
@@ -11,11 +11,12 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
+import { spentRecordPath } from "../src/core/spent-record.ts";
 import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -74,6 +75,7 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   const ledger = ledgerPath(t.f, "acme");
   const lines = readFileSync(ledger, "utf8").split("\n");
   writeFileSync(ledger, lines.filter((l) => !l.includes('"phase":"metered"')).join("\n"));
+  rmSync(spentRecordPath(t.f, ref)); // the play's own copy still has what the runs cost
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
   expect(showJson(t.f, play).credits).toMatchObject({ measured: null, data: 7, action: 11, estimated: 18, atLeast: false });
   let text = flat(gw("show", "acme/gates").out);
@@ -112,7 +114,7 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
   writeFileSync(contract, saved);
 
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
   await advance(t.f, ref, { runner: scripted });
   expect(flat(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8"))).toContain(line);
 }, 60_000);
@@ -256,7 +258,8 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
   await advance(t.f, ref, { runner: scripted });
-  answerQuestion(t.f, ref, "Q1", `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`);
+  const theirs = `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`;
+  answerQuestion(t.f, ref, "Q1", theirs);
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
   const dir = playDir(t.f, ref);
@@ -265,11 +268,14 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: long }));
   expect(missingWarnings(ref, "A")).toEqual([]);
   const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
-  expect(summary.join("\n")).not.toContain("and the last word");
-  expect(warnings.find((w) => w.includes("field-budget exception"))).toEndWith("and the last word");
+  // A yes accepts the plan's own reason by itself, so it is on the gate's list instead of among the warnings, whole too.
+  t.f.config.maxNewFieldsPerPlay = 0;
+  expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain(long);
   const mine = warnings.filter((w) => w.startsWith("Q1 you: Only Canada"));
   expect(mine.length).toBeGreaterThan(0);
   // Whoever explains the answer sees what was asked; the terminal's line stays as it was.
+  expect(summary.join("\n")).not.toContain(theirs);
+  for (const w of mine) expect(w).toContain(theirs);
   for (const w of mine) expect(w).toContain("(asked: Which hard ICP filters must every lookalike pass (geography, headcount band)?)");
   expect(summary.join("\n")).not.toContain("(asked:");
 

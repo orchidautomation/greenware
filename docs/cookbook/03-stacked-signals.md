@@ -113,15 +113,17 @@ gw answer acme/heat-01 Q6 'SDR job post 2, new sales leader 3, funding 3, intent
 gw answer acme/heat-01 --defaults
 gw show acme/heat-01
 gw approve acme/heat-01 --gate A          # the signals are created paused; you resume them after Gate B
+gw show acme/heat-01                      # the Gate B review; the approval covers what you read here
 gw approve acme/heat-01 --gate B          # no client standards yet: add --ack-no-standards
 ```
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the two `gw client gold` lines and the `Q6` line (the recorded play asks only `Q1` and `Q2`), and approve the gates with these two lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the two `gw client gold` lines and the `Q6` line (the recorded play asks only `Q1` and `Q2`), and approve the gates with these lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
 gw approve acme/heat-01 --gate A --waive-gold 'practice run'
+gw show acme/heat-01
 gw approve acme/heat-01 --gate B --accept-unverified 'practice run' --ack-no-standards
 ```
 

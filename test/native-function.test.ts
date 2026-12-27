@@ -1,17 +1,21 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { gateReplan, replanLines } from "../src/core/gate-replan.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
+import { setStandard } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { tempFactory, type TempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");
@@ -87,16 +91,34 @@ test("Build target edits before Gate B approval cannot retarget the signed test 
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toHaveLength(3);
   writeFileSync(file(ref, "build.json"), JSON.stringify({ ...json(ref, "build.json"), functionGroupId: "wfg_other" }));
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   expect((await advance(t.f, ref, { runner })).status).toBe("blocked");
   expect(ledger().some((e) => e.args.includes("publish-as-function"))).toBe(false);
 });
+
+test("standards that changed since Gate A send a function at Gate B back to Gate A, with a command that works", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  setStandard(t.f, "acme", { key: "icp.company.default", rule: "Companies with 50–500 employees.", by: "dana" });
+  const replan = gateReplan(t.f, loadPlay(t.f, ref))!;
+  const { command, checks } = replan;
+  // The board and the popup don't offer their reject key, which only goes back to Build.
+  expect(replanLines(loadPlay(t.f, ref), replan, "Press x").join("\n")).toEndWith(command);
+  expect(replanLines(loadPlay(t.f, ref), replan, "Press x").join("\n")).not.toContain("Press x");
+  expect(checks[0]).toContain("the client's standards changed since Gate A was approved (icp.company.default)");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" })).toThrow(command);
+  Bun.spawnSync(["sh", "-c", command.replaceAll("gw ", `bun ${join(import.meta.dir, "..", "src", "cli", "main.ts")} `)], { cwd: t.f.root, env: { ...process.env, HOME: t.f.root, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
+  // Both halves were taken: Gate A is open again and Spec writes the contract under the new standards.
+  expect(readEvents(t.f, ref).filter((e) => e.type === "gate.reopened").map((e) => e.data.gate)).toEqual(["A"]);
+  expect(loadPlay(t.f, ref).stage).toBe("spec");
+}, 30_000);
 
 test("a held conversion is read on retries; only the human decides it and the parent stays unpublished", async () => {
   t = tempFactory({ gold: true });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
   expect(held).toMatchObject({ stage: "publish", status: "blocked" });
@@ -118,21 +140,38 @@ test("a held conversion is read on retries; only the human decides it and the pa
   expect(ledger().some((e) => e.args[0] === "approvals" && e.args[1] === "approve")).toBe(false);
 });
 
-function fakeClay() {
-  const executable = join(t.f.root, "fake-clay");
-  const override = join(t.f.root, "responses.json");
-  writeFileSync(executable, `#!${process.execPath}
-import { ClayTwin } from ${JSON.stringify(join(import.meta.dir, "../src/clay/twin.ts"))};
+/**
+ * A `clay` that answers from the simulated workspace, or from responses.json beside it. gw starts it anew for every call
+ * (about 100 in the longest test), so it is one file built once: reading the twin's 180 source files took most of each start.
+ */
+let built: string | undefined;
+async function clayProgram(): Promise<string> {
+  if (built) return built;
+  const src = join(import.meta.dir, "..", "src");
+  const entry = join(t.f.root, "fake-clay.ts");
+  writeFileSync(entry, `import { ClayTwin } from ${JSON.stringify(join(src, "clay", "twin.ts"))};
+import { dirname, join } from "node:path";
+const root = dirname(process.argv[1]);
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log(${JSON.stringify(known.version)}); process.exit(0); }
-const responses = await Bun.file(${JSON.stringify(override)}).json();
+const responses = await Bun.file(join(root, "responses.json")).json();
 const key = Object.keys(responses).find((k) => args.join(" ").startsWith(k));
 if (key) { const r = responses[key]; console.log(JSON.stringify(r.out)); console.error(JSON.stringify(r.err)); process.exit(r.code || 0); }
 if (args[0] === "whoami") { console.log('{"workspace":{"id":"ws_demo"}}'); process.exit(0); }
-const r = new ClayTwin(${JSON.stringify(t.f.root)}).exec(args, process.cwd());
+const r = new ClayTwin(root).exec(args, process.cwd());
 if (!r) process.exit(80);
 process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.exitCode);
 `);
+  // The package's own files are found from where factory.ts is, which the one file no longer says.
+  const out = await Bun.build({ entrypoints: [entry], target: "bun", define: { "import.meta.url": JSON.stringify(pathToFileURL(join(src, "core", "factory.ts")).href) } });
+  rmSync(entry);
+  return (built = await out.outputs[0]!.text());
+}
+
+async function fakeClay() {
+  const executable = join(t.f.root, "fake-clay");
+  const override = join(t.f.root, "responses.json");
+  writeFileSync(executable, `#!${process.execPath}\n${await clayProgram()}`);
   chmodSync(executable, 0o700);
   process.env.GW_CLAY_BIN = executable;
   process.env.GW_CLAY = "live";
@@ -142,11 +181,11 @@ process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.e
 
 test("malformed success never creates a receipt or triggers a second conversion", async () => {
   t = tempFactory({ gold: true });
-  const respond = fakeClay();
+  const respond = await fakeClay();
   respond({ "workflows groups publish-as-function": { out: { ok: true } } });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("did not confirm");
   resetForRetry(t.f, ref);
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("will not resubmit");
@@ -156,7 +195,7 @@ test("malformed success never creates a receipt or triggers a second conversion"
 
 test("held bounded tests require the exact approved rows, completed member steps, and original snapshot; held publish rejects unrelated or ambiguous approvals", async () => {
   t = tempFactory({ gold: true });
-  const respond = fakeClay();
+  const respond = await fakeClay();
   respond({});
   const ref = await atBuild();
   expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
@@ -205,7 +244,7 @@ test("held bounded tests require the exact approved rows, completed member steps
   respond({ ["approvals get " + id]: { out: { ...request, result } } });
   expect((await advance(t.f, ref, { runner: reports })).stage).toBe("gate_b");
   expect(json(ref, "snapshot.json").functionTarget.tested.runIds).toEqual([startedRunId]);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
   const held = await advance(t.f, ref, { runner });
   const publishId = /approval (aar_[a-zA-Z0-9]+) is pending/.exec(held.statusMessage!)![1]!;
@@ -369,4 +408,96 @@ test("function-verify allows workflows nodes test and workflows code test on the
   };
   await runCurrentStage(t.f, ref, { runner: probe });
   expect(ran).toBe(true);
+}, 60_000);
+
+test("a function's Verify can't pass on a member real Clay would fail, by its rows or by its node test (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  // The first member no longer declares the input it reads, so its required output is empty.
+  const blind: Runner = { name: "blind member", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const o = { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin" as const, stage: "build" as const, play: ref };
+    const code = 'def handler(context):\n    return {"domain": (context.get_input("domain") or "").strip().lower() or None}';
+    expect(clayx(["workflows", "nodes", "update", b.workflowId, b.nodes[0].id, "--input", JSON.stringify({ code, inputSchema: null })], o)).toMatchObject({ exitCode: 0 });
+    expect(clayx(["workflows", "nodes", "get", b.workflowId, b.nodes[0].id], o).exitCode).toBe(0);
+    return built;
+  } };
+  expect((await runCurrentStage(t.f, ref, { runner: blind })).stage).toBe("verify");
+  const refused = await runCurrentStage(t.f, ref, { runner });
+  expect(refused.stage).toBe("verify");
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/only simulated Clay completed "Normalize domain"\. REAL CLAY WOULD FAIL THIS STEP/);
+
+  // Started by hand, node tests alone count its members as tested, and the graph check itself would pass.
+  startedByHand(ref);
+  const byNodeTest: Runner = { name: "node tests", async runStage(ctx) {
+    const done = await graphCheckVerify(ref, ["--mode", "full"]).runStage(ctx);
+    const b = json(ref, "build.json");
+    for (const n of b.nodes) expect(clayx(["workflows", "nodes", "test", b.workflowId, n.id, "--inputs", "{}"], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
+    return done;
+  } };
+  const again = await runCurrentStage(t.f, ref, { runner: byNodeTest });
+  expect(again.stage).toBe("verify");
+  expect(again.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: .*REAL CLAY WOULD FAIL THIS STEP/);
+}, 60_000);
+
+test("a function can't leave Build with a record's link on Salesforce's sign-in address (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  const links: Runner = { name: "sign-in links", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const code = 'def handler(context):\n    return {"domain": (context.get_input("crm") or "https://login.salesforce.com") + "/" + context.get_input("domain")}';
+    for (const args of [["update", b.workflowId, b.nodes[0].id, "--input", JSON.stringify({ code })], ["get", b.workflowId, b.nodes[0].id]]) expect(clayx(["workflows", "nodes", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "build", play: ref }).exitCode).toBe(0);
+    return built;
+  } };
+  const p = await runCurrentStage(t.f, ref, { runner: links });
+  expect(p.stage).toBe("build");
+  expect(p.attempts.at(-1)!.errors).toEqual([expect.stringMatching(/^"Normalize domain" makes a record's link on Salesforce's sign-in address/)]);
+}, 60_000);
+
+test("a function member whose latest node test failed isn't tested, though an earlier one passed (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  startedByHand(ref);
+  const tests = (...domains: unknown[]): Runner => ({ name: "node tests", async runStage() {
+    const b = json(ref, "build.json");
+    const call = (...args: string[]) => expect(clayx(["workflows", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
+    call("graph", "get", b.workflowId, "--mode", "full");
+    call("nodes", "test", b.workflowId, b.nodes[1].id, "--inputs", '{"domain":"acme.com"}');
+    for (const domain of domains) call("nodes", "test", b.workflowId, b.nodes[0].id, "--inputs", JSON.stringify({ domain }));
+    const verdict = { status: "passed", nodeId: b.nodes[0].id, evidence: "graph read-back" };
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: json(ref, "snapshot.json").snapshotId, realRecordsTested: 0, verdicts: [{ id: "A1", ...verdict }, { id: "A2", ...verdict }, { id: "A3", status: "unverified", evidence: "No holdout" }] }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } });
+  const refused = await runCurrentStage(t.f, ref, { runner: tests("acme.com", 5) });
+  expect(refused.stage).toBe("verify");
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: its latest node test on this draft failed/);
+  // The failed test is on the second page of the snapshot's runs.
+  const b = json(ref, "build.json");
+  const crowded: Runner = { name: "many tests", async runStage(ctx) {
+    const done = await tests("acme.com", 5).runStage(ctx);
+    // A hundred newer runs of the draft that never reach the member, written as simulated Clay keeps them.
+    const at = join(t.f.root, ".greenware/twin/state.json");
+    const state = JSON.parse(readFileSync(at, "utf8"));
+    const last = Object.values(state.runs as Record<string, { workflowId: string }>).filter((r) => r.workflowId === b.workflowId).at(-1)!;
+    for (let i = 0; i < 100; i++) state.runs[`wfr_later${i}`] = { ...last, id: `wfr_later${i}`, startedAt: new Date(Date.now() + i).toISOString() };
+    writeFileSync(at, JSON.stringify(state));
+    return done;
+  } };
+  expect((await runCurrentStage(t.f, ref, { runner: crowded })).attempts.at(-1)!.errors.join(" ")).toContain("its latest node test on this draft failed");
+  resetForRetry(t.f, ref);
+  // A run that can't be read may hold the failed test, so it is never taken for one that reached nothing.
+  const unreadable: Runner = { name: "unreadable run", async runStage(ctx) {
+    const done = await tests(5, "acme.com").runStage(ctx);
+    injectFault(t.f.root, { command: "workflows runs get", kind: "error", exitCode: 6, code: "not_found", message: "No run", times: 99 });
+    return done;
+  } };
+  const unread = await runCurrentStage(t.f, ref, { runner: unreadable });
+  expect(unread.stage).toBe("verify");
+  expect(unread.attempts.at(-1)!.errors.join(" ")).toMatch(/Cannot read run wfr_\w+: gw clay workflows runs get wfr_\w+ --nodes \(exit 6\)/);
+  clearFaults(t.f.root);
+  expect((await runCurrentStage(t.f, ref, { runner: tests(5, "acme.com") })).stage).toBe("gate_b");
 }, 60_000);

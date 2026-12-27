@@ -29,8 +29,9 @@ export const RECORD_SAMPLE_TRIGGERS: readonly string[] = ["audience_segment", "a
 export const RECORD_SAMPLE_REFUSAL = "Only audience triggers hold record test samples";
 
 /**
- * A signal trigger's test dataset has no source of its own: its rows are signal events a person supplies by value
- * (`gw test-data <play> add --signal-event <file>`), which Clay lists as `manual` (GitHub #196).
+ * A signal trigger's test dataset has no source of its own: its rows are signal events, which the
+ * engine makes (made-events.ts) or a person supplies (`gw test-data <play> add --signal-event <file>`). Clay lists both
+ * as `manual` (GitHub #196).
  */
 export const SIGNAL_EVENT_TRIGGER = "audience_signal";
 

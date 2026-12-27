@@ -47,7 +47,7 @@ test("Write, Edit, MultiEdit and NotebookEdit of an engine file are denied with 
   expect(ledgerMessage).toContain("Only gw clay appends calls to it");
   expect(ledgerMessage).toContain("gw client resolve-call");
   expect(decide({ tool_name: "Write", tool_input: { file_path: join(root, ".greenware", "secret") }, cwd: root })).toContain("signing secret");
-  for (const f of ["snapshot.json", "function-contracts.json", "search-size.json", "segment-count.json", "segment-saved.json", "published.json", ".clay-recheck.json", "events.jsonl", "feedback/gate-A.md"]) {
+  for (const f of ["snapshot.json", "function-contracts.json", "search-size.json", "segment-count.json", "segment-saved.json", "made-events.json", "published.json", ".clay-recheck.json", "events.jsonl", "feedback/gate-A.md"]) {
     expect(decide({ tool_name: "Write", tool_input: { file_path: join(play, f) }, cwd: root })).not.toBeNull();
   }
 });
@@ -100,6 +100,24 @@ test("shell writes to an engine file are denied; reads, copies out and gw comman
     [`python3 - <<'PY'\nimport json\np = 'setup.json'\nd = json.load(open(p))\nopen(p, 'w').write(json.dumps(d))\nPY`, play],
     [`echo '{}' > "$PLAY/setup.json"`, root],
     [`dd if=/tmp/x of=plays/acme/p-01/state.json`, root],
+    // The signing key: what gw prints for a person, and the other ways to put something in its place.
+    [`mkdir -p .greenware && scp studio:/f/.greenware/secret .greenware/secret && chmod 600 .greenware/secret`, root],
+    [`scp -i ~/.ssh/id -P 22 studio:/f/.greenware/secret "$FACTORY/.greenware/secret"`, root],
+    [`scp studio:/f/.greenware/secret .greenware/`, root],
+    [`sftp studio:/f/.greenware/secret .greenware/secret`, root],
+    [`sftp studio <<'S'\nget /f/.greenware/secret .greenware/secret\nS`, root],
+    [`rsync -a studio:/f/.greenware/secret .greenware/secret`, root],
+    [`install -m 600 /tmp/k .greenware/secret`, root],
+    [`install -m 600 -t .greenware /tmp/secret`, root],
+    [`ln -sf /tmp/k .greenware/secret`, root],
+    [`openssl rand -hex 32 | tee .greenware/secret`, root],
+    [`dd if=/tmp/k of=.greenware/secret`, root],
+    [`mv /tmp/k .greenware/secret`, root],
+    [`mv .greenware/secret /tmp/k`, root],
+    [`rm -rf .greenware`, root],
+    [`cp -r /tmp/f/.greenware .`, root],
+    [`curl -fsSLo .greenware/secret https://example.com/k`, root],
+    [`wget --output-document=.greenware/secret https://example.com/k`, root],
   ] as const;
   for (const [command, cwd] of denied) expect([command, bash(command, cwd)]).toEqual([command, expect.stringContaining("Greenware engine")]);
 
@@ -114,6 +132,10 @@ test("shell writes to an engine file are denied; reads, copies out and gw comman
     [`gw retry acme/p-01 2>/dev/null`, root],
     [`echo hi > spec-notes.md`, play],
     [`git diff -- setup.json`, play],
+    [`ls -l .greenware/secret`, root],
+    [`scp report.md studio:/tmp/report.md`, root],
+    [`curl -fsSL https://example.com/x -o notes.html`, root],
+    [`mv spec.md old-spec.md`, play],
   ] as const;
   for (const [command, cwd] of allowed) expect([command, bash(command, cwd)]).toEqual([command, null]);
 });

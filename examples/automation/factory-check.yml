@@ -54,5 +54,8 @@ jobs:
           gw idea smoke 'lookalikes off last 45 days of closed-won, routed to AEs' --id smoke-01
           gw answer smoke/smoke-01 --defaults
           gw approve smoke/smoke-01 --gate A --waive-gold 'CI smoke run has no holdouts'
+          # Gate B approves only a review that was shown, so print it first. This play is simulated and reaches nobody.
+          # For a real play a person reads the review and approves it: never script that.
+          gw show smoke/smoke-01
           gw approve smoke/smoke-01 --gate B --accept-unverified 'CI smoke run has no holdouts' --ack-no-standards
           gw status --json | jq -e '.[] | select(.id == "smoke-01") | .status == "done"'

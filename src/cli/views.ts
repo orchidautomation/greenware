@@ -8,18 +8,20 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
-import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
+import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
-import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
+import { boundTo, type Next, nextStep, showFirst } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
-import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
@@ -49,15 +51,15 @@ export function playExitCode(f: Factory, play: PlayState, run?: RunInspection): 
 }
 
 /** The run, as JSON: who runs it and since when (live), or why nobody does (stale). */
-export function runJson(play: PlayState, r: RunInspection): { state: RunInspection["state"]; pid?: number; host?: string; since?: string; reason: string } {
+export function runJson(play: PlayState, r: RunInspection): { state: RunInspection["state"]; pid?: number | null; host?: string; since?: string; reason: string } {
   const since = r.lease?.startedAt ?? openAttempt(play)?.startedAt;
-  return { state: r.state, ...(r.state === "live" && r.lease ? { pid: r.lease.pid, host: r.lease.host } : {}), ...(since && r.state !== "idle" ? { since } : {}), reason: r.reason };
+  return { state: r.state, ...(r.state === "live" && r.lease ? { pid: knownPid(r.lease.pid), host: r.lease.host } : {}), ...(since && r.state !== "idle" ? { since } : {}), reason: r.reason };
 }
 
 /** The text lines for a play's run state (only when something runs it, or should). */
 export function runLines(play: PlayState, r: RunInspection): string[] {
   const ref = refString(play);
-  if (r.state === "live" && r.lease) return [`run: live · pid ${r.lease.pid} on ${r.lease.host} since ${r.lease.startedAt} (heartbeat ${r.lease.heartbeatAt})`];
+  if (r.state === "live" && r.lease) return [`run: live · ${holderName(r.lease)} since ${r.lease.startedAt} (heartbeat ${r.lease.heartbeatAt})`];
   if (r.state === "stale") return [`run: interrupted · ${r.reason} (gw retry ${ref} recovers it)`];
   return [];
 }
@@ -87,12 +89,21 @@ function credits(f: Factory, play: PlayState) {
   };
 }
 
+/** The one next step of a damaged play, whatever its stage: nothing else can be offered on it. */
+export const repairStep = (d: PlayDamage): Next => ({ action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` });
+
+/** A play's next step, or the repair when a file of it or of its client can't be read. */
+export function soundStep(f: Factory, play: PlayState, run?: RunInspection): Next {
+  const damage = playDamage(f, play);
+  return damage ? repairStep(damage) : nextStep(f, play, run);
+}
+
 /**
  * A damaged play as a `gw status --json` item: the usual keys with what is still known (`status` is "damaged" when
  * state.json itself can't be read), plus `damaged` with the file and what is wrong.
  */
 export function damagedStatusItem(d: PlayDamage, play?: PlayState) {
-  const next: Next = { action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` };
+  const next = repairStep(d);
   return { ref: d.ref, client: d.client, id: d.id, stage: play?.stage ?? null, status: play?.status ?? ("damaged" as const), statusMessage: play?.statusMessage ?? null, updatedAt: play?.updatedAt ?? null, credits: null, damaged: { file: d.file, problem: d.problem }, next };
 }
 
@@ -160,19 +171,21 @@ export function showJson(f: Factory, play: PlayState) {
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
   let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let now: ReturnType<typeof gateReview> = null;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
+    now = gateReview(f, play, gate);
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
-      hash: recordGatePreview(f, play, gate),
+      hash: now?.hash ?? null,
       creditWarning: gateCreditWarning(f, play, gate),
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
-      summary: gateReviewLines(f, play, gate).map((l) => l.text),
-      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
-      ...(gate === "B" ? { report: gateBReport(f, play) } : {}),
+      summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
+      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
+      ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       replan: replanJson(f, play),
     };
   }
@@ -186,7 +199,7 @@ export function showJson(f: Factory, play: PlayState) {
     idea: play.idea,
     blueprint: play.blueprint,
     dir,
-    reading: loadReading(f, play),
+    reading: currentReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(play, x.id) })),
@@ -200,13 +213,13 @@ export function showJson(f: Factory, play: PlayState) {
     credits: credits(f, play),
     interruptedClayCalls: interruptedClayCalls(f, play).map(({ callId, ts, stage, args, class: cls }) => ({ callId, ts, stage, args, class: cls })),
     buildLoops: play.buildLoops,
-    next: nextStep(f, play, r),
+    next: boundTo(nextStep(f, play, r), now?.hash),
   };
 }
 
 /** This play's Clay calls that started and never answered (ORCHID-239): Clay may have done the work and spent credits. */
 export function interruptedClayCalls(f: Factory, play: PlayState): LedgerStart[] {
-  return readLedger(f, play.client).interrupted.filter((s) => s.play === refString(play));
+  return readLedger(f, play.client, undefined, lostLines(f, play)).interrupted.filter((s) => s.play === refString(play));
 }
 
 /** The warning `gw show` prints for them, or null. */
@@ -222,7 +235,7 @@ export function questionsJson(f: Factory, play: PlayState) {
   const q = loadQuestions(f, play);
   return {
     ref: refString(play),
-    reading: loadReading(f, play),
+    reading: currentReading(f, play),
     open: openQuestions(q).map((x) => x.id),
     questions: (q?.questions ?? []).map((x) => ({
       id: x.id,
@@ -235,7 +248,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: nextStep(f, play),
+    next: soundStep(f, play),
   };
 }
 
@@ -343,8 +356,11 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
   }
 }
 
+/** What a view says of a play whose process is gone, instead of "is running". */
+export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
+
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: RunInspection): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
   const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
@@ -367,9 +383,11 @@ const DECIDE: ReadonlySet<string> = new Set(["approve_gate", "reject_gate", "rul
 
 /**
  * The step a person takes, as a command and a short hint, or null when nothing is left to run. `board`
- * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command.
+ * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command, but an approval only
+ * with the hash of what was shown; `review` is under the review itself, where every command stands.
  */
-export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "show"): { command: string; hint?: string } | null {
+export function humanNext(play: PlayState, step: Next, view: "board" | "show" | "review" = "show"): { command: string; hint?: string } | null {
+  const n = view === "review" ? step : showFirst(step);
   if (!n.command) return null;
   const ref = refString(play);
   // Never the bare gw run: a person says which client first, and gw show has both commands.
@@ -400,7 +418,7 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: RunInspection): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
   const ref = refString(play);
   const s = statusSummary(play, replan);
   const title = stageDef(play.stage, play.deliverable).title;

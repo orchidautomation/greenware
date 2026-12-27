@@ -7,10 +7,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { correctReading, decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions, markShown, questionPrint, QuestionChanged, questionsPath } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { gatesPopup } from "../src/herdr/interactive.ts";
+import { cutShort, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -232,4 +233,50 @@ test("a correction that makes the play a saved segment, which asks nothing, leav
     expect(said).toContain("gate_a");
     expect(said).not.toContain("being read again");
   }
+});
+
+test("a rejection to read the idea again that was cut short leaves the gate as it was: its questions still take an answer", async () => {
+  const ref = await asked();
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  const { play } = await cutShort(t.f, ref, () => decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: "It should email people, not make tasks" }));
+  expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+  for (const gone of [false, true]) {
+    if (gone) rmSync(shownFile(ref), { force: true });
+    expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("gw reject acme/m --gate A --to research");
+  }
+  markShown(t.f, ref, all(ref));
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: US only" });
+  expect(question(ref, "Q1").answer).toBe("US only");
+});
+
+test("the gates popup shows the assumed answers, so a rejection there can change one after the idea was read again", async () => {
+  const ref = await reread();
+  markShown(t.f, ref, all(ref));
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  rmSync(shownFile(ref));
+  const reject = () => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: globex.com" });
+  expect(reject).toThrow("which you haven't been shown yet");
+  const log = console.log;
+  console.log = () => {};
+  try {
+    await gatesPopup(t.f, { asker: { question: async () => null, close() {} } });
+  } finally {
+    console.log = log;
+  }
+  reject();
+  expect(question(ref, "Q1").answer).toBe("globex.com");
+});
+
+test("while a new reading waits for Clay or a model by itself, nobody is told to retry it", async () => {
+  const ref = await asked();
+  correctReading(t.f, ref, "It should email people, not make tasks");
+  const at = new Date().toISOString();
+  const wait = { source: "model" as const, stage: "decompose" as const, since: at, until: new Date(Date.now() + 60_000).toISOString(), tries: 1, waitedMs: 60_000, runs: 1, checks: 0 };
+  const play = loadPlay(t.f, ref);
+  savePlay(t.f, { ...play, status: "blocked", wait: { ...play.wait, ...wait, kind: "login" } as never });
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("Sign in first (claude auth login). Wait until they are asked");
+  savePlay(t.f, { ...play, status: "ready", wait: { ...play.wait, ...wait, kind: "server" } as never });
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("Run it on (gw run acme/m --detach)");
 });

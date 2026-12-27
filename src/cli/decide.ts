@@ -5,11 +5,15 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
+import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { type Next, nextStep, showFirst } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { ListChanged } from "../core/setup.ts";
+import { flagWords, GO_ON, type TypedFlag } from "../core/typed-flags.ts";
+import { commandOf } from "./args.ts";
 import { docsFor } from "./docs-links.ts";
 import type { Io } from "./drive.ts";
 import { forReader } from "./next-words.ts";
@@ -83,7 +87,7 @@ export function whereLine(play: PlayState, n?: Next, width = termWidth()): strin
  * whole on its own line, still pasteable. With no command (a finished play) it points at `gw show`.
  */
 export function nextFor(play: PlayState, step: Next, width = termWidth()): string {
-  const n = forReader(step);
+  const n = forReader(showFirst(step));
   if (!n.command) return nextLine(`gw show ${refString(play)}`);
   const alts = (n.alternatives ?? []).filter((a) => a.command);
   const head = `${n.reason} → ${n.command}`;
@@ -136,19 +140,26 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
 }
 
 /** The lines after the `✓` line: where the play is now, any secondary detail (dimmed), and `next:`. */
-export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: number; log: string }; width?: number } = {}): string[] {
+export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: number | null; log: string }; width?: number } = {}): string[] {
   const width = opts.width ?? termWidth();
   if (opts.detached) {
-    return [`${refString(play)} is running in the background ${dim(`(pid ${opts.detached.pid})`)}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
+    return [`${refString(play)} is running in the background${opts.detached.pid ? ` ${dim(`(pid ${opts.detached.pid})`)}` : ""}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
   }
   return [whereLine(play, n, width), ...detailLines(play, width), nextFor(play, n, width)];
 }
 
+/** A step's command with how the refused one was to go on (`--no-run`), where it takes that: pasted, it holds back the same. */
+function goingOn(command: string, typed: readonly TypedFlag[]): string {
+  const last = command.split(" && ").at(-1)!;
+  const takes = last.startsWith("gw ") ? commandOf(last.slice(3).split(" "))?.spec.boolean : undefined;
+  return `${command}${flagWords(typed.filter(([name]) => (GO_ON as readonly string[]).includes(name) && takes?.includes(name)))}`;
+}
+
 /**
  * A refusal from the engine, for a person: the one `gw:` line on stderr (unchanged, so scripts and `--json`
- * see what they always did) and `next:` on stdout, from where the play actually is. Anything else is rethrown.
+ * see what they always did) and `next:` on stdout, from where the play actually is, going on as `typed` says. Anything else is rethrown.
  */
-export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunInspection): number {
+export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, typed: readonly TypedFlag[] = [], run?: RunInspection): number {
   if (io.json || !(e instanceof FactoryError) || (e as { code?: unknown }).code !== undefined) throw e;
   let play: PlayState;
   try {
@@ -159,13 +170,21 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunI
   // The refusal is the answer; a next step that can't be worked out (the artifact the refusal names is unreadable) points at gw show.
   let next: string;
   try {
-    next = nextFor(play, nextStep(f, play, run));
+    // Nothing else can be offered on a damaged play, and its refusal can say so itself.
+    if (playDamage(f, play)) next = e.message.endsWith("next: gw doctor") ? "" : nextLine("gw doctor");
+    else {
+      const step = nextStep(f, play, run);
+      const kept = <T extends { command: string | null }>(x: T): T => (x.command ? { ...x, command: goingOn(x.command, typed) } : x);
+      const n = { ...kept(step), ...(step.alternatives ? { alternatives: step.alternatives.map(kept) } : {}) };
+      // The approval that was refused, with what it needs added, rather than one that would be refused the same way.
+      next = nextFor(play, e instanceof ListChanged && e.command ? { ...n, command: e.command } : n);
+    }
   } catch {
     next = nextLine(`gw show ${refString(play)}`);
   }
   console.error(`gw: ${e.message}`);
   if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
-  io.print(next);
+  if (next) io.print(next);
   return 1;
 }
 

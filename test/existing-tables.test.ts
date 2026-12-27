@@ -11,7 +11,7 @@ import { exportResults } from "../src/core/results.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { cutShort, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -36,7 +36,7 @@ function atGate(uses: string[]) {
   const contract = join(dir, "contract.json");
   writeFileSync(contract, readFileSync(contract, "utf8").replace("acme/lookalikes-01", "acme/table-play"));
   const pre = join(dir, "prereqs.json");
-  writeFileSync(pre, JSON.stringify({ triggers: fixturePrereqs.triggers, existingTables: uses }));
+  writeFileSync(pre, JSON.stringify({ triggers: fixturePrereqs.triggers, existingTables: uses, risks: [] }));
   writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace(/^\| output \|.*\n/m, ""));
   savePlay(t.f, { ...ref, stage: "gate_a", status: "gate" });
   const approve = (...allowTables: string[]) => decideGate(t.f, ref, { gate: "A", decision: "approved", allowTables });
@@ -154,4 +154,12 @@ test("Gate A's next.command never pre-fills --allow-table; the reason names each
   });
   expect(r.exitCode).not.toBe(0);
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
+});
+
+test("an approval with --allow-table that gw was killed in is finished with it", async () => {
+  const { ref, approve } = atGate([source, destination]);
+  const { play, given, resumed } = await cutShort(t.f, ref, () => approve(source, destination));
+  expect([...(given.tableConsent?.uses ?? [])].sort()).toEqual([source, destination].sort());
+  expect(resumed).toEqual(given);
+  expect(play).toMatchObject({ stage: "build", status: "ready" });
 });

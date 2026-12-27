@@ -65,7 +65,7 @@ test("an audience no play owns needs an explicit acknowledgement, and the check 
   const file = join(f.root, "signal.json");
   writeFileSync(file, JSON.stringify({ audiences: { segmentIds: ["audseg_theirs"] } }));
   expect(create(file).exitCode).toBe(77);
-  expect(create(join(f.root, "missing.json")).stderr).toContain("Cannot read the signal's --input");
+  expect(create(join(f.root, "missing.json")).stderr).toMatch(/file_unreadable.*nothing was sent/);
   writeFileSync(file, JSON.stringify({ audiences: { segmentIds: ["audseg_made"] } }));
   expect(create(file).exitCode).toBe(0);
   expect(runPersonAction(f, play, ["signals", "update", "td_mine", "--input", '{"segmentIds":["audseg_theirs"]}'], true).exitCode).toBe(77);
