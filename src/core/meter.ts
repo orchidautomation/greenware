@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Factory } from "./factory.ts";
-import { appendJsonl, sha256 } from "./fsutil.ts";
+import { appendJsonl, requireReadable, sha256 } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { canonical } from "./integrity.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath } from "./ledger.ts";
@@ -213,7 +213,10 @@ const QUIET_MS = 2_000;
  * that has been quiet for a moment, and while it has the same change time, which no tool can set.
  */
 function meterLines(path: string): MeterLine[] {
-  if (!existsSync(path)) return [];
+  if (!existsSync(path)) {
+    requireReadable(path); // a link whose file is gone is no empty ledger
+    return [];
+  }
   const { ino, size, mtimeMs, ctimeMs } = statSync(path);
   const file = [ino, size, mtimeMs, ctimeMs].join(" ");
   const quiet = Date.now() - Math.max(mtimeMs, ctimeMs) > QUIET_MS;

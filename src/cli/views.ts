@@ -88,12 +88,21 @@ function credits(f: Factory, play: PlayState) {
   };
 }
 
+/** The one next step of a damaged play, whatever its stage: nothing else can be offered on it. */
+export const repairStep = (d: PlayDamage): Next => ({ action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` });
+
+/** A play's next step, or the repair when a file of it or of its client can't be read. */
+export function soundStep(f: Factory, play: PlayState, run?: RunInspection): Next {
+  const damage = playDamage(f, play);
+  return damage ? repairStep(damage) : nextStep(f, play, run);
+}
+
 /**
  * A damaged play as a `gw status --json` item: the usual keys with what is still known (`status` is "damaged" when
  * state.json itself can't be read), plus `damaged` with the file and what is wrong.
  */
 export function damagedStatusItem(d: PlayDamage, play?: PlayState) {
-  const next: Next = { action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` };
+  const next = repairStep(d);
   return { ref: d.ref, client: d.client, id: d.id, stage: play?.stage ?? null, status: play?.status ?? ("damaged" as const), statusMessage: play?.statusMessage ?? null, updatedAt: play?.updatedAt ?? null, credits: null, damaged: { file: d.file, problem: d.problem }, next };
 }
 
@@ -236,7 +245,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: nextStep(f, play),
+    next: soundStep(f, play),
   };
 }
 

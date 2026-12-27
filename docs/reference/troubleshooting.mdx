@@ -1686,7 +1686,21 @@ gw: Gate A: nothing was approved, because acme/p-01 is damaged (clients/acme/led
 gw: acme/p-01 is damaged: clients/acme/ledger.jsonl: your user has no permission to read it. next: gw doctor
 ```
 
-`ledger.jsonl` is the record of what the client's Clay calls spent and of any call that was cut short, so while it can't be read none of that client's plays can be approved. You can still reject one. It is never in git, so `git checkout` can't bring it back: `gw doctor` gives the `chmod` for a missing permission, and otherwise put a backup of the file there. Starting a new, empty ledger forgets what the client's plays spent.
+`ledger.jsonl` is the record of what the client's Clay calls spent and of any call that was cut short, so while it can't be read none of that client's plays can be approved. You can still reject one. It is never in git, so `git checkout` can't bring it back. `gw doctor` says what does:
+
+- **No permission to read it:** the `chmod` to run, or a `sudo chown` when another user owns the file. For a link, it names the file the link leads to.
+- **A link to a file that isn't there:** put that file back, or put a backup of the ledger in place of the link. `gw` never writes a new ledger through such a link.
+- **A folder in its place:** take the folder out of there, then put a backup of the ledger there. A backup copied into the folder isn't read.
+
+Starting a new, empty ledger forgets what the client's plays spent. While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
+
+### "… lines of `clients/<id>/ledger.jsonl` can't be read"
+
+```txt
+2 lines of clients/acme/ledger.jsonl can't be read (lines 41, 42), so more may have been spent, or left unanswered, than is counted here. gw doctor says what to do.
+```
+
+The rest of the ledger reads, but those lines hold no record: `gw` was killed as it wrote one, a merge left its marker lines, or the file was edited by hand. They don't stop the client's plays. What they say was spent, or left unanswered, isn't counted, so the gate and `gw show` say so before anything else, and `gw doctor` lists the client. Mend the lines by hand or from a backup of the file. If you can't, compare the play's spend with the workspace's credit usage in Clay before you approve.
 
 If a damaged play was ready, `gw run` exits `3`, so a cron job notices ([exit codes](/reference/cli#exit-codes)).
 

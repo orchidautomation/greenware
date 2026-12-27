@@ -51,7 +51,7 @@ import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, 
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
-import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
+import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
 import { gwClay, shownAnswer } from "./gw-clay.ts";
@@ -1140,7 +1140,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         let code = results.length ? 3 : 0;
         for (const x of active) {
           if (p.positional[0]) releaseHold(f, x);
-          openPlay(f, x);
+          if (!playDamage(f, x)) openPlay(f, x);
           const r = landing(f, { command: "run", ref: x, play: loadPlay(f, x), from: playState(x), t0: nowIso() });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
@@ -1546,7 +1546,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const r = refString(ref);
       if (!q) {
         io.print(`No questions yet for ${r}.`);
-        const step = humanNext(play, nextStep(f, play));
+        const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
         return 0;
       }
@@ -1565,11 +1565,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         for (const h of x.history ?? []) io.print(dim(wrap(oneLine(`replaced: ${h.answer} (${h.answeredBy})`), width, "    ").join("\n")));
       }
       io.print("");
-      if (open.length) {
+      if (open.length && soundStep(f, play).action !== "repair") {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
         io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
       } else {
-        const step = humanNext(play, nextStep(f, play));
+        const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
       }
       return 0;
@@ -1804,7 +1804,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         const said = done(`${key} will be created again, paused${was.gone ? `: Clay no longer has ${was.gone}` : ""}`);
         if (stopped) return carryOn(f, io, { command: "todo recreate", ref, from: playState(before), t0, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { detach: p.bool("detach"), herdrOpen: true, lines: [said] });
         const play = loadPlay(f, ref);
-        const n = nextStep(f, play);
+        const n = soundStep(f, play);
         if (io.json) {
           io.emit({ command: "todo recreate", ref: refString(ref), signal: was, play: playState(play), next: n });
           return 0;
@@ -1825,7 +1825,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       recordVouched(ref);
       const play = loadPlay(f, ref);
-      const n = nextStep(f, play);
+      const n = soundStep(f, play);
       if (io.json) {
         io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
         return 0;
@@ -2776,7 +2776,7 @@ function reportError(e: unknown, io: Io): number {
   c.message = withoutTypedSecrets(c.message, argv);
   const docs = docsFor(c.message, c.code);
   // Added here, not in the message, which other lines quote mid-sentence.
-  if (c.exit === 1 && LOST_FILE.test(c.message) && !c.message.includes("\nnext: ")) c.message += "\nnext: gw doctor";
+  if (c.exit === 1 && LOST_FILE.test(c.message) && !/\bnext: gw /.test(c.message)) c.message += "\nnext: gw doctor";
   if (c.exit === 2 && !io.json) {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands, knownClients);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));
