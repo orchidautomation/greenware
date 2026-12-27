@@ -31,6 +31,7 @@ import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } fr
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
 import { leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { changesLines } from "./live-workflows.ts";
 import { sendLines } from "./send-to.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -346,6 +347,7 @@ function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const changed = (at: "A" | "B") => (play.deliverable === "workflow" ? changesLines(f, play, at).map((text): ReviewLine => ({ text, tone: "warn" })) : []);
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -354,12 +356,12 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     // First of all: what leaves every row with nobody is never a footnote.
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text, tone: "bad" }));
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
-    return plainLines([...lead, ...replannedLines(f, play), ...reps, target, ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([...lead, ...replannedLines(f, play), ...changed("A"), ...reps, target, ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   const trusts = trustsListLine(f, play);
   const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
-  return [...plainLines([...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B")]), ...gateBLines(report)];
+  return [...plainLines([...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...changed("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B")]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -597,7 +599,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     ...(play && verification.value?.realRecordsTested && !verification.value.suppliersRead ? { uncheckedRows: { fix: `gw reject ${play.client}/${play.id} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "Check who supplied the test rows"` } } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
-    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
+    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote, loadMadeEvents(f, play)?.say) } : {}) } } : {}),
     ...(play?.deliverable === "workflow" ? { draftSteps: draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),

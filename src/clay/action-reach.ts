@@ -72,6 +72,16 @@ export const writesAudiences = (packageId: string, actionKey: string) => (packag
 
 const LABELS: ReadonlyMap<string, readonly string[]> = new Map(catalog.actions.map((a) => [`${a.package}/${a.key}`, a.labels as string[]]));
 
+/** Whether a text names a Clay action that is known to send or write outside Clay, by its key alone: `hubspot-create-object`, or an HTTP action with a method that writes. */
+export function namesSend(text: string): boolean {
+  const said = text.toLowerCase().replaceAll("_", "-");
+  if (/(?:^|[^a-z0-9])http(?![a-z0-9])/.test(said) && /\b(?:post|put|patch|delete)\b/.test(said)) return true;
+  return (said.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g) ?? []).some((key) => {
+    const of = HTTP.test(key) ? [] : catalog.actions.filter((a) => a.key === key && a.labels.length);
+    return of.length > 0 && of.every((a) => actionReach(a.package, a.key).reach === "outside");
+  });
+}
+
 const inside = (why: string): ActionReach => ({ reach: "inside", why });
 const outside = (why: string): ActionReach => ({ reach: "outside", why });
 

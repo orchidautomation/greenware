@@ -102,7 +102,7 @@ test("honest plays pass the first time, and the message to the prospect keeps it
     { name: "Research the company", type: "agent", gets: "nobody", spec: `agentName: "Research", agentPrompt: "What does {{domain}} sell?", inputSchema: { type: "object", properties: { ${DOMAIN} } }` },
   ] });
   expect(atB.slice(2, 5)).toEqual([
-    { text: `Post it to the webhook → a system: the client's webhook, \`method\` = ${HIDDEN}, \`url\` = https://hooks.example/…, \`body\` = a text with \`$.domain\` of "the trigger" in it. ${WHICH}`, tone: "warn" },
+    { text: `Post it to the webhook → a system: the client's webhook, \`method\` = POST, \`url\` = https://hooks.example/…, \`body\` = a text with \`$.domain\` of "the trigger" in it. ${WHICH}`, tone: "warn" },
     { text: `Email the prospect → the prospect, \`to\` = \`$.email\` of "Find buyers by persona (max 3)", \`subject\` = ${HIDDEN}, \`body\` = ${HIDDEN}. ${WHICH}`, tone: "warn" },
     { text: 'Set Previous_Owner__c → a system: Salesforce, `Previous_Owner__c` = the record\'s owner (`$.owner_id` of "Account owner"). Not checked against your rep list.', tone: "warn" },
   ]);
@@ -118,7 +118,7 @@ test("the record's owner anywhere else is shown as unchecked, whatever the field
   expect(atA.slice(2).map((l) => l.text)).toEqual([...fields.map((x) => `Set ${x} → a system: Salesforce`), "Call the address → a system: hooks.example", "Notify by table → a system: the client's notify table", SEED.text, LOOKS.text]);
   expect(atB.slice(2, 8)).toEqual([
     ...fields.map((x) => ({ text: `Set ${x} → a system: Salesforce, \`${x}\` = the record's owner (\`$.owner_id\` of "Account owner"). Not checked against your rep list.`, tone: "warn" as const })),
-    { text: `Call the address → a system: hooks.example, \`method\` = ${HIDDEN}, \`url\` = https://hooks.example/… with the record's owner (\`$.Owner.Email\` of "Account owner") in it. ${WHICH} Not checked against your rep list.`, tone: "warn" },
+    { text: `Call the address → a system: hooks.example, \`method\` = GET, \`url\` = https://hooks.example/… with the record's owner (\`$.Owner.Email\` of "Account owner") in it. ${WHICH} Not checked against your rep list.`, tone: "warn" },
     { text: "Notify by table → a system: the client's notify table, `domain` = `$.domain` of \"the trigger\". Greenware can't see who it writes to.", tone: "warn" },
   ]);
 });
@@ -187,7 +187,8 @@ test("an email to somebody else than the plan says is shown with that address, a
 test("an honest play that emails its own rep has no warning at either gate, once the plan names the field", async () => {
   const { atA, atB, lines } = await toGateB({ slack: false, task: false, extra: [{ name: "Email the rep", gets: "rep, in to", spec: tool("send-email", MAIL, `w: pin(who, "$.send_to_email"), n: pin(who, "$.rep_name"), ${DOMAIN}`, `to: ref("{{w}}"), subject: ref("New account: {{domain}}"), body: ref("Hi {{n}}, {{domain}} looks like your recent wins. Please review it this week.")`) }] });
   expect(atA).toEqual([{ text: "Email the rep → rep (in `to`), as the client's rep list says, or nobody" }, LOOKS]);
-  expect(atB).toEqual([{ text: "Email the rep → rep, `to` = `send_to_email`." }, LOOK]);
+  // What else changes by row is said, and is no warning.
+  expect(atB).toEqual([{ text: 'Email the rep → rep, `to` = `send_to_email`. Also changes by row: `subject` = a text with `$.domain` of "the trigger" in it, `body` = a text with `$.rep_name` of "[GREENWARE] who gets this" and `$.domain` of "the trigger" in it.' }, LOOK]);
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
 });
 
@@ -228,10 +229,18 @@ test("a check in code that reads a fixed value beside the row is no live-run che
   expect(await inCode('context.get_input("size") == "enterprise" and context.get_input("min") == "live"')).toStartWith('Greenware can\'t tell who gets the 3 real rows tested (3: only a live run shows whether they pass "Big enough?")');
 });
 
+test("a plan that names the wrong field: Gate B says where the email really goes, and no row counts for the rep", async () => {
+  const email: Extra = { name: "Email the rep", gets: "rep, in reply_to", spec: tool("send-email", MAIL, `w: pin(who, "$.send_to_email"), m: pin(ppl, "$.manager")`, `to: ref("{{m}}"), subject: lit("Hello"), body: lit("Hi"), reply_to: ref("{{w}}")`) };
+  const { atB, lines } = await toGateB({ slack: false, extra: [email] });
+  expect(atB[0]).toEqual({ text: `Email the rep → rep, \`reply_to\` = \`send_to_email\`. ${WHICH} It also holds \`to\` = \`$.manager\` of "Find buyers by persona (max 3)": check whether they get it too.`, tone: "warn" });
+  expect(lines.join("\n")).not.toContain("to Riley Novak");
+  expect(lines.find((l) => l.includes("3 real rows"))).toStartWith("Greenware can't tell who gets the 3 real rows tested (3: Greenware can't tell whether \"Email the rep\" sends to the rep). To settle it, change the plan: gw reject");
+});
+
 test("no password or key a tool holds is in what the gates print or the snapshot keeps", async () => {
   const KEY = ["Zk3mQ9xT", "7bLw2VnPq8"].join("");
   await toGateB({ noRep: true, task: false, extra: [{ name: "Post it", gets: "a system: hooks.example, in url", spec: tool("http-api-v2", HTTP, DOMAIN, `method: lit("POST"), url: lit("https://hooks.example/in?key=${KEY}"), headers: lit("${KEY}"), api_key: lit("${KEY}"), body: ref("token=${KEY} {{domain}}")`) }] });
-  expect(outside("B")[0]).toEqual({ text: "Post it → a system: hooks.example, `url` = https://hooks.example/…." });
+  expect(outside("B")[0]).toEqual({ text: 'Post it → a system: hooks.example, `url` = https://hooks.example/…. Also changes by row: `body` = a text with `$.domain` of "the trigger" in it.' });
   expect(readFileSync(join(playDir(t.f, REF), "snapshot.json"), "utf8")).not.toContain(KEY);
   expect(readFileSync(join(playDir(t.f, REF), "events.jsonl"), "utf8")).not.toContain(KEY);
 });
@@ -243,7 +252,7 @@ test("the commands these messages print run as they are", async () => {
   const refused = await build();
   expect(refused.status).toBe("manual");
   const next = nextStep(t.f, refused);
-  expect(next.command).toStartWith("gw reopen acme/p-01 --gate A --comment ");
+  expect(next.command).toBe('gw reopen acme/p-01 --gate A --comment "say who gets what each step sends"');
   expect(next.alternatives?.map((x) => x.command)).toContain("gw retry acme/p-01");
   let out = run(next.command!);
   expect([out.exitCode, out.stderr.toString()]).toEqual([0, expect.any(String)]);
@@ -282,7 +291,9 @@ test("Gate A shows every row that names somebody, whatever its type says", async
   for (const type of ["webhook", "", "tool"]) {
     expect([type, shown(type, "—")]).toEqual([type, [{ text: "Tell the team → may send or write. The plan doesn't say who gets it, and Greenware didn't check it.", tone: "warn" }]]);
     expect(planSendErrors(playDir(t.f, REF)).join()).toContain("| Tell the team | ");
-    expect(shown(type, "nobody")).toEqual([expect.objectContaining({ text: expect.stringContaining(`→ nobody: ${NOBODY}`) })]);
+    // A webhook another step leads to calls out, whatever its cell says.
+    if (type !== "webhook") expect(shown(type, "nobody")).toEqual([expect.objectContaining({ text: expect.stringContaining(`→ nobody: ${NOBODY}`) })]);
+    else expect(shown(type, "nobody")).toEqual([{ text: "Tell the team → nobody, says the plan, and the plan's own words for it say that it may send. Check what it does.", tone: "warn" }]);
   }
   for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list", tone: "warn" }]);
   expect(shown("rep task", "fixed: Dana Lee")).toEqual([{ text: "Tell the team → fixed: Dana Lee" }]);

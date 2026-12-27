@@ -248,7 +248,7 @@ Once live, this acts outside Clay:
   Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
 ```
 
-The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. Greenware knows which field says who gets it for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names the field, as in `rep (in to)` above, and Build checks that field.
+The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. Greenware knows which field says who gets it for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names the field, as in `rep (in to)` above, and Build checks that field. Gate B also lists every other field of that step that changes by row, so you can see it if the plan named the wrong one.
 
 For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: each of its steps gets that warning.
 
@@ -1046,7 +1046,7 @@ followed by the audience's filter in a `json` code block. Publishing also needs 
 
 ### Changing a published workflow
 
-A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query):
+A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query), and any play its idea says it changes, as in `gw idea acme "change acme/lookalikes-01: …"`:
 
 ```txt
 Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name). Unpublish in Clay, or approve with --ack-live wf_twin1

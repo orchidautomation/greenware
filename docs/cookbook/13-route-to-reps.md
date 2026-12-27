@@ -85,13 +85,13 @@ The names and emails go to the client's list and nowhere else. The approval on r
 
 Saving a change lists the plays it touches and what happens to each:
 
-- **Published**: it still sends to the earlier rep until you update it. The line has the command.
-- **Built, not published**: it holds the earlier list until it is built again, from Gate B.
+- **Published**: it keeps sending on the earlier list until you unpublish it in Clay. No command changes a published workflow. The one shown starts a new play that builds a second workflow with the new list, uses credits and needs both approvals. Both gates of that play say that the old one is still live. Unpublish it, or both run.
+- **Built, not published**: it holds the earlier list until it is built again, from Gate B. When Publish didn't finish, the line says that nobody knows yet whether it's published: `gw retry` looks in Clay.
 - **Not built yet**: it will be built with the new list. If you had approved its plan already, Gate B says who replaced whom: "The rep list changed since you approved the plan: what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak."
 
 `gw show` says it too. Some drafts can't be published until they are rebuilt: one that still hands work to someone who has left since, or uses a name, an address or a takeover that you corrected since.
 
-The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. Greenware signs it, so change it with the command, never by hand.
+The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. A play's own files name reps by owner ID only. Those that have to hold a name or address, such as the code of the step that decides who gets a row, stay in the play's `.greenware/reps/`, which git ignores too. A clone of the factory on another computer has neither: a play that hands work to a rep stops there before Build until you copy the list or confirm the reps again, and one already built can't be published from there. Greenware signs it, so change it with the command, never by hand.
 
 ## What only you can answer
 
@@ -145,7 +145,7 @@ Once live, this acts outside Clay:
 
 A step marked `rep` takes its recipient straight from step 3, and runs only behind the check in step 4. Build refuses anything else there: the owner on the record, a value a step in between passes on, or a function that picks the person itself.
 
-For an email or any other tool Greenware has no record of, the plan also names the field: `rep, in to`. Build then checks that field and Gate B shows it, without a warning.
+For an email or any other tool Greenware has no record of, the plan also names the field: `rep, in to`. Build then checks that field. Gate B shows it, and lists the step's other fields that change by row, in case the plan named the wrong one.
 
 The other steps are shown, not judged. After Build, Gate B adds what each one really uses, and a warning when that is the record's owner:
 

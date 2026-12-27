@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 /**
@@ -11,11 +11,38 @@ import { snapshotOf } from "./snapshot.ts";
  * live, and Greenware cannot unpublish (the Clay CLI has no such command). Gate B therefore lists the
  * client's other published workflows that look like the same job, and a person acknowledges each one.
  */
+export type LiveReason = "name" | "trigger" | "change";
 export interface LiveSibling {
   id: string;
   name: string;
-  /** Why it looks like this play's workflow: the same name, or the same trigger source. */
-  reasons: Array<"name" | "trigger">;
+  /** Why it looks like this play's workflow: the same name, the same trigger source, or this play's idea is to change the play that published it. */
+  reasons: LiveReason[];
+}
+
+const CHANGES = /\b(?:chang(?:e|es|ing)|updat(?:e|es|ing)|replac(?:e|es|ing)|fix(?:es|ing)?|edit(?:s|ing)?|rebuild(?:s|ing)?|improv(?:e|es|ing)|modif(?:y|ies|ying)|redo|rework(?:s|ing)?|extend(?:s|ing)?)\b[^.!?\n]{0,80}$/i;
+
+/** The published plays of the same client that this play's idea says to change (`change acme/p-01: …`), with the workflow each published. */
+export function changesPlays(f: Factory, ref: PlayRef): { ref: string; workflowId: string }[] {
+  const idea = loadPlay(f, ref).idea;
+  const found = new Map<string, string>();
+  for (const m of idea.matchAll(/(?<![\w./-])([a-z0-9][a-z0-9-]*)\/([a-z0-9][a-z0-9-]*)(?![\w/-])/g)) {
+    if (m[1] !== ref.client || m[2] === ref.id || !CHANGES.test(idea.slice(0, m.index))) continue;
+    try {
+      const { workflowId } = JSON.parse(readFileSync(join(playDir(f, { client: ref.client, id: m[2]! }), "published.json"), "utf8")) as { workflowId?: unknown };
+      if (typeof workflowId === "string") found.set(m[0], workflowId);
+    } catch { /* not published */ }
+  }
+  return [...found].map(([ref, workflowId]) => ({ ref, workflowId }));
+}
+
+/**
+ * What a gate says of a published play that this one is to change: approving replaces nothing. Gate A goes by the
+ * play's own record. Gate B goes by what Clay said when the play got there, and says nothing of one that is unpublished.
+ */
+export function changesLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
+  const live = gate === "B" ? recordedLiveSiblings(f, ref) : null;
+  const checked = gate === "B" && siblingsChecked(f, ref);
+  return changesPlays(f, ref).filter((x) => !checked || live!.some((s) => s.id === x.workflowId)).map((x) => `${x.ref} ${checked ? "is still live" : "was published"} (workflow ${x.workflowId}), and this play doesn't replace it: it builds a second workflow. ${x.ref} keeps running until you unpublish it in Clay. Do that before this one goes live, or both run`);
 }
 
 interface Listed {
@@ -75,11 +102,13 @@ export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string): Live
 
   const triggersOf = (id: string) => (read(["workflows", "triggers", "list", "--workflow-id", id]) as { data?: unknown[] } | undefined)?.data ?? [];
   const mine = (read(["workflows", "get", workflowId]) as { name?: string } | undefined)?.name;
+  const changed = new Set(changesPlays(f, ref).map((x) => x.workflowId));
   const mySources = new Set(triggerSources(triggersOf(workflowId)));
   return others.flatMap((w) => {
     const reasons: LiveSibling["reasons"] = [];
     if (nameKey(w.name) && nameKey(w.name) === nameKey(mine)) reasons.push("name");
     if (mySources.size && triggerSources(triggersOf(w.id)).some((k) => mySources.has(k))) reasons.push("trigger");
+    if (changed.has(w.id)) reasons.push("change");
     return reasons.length ? [{ id: w.id, name: w.name ?? w.id, reasons }] : [];
   });
 }
@@ -92,7 +121,12 @@ export function liveSiblingsAtGateB(f: Factory, ref: PlayRef): LiveSibling[] {
 }
 
 export function describeSibling(s: LiveSibling): string {
-  return `${s.id} "${s.name}" (same ${s.reasons.join(" and ")})`;
+  return `${s.id} "${s.name}" (${whyListed(s.reasons)})`;
+}
+/** Why a workflow is listed, in words. */
+export function whyListed(reasons: readonly LiveReason[]): string {
+  const same = reasons.filter((r) => r !== "change");
+  return [...(same.length ? [`same ${same.join(" and ")}`] : []), ...(reasons.includes("change") ? ["this play's idea is to change it"] : [])].join("; ");
 }
 
 const LIVE_FILE = "live-workflows.json";
@@ -112,6 +146,15 @@ export function gateBLiveNote(f: Factory, ref: PlayRef): string {
   } catch (e) {
     writeJson(file, { checkedAt: nowIso(), error: (e as Error).message });
     return ` · ${(e as Error).message}`;
+  }
+}
+
+/** Whether gateBLiveNote got an answer from Clay. */
+function siblingsChecked(f: Factory, ref: PlayRef): boolean {
+  try {
+    return Array.isArray((JSON.parse(readFileSync(join(playDir(f, ref), LIVE_FILE), "utf8")) as { siblings?: unknown }).siblings);
+  } catch {
+    return false;
   }
 }
 

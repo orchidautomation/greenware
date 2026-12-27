@@ -394,8 +394,10 @@ export const DraftSend = z.object({
   owner: z.literal(true).optional(),
   /** It makes a Salesforce record without one. */
   noOwner: z.literal(true).optional(),
-  /** Where the plan names the field: the step's other fields that hold an address or the record's owner. */
+  /** Where the plan names the field: the step's other fields that hold an address or the record's owner, or whose name says who gets it. */
   also: z.array(z.string()).optional(),
+  /** Where the plan names the field: every other field whose value changes by row. */
+  varies: z.array(z.string()).optional(),
   /** A Clay rep task, which goes to a Clay user. */
   task: z.literal(true).optional(),
   /** What Greenware can't tell: who the step writes to at all, which field says it, or whether it is the Clay user the plan names. */
@@ -874,7 +876,7 @@ export const Approval = z.object({
   /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
-  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
+  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "change"])) })).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

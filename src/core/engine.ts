@@ -66,7 +66,7 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
-import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
+import { askForReps, leadPlan, repsFileErrors, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
 import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
@@ -1536,6 +1536,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       else errors = keysLeftBlockedWithoutRuling(f, play).map((k) => `requirements.json: ${k} was blocked after Research and isn't now, but no ruling of the person names it. Only the person rules on a blocked requirement: keep it blocked, with your recommendation`);
     }
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
+    // From Build on a stage holds the reps' names, and what it writes here is committed.
+    if (!errors.length && ["build", "verify", "audit", "document"].includes(play.stage)) errors = repsFileErrors(f, play);
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
     // Beside whatever else is wrong, so one more attempt can settle all of it.

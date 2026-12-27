@@ -155,7 +155,7 @@ export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human",
     errors.push(`suppression list "${name}" changed after Build (the draft still holds the earlier list); reject to Build to rebuild with the updated list: gw reject ${refString(ref)} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
   }
   // Any other change to the rep list is only said: the draft keeps working with the list it was built and tested with.
-  const left = leftSinceBuild(f, ref, snap.repsHash);
+  const left = leftSinceBuild(f, ref, snap.repsHash, stage);
   if (left) errors.push(left);
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);

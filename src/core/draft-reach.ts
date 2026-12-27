@@ -58,6 +58,8 @@ export interface WriteStep {
   kind: WriteKind;
   /** The function or agent a person may declare read-only, when that would settle it. */
   declare?: string;
+  /** The command that says so. */
+  say?: string;
   /** It counts only because a read in Clay failed just now, so the same question may have another answer in a moment. */
   failed?: true;
 }
@@ -172,7 +174,8 @@ function unproven(calls: string, hides: string, id: string, facts: DraftFacts): 
   if (shown.unread) return [{ why: `${calls}, and ${COUNTS_MEANWHILE}`, kind: "unproven", declare: id, failed: true }];
   if (covers(facts.readOnly, id, shown, facts.play)) return [];
   const ended = whyEnded(facts.readOnly, id, facts.play);
-  return [{ why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play)}`, kind: "unproven", declare: id }];
+  const say = readOnlyCommand(facts.client, id, shown.whole ? undefined : facts.play);
+  return [{ why: `${calls}${hides}, so it counts as a write. ${ended ? `${ended}. ` : ""}If it only reads, say so with ${say}`, kind: "unproven", declare: id, say }];
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

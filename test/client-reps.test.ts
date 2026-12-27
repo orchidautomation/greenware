@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runHandlers } from "../src/clay/twin-code.ts";
 import { clientReps, renderReps, repsJson } from "../src/cli/client-reps.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { addClient, clientDir, FACTORY_GITIGNORE, loadClient, loadFactory } from "../src/core/factory.ts";
 import { changedReps, HOLD_FOR_NOW, handsTo, loadReps, proposedReps, readRep, type Rep, repOf, repsPart, saveReps, sheetKeys, unknownOwners, whoCode } from "../src/core/reps.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
@@ -166,7 +167,7 @@ test("when who took over leaves too, the accounts are held, not passed on again,
   say([RILEY, "left, Pat Osei takes over"]);
   expect(step(reps(), RILEY)[0]!.rep_name).toBe("Pat Osei");
   expect(step(reps(), SAM)[0]).toMatchObject({ send_to: "", reason: "held: Sam Idris left, and so did Riley Novak, who was to take over" });
-  expect(renderReps("acme", { record: loadReps(t.f, "acme"), problems: [], saved: [], plays: [], after: [] })).toContain("Sam Idris left, and so did Riley Novak, who was to take over, so what they own is held. Who takes over?");
+  expect(renderReps("acme", { record: loadReps(t.f, "acme"), problems: [], saved: [], plays: [], settled: [] })).toContain("Sam Idris left, and so did Riley Novak, who was to take over, so what they own is held. Who takes over?");
   expect(repsPart.section(t.f, "acme")!.facts.find((x) => x.key === SAM)!.ask!.question).toBe("Who takes over from Sam Idris?");
 });
 
@@ -268,7 +269,7 @@ ${users.map((u, i) => `    ${i}) echo '${q({ identities: [{ ...(u.source === "" 
     *) echo '{"identities":[]}';;
   esac;;`);
   const problems = await repsPart.collect(t.f, loadClient(t.f, "acme"));
-  return { problems, record: loadReps(t.f, "acme"), facts: repsPart.section(t.f, "acme")!.facts, shown: renderReps("acme", { record: loadReps(t.f, "acme"), problems, saved: [], plays: [], after: [] }) };
+  return { problems, record: loadReps(t.f, "acme"), facts: repsPart.section(t.f, "acme")!.facts, shown: renderReps("acme", { record: loadReps(t.f, "acme"), problems, saved: [], plays: [], settled: [] }) };
 }
 const OWN = { f_own: "Opportunity Owner ID", f_name: "Opportunity Owner Name", f_mail: "Opportunity Owner Email" };
 const deal = (name: string, email: string, own = RILEY) => ({ f_own: own, f_name: name, f_mail: email });
@@ -315,6 +316,9 @@ test("which name and email fields belong to the owner ID", async () => {
   const names = async (fields: Record<string, string>) => (await read({ fields, won: [Object.fromEntries(Object.keys(fields).map((id, i) => [id, i ? (i === 1 ? "Pat Osei" : "pat@acme.example") : RILEY]))] })).record.found!.owners[0]!.name ?? null;
   for (const [id, name, email] of [["Owner ID", "Deal Owner Name", "Owner Email"], ["Opportunity Owner ID", "Owner Full Name", "Owner Email Address"], ["SFDC Owner ID", "Salesforce Owner Name", "SFDC Owner Email"]] as const) expect([id, await names({ a: id, b: name, c: email })]).toEqual([id, "Pat Osei"]);
   for (const [id, name, email] of [["Owner ID", "Previous Owner Name", "Previous Owner Email"], ["Salesforce Owner ID", "HubSpot Owner Name", "HubSpot Owner Email"], ["HubSpot Owner ID", "Owner Name", "Owner Email"], ["Owner ID", "Account Owner Name", "Account Owner Email"]] as const) expect([id, await names({ a: id, b: name, c: email })]).toEqual([id, null]);
+  for (const label of ["HubSpot Owner ID", "Hubspot Owner Id"]) expect([label, await names({ a: label, b: "HubSpot Owner Name", c: "HubSpot Owner Email" })]).toEqual([label, "Pat Osei"]);
+  // Renamed since: what people read says that it isn't the owner's name.
+  expect(await names({ a: "Owner ID", owner_name: "Original AE", c: "Owner Email" })).toBeNull();
   // The ID says one thing and the name another, or two fields fit: nobody can tell.
   expect(await names({ a: "Owner ID", previous_owner_name: "Owner Name", c: "Owner Email" })).toBeNull();
   expect(await names({ a: "Owner ID", b: "Owner Name", c: "Owner Email", d: "Deal Owner Name" })).toBeNull();
@@ -333,11 +337,81 @@ test("nobody is called active unless Clay has them so", async () => {
   for (const users of [[], [link()]]) {
     const { facts, shown } = await read({ fields: OWN, won: nine, users });
     expect(facts[0]).toMatchObject({ says: `${RILEY} is Riley Novak, riley@acme.example, not known whether they still work there`, state: "proposed" });
-    expect(shown).toContain("For the ones marked with a *, it isn't known whether they still work there.");
+    expect(shown).toContain(`* Not known whether they still work there: Riley Novak (${RILEY}). If one left, say so with --rep instead of --accept.`);
   }
   const { record, facts } = await read({ fields: OWN, won: nine, users: [link("deactivated")] });
   expect(proposedReps(record)).toEqual([]);
   expect(facts[0]).toMatchObject({ state: "gap", ask: { question: expect.stringContaining("Clay has them as not active: Riley Novak, riley@acme.example (9 won deals; Clay's user link, not active in Clay)"), recommended: HOLD_FOR_NOW } });
+});
+
+test("the mark for somebody who may have left is on their row at any width, and never on one Clay has as active", async () => {
+  const { record } = await read({ fields: OWN, won: [...nine, deal("Pat Osei", "pat@acme.example", PAT)], users: [{ name: "Riley Novak", email: "riley@acme.example", status: "active", owner: RILEY }] });
+  const was = process.env.COLUMNS;
+  try {
+    for (const width of [80, 100, 120]) {
+      process.env.COLUMNS = String(width);
+      const rows = renderReps("acme", { record, problems: [], saved: [], plays: [], settled: [] }).split("\n");
+      const row = (id: string) => rows.find((x) => x.startsWith(id))!;
+      expect([width, / held \* /.test(row(PAT)), / held \* /.test(row(RILEY)), row(RILEY).includes(" held ")]).toEqual([width, true, false, true]);
+      expect(rows).toContain(`* Not known whether they still work there: Pat Osei (${PAT}). If one left, say so with --rep instead of --accept.`);
+    }
+  } finally {
+    if (was === undefined) delete process.env.COLUMNS; else process.env.COLUMNS = was;
+  }
+});
+
+test("a settled difference is asked again when more stands behind it, and not when less does", async () => {
+  const pat = { name: "Pat Osei", email: "pat@acme.example", status: "active", owner: RILEY };
+  const riley = { name: "Riley Novak", email: "riley@acme.example", status: "active", owner: RILEY };
+  const says = async (won: Record<string, string>[], users: Parameters<typeof read>[0]["users"] = [], open: Record<string, string>[] = []) => (await read({ fields: OWN, won, users, open })).record;
+  const names = (r: ReturnType<typeof loadReps>) => changedReps(r).flatMap((x) => x.now.map((c) => c.name));
+  const keep = () => say([RILEY, "Riley Novak, riley@acme.example"]);
+  const one = [deal("Pat Osei", "pat@acme.example")];
+  await says(nine, [], one);
+  // The save says what it settles.
+  expect(keep().settled).toEqual([`Kept as you said: owner ${RILEY} is Riley Novak, riley@acme.example, active. Clay says Pat Osei, pat@acme.example (1 open deal). You are asked again only when more in Clay says so`]);
+  expect(names(await says(nine, [], [...one, ...one]))).toEqual([]);
+  // Most deals; and apart from that, Clay's own user.
+  const ten = Array.from({ length: 10 }, () => one[0]!);
+  expect(names(await says([...nine, ...ten]))).toEqual(["Pat Osei"]);
+  expect(names(await says(nine, [pat], one))).toEqual(["Pat Osei"]);
+  // Settled with all of that behind it, less of it asks nothing.
+  await says([...nine, ...ten], [pat]);
+  keep();
+  expect([names(await says([...nine, ...ten], [pat])), names(await says(nine, [], one))]).toEqual([[], []]);
+
+  // The rep's own user in Clay goes away. A read that failed says nothing about it.
+  await says(nine, [riley]);
+  keep();
+  expect(names(await says(nine, [riley]))).toEqual([]);
+  const gone = await says(nine, []);
+  expect(names(gone)).toEqual(["Riley Novak"]);
+  expect(renderReps("acme", { record: gone, problems: [], saved: [], plays: [], settled: [] })).toContain("and Clay now says Riley Novak, riley@acme.example (Clay no longer has a user for them). Riley Novak keeps getting this work until you choose.");
+  const { users: _, ...failed } = gone.found!;
+  expect(names({ ...gone, found: failed })).toEqual([]);
+  keep();
+  expect(names(await says(nine, []))).toEqual([]);
+});
+
+test("--refresh with --rep settles nothing the person hadn't been shown", async () => {
+  await read({ fields: OWN, won: nine });
+  say([RILEY, "Riley Novak, riley@acme.example"]);
+  // Clay is read again by the very command that keeps Riley, and says something new.
+  await read({ fields: OWN, won: nine });
+  const before = loadReps(t.f, "acme").found;
+  await read({ fields: OWN, won: nine, open: [deal("Pat Osei", "pat@acme.example")] });
+  const said = [readRep(RILEY, "Riley Novak, riley@acme.example")];
+  const saved = saveReps(t.f, "acme", said, "dana", undefined, before);
+  expect([saved.settled, changedReps(saved.record).map((x) => x.now[0]!.name)]).toEqual([[], ["Pat Osei"]]);
+  const { mac: _, ...clean } = saved.record;
+  writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { ...clean, found: before });
+  const v = await clientReps(t.f, "acme", { refresh: true, accept: false, rep: [`${RILEY} = Riley Novak, riley@acme.example, active`], by: "dana" });
+  expect(renderReps("acme", v)).toContain(`! Changed: the list says ${RILEY} is Riley Novak, riley@acme.example, active, and Clay now says Pat Osei, pat@acme.example (1 open deal).`);
+  expect(renderReps("acme", v)).not.toContain("Kept as you said");
+  // Shown now, so the same words settle it, and the save says so.
+  const kept = await clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${RILEY} = Riley Novak, riley@acme.example, active`], by: "dana" });
+  expect(renderReps("acme", kept)).toContain("Kept as you said: owner");
+  expect(changedReps(kept.record)).toEqual([]);
 });
 
 test("somebody confirmed whom Clay now calls someone else is reported as changed, and nothing changes until a person says", async () => {

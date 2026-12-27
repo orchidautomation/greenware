@@ -16,6 +16,7 @@ import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { onRepList, repsGraphErrors } from "./play-reps.ts";
+import { whyListed } from "./live-workflows.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts } from "./draft-reach.ts";
 import { planSuppressionHashes } from "./suppression.ts";
@@ -754,9 +755,9 @@ function stillLive(approval: Approval | null): string {
   return `
 ## Still live; unpublish in Clay
 
-These published workflows share this play's name or trigger and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+These published workflows share this play's name or trigger, or are what its idea changes, and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
 
-${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
+${kept.map((x) => `- ${x.id} "${x.name}" (${whyListed(x.reasons)}): still live; unpublish in Clay`).join("\n")}\n`;
 }
 
 

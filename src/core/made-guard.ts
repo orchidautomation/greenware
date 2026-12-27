@@ -193,6 +193,8 @@ export interface EventRule {
   use: EventSource;
   /** Why it isn't a real record, as a sentence without its full stop. */
   why?: string;
+  /** The command that settles it, when a person may declare what stands in the way read-only. */
+  say?: string;
   /** Only a read that failed just now stands in the way: ask again. */
   failed?: true;
 }
@@ -213,7 +215,7 @@ export function eventRule(graph: unknown, trigger: readonly string[], facts: Dra
   if (!stopsSample(worst)) return { use: "sample", why: whyNot(worst) };
   if (worst.failed) return { use: "none", why: whyNot(worst), failed: true };
   const others = [...new Set(writes.filter((w) => stopsSample(w) && w !== worst && w !== UNREAD).map(nameOf))].filter((n) => n !== nameOf(worst));
-  return { use: "none", why: `${whyNot(worst)}${others.length ? `. The same goes for ${others.slice(0, 5).join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}` : ""}` };
+  return { use: "none", ...(worst.say ? { say: worst.say } : {}), why: `${whyNot(worst)}${others.length ? `. The same goes for ${others.slice(0, 5).join(", ")}${others.length > 5 ? ` and ${others.length - 5} more` : ""}` : ""}` };
 }
 
 function whyNot(w: WriteStep): string {
@@ -236,6 +238,8 @@ export const MadeEvents = z.object({
   /** `records`: made from records of the watched audience. `sample`: a made-up record. `none`: none may be sent. `why` says why for the last two. */
   source: z.enum(["records", "sample", "none"]),
   why: z.string().optional(),
+  /** The command that lets Greenware make them after all: `gw client read-only …`. */
+  say: z.string().optional(),
   /** What the events were made for: the plan's cases, the parts of an event the build reads and the people watched. Another key means make them again. */
   key: z.string(),
   /** Digest of the audiences the signals watch, their filters and the golden records. A record without it is from an older gw. */

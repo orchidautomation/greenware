@@ -47,8 +47,10 @@ const Rep = z.object({
   status: z.enum(["active", "left"]),
   /** Who gets the accounts of someone who left. */
   replacedBy: OwnerId.optional(),
-  /** What Clay said otherwise when this was confirmed (`saysKey`): a person has settled it, so it isn't asked again. */
-  despite: z.array(z.string()).optional(),
+  /** What Clay said otherwise when this was confirmed: whom it named (`whoKey`), and what stood behind it (`Behind`). A person has settled that much, so it is asked again only once more stands behind it. */
+  despite: z.array(z.object({ who: z.string(), by: z.array(z.string()) })).optional(),
+  /** Clay had a user linked to this owner ID who is this person, when it was confirmed. */
+  linked: z.literal(true).optional(),
   /** The person who confirmed this entry, and when. */
   by: z.string().min(1),
   at: z.string().min(1),
@@ -85,7 +87,7 @@ export type FoundOwner = z.infer<typeof FoundOwner>;
 export const RepsRecord = z.object({
   reps: z.array(Rep),
   /** What the last read of the client's deals found. Null before one worked. */
-  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean() }).nullable(),
+  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional() }).nullable(),
   /** Every version of who.py, oldest first, with whose work goes to whom in it, so a draft built on an older one can be judged. */
   versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, to: OwnerId, name: z.string().min(1), email: z.string().min(3) })) })),
   mac: z.string().optional(),
@@ -149,6 +151,8 @@ export interface Candidate {
   /** One of those is active in Clay, or is there and isn't. */
   active: boolean;
   gone: boolean;
+  /** Nothing in Clay names them any more as a user, and one did when they were confirmed. */
+  missing?: true;
 }
 
 /** Everybody Clay names for this owner. One that gives only a name or only an address is the one other person it fits, if it fits just one. */
@@ -166,9 +170,12 @@ export function candidatesOf(o: Pick<FoundOwner, "says">): Candidate[] {
   return out.sort((a, b) => b.won + b.open - (a.won + a.open) || b.users - a.users);
 }
 
-const personOf = (c: Pick<Candidate, "name" | "email">): string => [c.name?.slice(0, 80), c.email].filter(Boolean).join(", ");
+/** A name as Clay has it. Anybody may have typed it, so one that isn't a name stands in quotes, without what a command or a sentence is made of. */
+const nameSaid = (name: string): string => (notNameLike(name) ? `"${name.slice(0, 80).replace(/[^\p{L}\p{M}\p{N} .,'’()-]+/gu, " ").replace(/\s+/g, " ").trim()}"` : name);
+const personOf = (c: Pick<Candidate, "name" | "email">): string => [c.name && nameSaid(c.name), c.email].filter(Boolean).join(", ");
 const sourcesOf = (c: Candidate): string => {
   const deals = [...(c.won ? [plural(c.won, "won deal")] : []), ...(c.open ? [plural(c.open, "open deal")] : [])].join(" and ");
+  if (c.missing) return "Clay no longer has a user for them";
   return [deals, c.users ? `${c.users === 1 ? "Clay's user link" : `${c.users} Clay users linked to this ID`}${c.gone ? ", not active in Clay" : ""}` : ""].filter(Boolean).join("; ");
 };
 /** Who Clay names, each with the deals and the user link that say so. */
@@ -178,15 +185,34 @@ const inDoubt = (all: readonly Candidate[]): boolean => all.length > 1 || all.so
 /** Everybody Clay names for an owner nobody has confirmed, when it names more than one or somebody who isn't active there; else none. */
 export const doubtOf = (o: Pick<FoundOwner, "says">): Candidate[] => { const all = candidatesOf(o); return inDoubt(all) ? all : []; };
 
-const saysKey = (c: Candidate): string => [flat(c.name), c.email ?? "", c.gone ? "not active" : ""].join("|");
+const whoKey = (c: Candidate): string => `${flat(c.name)}|${c.email ?? ""}`;
+/** What stands behind a person Clay names: deals, most of the deals that name anybody, a Clay user, one it has as not active, or a user that is gone. */
+type Behind = "deals" | "most deals" | "user" | "not active" | "no user";
+const behind = (c: Candidate, all: readonly Candidate[]): Behind[] => {
+  const deals = c.won + c.open;
+  return [...(deals ? ["deals" as const] : []), ...(deals * 2 > all.reduce((n, x) => n + x.won + x.open, 0) ? ["most deals" as const] : []), ...(c.users ? ["user" as const] : []), ...(c.gone ? ["not active" as const] : []), ...(c.missing ? ["no user" as const] : [])];
+};
+const samePerson = (rep: Pick<Rep, "name" | "email">, c: Candidate): boolean => (c.email && rep.email ? c.email === rep.email : !!c.name && !!rep.name && flat(c.name) === flat(rep.name));
 /** Whom Clay names that isn't who the list says. An address settles who somebody is; without one on both sides, the name does. */
 const otherThan = (rep: Rep, all: readonly Candidate[]): Candidate[] => all.filter((c) =>
   (c.email && rep.email ? c.email !== rep.email : !!c.name && !!rep.name && flat(c.name) !== flat(rep.name)) || (c.gone && rep.status === "active"));
 
-/** Reps on the list of whom Clay now says something else than they were confirmed with. What a person settled before isn't among it. */
+type Found = RepsRecord["found"];
+/** Everything Clay says of an owner that isn't what the list says of this rep, each with what stands behind it. */
+function againstList(rep: Rep, found: Found): { c: Candidate; by: Behind[] }[] {
+  const o = found?.owners.find((x) => sameOwner(x.ownerId, rep.ownerId));
+  if (!o) return [];
+  const all = candidatesOf(o);
+  // A user is missed only when Clay answered for all of them: a read that failed says nothing.
+  const missing: Candidate[] = rep.linked && rep.status === "active" && found!.users && !all.some((c) => c.users && samePerson(rep, c)) ? [{ name: rep.name, email: rep.email, won: 0, open: 0, users: 0, active: false, gone: false, missing: true }] : [];
+  return [...otherThan(rep, all), ...missing].map((c) => ({ c, by: behind(c, all) }));
+}
+/** What of it a person has already settled: the same person, with nothing new behind them. */
+const isSettled = (rep: Pick<Rep, "despite">, x: { c: Candidate; by: Behind[] }): boolean => !!rep.despite?.some((d) => d.who === whoKey(x.c) && x.by.every((b) => d.by.includes(b)));
+
+/** Reps on the list of whom Clay now says something else than they were confirmed with, or more than before. What a person settled isn't among it. */
 export const changedReps = (r: RepsRecord): { rep: Rep; now: Candidate[] }[] => r.reps.flatMap((rep) => {
-  const found = r.found?.owners.find((o) => sameOwner(o.ownerId, rep.ownerId));
-  const now = found ? otherThan(rep, candidatesOf(found)).filter((c) => !rep.despite?.includes(saysKey(c))) : [];
+  const now = againstList(rep, r.found).filter((x) => !isSettled(rep, x)).map((x) => x.c);
   return now.length ? [{ rep, now }] : [];
 });
 
@@ -356,8 +382,8 @@ export function readRep(ownerId: string, text: string): RepSaid {
 /** What every surface shows before it saves words that don't say it in full. */
 export const readsAs = (said: readonly RepSaid[]): string => said.map(repReading).join("; ").replace(/^owner/, "Owner");
 
-/** The list with what a person said laid over it. Throws, changing nothing, when it can't be used as said. */
-function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: readonly RepSaid[], by: string): Rep[] {
+/** The list with what a person said laid over it. Throws, changing nothing, when it can't be used as said. Only a difference that was there to see (`seen`) is settled by it. */
+function withSaid(reps: readonly Rep[], found: Found, said: readonly RepSaid[], by: string, seen: Found = found): Rep[] {
   const at = nowIso();
   const out = [...reps];
   const put = (rep: Rep) => {
@@ -368,10 +394,13 @@ function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: read
   for (const s of said) {
     if (said.filter((x) => sameOwner(x.ownerId, s.ownerId)).length > 1) throw new FactoryError(`Owner ${s.ownerId} is there twice. Say each owner once.`);
     const was = repOf(out, s.ownerId);
-    const seen = found.find((o) => sameOwner(o.ownerId, s.ownerId));
-    const rep: Rep = { ownerId: was?.ownerId ?? s.ownerId, name: s.name ?? was?.name ?? seen?.name ?? null, email: s.email ?? was?.email ?? seen?.email ?? null, status: s.status, by, at };
-    const despite = seen ? otherThan(rep, candidatesOf(seen)).map(saysKey) : [];
-    put({ ...rep, ...(despite.length ? { despite } : {}) });
+    const o = found?.owners.find((x) => sameOwner(x.ownerId, s.ownerId));
+    const rep: Rep = { ownerId: was?.ownerId ?? s.ownerId, name: s.name ?? was?.name ?? o?.name ?? null, email: s.email ?? was?.email ?? o?.email ?? null, status: s.status, by, at };
+    const linked = !!o && candidatesOf(o).some((c) => c.users && samePerson(rep, c));
+    // Whether a user is missed is asked of the rep as they were: whoever confirms them again has seen that.
+    const despite = againstList(was?.linked ? { ...rep, linked: true } : rep, seen).map(({ c, by: kinds }) => ({ who: whoKey(c), by: kinds }));
+    const kept = despite.some((d) => d.by.includes("no user"));
+    put({ ...rep, ...(despite.length ? { despite } : {}), ...(linked || (was?.linked && samePerson(was, { name: rep.name, email: rep.email } as Candidate) && !kept) ? { linked: true as const } : {}) });
   }
   for (const s of said) {
     if (!s.next) continue;
@@ -391,39 +420,49 @@ function withSaid(reps: readonly Rep[], found: readonly FoundOwner[], said: read
 export interface AffectedPlay {
   /** `client/play` */
   play: string;
-  /** `published` and `built` hold the earlier list, `building` may hold either, and `waiting` will be built with the new one. */
-  state: "published" | "built" | "building" | "waiting";
+  /** `published` and `built` hold the earlier list, `unknown` holds it and may be published, `building` may hold either, and `waiting` will be built with the new one. */
+  state: "published" | "unknown" | "built" | "building" | "waiting";
   /** It hands some work to somebody who shouldn't get it now. */
   sendsToEarlier: boolean;
   /** What happens to it, in a line for a person. */
   says: string;
-  /** What moves it to the new list, when there is something to run now. */
+  /** What to run now, when there is something. For a published play it starts a new one: nothing here changes or stops a live workflow. */
   command: string | null;
 }
+
+/** One play a changed list means something for, as every surface prints it. */
+export const playLine = (x: AffectedPlay): string => `${x.says}${x.command ? `: ${x.command}` : ""}`;
 
 /** What a save changed, for whoever is told about it. */
 export interface RepsSaved {
   record: RepsRecord;
   /** The plays the new list means something for. Each was told, in its own log. */
   plays: AffectedPlay[];
-  /** The same in lines to print, each with its command. */
+  /** What Clay says otherwise that this save settled, a line for each: it isn't asked again unless more stands behind it. */
+  settled: string[];
+  /** Both in lines to print, each play with its command. */
   after: string[];
 }
 
-/** Save what a person said about these reps, each confirmed by them now, and tell the plays that hand work to them. `from`: the play whose gate they said it at, which needs no telling. */
-export function saveReps(f: Factory, clientId: string, said: readonly RepSaid[], by: string, from?: string): RepsSaved {
+/** Save what a person said about these reps, each confirmed by them now, and tell the plays that hand work to them. `from`: the play whose gate they said it at, which needs no telling. `seen`: what Clay had said when they said it, where that was read again since. */
+export function saveReps(f: Factory, clientId: string, said: readonly RepSaid[], by: string, from?: string, seen?: Found): RepsSaved {
   refuseInStage("Who a client's reps are");
   loadClient(f, clientId);
   const { record, changed } = withClientLock(f, clientId, () => {
     const before = loadReps(f, clientId);
-    const record = save(f, clientId, { reps: withSaid(before.reps, before.found?.owners ?? [], said, by), found: before.found }, before);
+    const record = save(f, clientId, { reps: withSaid(before.reps, before.found, said, by, seen === undefined ? before.found : seen), found: before.found }, before);
     return { record, changed: currentRepsHash(record) !== currentRepsHash(before) };
   });
-  if (!changed) return { record, plays: [], after: [] };
+  const settled = said.flatMap((s) => {
+    const rep = repOf(record.reps, s.ownerId)!;
+    const now = againstList(rep, record.found).filter((x) => isSettled(rep, x)).map((x) => x.c);
+    return now.length ? [`Kept as you said: owner ${rep.ownerId} is ${repLine(record.reps, rep)}. Clay says ${candidatesLine(now)}. You are asked again only when more in Clay says so`] : [];
+  });
+  if (!changed) return { record, plays: [], settled, after: settled };
   // Loaded here, not at the top: play-reps.ts is built on this module.
   const { announceReps } = require("./play-reps.ts") as typeof import("./play-reps.ts");
   const plays = announceReps(f, clientId, from);
-  return { record, plays, after: plays.map((x) => `${x.says}${x.command ? `: ${x.command}` : ""}`) };
+  return { record, plays, settled, after: [...settled, ...plays.map(playLine)] };
 }
 
 /** Give a client that has no list an empty one, whose step holds every row. Read by a play that routes to reps before anyone is confirmed. */
@@ -437,7 +476,7 @@ export function ensureReps(f: Factory, clientId: string): void {
 /** What would be saved, checked without writing: for a gate, which must refuse before it changes anything. */
 export function checkReps(f: Factory, clientId: string, said: readonly RepSaid[]): void {
   const now = loadReps(f, clientId);
-  withSaid(now.reps, now.found?.owners ?? [], said, "check");
+  withSaid(now.reps, now.found, said, "check");
 }
 
 /** The proposals a yes confirms: owners whose name and work email Clay gave. A yes counts only for the hash it was shown with. */
@@ -460,7 +499,7 @@ const rows = (r: ClayCallResult | undefined): Raw[] | null => {
   return r?.exitCode === 0 && Array.isArray(data) ? data.filter((x): x is Raw => !!x && typeof x === "object") : null;
 };
 const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? visible(String(v)).trim() : "");
-const words = (s: string) => s.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
+const words = (s: string) => s.replaceAll("HubSpot", "Hubspot").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
 
 interface DealFields { owner: string; name?: string; email?: string }
 /** The person a field is about: "Opportunity Owner ID" and "Deal Owner Name" are both the deal's own owner, and "Previous Owner Name" or "HubSpot Owner Email" may be somebody else. */
@@ -475,8 +514,8 @@ function ownerFields(fields: readonly Raw[]): DealFields | string {
   if (owner.length > 1) return `more than one deal field could hold the owner's ID (${owner.map((x) => x.id).join(", ")})`;
   const about = (x: { says: string[] }) => x.says.filter((s) => /\bowner\b/.test(s)).map(whose);
   const mine = new Set(about(owner[0]!));
-  // Every label it has must be about the owner whose ID this is; when that can't be told, or two fit, none is read.
-  const one = (re: RegExp) => { const x = pick(re).filter((y) => about(y).every((w) => mine.has(w))); return x.length === 1 ? x[0]!.id : undefined; };
+  // Both its ID and its label must be about the owner whose ID this is, and the label must say so: "owner_name" that people now read as "Original AE" was renamed. When that can't be told, or two fit, none is read.
+  const one = (re: RegExp) => { const x = pick(re).filter((y) => re.test(y.says[1] || y.says[0]!) && about(y).every((w) => mine.has(w))); return x.length === 1 ? x[0]!.id : undefined; };
   return { owner: owner[0]!.id, name: one(/\bowner (?:full )?name$/), email: one(/\bowner email(?: address)?$/) };
 }
 
@@ -500,6 +539,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const owners = new Map<string, FoundOwner & { says: OwnerSays[] }>();
   let noOwner = 0;
   let partial = false;
+  let everyUser = false;
   for (const [kind, where] of [["won", "is_won = true"], ["open", "is_closed = false"]] as const) {
     const ids: string[] = [];
     let cursor = "";
@@ -552,6 +592,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
       if (users.length > MAX_USERS) problems.push(`${client.id} has more than ${MAX_USERS} Clay users: who the CRM's owners are was looked up for the first ${MAX_USERS}`);
       const some = users.slice(0, MAX_USERS);
       const linked = some.length ? await read(some.map((u) => ["users", "external-ids", text(u.id)])) : [];
+      everyUser = users.length <= MAX_USERS && linked.every((r) => r.exitCode === 0);
       if (linked.some((r) => r.exitCode !== 0)) problems.push("Clay couldn't say which CRM owner some of its users are");
       linked.forEach((r, i) => {
         const found = (r.json as { identities?: { externalId?: unknown; source?: unknown }[] } | undefined)?.identities;
@@ -572,7 +613,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const sorted = [...owners.values()].map(settled).sort((a, b) => b.won + b.open - (a.won + a.open) || (a.ownerId < b.ownerId ? -1 : 1));
   withClientLock(f, client.id, () => {
     const before = loadReps(f, client.id);
-    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial } }, before);
+    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}) } }, before);
   });
   return problems;
 }
@@ -643,7 +684,7 @@ function section(f: Factory, clientId: string): SheetSection | null {
       const evidence = `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`;
       const now = changed.find((x) => x.rep === rep)?.now;
       if (now) {
-        return { key, says: `Changed: the list says ${line}. Clay now says ${now.map((c) => `${personOf(c)}${c.gone ? ", not active in Clay" : ""}`).sort().join(", and ")}`, evidence: `${evidence}. Clay says: ${candidatesLine(now)}`, state: "proposed", asOf: r.found!.at,
+        return { key, says: `Changed: the list says ${line}. Clay now says ${now.map((c) => `${personOf(c)}${c.gone ? ", not active in Clay" : c.missing ? ", whom Clay no longer has as a user" : ""}`).sort().join(", and ")}`, evidence: `${evidence}. Clay says: ${candidatesLine(now)}`, state: "proposed", asOf: r.found!.at,
           ask: { question: `Who is owner ${rep.ownerId} now? The list says ${repLine(r.reps, rep)}. Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}. Pick one, or write ${REP_FORM}`, options: [...new Set([wordsOf(r.reps, rep), ...pickOf(rep.ownerId, now)]), DECIDE_LATER], recommended: DECIDE_LATER, form: ANSWER_FORM } };
       }
       return { key, says: line, evidence, state: "confirmed", asOf: rep.at,
